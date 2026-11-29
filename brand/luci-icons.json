@@ -42,6 +42,10 @@
       "lucide": "scan-eye",
       "use": "Design check"
     },
+    "on-spec": {
+      "lucide": "paw-print",
+      "use": "On spec (matches your rules)"
+    },
     "annotate": {
       "lucide": "message-square-plus",
       "use": "Add a feedback note"

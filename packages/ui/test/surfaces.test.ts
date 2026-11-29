@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { TOOLBAR_CSS } from '@luci-dev/capture';
 import { FEEDBACK_CSS } from '@luci-dev/feedback';
+import { ICON_NAMES, IconOnSpec } from '../src/icons.js';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const SURFACES = ['packages/ui/src', 'packages/capture/src/ui', 'packages/feedback/src/ui', 'packages/toolbar/src', 'packages/extension/entrypoints'];
@@ -122,5 +123,10 @@ describe('B-68: WCAG AA contrast & valid tokens', () => {
       const r = ratio(dangerDark, surfaceHex);
       expect(r, `danger on ${name}`).toBeGreaterThanOrEqual(4.5);
     }
+  });
+
+  it('exports approved Lucide paw-print icon as IconOnSpec', () => {
+    expect(ICON_NAMES['on-spec']).toBe('paw-print');
+    expect(IconOnSpec).toBeDefined();
   });
 });

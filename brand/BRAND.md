@@ -154,3 +154,11 @@ Rules: clear space equal to the height of the u; horizontal logo at least 96 px 
 - **On-page toolbar:** Charcoal pill; Luci's head in a Ginger 500 circle as the menu button; tool buttons are 48 px round with 22 px line icons in Muzzle White; the active tool gets a ginger-400 fill with Charcoal icon; the basket is a Collar Lime pill with Charcoal text ("Basket 3").
 - **Toast:** status background colour, no border, 16 px radius, float shadow, 48 px mascot face on the left, bold status-700 title, one Charcoal line of detail.
 - **Empty state:** centred mascot (Watching), Fredoka title, one line of Inter, one primary pill button (Ginger 500, Charcoal text, no border).
+- **On spec status & after-edit pill:** Calm pill beside the toolbar showing the approved Lucide `paw-print` icon (`IconOnSpec`) and counts ("12/12 on spec" or "10/12 on spec · 2 need you"). When a component earns On spec, the paw settles smoothly over 200 ms ease-out (disabled completely under `prefers-reduced-motion: reduce`). Clicking opens the On spec list panel from any mode.
+- **On spec list, drift & rule history:** Icon plus word everywhere, never colour alone ("On spec", "Drift", "No rule", "Excused"; never "approved" — use "Matches your rules"). Calm surfaces without red or alarms for drift: `On spec` uses `paw-print` with calm success tint, `Drift` uses neutral warning tint with exact value vs. rule text and one-click "Why this rule?", `No rule` uses muted grey with "Add a rule?", `Excused` uses calm neutral tint with the required reason. Challenge prompts ("This rule has been challenged N times. Review it?") sit quietly inside the panel and rule history, with "Update rule" or "Keep as is (reviewed)". Optional on-page hover badge is off by default and uses the same calm chip (icon + word). Local role selection asks once inline (roles only, never personal names).
+
+## 9. Approved icons
+
+Approved Lucide icons live in `brand/luci-icons.json` and sync to `packages/ui/src/icons.ts` via `pnpm brand:sync`. Notably:
+
+- `paw-print` (`on-spec` / `IconOnSpec`): On spec status ("Matches your rules") in the after-edit pill, On spec list, and optional hover badge.
