@@ -15,3 +15,4 @@ export * from './image.js';
 export * from './stitch.js';
 export * from './tokensExport.js';
 export * from './layout.js';
+export * from './spec.js';

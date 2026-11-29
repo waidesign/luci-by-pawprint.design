@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { LAYOUT_VERSION } from './layout.js';
 import { fail, ok, parseJsonText, type ParseResult } from '../result.js';
+import { onSpecConfigSchema } from '../capture/spec.js';
 
 const command = z.string().min(1).nullable();
 
@@ -28,7 +29,8 @@ export const brainJsonSchema = z.looseObject({
     packages: z.array(z.object({ name: z.string().min(1), path: z.string().min(1), kind: z.string().min(1), framework: z.string().min(1) })).optional()
   }),
   precedence: z.array(z.string().min(1)).min(1),
-  files: z.record(z.string(), z.string())
+  files: z.record(z.string(), z.string()),
+  onSpec: onSpecConfigSchema.optional()
 });
 
 export type BrainJson = z.infer<typeof brainJsonSchema>;
