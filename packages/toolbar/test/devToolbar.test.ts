@@ -687,5 +687,47 @@ describe('dev toolbar with luci serve (M6 Done when, automated)', { timeout: 90_
 
     await ctx.close();
   });
+
+  it('B-66: devToolbar forwards saveCheck() return value so auto-recheck announces resolved feedback IDs', async () => {
+    const ctx = await context(bridge.url);
+    const page = await open(ctx, '/');
+    // Switch to Capture, capture the home CTA button and save it to .luci/design/
+    await page.click('[data-mode="capture"]');
+    await page.locator('luci-toolbar .bar').waitFor();
+    await page.click('button[data-tool="component"]');
+    await page.click('main a.cta', { force: true });
+    await page.click('[data-output="one"]');
+    await page.click('[data-action="save-to-project"]');
+    const savedMsg = await page.locator('[data-part="saved"]').innerText();
+    const savedFile = savedMsg.replace(/^(?:Saved|Replaced) \.luci\/design\//, '');
+
+    // Mutate CTA padding off-spec so Design Check finds a difference
+    await page.evaluate(() => {
+      const cta = document.querySelector('main a.cta') as HTMLElement;
+      cta.style.padding = '36px';
+    });
+
+    // Run Design Check against the saved project design file and add the diff as a feedback note
+    await page.click('[data-action="check"]');
+    await page.locator(`[data-part="check-saved"] [data-design="${savedFile}"] [data-design-use]`).click();
+    await page.locator('[data-part="check-chooser"]').waitFor({ state: 'detached' });
+    await page.click('main a.cta', { force: true });
+    await page.click('[data-action="check-run"]');
+    await page.locator('[data-part="check-differences"]').waitFor();
+    await page.click('[data-action="check-add"]');
+    const addedText = await page.locator('[data-part="check-added"]').innerText();
+    const refMatch = /P\d+-A\d+/.exec(addedText);
+    expect(refMatch, addedText).not.toBeNull();
+    const ref = refMatch![0];
+
+    // Fix the CTA back to match the design: devToolbar's onCheckRun forwards saveCheck() -> announces resolved ID
+    await page.evaluate(() => {
+      const cta = document.querySelector('main a.cta') as HTMLElement;
+      cta.style.padding = '';
+    });
+    await page.locator('[data-part="check-auto"]', { hasText: ref }).waitFor({ timeout: 10_000 });
+    expect(await page.locator('[data-part="check-auto"]').innerText()).toContain(`resolved automatically (${ref})`);
+    await ctx.close();
+  });
 });
 

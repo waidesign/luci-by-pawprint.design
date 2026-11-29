@@ -226,4 +226,47 @@ describe('automatic design check (v0.4)', { timeout: 60_000 }, () => {
     expect(await page.evaluate(() => sessionStorage.getItem('luci.autoCheck'))).toBeNull();
     await context.close();
   });
+
+  it('B-66: announces auto-resolved feedback IDs on live recheck and after full page reload', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const page = await context.newPage();
+    page.setDefaultTimeout(10_000);
+    const mount = async (resolvedOnCall: string[]) => {
+      await page.addScriptTag({ content: bundle });
+      await page.evaluate((ids) => {
+        const w = window as unknown as { LuciCapture: { mountToolbar(o: object): unknown } };
+        w.LuciCapture.mountToolbar({
+          autoCheck: true,
+          onCheckRun: async (run: { differences: unknown[] }) => {
+            if (run.differences.length < 3) return { resolved: ids, updated: [] };
+            return { resolved: [], updated: [] };
+          }
+        });
+      }, resolvedOnCall);
+    };
+    await page.goto(`${server.origin}/check/`);
+    await mount(['P1-A1']);
+    await page.click('button[data-tool="component"]');
+    await page.click('#design', { force: true });
+    await page.click('[data-output="one"]');
+    await page.click('[data-action="add-to-basket"]');
+    await page.click('[data-action="check"]');
+    await page.click('[data-part="check-basket"] [data-design-use]');
+    await page.click('#built', { force: true });
+    await page.click('[data-action="check-run"]');
+    await page.locator('[data-part="check-result"]').waitFor();
+
+    // Live CSS edit triggers auto-recheck -> announces P1-A1
+    await page.addStyleTag({ content: '#built { border-radius: var(--radius); }' });
+    await page.locator('[data-part="check-auto"]', { hasText: 'P1-A1' }).waitFor();
+    expect(await page.locator('[data-part="check-auto"]').innerText()).toContain('1 feedback note resolved automatically (P1-A1).');
+
+    // Full page reload with fix already in place -> reload path awaits afterCheck and announces P1-A2
+    await page.reload();
+    await page.addStyleTag({ content: '#built { border-radius: var(--radius); }' });
+    await mount(['P1-A2']);
+    await page.locator('[data-part="check-auto"]', { hasText: 'P1-A2' }).waitFor();
+    expect(await page.locator('[data-part="check-auto"]').innerText()).toBe('Checked again after the page reloaded. 1 feedback note resolved automatically (P1-A2).');
+    await context.close();
+  });
 });

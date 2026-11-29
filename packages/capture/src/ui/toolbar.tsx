@@ -451,6 +451,14 @@ export function Toolbar(props: ToolbarProps) {
     }
     return p;
   };
+  const formatResolved = (res: unknown): string => {
+    const resolved = res && typeof res === 'object' && 'resolved' in res && Array.isArray((res as { resolved?: unknown }).resolved)
+      ? (res as { resolved: string[] }).resolved
+      : [];
+    return resolved.length
+      ? ` ${resolved.length} feedback note${resolved.length === 1 ? '' : 's'} resolved automatically (${resolved.join(', ')}).`
+      : '';
+  };
   const forgetWatch = () => { try { session?.removeItem(AUTO_CHECK_KEY); } catch { /* storage blocked */ } };
   const afterCheck = async (outcome: Extract<CheckOutcome, { ok: true }>, design: DesignChoice, selector: string) => {
     setCheckOutcome(outcome);
@@ -498,10 +506,7 @@ export function Toolbar(props: ToolbarProps) {
       const res = await afterCheck(outcome, checkDesign, selector);
       const n = outcome.result.differences.length;
       const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      const resolvedMsg = res && typeof res === 'object' && 'resolved' in res && Array.isArray((res as { resolved?: unknown }).resolved) && (res as { resolved: string[] }).resolved.length
-        ? ` ${(res as { resolved: string[] }).resolved.length} feedback note${(res as { resolved: string[] }).resolved.length === 1 ? '' : 's'} resolved automatically (${(res as { resolved: string[] }).resolved.join(', ')}).`
-        : '';
-      setAutoNote(`Checked again at ${time}: ${n ? `${n} difference${n === 1 ? '' : 's'}` : 'it matches the design'}${n !== before ? ` (was ${before})` : ''}.${resolvedMsg}`);
+      setAutoNote(`Checked again at ${time}: ${n ? `${n} difference${n === 1 ? '' : 's'}` : 'it matches the design'}${n !== before ? ` (was ${before})` : ''}.${formatResolved(res)}`);
       if (afterEditBlinkEnabled()) {
         const label = n === 0 && before > 0
           ? 'Fixed · matches design'
@@ -552,7 +557,12 @@ export function Toolbar(props: ToolbarProps) {
       setPicked({ el, entry, live, eligibility: eligibilityOf(el) });
       checkingNow.current = true;
       void checkAgainst(live, entry, watch.design, forcedStatesReader)
-        .then(outcome => { if (outcome.ok) { afterCheck(outcome, watch.design, watch.selector); setAutoNote('Checked again after the page reloaded.'); } })
+        .then(async outcome => {
+          if (outcome.ok) {
+            const res = await afterCheck(outcome, watch.design, watch.selector);
+            setAutoNote(`Checked again after the page reloaded.${formatResolved(res)}`);
+          }
+        })
         .finally(() => { checkingNow.current = false; });
     }, 250);
     return () => clearInterval(timer);

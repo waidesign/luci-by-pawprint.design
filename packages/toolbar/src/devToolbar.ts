@@ -476,7 +476,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         addCheckNotes: (el, notes) => addCheckNotes(backend, doc, el, notes),
         // Automatic design check (v0.4): check again when the page changes; each run goes to the project for the agent
         autoCheck: true,
-        ...(backend.saveCheck ? { onCheckRun: (run: CheckRun) => { void backend.saveCheck!(run).catch(() => { /* luci serve stopped: the next run tries again */ }); } } : {}),
+        ...(backend.saveCheck ? { onCheckRun: (run: CheckRun) => backend.saveCheck!(run).catch(() => undefined) } : {}),
         // "Use my tokens" (v0.4): the project's own tokens through luci serve, or tokens pasted in this browser
         myTokens: {
           ...(backend.projectTokens ? { project: backend.projectTokens } : {}),
