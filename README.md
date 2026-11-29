@@ -146,16 +146,16 @@ Luci is organized as a pnpm monorepo:
 
 | Package | Version | Description |
 | :--- | :--- | :--- |
-| [`@luci-dev/cli`](./packages/cli) | `0.6.0` | Core CLI (`luci` / `luci-dev`) |
-| [`@luci-dev/brain`](./packages/brain) | `0.6.0` | Project memory, agent configs, and rules engine |
-| [`@luci-dev/skills`](./packages/skills) | `0.6.0` | Skill registry, ranker, and library |
-| [`@luci-dev/capture`](./packages/capture) | `0.6.0` | Live DOM capture and token capture |
-| [`@luci-dev/feedback`](./packages/feedback) | `0.6.0` | Interactive on-page annotations & prompt generator |
-| [`@luci-dev/toolbar`](./packages/toolbar) | `0.6.0` | Standalone dev toolbar bundle |
-| [`@luci-dev/ui`](./packages/ui) | `0.6.0` | Shared Preact design system & tokens |
-| [`@luci-dev/format`](./packages/format) | `0.6.0` | Markdown schemas, `DESIGN.md` parser, and diffing |
-| [`@luci-dev/mcp`](./packages/mcp) | `0.6.0` | Model Context Protocol server for IDEs & agents |
-| [`@luci-dev/extension`](./packages/extension) | `0.6.0` | Chrome extension (Manifest V3) |
+| [`@luci-dev/cli`](./packages/cli) | `0.7.0` | Core CLI (`luci` / `luci-dev`) |
+| [`@luci-dev/brain`](./packages/brain) | `0.7.0` | Project memory, agent configs, and rules engine |
+| [`@luci-dev/skills`](./packages/skills) | `0.7.0` | Skill registry, ranker, and library |
+| [`@luci-dev/capture`](./packages/capture) | `0.7.0` | Live DOM capture and token capture |
+| [`@luci-dev/feedback`](./packages/feedback) | `0.7.0` | Interactive on-page annotations & prompt generator |
+| [`@luci-dev/toolbar`](./packages/toolbar) | `0.7.0` | Standalone dev toolbar bundle |
+| [`@luci-dev/ui`](./packages/ui) | `0.7.0` | Shared Preact design system & tokens |
+| [`@luci-dev/format`](./packages/format) | `0.7.0` | Markdown schemas, `DESIGN.md` parser, and diffing |
+| [`@luci-dev/mcp`](./packages/mcp) | `0.7.0` | Model Context Protocol server for IDEs & agents |
+| [`@luci-dev/extension`](./packages/extension) | `0.7.0` | Chrome extension (Manifest V3) |
 
 ---
 

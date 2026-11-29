@@ -1,6 +1,6 @@
 {
   "name": "@luci-dev/capture",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Capture: the picker, the eligibility check and the Text, Colour and Spacing tools. Browser-safe.",
   "type": "module",
   "license": "MIT",
