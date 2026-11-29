@@ -39,6 +39,8 @@ export interface MountOptions {
   modes?: ModeSwitchProps;
   /** Saves a file into the project (the dev toolbar, through luci serve); adds "Save to project". */
   saveToProject?: (fileName: string, markdown: string) => Promise<{ path: string; replaced: boolean }>;
+  /** Removes a saved file from .luci/design/ (the dev toolbar, through luci serve); adds "Unsave". */
+  unsaveFromProject?: (fileName: string) => Promise<{ removed: boolean; file: string }>;
   /** Active project details (from luci serve /health) for naming and port switching. */
   projectInfo?: {
     get: () => Promise<{ project?: string; name?: string; url?: string; initialized?: boolean } | null>;
@@ -129,6 +131,7 @@ export function mountToolbar(options: MountOptions = {}): ToolbarHandle {
     ...(options.onHelp ? { onHelp: options.onHelp } : {}),
     ...(options.modes ? { modes: options.modes } : {}),
     ...(options.saveToProject ? { saveToProject: options.saveToProject } : {}),
+    ...(options.unsaveFromProject ? { unsaveFromProject: options.unsaveFromProject } : {}),
     ...(options.projectInfo ? { projectInfo: options.projectInfo } : {}),
     ...(options.designs ? { designs: options.designs } : {}),
     ...(options.addCheckNotes ? { addCheckNotes: options.addCheckNotes } : {}),

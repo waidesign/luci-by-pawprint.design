@@ -662,6 +662,13 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
             return saved;
           }
         } : {}),
+        ...(backend.deleteCapture ? {
+          unsaveFromProject: async (fileName: string) => {
+            const removed = await backend.deleteCapture!(fileName);
+            void specWatcher?.run({ forceAll: true });
+            return removed;
+          }
+        } : {}),
         projectInfo,
         // Design check (v0.3): the project's design files, and each difference as a feedback note
         ...(backend.listCaptures && backend.readCapture ? { designs: { list: backend.listCaptures, read: backend.readCapture } } : {}),

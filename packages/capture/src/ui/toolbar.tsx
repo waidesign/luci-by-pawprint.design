@@ -98,6 +98,8 @@ export interface ToolbarProps {
   modes?: ModeSwitchProps;
   /** Saves a file into the project's .luci/design/ (the dev toolbar, through luci serve); adds "Save to project". */
   saveToProject?: (fileName: string, markdown: string) => Promise<{ path: string; replaced: boolean }>;
+  /** Removes a saved capture from .luci/design/ (the dev toolbar, through luci serve); adds "Unsave". */
+  unsaveFromProject?: (fileName: string) => Promise<{ removed: boolean; file: string }>;
   /** Active project details (from luci serve /health) for naming and port switching (v0.4.4). */
   projectInfo?: {
     get: () => Promise<{ project?: string; name?: string; url?: string; initialized?: boolean } | null>;
@@ -143,28 +145,110 @@ const pageRootFontSize = (doc: Document) => {
 /** Keep at least this much of the window between the dragged bar and its edges. */
 const EDGE = 8;
 
-/** "Save to project", then where it went (or why not). */
-function SaveButton(props: { save: () => Promise<{ path: string; replaced: boolean }>; projectName?: string; onDownload?: () => void }) {
-  const [state, setState] = useState<{ busy?: boolean; done?: string; error?: string }>({});
+/** "Save to project", then "Saved to project" with an Unsave / Remove action. */
+function SaveButton(props: {
+  save: () => Promise<{ path: string; replaced: boolean }>;
+  unsave?: () => Promise<void>;
+  currentSnapshot?: string;
+  projectName?: string;
+  onDownload?: () => void;
+}) {
+  const [state, setState] = useState<{
+    busy?: boolean;
+    removing?: boolean;
+    confirmRemove?: boolean;
+    done?: string;
+    replaced?: boolean;
+    savedSnapshot?: string;
+    removedMsg?: string;
+    error?: string;
+  }>({});
+
+  const isSavedCurrent = Boolean(state.done) && (props.currentSnapshot === undefined || state.savedSnapshot === props.currentSnapshot);
+
   const run = async () => {
     setState({ busy: true });
     try {
       const r = await props.save();
-      setState({ done: `${r.replaced ? 'Replaced' : 'Saved'} ${r.path}` });
+      setState({
+        done: `${r.replaced ? 'Replaced' : 'Saved'} ${r.path}`,
+        replaced: r.replaced,
+        savedSnapshot: props.currentSnapshot
+      });
     } catch (err) {
       setState({ error: err instanceof Error ? err.message : String(err) });
     }
   };
+
+  const runUnsave = async () => {
+    if (!props.unsave) return;
+    if (state.replaced && !state.confirmRemove) {
+      setState(prev => ({ ...prev, confirmRemove: true }));
+      return;
+    }
+    setState(prev => ({ ...prev, removing: true, confirmRemove: false, error: undefined }));
+    try {
+      await props.unsave();
+      setState({ removedMsg: 'Removed from project' });
+    } catch (err) {
+      setState(prev => ({ ...prev, removing: false, error: err instanceof Error ? err.message : String(err) }));
+    }
+  };
+
   const label = props.projectName ? `Save to ${props.projectName}` : 'Save to project';
   const title = props.projectName
     ? `Into ${props.projectName}/.luci/design/, where your agent reads it`
     : "Into the project's .luci/design/, where your agent reads it";
   return (
     <>
-      <button type="button" data-action="save-to-project" disabled={state.busy} title={title} onClick={() => void run()}>
-        {state.busy ? <><ButtonSpinner />Saving…</> : label}
+      <button
+        type="button"
+        class="btn-secondary"
+        data-action="save-to-project"
+        data-saved={isSavedCurrent ? 'true' : undefined}
+        disabled={state.busy || state.removing || isSavedCurrent}
+        title={title}
+        onClick={() => void run()}
+      >
+        {state.busy ? <><ButtonSpinner />Saving…</> : isSavedCurrent ? <><Icon icon={IconSuccess} size="compact" />Saved to project</> : label}
       </button>
-      {state.done && <span class="dim" data-part="saved">{state.done}</span>}
+      {state.done && (
+        <span class="row" style={{ gap: '6px', alignItems: 'center' }}>
+          <span class="dim" data-part="saved">{state.done}</span>
+          {props.unsave && !state.confirmRemove && (
+            <button
+              type="button"
+              class="btn-ghost btn-sm"
+              data-action="unsave-from-project"
+              disabled={state.busy || state.removing}
+              onClick={() => void runUnsave()}
+            >
+              {state.removing ? 'Removing…' : state.replaced ? 'Remove' : 'Unsave'}
+            </button>
+          )}
+          {props.unsave && state.confirmRemove && (
+            <>
+              <button
+                type="button"
+                class="btn-secondary btn-sm"
+                data-action="confirm-unsave"
+                disabled={state.removing}
+                onClick={() => void runUnsave()}
+              >
+                Confirm remove
+              </button>
+              <button
+                type="button"
+                class="btn-ghost btn-sm"
+                onClick={() => setState(prev => ({ ...prev, confirmRemove: false }))}
+              >
+                Cancel
+              </button>
+            </>
+          )}
+        </span>
+      )}
+      {state.removedMsg && <span class="dim" data-part="unsaved">{state.removedMsg}</span>}
       {state.error && (
         <>
           <span class="error" data-part="save-error">{state.error}</span>
@@ -198,7 +282,7 @@ function RuleButton(props: { make: () => Promise<ProposedRule> }) {
   };
   return (
     <>
-      <button type="button" data-action="make-rule" disabled={state.busy || Boolean(state.done)}
+      <button type="button" class="btn-secondary" data-action="make-rule" disabled={state.busy || Boolean(state.done)}
         title="Save it into the project and propose a rule for .luci/rules.md that points at it; you review the rule before it counts" onClick={() => void run()}>
         {state.busy ? <><ButtonSpinner />Proposing…</> : state.done ? 'Rule proposed' : 'Make it a rule'}
       </button>
@@ -1090,6 +1174,14 @@ export function Toolbar(props: ToolbarProps) {
     for (const f of sectionFiles) await props.saveToProject!(f.fileName, f.markdown);
     return sectionFiles.length ? { ...first, path: `${first.path} and ${sectionFiles.length} component file${sectionFiles.length === 1 ? '' : 's'}` } : first;
   };
+  const unsaveAll = props.unsaveFromProject
+    ? async () => {
+        await props.unsaveFromProject!(output!.fileName);
+        for (const f of sectionFiles) {
+          await props.unsaveFromProject!(f.fileName).catch(() => undefined);
+        }
+      }
+    : undefined;
 
   // The basket (FR18, FR19): kept by the shell's store, so it survives pages and sites
   const [basket, setBasket] = useState<BasketItem[]>([]);
@@ -2178,7 +2270,16 @@ export function Toolbar(props: ToolbarProps) {
                     <Button variant="secondary" size="md" iconOnly tipAbove icon={added ? IconSuccess : IconBasket} data-action="add-to-basket"
                       label={added ? COPY.capture.actions.inBasket : COPY.capture.actions.addToBasket} onClick={() => { if (added) openBasket(); else void addCurrent(); }} />
                     {tool && <Button variant="secondary" size="md" iconOnly tipAbove icon={TOOL_ICONS[tool]} data-action="pick-again" label={COPY.capture.actions.pickAgain} onClick={() => startPicking(tool)} />}
-                    {props.saveToProject && output && <SaveButton save={saveAll} onDownload={sectionFiles.length ? downloadZip : download} projectName={activeProject?.name} key={output.fileName} />}
+                    {props.saveToProject && output && (
+                      <SaveButton
+                        save={saveAll}
+                        {...(unsaveAll ? { unsave: unsaveAll } : {})}
+                        currentSnapshot={luciMarkdown}
+                        onDownload={sectionFiles.length ? downloadZip : download}
+                        projectName={activeProject?.name}
+                        key={output.fileName}
+                      />
+                    )}
                     {props.makeRule && output && output.capture.meta.scope === 'component' && (
                       <RuleButton make={() => props.makeRule!(output.fileName, luciMarkdown)} key={`rule ${output.fileName}`} />
                     )}

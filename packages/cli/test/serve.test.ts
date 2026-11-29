@@ -174,6 +174,14 @@ describe('luci serve: the bridge (M6.3)', () => {
     expect((await request(bridge, 'POST', '/rule', { body: { file: '../../package.json' } })).status).toBe(400);
     expect((await request(bridge, 'POST', '/rule', { body: {} })).status).toBe(400);
     expect(fs.readFileSync(path.join(dir, '.luci', 'rules.md'), 'utf8')).toBe(rules);
+
+    // Unsave / delete capture from .luci/design/
+    expect((await request(bridge, 'DELETE', `/design/${encodeURIComponent('../../package.json')}`)).status).toBe(400);
+    const del = await request(bridge, 'DELETE', '/design/example-com.component.card.design.md');
+    expect(del.status).toBe(200);
+    expect(del.json()).toEqual({ removed: true, file: 'example-com.component.card.design.md' });
+    expect(fs.existsSync(path.join(dir, '.luci', 'design', 'example-com.component.card.design.md'))).toBe(false);
+    expect((await request(bridge, 'DELETE', '/design/example-com.component.card.design.md')).status).toBe(404);
   });
 
   it('answers only pages on this machine, by its own name, and only writes with JSON and the X-Luci header', async () => {

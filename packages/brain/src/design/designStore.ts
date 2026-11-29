@@ -71,4 +71,16 @@ export class DesignStore {
     const file = path.join(this.dir, fileName);
     return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
   }
+
+  /** Remove one saved capture file from .luci/design/. Returns true if it existed and was deleted. */
+  remove(fileName: string): boolean {
+    if (!DESIGN_FILE_NAME.test(fileName) || !fileName.endsWith(CAPTURE_EXTENSION)) {
+      throw new DesignError(`Not a capture file name: ${fileName}`);
+    }
+    if (!this.available) return false;
+    const file = path.join(this.dir, fileName);
+    if (!fs.existsSync(file)) return false;
+    fs.rmSync(file, { force: true });
+    return true;
+  }
 }

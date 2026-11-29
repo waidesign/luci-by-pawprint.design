@@ -403,6 +403,18 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
         send(200, { file, markdown });
         return;
       }
+      if (designFile && req.method === 'DELETE') {
+        let file: string;
+        try {
+          file = decodeURIComponent(designFile);
+        } catch {
+          throw new HttpError(400, `Malformed URI encoding in design file path: ${designFile}`);
+        }
+        const removed = design.remove(file);
+        if (!removed) throw new HttpError(404, `No design file ${file} in ${PRODUCT.projectDir}/design/.`);
+        send(200, { removed: true, file });
+        return;
+      }
       // Capture to rule (v0.3.2): a saved component capture becomes a proposed rule (never rules.md itself)
       if (route === '/rule' && req.method === 'POST') {
         const body = parse(ruleSchema, await readBody(req, res));

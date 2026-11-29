@@ -86,6 +86,8 @@ export interface FeedbackBackend {
   clear(which: 'done' | 'all'): Promise<string[]>;
   /** Save a capture file into .luci/design/ (project only). */
   saveCapture?(fileName: string, markdown: string): Promise<{ path: string; replaced: boolean }>;
+  /** Remove a saved capture file from .luci/design/ (project only). */
+  deleteCapture?(fileName: string): Promise<{ removed: boolean; file: string }>;
   /** The captures saved in .luci/design/ (project only). */
   listCaptures?(): Promise<SavedCapture[]>;
   /** One saved capture's text (project only). */
@@ -148,6 +150,7 @@ export function bridgeBackend(url: string, fetchImpl: typeof fetch = (...a) => f
     prompt: (request) => call('POST', '/feedback/prompt', request),
     clear: async (which) => (await call<{ removed: string[] }>('POST', '/feedback/clear', { which })).removed,
     saveCapture: (fileName, markdown) => call('POST', '/design', { fileName, markdown }),
+    deleteCapture: (fileName) => call<{ removed: boolean; file: string }>('DELETE', `/design/${encodeURIComponent(fileName)}`),
     listCaptures: async () => (await call<{ files: SavedCapture[] }>('GET', '/design')).files,
     proposeRule: (file) => call('POST', '/rule', { file }),
     readCapture: async (file) => (await call<{ markdown: string }>('GET', `/design/${encodeURIComponent(file)}`)).markdown,
