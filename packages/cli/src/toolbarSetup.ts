@@ -109,7 +109,16 @@ const read = (f: string) => stripBom(fs.readFileSync(f, 'utf8'));
 const first = (dir: string, names: readonly string[]) => names.map(n => path.join(dir, n)).find(exists);
 const SCRIPT_EXT = ['tsx', 'jsx', 'js', 'ts'];
 
-function storybookTarget(projectDir: string): ToolbarTarget | null {
+const SKIP_NESTED_DIRS = new Set([
+  'node_modules', '.git', '.luci', 'dist', 'build', 'out', 'coverage',
+  '.next', '.nuxt', '.svelte-kit', '.turbo', '.cache', 'vendor', 'venv',
+  '.venv', '__pycache__', 'graphify-out', 'public', 'static', 'assets',
+  'test', 'tests', '__tests__', 'e2e', 'docs', 'scripts', 'fixtures', 'examples'
+]);
+
+const PROJECT_MARKERS = ['package.json', 'index.html', 'pyproject.toml', 'Cargo.toml', 'go.mod'] as const;
+
+function storybookTarget(projectDir: string, baseDir: string = projectDir): ToolbarTarget | null {
   const sbDir = path.join(projectDir, '.storybook');
   if (!dirExists(sbDir)) return null;
   const bodyFile = path.join(sbDir, 'preview-body.html');
@@ -117,33 +126,29 @@ function storybookTarget(projectDir: string): ToolbarTarget | null {
   // Reuse preview-head.html if the user already installed Luci there; otherwise prefer preview-body.html
   const file = !exists(bodyFile) && exists(headFile) && INSTALLED.test(read(headFile)) ? headFile : bodyFile;
   const name = path.basename(file);
-  return { file, rel: `.storybook/${name}`, kind: 'snippet', what: `Storybook ${name}` };
+  return { file, rel: path.relative(baseDir, file).replace(/\\/g, '/'), kind: 'snippet', what: `Storybook ${name}` };
 }
 
-/**
- * Where the toolbar goes, most specific framework first: Next.js (app or pages router), SvelteKit,
- * Astro, then an index.html (Vite, Create React App, Angular, plain sites), then Storybook
- * (.storybook/preview-body.html). Pass `{ storybook: true }` to target Storybook directly.
- */
-export function findToolbarTarget(projectDir: string, options: { storybook?: boolean } = {}): ToolbarTarget | null {
-  if (options.storybook) return storybookTarget(projectDir);
+/** Find a toolbar target directly inside `dir` (not searching child folders). */
+function findDirectToolbarTarget(dir: string, options: { storybook?: boolean } = {}, baseDir: string = dir): ToolbarTarget | null {
+  if (options.storybook) return storybookTarget(dir, baseDir);
   const t = (file: string | undefined, kind: LoaderKind, what: string): ToolbarTarget | null =>
-    (file && /<\/body>/i.test(read(file)) ? { file, rel: path.relative(projectDir, file).replace(/\\/g, '/'), kind, what } : null);
+    (file && /<\/body>/i.test(read(file)) ? { file, rel: path.relative(baseDir, file).replace(/\\/g, '/'), kind, what } : null);
   const candidates: (() => ToolbarTarget | null)[] = [
-    () => t(first(projectDir, ['app', 'src/app'].flatMap(d => SCRIPT_EXT.map(e => `${d}/layout.${e}`))), 'jsx', 'Next.js root layout'),
-    () => t(first(projectDir, ['pages', 'src/pages'].flatMap(d => SCRIPT_EXT.map(e => `${d}/_document.${e}`))), 'jsx', 'Next.js _document'),
-    () => t(first(projectDir, ['src/app.html']), 'html', 'SvelteKit app.html'),
+    () => t(first(dir, ['app', 'src/app'].flatMap(d => SCRIPT_EXT.map(e => `${d}/layout.${e}`))), 'jsx', 'Next.js root layout'),
+    () => t(first(dir, ['pages', 'src/pages'].flatMap(d => SCRIPT_EXT.map(e => `${d}/_document.${e}`))), 'jsx', 'Next.js _document'),
+    () => t(first(dir, ['src/app.html']), 'html', 'SvelteKit app.html'),
     () => {
-      const dir = path.join(projectDir, 'src', 'layouts');
+      const layoutsDir = path.join(dir, 'src', 'layouts');
       let layouts: string[] = [];
-      try { layouts = fs.readdirSync(dir).filter(f => f.endsWith('.astro')); } catch { /* no layouts */ }
+      try { layouts = fs.readdirSync(layoutsDir).filter(f => f.endsWith('.astro')); } catch { /* no layouts */ }
       const pick = layouts.find(f => /^(Base)?Layout\.astro$/i.test(f)) ?? (layouts.length === 1 ? layouts[0] : undefined);
-      return t(pick ? path.join(dir, pick) : undefined, 'astro', 'Astro layout');
+      return t(pick ? path.join(layoutsDir, pick) : undefined, 'astro', 'Astro layout');
     },
-    () => t(first(projectDir, ['index.html']), 'html', 'index.html'),
-    () => t(first(projectDir, ['src/index.html']), 'html', 'index.html'),
-    () => t(first(projectDir, ['public/index.html']), 'html', 'index.html'),
-    () => storybookTarget(projectDir)
+    () => t(first(dir, ['index.html']), 'html', 'index.html'),
+    () => t(first(dir, ['src/index.html']), 'html', 'index.html'),
+    () => t(first(dir, ['public/index.html']), 'html', 'index.html'),
+    () => storybookTarget(dir, baseDir)
   ];
   for (const c of candidates) {
     const found = c();
@@ -152,13 +157,89 @@ export function findToolbarTarget(projectDir: string, options: { storybook?: boo
   return null;
 }
 
+function listCandidateSubdirs(projectDir: string): string[] {
+  const dirs: string[] = [];
+  let entries: fs.Dirent[];
+  try { entries = fs.readdirSync(projectDir, { withFileTypes: true }); } catch { return dirs; }
+  for (const e of entries) {
+    if (!e.isDirectory() || e.name.startsWith('.') || SKIP_NESTED_DIRS.has(e.name)) continue;
+    const child = path.join(projectDir, e.name);
+    dirs.push(child);
+    // Monorepo convention: apps/<app>
+    if (e.name === 'apps') {
+      try {
+        for (const sub of fs.readdirSync(child, { withFileTypes: true })) {
+          if (!sub.isDirectory() || sub.name.startsWith('.') || SKIP_NESTED_DIRS.has(sub.name)) continue;
+          dirs.push(path.join(child, sub.name));
+        }
+      } catch { /* unreadable apps dir */ }
+    }
+  }
+  return dirs;
+}
+
+/**
+ * Find toolbar targets at the project root first; if none exist at the root, scan 1 level deep
+ * (plus `apps/*`) to handle unzipped GitHub downloads (`repo-main/repo-main/`), split full-stack
+ * folders (`frontend/`, `client/`), and monorepos (`apps/web/`).
+ */
+export function findAllToolbarTargets(projectDir: string, options: { storybook?: boolean } = {}): ToolbarTarget[] {
+  const direct = findDirectToolbarTarget(projectDir, options, projectDir);
+  if (direct) return [direct];
+
+  const found: ToolbarTarget[] = [];
+  const seen = new Set<string>();
+  for (const sub of listCandidateSubdirs(projectDir)) {
+    const target = findDirectToolbarTarget(sub, options, projectDir);
+    if (target && !seen.has(target.file)) {
+      seen.add(target.file);
+      found.push(target);
+    }
+  }
+  return found.sort((a, b) => a.rel.localeCompare(b.rel));
+}
+
+/**
+ * Where the toolbar goes, most specific framework first. Checks the project root first, then
+ * falls back to a unique nested app (1 level deep or `apps/*`). Returns null when none or
+ * multiple nested apps match (never guesses among multiple apps).
+ */
+export function findToolbarTarget(projectDir: string, options: { storybook?: boolean } = {}): ToolbarTarget | null {
+  const all = findAllToolbarTargets(projectDir, options);
+  return all.length === 1 ? all[0]! : null;
+}
+
+/**
+ * Detect when `projectDir` looks like an empty wrapper around a single nested project folder
+ * (e.g. a GitHub ZIP extracted as `my-app-main/my-app-main/`).
+ */
+export function detectWrapperFolder(projectDir: string): { childDir: string; childName: string } | null {
+  if (PROJECT_MARKERS.some(m => exists(path.join(projectDir, m)))) return null;
+  if (dirExists(path.join(projectDir, '.git')) || dirExists(path.join(projectDir, 'src')) || dirExists(path.join(projectDir, 'app'))) {
+    return null;
+  }
+  let entries: fs.Dirent[];
+  try { entries = fs.readdirSync(projectDir, { withFileTypes: true }); } catch { return null; }
+  const visibleDirs = entries.filter(e => e.isDirectory() && !e.name.startsWith('.') && !SKIP_NESTED_DIRS.has(e.name));
+  if (visibleDirs.length !== 1) return null;
+  const childName = visibleDirs[0]!.name;
+  const childDir = path.join(projectDir, childName);
+  const childLooksLikeProject =
+    PROJECT_MARKERS.some(m => exists(path.join(childDir, m))) ||
+    dirExists(path.join(childDir, '.git')) ||
+    findDirectToolbarTarget(childDir) !== null;
+  return childLooksLikeProject ? { childDir, childName } : null;
+}
+
 /** The file that has the toolbar (between its markers, or any line that loads toolbar.js), if any. */
 export function toolbarInstalledIn(projectDir: string, options: { storybook?: boolean } = {}): ToolbarTarget | null {
-  const target = findToolbarTarget(projectDir, options);
-  if (target && exists(target.file) && INSTALLED.test(read(target.file))) return target;
+  for (const target of findAllToolbarTargets(projectDir, options)) {
+    if (exists(target.file) && INSTALLED.test(read(target.file))) return target;
+  }
   if (!options.storybook) {
-    const sb = storybookTarget(projectDir);
-    if (sb && exists(sb.file) && INSTALLED.test(read(sb.file))) return sb;
+    for (const sb of findAllToolbarTargets(projectDir, { storybook: true })) {
+      if (exists(sb.file) && INSTALLED.test(read(sb.file))) return sb;
+    }
   }
   return null;
 }
@@ -170,11 +251,14 @@ const MARKED_BLOCK_ALL = /^[ \t]*(?:<!--|\{\/\*) luci:toolbar\b[\s\S]*?\/luci:to
 
 export type AddResult =
   | { status: 'added' | 'updated' | 'already'; target: ToolbarTarget; lines: string[] }
+  | { status: 'ambiguous'; targets: ToolbarTarget[] }
   | { status: 'not-found' };
 
 /** Add the loader before </body> of the app's root file (or into .storybook/preview-body.html), or replace an older luci:toolbar block in place. */
 export function addToolbar(projectDir: string, options: { port?: number; dryRun?: boolean; storybook?: boolean } = {}): AddResult {
-  const target = findToolbarTarget(projectDir, { storybook: options.storybook });
+  const all = findAllToolbarTargets(projectDir, { storybook: options.storybook });
+  if (all.length > 1) return { status: 'ambiguous', targets: all };
+  const target = all[0] ?? null;
   if (!target) return { status: 'not-found' };
   const port = options.port ?? 4545;
   const lines = loaderLines(target.kind, port);

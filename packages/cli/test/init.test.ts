@@ -124,4 +124,30 @@ describe('luci init', () => {
     expect(onPathWin.text()).not.toContain('Install once for short commands: npm install -g @luci-dev/cli');
     expect(onPathWin.text()).not.toContain('In PowerShell, if `luci` is blocked, use `luci.cmd`.');
   });
+
+  it('warns on wrapper folder in --yes mode and offers to initialize inside the nested project in interactive mode', async () => {
+    // Non-interactive: prints warning naming nested folder without silently moving
+    const dirYes = tempProject({
+      'my-app-main/package.json': JSON.stringify({ name: 'my-app', dependencies: { react: '^18' } }),
+      'my-app-main/index.html': '<!doctype html><html><body><div id="root"></div></body></html>'
+    });
+    // Remove default package.json added by tempProject so dirYes is a true empty wrapper
+    fs.rmSync(path.join(dirYes, 'package.json'), { force: true });
+    const fYes = fakeContext(dirYes);
+    expect(await run(['init', '--yes'], fYes.ctx)).toBe(0);
+    expect(fYes.text()).toContain('Warning: This folder looks like a wrapper around `my-app-main/`');
+
+    // Interactive: accepting Enter switches init into my-app-main/ and detects React + offers toolbar
+    const dirInt = tempProject({
+      'my-app-main/package.json': JSON.stringify({ name: 'my-app', dependencies: { react: '^18' } }),
+      'my-app-main/index.html': '<!doctype html><html><body><div id="root"></div></body></html>'
+    });
+    fs.rmSync(path.join(dirInt, 'package.json'), { force: true });
+    // Answers: wrapper=Enter(Yes), goal='', packs='n', rules='', step5-gate=Enter(Yes), toolbar=Enter(Yes)
+    const fInt = fakeContext(dirInt, { isTTY: true, answers: ['', '', 'n', '', '', ''] });
+    expect(await run(['init', '-i'], fInt.ctx)).toBe(0);
+    expect(fs.existsSync(path.join(dirInt, 'my-app-main', '.luci', 'brain.json'))).toBe(true);
+    expect(fs.existsSync(path.join(dirInt, '.luci'))).toBe(false);
+    expect(fs.readFileSync(path.join(dirInt, 'my-app-main', 'index.html'), 'utf8')).toContain('luci:toolbar');
+  });
 });

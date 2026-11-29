@@ -5,7 +5,7 @@ import { findProjectRoot } from '@luci-dev/brain';
 import { DEFAULT_PORT, EXTENSION_ID, startBridge } from '../serve/bridge.js';
 import { isHelp, type Command } from '../context.js';
 import { cliVersion } from '../version.js';
-import { findToolbarTarget, manualToolbarHelp, toolbarInstalledIn } from '../toolbarSetup.js';
+import { findAllToolbarTargets, findToolbarTarget, manualToolbarHelp, toolbarInstalledIn } from '../toolbarSetup.js';
 import { offerToolbar } from './toolbar.js';
 
 export const SERVE_HELP = `serve [--port <n>] [--allow-extension <id>]
@@ -71,10 +71,21 @@ export const serveCommand: Command = async (args, ctx) => {
   // The second chance to add the toolbar (missed or skipped at init): ask in a terminal, else say how
   const servedOn = Number(new URL(bridge.url).port);
   const installed = toolbarInstalledIn(ctx.cwd) || toolbarInstalledIn(root);
-  if (installed) ctx.out(`Dev toolbar: in ${installed.rel}. Open your app on this machine; Luci's button is in the bottom corner.`);
-  else if (ctx.isTTY && (findToolbarTarget(ctx.cwd) || findToolbarTarget(root))) await offerToolbar({ ...ctx, cwd: root }, servedOn);
-  else {
-    ctx.out(`The dev toolbar is not in your app yet. Add it with \`${PRODUCT.command} toolbar${servedOn === DEFAULT_PORT ? '' : ` --port ${servedOn}`}\`, or by hand:`);
+  if (installed) {
+    ctx.out(`Dev toolbar: in ${installed.rel}. Open your app on this machine; Luci's button is in the bottom corner.`);
+  } else if (ctx.isTTY && (findToolbarTarget(ctx.cwd) || findToolbarTarget(root))) {
+    await offerToolbar({ ...ctx, cwd: findToolbarTarget(ctx.cwd) ? ctx.cwd : root }, servedOn);
+  } else {
+    const candidates = findAllToolbarTargets(ctx.cwd).length ? findAllToolbarTargets(ctx.cwd) : findAllToolbarTargets(root);
+    const cmd = `${PRODUCT.command} toolbar${servedOn === DEFAULT_PORT ? '' : ` --port ${servedOn}`}`;
+    if (candidates.length === 1) {
+      ctx.out(`Warning: The dev toolbar is not in ${candidates[0]!.rel} yet — nothing will appear on localhost until you add it.`);
+      ctx.out(`Run \`${cmd}\`, or add this line by hand:`);
+    } else if (candidates.length > 1) {
+      ctx.out(`Warning: The dev toolbar is not in your app yet. Found multiple apps (${candidates.map(t => t.rel).join(', ')}); run \`${cmd}\` inside the app folder you want, or add this line by hand:`);
+    } else {
+      ctx.out(`Warning: The dev toolbar is not in your app yet. Add it with \`${cmd}\`, or by hand:`);
+    }
     for (const line of manualToolbarHelp(servedOn).slice(1, 2)) ctx.out(line);
   }
   ctx.out(`Feedback goes to ${PRODUCT.projectDir}/feedback/, captures you save to ${PRODUCT.projectDir}/design/. Your agent reads them with ${PRODUCT.mcpServer}.`);

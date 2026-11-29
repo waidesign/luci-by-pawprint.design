@@ -2,7 +2,7 @@ import { PRODUCT } from '@luci-dev/format';
 import { isHelp, type CliContext, type Command } from '../context.js';
 import { createLineAsker } from '../onboarding.js';
 import { DEFAULT_PORT } from '../serve/bridge.js';
-import { addToolbar, findToolbarTarget, manualToolbarHelp, removeToolbar, toolbarInstalledIn } from '../toolbarSetup.js';
+import { addToolbar, findAllToolbarTargets, manualToolbarHelp, removeToolbar, toolbarInstalledIn } from '../toolbarSetup.js';
 
 export const TOOLBAR_HELP = `toolbar [remove] [--port <n>] [--storybook] [--dry-run]
                         Add the dev toolbar to your app (its root HTML, layout, or .storybook/preview-body.html), or take it out again.
@@ -17,11 +17,18 @@ const yes = (answer: string | null | undefined) => {
 /** Ask once whether to add the toolbar, then add it. Used by `init` and `serve` (the second chance). */
 export async function offerToolbar(ctx: CliContext, port: number = DEFAULT_PORT): Promise<void> {
   if (toolbarInstalledIn(ctx.cwd)) return;
-  const target = findToolbarTarget(ctx.cwd);
-  if (!target) {
+  const targets = findAllToolbarTargets(ctx.cwd);
+  if (targets.length === 0) {
     ctx.out(`\nDev toolbar: no app root file here (index.html or a root layout). In your app's folder: ${PRODUCT.command} toolbar`);
     return;
   }
+  if (targets.length > 1) {
+    ctx.out(`\nDev toolbar: found ${targets.length} apps here:`);
+    for (const t of targets) ctx.out(`  - ${t.rel} (${t.what})`);
+    ctx.out(`Run \`${PRODUCT.command} toolbar\` inside the app folder you want to connect.`);
+    return;
+  }
+  const target = targets[0]!;
   const asker = ctx.ask ? null : createLineAsker();
   let answer: string;
   try {
@@ -37,6 +44,12 @@ export async function offerToolbar(ctx: CliContext, port: number = DEFAULT_PORT)
 }
 
 function report(ctx: CliContext, result: ReturnType<typeof addToolbar>, port: number): void {
+  if (result.status === 'ambiguous') {
+    ctx.out(`${PRODUCT.name} found ${result.targets.length} apps here:`);
+    for (const t of result.targets) ctx.out(`  - ${t.rel} (${t.what})`);
+    ctx.out(`Run \`${PRODUCT.command} toolbar\` inside the app folder you want to connect.`);
+    return;
+  }
   if (result.status === 'not-found') {
     ctx.out(`${PRODUCT.name} found no root HTML or layout here. Run this in your app's folder, or:`);
     for (const line of manualToolbarHelp(port)) ctx.out(`  ${line}`);
@@ -107,5 +120,5 @@ export const toolbarCommand: Command = async (args, ctx) => {
     return 0;
   }
   report(ctx, result, port);
-  return result.status === 'not-found' ? 1 : 0;
+  return result.status === 'not-found' || result.status === 'ambiguous' ? 1 : 0;
 };

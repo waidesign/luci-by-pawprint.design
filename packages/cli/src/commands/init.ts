@@ -15,7 +15,7 @@ import { SkillRegistry } from '@luci-dev/skills';
 import { isHelp, parseFlags, type Command } from '../context.js';
 import { createLineAsker, runOnboarding } from '../onboarding.js';
 import { cliVersion } from '../version.js';
-import { toolbarInstalledIn } from '../toolbarSetup.js';
+import { detectWrapperFolder, toolbarInstalledIn } from '../toolbarSetup.js';
 import { offerToolbar, toolbarCommand } from './toolbar.js';
 
 export const INIT_FLAGS = ['--dry-run', '--force', '--yes', '--non-interactive', '-i', '--interactive', '--toolbar'] as const;
@@ -68,8 +68,30 @@ export const initCommand: Command = async (rawArgs, ctx) => {
   const interactive = flags.has('-i') || flags.has('--interactive')
     || (ctx.isTTY && !flags.has('--yes') && !flags.has('--non-interactive'));
 
+  let targetDir = ctx.cwd;
+  const wrapper = detectWrapperFolder(ctx.cwd);
+  if (wrapper) {
+    if (interactive && !dryRun) {
+      ctx.out(`Warning: This folder looks like an empty wrapper around \`${wrapper.childName}/\` (your app files live inside it).`);
+      ctx.out(`Running \`${PRODUCT.command} init\` inside \`${wrapper.childName}/\` lets ${PRODUCT.name} detect your stack, stylesheets, and dev toolbar automatically.`);
+      const wrapAsker = ctx.ask ? null : createLineAsker();
+      try {
+        const answer = String((await (ctx.ask ?? wrapAsker!.ask)(`Initialize inside \`${wrapper.childName}/\` instead? [Y/n] `)) ?? '').trim();
+        if (!/^n/i.test(answer)) {
+          targetDir = wrapper.childDir;
+          ctx.out(`Using ${wrapper.childName}/.\n`);
+        }
+      } finally {
+        wrapAsker?.close();
+      }
+    } else {
+      ctx.out(`Warning: This folder looks like a wrapper around \`${wrapper.childName}/\`. For full stack detection and design baseline, consider running \`${PRODUCT.command} init\` inside \`${wrapper.childName}/\`.`);
+    }
+  }
+  const targetCtx = targetDir === ctx.cwd ? ctx : { ...ctx, cwd: targetDir };
+
   const registry = new SkillRegistry({ user: true });
-  const report = await initProject(ctx.cwd, { dryRun, force: flags.has('--force'), version: cliVersion(), registry, agents: parsedAgents.agents });
+  const report = await initProject(targetDir, { dryRun, force: flags.has('--force'), version: cliVersion(), registry, agents: parsedAgents.agents });
   const info = report.projectInfo;
 
   ctx.out(`${PRODUCT.name} init${dryRun ? ' (dry run: nothing is written)' : ''}: ${report.projectPath}`);
@@ -95,7 +117,7 @@ export const initCommand: Command = async (rawArgs, ctx) => {
     }
     if (flags.has('--toolbar')) {
       ctx.out('');
-      await toolbarCommand(['--dry-run'], ctx);
+      await toolbarCommand(['--dry-run'], targetCtx);
     }
     return 0;
   }
@@ -105,10 +127,10 @@ export const initCommand: Command = async (rawArgs, ctx) => {
     const ask = ctx.ask ?? asker!.ask;
     try {
       await runOnboarding({ projectDir: report.projectPath, ask, registry, log: ctx.out, agents: configuredAgents });
-      if (flags.has('--toolbar')) await toolbarCommand([], ctx);
+      if (flags.has('--toolbar')) await toolbarCommand([], targetCtx);
       else if (asker?.isClosed()) {
         ctx.out(`Not added. Any time later: ${PRODUCT.command} toolbar`);
-      } else await offerToolbar({ ...ctx, ask });
+      } else await offerToolbar({ ...targetCtx, ask });
     } finally {
       asker?.close();
     }
@@ -132,8 +154,8 @@ export const initCommand: Command = async (rawArgs, ctx) => {
     }
 
     // The dev toolbar: added on request, offered in a terminal, else one line on how to add it later
-    if (flags.has('--toolbar')) await toolbarCommand([], ctx);
-    else if (!toolbarInstalledIn(ctx.cwd)) ctx.out(`\nDev toolbar (notes, layout plans and captures in your running app): ${PRODUCT.command} toolbar`);
+    if (flags.has('--toolbar')) await toolbarCommand([], targetCtx);
+    else if (!toolbarInstalledIn(targetDir)) ctx.out(`\nDev toolbar (notes, layout plans and captures in your running app): ${PRODUCT.command} toolbar`);
   }
 
   // The design baseline (B14): what init read from the project's stylesheets

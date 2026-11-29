@@ -16,7 +16,7 @@ import { initProject } from '@luci-dev/brain';
 import { run } from '../src/run.js';
 import type { CliContext } from '../src/context.js';
 import { startBridge } from '../src/serve/bridge.js';
-import { addToolbar, agentFixPrompt, findToolbarTarget, loaderLines, removeToolbar, toolbarInstalledIn } from '../src/toolbarSetup.js';
+import { addToolbar, agentFixPrompt, detectWrapperFolder, findAllToolbarTargets, findToolbarTarget, loaderLines, removeToolbar, toolbarInstalledIn } from '../src/toolbarSetup.js';
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
@@ -465,5 +465,61 @@ describe('"Luci isn\'t running" loader badge in Chrome (Vite and Next.js)', { ti
     } finally {
       await browser.close();
     }
+  });
+});
+
+describe('nested folder layouts & wrapper folder guardrails', () => {
+  it('detects a unique 1-level nested app or apps/* monorepo app, and never guesses when multiple apps exist', async () => {
+    // 1. Unzipped GitHub ZIP layout: repo-main/repo-main/index.html
+    const zipped = project({
+      'checkout-revamp-v1-main/package.json': JSON.stringify({ name: 'checkout' }),
+      'checkout-revamp-v1-main/index.html': VITE
+    });
+    expect(detectWrapperFolder(zipped)?.childName).toBe('checkout-revamp-v1-main');
+    expect(findToolbarTarget(zipped)).toMatchObject({ rel: 'checkout-revamp-v1-main/index.html', kind: 'html' });
+
+    const added = ctx(zipped);
+    expect(await run(['toolbar'], added)).toBe(0);
+    expect(added.lines.join('\n')).toContain('Added the dev toolbar to checkout-revamp-v1-main/index.html');
+    expect(toolbarInstalledIn(zipped)?.rel).toBe('checkout-revamp-v1-main/index.html');
+
+    const removed = ctx(zipped);
+    expect(await run(['toolbar', 'remove'], removed)).toBe(0);
+    expect(read(zipped, 'checkout-revamp-v1-main/index.html')).toBe(VITE);
+
+    // 2. Monorepo apps/web/src/app/layout.tsx
+    const mono = project({
+      'package.json': JSON.stringify({ name: 'mono', workspaces: ['apps/*'] }),
+      'apps/web/src/app/layout.tsx': NEXT
+    });
+    expect(detectWrapperFolder(mono)).toBeNull();
+    expect(findToolbarTarget(mono)).toMatchObject({ rel: 'apps/web/src/app/layout.tsx', kind: 'jsx' });
+
+    // 3. Multiple apps: never guesses, lists every found app
+    const multi = project({
+      'apps/web/index.html': VITE,
+      'apps/admin/index.html': VITE
+    });
+    expect(findAllToolbarTargets(multi).map(t => t.rel)).toEqual(['apps/admin/index.html', 'apps/web/index.html']);
+    expect(findToolbarTarget(multi)).toBeNull();
+    const amb = ctx(multi);
+    expect(await run(['toolbar'], amb)).toBe(1);
+    expect(amb.lines.join('\n')).toContain('apps/web/index.html');
+    expect(amb.lines.join('\n')).toContain('apps/admin/index.html');
+  });
+
+  it('luci serve warns explicitly when toolbar is not installed in a nested app yet', async () => {
+    const dir = project({
+      'frontend/package.json': JSON.stringify({ name: 'frontend' }),
+      'frontend/index.html': VITE
+    });
+    await initProject(dir);
+    const controller = new AbortController();
+    const out = ctx(dir, [], false);
+    const running = run(['serve', '--port', '0'], { ...out, signal: controller.signal });
+    await new Promise(r => setTimeout(r, 200));
+    controller.abort();
+    expect(await running).toBe(0);
+    expect(out.lines.join('\n')).toContain('Warning: The dev toolbar is not in frontend/index.html yet');
   });
 });
