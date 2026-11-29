@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
 import { chromium, type Browser } from 'playwright';
-import { DesignStore, SpecStore, initProject, readUserRole } from '@luci-dev/brain';
+import { DesignStore, SpecStore, initProject, readOnSpecConfig, readUserRole } from '@luci-dev/brain';
 import { SkillRegistry } from '@luci-dev/skills';
 import { startBridge } from '../../cli/src/serve/bridge.js';
 import { serveApp, type AppServer } from '../../feedback/test/app.js';
@@ -188,6 +188,24 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       const copied = await page.evaluate(() => navigator.clipboard.readText());
       expect(copied).toContain('# Spec report');
       expect(copied).toContain('Compact hero button');
+
+      // Close On spec panel and test Dev Settings integration (Your role, blockDone, hoverBadge)
+      await page.click('[data-action="close-on-spec"]');
+      await page.locator('button.menu-btn').click();
+      await page.locator('[data-part="on-spec-settings"]').waitFor();
+      await page.selectOption('[data-part="user-role-select"]', 'PM');
+      await page.click('[data-action="on-spec-gate-off"]');
+      await page.click('[data-action="on-spec-hover-on"]');
+      // Wait briefly for bridge PATCH/PUT calls to finish
+      await page.waitForTimeout(200);
+      expect(readUserRole(fakeHome)).toBe('PM');
+      expect(readOnSpecConfig(dir)).toEqual({ blockDone: false, hoverBadge: true });
+
+      // Close settings and verify optional on-page hover badge now shows on hover
+      await page.locator('button.menu-btn').click();
+      await page.hover('main a.cta');
+      await page.locator('[data-part="on-spec-hover-badge"]').waitFor();
+      expect(await page.locator('[data-part="on-spec-hover-badge"]').innerText()).toMatch(/On spec|Drift|Excused|No rule/);
     } finally {
       await ctx.close();
       await bridge.close();

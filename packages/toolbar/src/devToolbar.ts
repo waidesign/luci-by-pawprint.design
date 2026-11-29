@@ -8,7 +8,7 @@
 import {
   LUCI_UI_ATTRIBUTE, TOOLBAR_REPLACE_EVENT, UI_PREFS_EVENT,
   captureElementRuleMarkdown, mountOnSpec, mountToolbar, readUiPrefs, startSpecWatcher, writeUiPrefs,
-  type BarPlace, type BasketStore, type CheckNote, type OnSpecHandle, type SpecRuleFile, type SpecWatcherHandle
+  type BarPlace, type BasketStore, type CheckNote, type OnSpecHandle, type OnSpecSettingsBridge, type SpecRuleFile, type SpecWatcherHandle
 } from '@luci-dev/capture';
 import {
   DEFAULT_SPEC_WIDTHS,
@@ -591,6 +591,35 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
     const projectInfo = {
       get: async () => health.project ? { project: health.project, name: health.project.split(/[\\/]/).filter(Boolean).pop(), url: bridge } : null
     };
+    const onSpecSettingsBridge: OnSpecSettingsBridge | undefined =
+      connected && backend.getSpecSettings && backend.setSpecSettings && backend.getUserProfile && backend.setUserRole
+        ? {
+            getSettings: async () => {
+              const s = await backend.getSpecSettings!();
+              onSpecSettings = { blockDone: s.blockDone, hoverBadge: s.hoverBadge };
+              onSpecUi?.update({ settings: onSpecSettings });
+              return onSpecSettings;
+            },
+            setSettings: async (patch) => {
+              const s = await backend.setSpecSettings!(patch);
+              onSpecSettings = { blockDone: s.blockDone, hoverBadge: s.hoverBadge };
+              onSpecUi?.update({ settings: onSpecSettings });
+              return onSpecSettings;
+            },
+            getProfile: async () => {
+              const p = await backend.getUserProfile!();
+              onSpecProfile = p;
+              onSpecUi?.update({ profile: p });
+              return p;
+            },
+            setRole: async (role) => {
+              const p = await backend.setUserRole!(role);
+              onSpecProfile = p;
+              onSpecUi?.update({ profile: p });
+              return p;
+            }
+          }
+        : undefined;
 
     if (mode === 'feedback') {
       current = mountFeedback({
@@ -601,6 +630,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         onSettingsChange: s => storage.setItem(KEYS.feedback, JSON.stringify(s)),
         modes: modeSwitch(),
         projectInfo,
+        ...(onSpecSettingsBridge ? { onSpecSettings: onSpecSettingsBridge } : {}),
         ...(health.lastModifiedAt ? { projectLastModifiedAt: health.lastModifiedAt } : {}),
         store: storage,
         onClose: () => { current = null; showLauncher(); }
@@ -612,6 +642,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         modes: modeSwitch(),
         ...(connected ? {} : { connectNote }),
         projectInfo,
+        ...(onSpecSettingsBridge ? { onSpecSettings: onSpecSettingsBridge } : {}),
         store: storage,
         onClose: () => { current = null; showLauncher(); }
       });
@@ -623,6 +654,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         basket: storageBasket(storage),
         modes: modeSwitch(),
         store: storage,
+        ...(onSpecSettingsBridge ? { onSpecSettings: onSpecSettingsBridge } : {}),
         ...(backend.saveCapture ? { saveToProject: backend.saveCapture } : {}),
         projectInfo,
         // Design check (v0.3): the project's design files, and each difference as a feedback note

@@ -6,7 +6,7 @@
  * Notes live in a FeedbackBackend.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { AppearanceControls, ButtonSpinner, DevSettingsPanel, LuciLogo, ModeSwitch, elementAt, isLuciUi, parentOf, scrollableAncestor, touchScreen, useUiPrefs, type ModeSwitchProps, type StorageLike, type UiPrefs } from '@luci-dev/capture';
+import { AppearanceControls, ButtonSpinner, DevSettingsPanel, LuciLogo, ModeSwitch, elementAt, isLuciUi, parentOf, scrollableAncestor, touchScreen, useUiPrefs, type ModeSwitchProps, type OnSpecSettingsBridge, type StorageLike, type UiPrefs } from '@luci-dev/capture';
 import {
   DETAIL_LEVELS,
   FEEDBACK_INTENTS,
@@ -89,6 +89,7 @@ export interface FeedbackProps {
   /** Latest project change time from `luci serve` /health, for Team Feedback staleness checks. */
   projectLastModifiedAt?: string;
   store?: StorageLike;
+  onSpecSettings?: OnSpecSettingsBridge;
 }
 
 /**
@@ -1182,6 +1183,7 @@ export function Feedback(props: FeedbackProps) {
             onFeedbackSettingsChange={changeSettings}
             feedbackNotesCount={items.length}
             onClearAllFeedbackNotes={() => void act(() => backend.clear('all'))}
+            {...(props.onSpecSettings ? { onSpecSettings: props.onSpecSettings } : {})}
           />
         ) : (
           <SettingsPanel settings={settings} onChange={changeSettings} uiPrefs={uiPrefs} onUiPrefsChange={setUiPrefs} count={items.length} onClearAll={() => void act(() => backend.clear('all'))} />

@@ -1,8 +1,8 @@
 import { h } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { PALETTE, RepoButton, Select } from '@luci-dev/ui';
-import { DETAIL_LEVELS, type DetailLevel } from '@luci-dev/format/feedback';
-import type { CaptureSettings, StyleSetting } from '@luci-dev/format/capture';
+import { DETAIL_LEVELS, REVIEWER_ROLES, type DetailLevel, type ReviewerRole } from '@luci-dev/format/feedback';
+import { SPEC_GATE_CLAIM, type CaptureSettings, type OnSpecConfig, type StyleSetting } from '@luci-dev/format/capture';
 import { AppearanceControls, type UiPrefs } from './theme.js';
 import { TOOLS } from './tools.js';
 import { projectLabel } from './projectLabel.js';
@@ -69,6 +69,13 @@ function writeSettings<T>(store: StorageLike | undefined, key: string, val: T): 
 
 export type DevToolTab = 'feedback' | 'layout' | 'capture';
 
+export interface OnSpecSettingsBridge {
+  getSettings: () => Promise<Required<OnSpecConfig>>;
+  setSettings: (patch: Partial<OnSpecConfig>) => Promise<Required<OnSpecConfig>>;
+  getProfile: () => Promise<{ role: ReviewerRole; saved: boolean }>;
+  setRole: (role: ReviewerRole) => Promise<{ role: ReviewerRole; saved: boolean }>;
+}
+
 export interface DevSettingsPanelProps {
   /** The currently active tool/mode in dev toolbar: 'feedback' | 'layout' | 'capture'. */
   currentMode: DevToolTab;
@@ -98,6 +105,8 @@ export interface DevSettingsPanelProps {
   /** If in feedback mode and there are notes, allow clearing all. */
   feedbackNotesCount?: number;
   onClearAllFeedbackNotes?: () => void;
+  /** On spec settings & local user role (v0.7, connected project only). */
+  onSpecSettings?: OnSpecSettingsBridge;
 }
 
 /**
@@ -158,6 +167,15 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
       void props.debuggerPermission.get().then(setDebuggerGranted, () => setDebuggerGranted(false));
     }
   }, []);
+
+  // On spec settings & local user role (v0.7)
+  const [specCfg, setSpecCfg] = useState<Required<OnSpecConfig>>({ blockDone: true, hoverBadge: false });
+  const [userRole, setUserRole] = useState<ReviewerRole>('Designer');
+  useEffect(() => {
+    if (!props.onSpecSettings) return;
+    void props.onSpecSettings.getSettings().then(setSpecCfg, () => undefined);
+    void props.onSpecSettings.getProfile().then(p => setUserRole(p.role), () => undefined);
+  }, [props.onSpecSettings]);
   const useDebugger = capSettings.useDebugger ?? true;
   /** "About the debugger": the help page at its debugger section, whatever the debugger's state. */
   const openDebuggerHelp = () => {
@@ -228,6 +246,86 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
         movable
         moved={Boolean(props.uiPrefs.devPlace)}
       />
+
+      {props.onSpecSettings && (
+        <>
+          <hr class="settings-divider" />
+          <div class="stack" data-part="on-spec-settings">
+            <span class="field-label">On spec</span>
+            <label class="field-stack">
+              <span class="dim">Your role</span>
+              <Select
+                data-part="user-role-select"
+                value={userRole}
+                onChange={(e: Event) => {
+                  const nextRole = (e.currentTarget as HTMLSelectElement).value as ReviewerRole;
+                  setUserRole(nextRole);
+                  void props.onSpecSettings?.setRole(nextRole).then(p => setUserRole(p.role), () => undefined);
+                }}
+              >
+                {REVIEWER_ROLES.map(r => <option key={r} value={r}>{r}</option>)}
+              </Select>
+              <span class="dim">Saved locally in <code>~/.luci/profile.json</code> — roles only, never personal names.</span>
+            </label>
+            <div class="stack" data-part="on-spec-block-done">
+              <span class="dim">Stop agent when components drift</span>
+              <div class="seg" role="group" aria-label="Stop agent when components drift">
+                <button
+                  type="button"
+                  data-action="on-spec-gate-on"
+                  aria-pressed={specCfg.blockDone}
+                  onClick={() => {
+                    setSpecCfg(prev => ({ ...prev, blockDone: true }));
+                    void props.onSpecSettings?.setSettings({ blockDone: true }).then(setSpecCfg, () => undefined);
+                  }}
+                >
+                  On
+                </button>
+                <button
+                  type="button"
+                  data-action="on-spec-gate-off"
+                  aria-pressed={!specCfg.blockDone}
+                  onClick={() => {
+                    setSpecCfg(prev => ({ ...prev, blockDone: false }));
+                    void props.onSpecSettings?.setSettings({ blockDone: false }).then(setSpecCfg, () => undefined);
+                  }}
+                >
+                  Off
+                </button>
+              </div>
+              <span class="dim">{SPEC_GATE_CLAIM}</span>
+            </div>
+            <div class="stack" data-part="on-spec-hover-badge-toggle">
+              <span class="dim">Show On spec badge on hover</span>
+              <div class="seg" role="group" aria-label="Show On spec badge on hover">
+                <button
+                  type="button"
+                  data-action="on-spec-hover-on"
+                  aria-pressed={specCfg.hoverBadge}
+                  onClick={() => {
+                    setSpecCfg(prev => ({ ...prev, hoverBadge: true }));
+                    void props.onSpecSettings?.setSettings({ hoverBadge: true }).then(setSpecCfg, () => undefined);
+                  }}
+                >
+                  On
+                </button>
+                <button
+                  type="button"
+                  data-action="on-spec-hover-off"
+                  aria-pressed={!specCfg.hoverBadge}
+                  onClick={() => {
+                    setSpecCfg(prev => ({ ...prev, hoverBadge: false }));
+                    void props.onSpecSettings?.setSettings({ hoverBadge: false }).then(setSpecCfg, () => undefined);
+                  }}
+                >
+                  Off
+                </button>
+              </div>
+              <span class="dim">Off by default. Shows a small calm chip when hovering checked components.</span>
+            </div>
+          </div>
+        </>
+      )}
 
       <hr class="settings-divider" />
 

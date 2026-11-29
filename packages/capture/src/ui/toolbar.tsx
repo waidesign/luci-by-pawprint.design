@@ -48,7 +48,7 @@ import {
   IconSpacing, IconSuccess, IconText, LUCI_REPO_URL, Mascot, RepoButton, Select, useShortcuts, type LucideIcon, type MascotPose
 } from '@luci-dev/ui';
 import { AppearanceControls, LuciLogo, useUiPrefs } from './theme.js';
-import { DevSettingsPanel, FEEDBACK_SETTINGS_KEY, type StorageLike } from './devSettings.js';
+import { DevSettingsPanel, FEEDBACK_SETTINGS_KEY, type OnSpecSettingsBridge, type StorageLike } from './devSettings.js';
 import { zip } from './zip.js';
 import { CheckResultPanel, DEFAULT_DIFF_OVERLAY, DiffOverlay, DesignChooser, type AddCheckNotes, type DesignSource, type DiffOverlayState } from './check.js';
 import {
@@ -128,6 +128,8 @@ export interface ToolbarProps {
   onCheckRun?: (run: CheckRun) => Promise<{ resolved?: string[]; updated?: string[] } | void> | void;
   /** Storage for settings in dev toolbar (v0.4.4). */
   store?: StorageLike;
+  /** On spec settings & local user role (v0.7). */
+  onSpecSettings?: OnSpecSettingsBridge;
 }
 
 /** The check being watched, kept for this tab so a reload picks it up again (v0.4). */
@@ -1591,6 +1593,7 @@ export function Toolbar(props: ToolbarProps) {
               captureSettings={settings}
               onCaptureSettingsChange={changeSettings}
               debuggerPermission={props.debuggerPermission}
+              {...(props.onSpecSettings ? { onSpecSettings: props.onSpecSettings } : {})}
               {...(props.onHelp ? { onHelp: props.onHelp } : {})}
             />
           ) : (
