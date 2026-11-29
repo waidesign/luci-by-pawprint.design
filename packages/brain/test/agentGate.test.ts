@@ -1,0 +1,254 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { LAYOUT_VERSION } from '@luci-dev/format';
+import type { SpecComponent } from '@luci-dev/format/capture';
+import {
+  SpecStore,
+  evaluateAgentGate,
+  installAgentHooks,
+  installedAgentHooks,
+  readOnSpecConfig,
+  removeAgentHooks,
+  writeOnSpecConfig
+} from '../src/index.js';
+
+const temps: string[] = [];
+function makeProject(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'luci-agent-gate-'));
+  temps.push(dir);
+  fs.mkdirSync(path.join(dir, '.luci', 'local'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.luci', 'brain.json'), JSON.stringify({
+    layout: LAYOUT_VERSION,
+    generatedBy: 'luci',
+    project: {
+      name: 'demo',
+      framework: 'react',
+      languages: ['ts'],
+      packageManager: 'pnpm',
+      hasUi: true,
+      uiLibraries: [],
+      testing: ['vitest'],
+      commands: { dev: null, build: null, test: null, lint: null, typecheck: null }
+    },
+    precedence: ['safety'],
+    files: {}
+  }, null, 2));
+  return dir;
+}
+
+function makeDrift(overrides: Partial<SpecComponent> = {}): SpecComponent {
+  return {
+    id: '.pricing-card::/pricing',
+    name: 'Pricing Card',
+    selector: '.pricing-card',
+    page: 'http://127.0.0.1:3000/pricing',
+    ruleFile: '.luci/design/card.design.md',
+    state: 'drift',
+    checkedAt: '2026-11-29T12:00:00.000Z',
+    widthsChecked: [375, 1440],
+    matches: 8,
+    differences: [{
+      kind: 'style',
+      part: 'container',
+      property: 'padding',
+      expected: '16px (--space-4)',
+      actual: '14px',
+      width: 1440,
+      comment: 'padding 14px, rule says 16px (--space-4)',
+      priority: 'medium'
+    }],
+    fixRounds: 0,
+    needsHuman: false,
+    ...overrides
+  };
+}
+
+afterEach(() => {
+  while (temps.length) {
+    fs.rmSync(temps.pop()!, { recursive: true, force: true });
+  }
+});
+
+describe('onSpec config in brain.json', () => {
+  it('defaults to blockDone: true, hoverBadge: false and preserves other keys on write', () => {
+    const dir = makeProject();
+    expect(readOnSpecConfig(dir)).toEqual({ blockDone: true, hoverBadge: false });
+
+    const updated = writeOnSpecConfig(dir, { blockDone: false, hoverBadge: true });
+    expect(updated).toEqual({ blockDone: false, hoverBadge: true });
+    expect(readOnSpecConfig(dir)).toEqual({ blockDone: false, hoverBadge: true });
+
+    const raw = JSON.parse(fs.readFileSync(path.join(dir, '.luci', 'brain.json'), 'utf8'));
+    expect(raw.project.name).toBe('demo');
+    expect(raw.onSpec).toEqual({ blockDone: false, hoverBadge: true });
+  });
+});
+
+describe('installAgentHooks & removeAgentHooks', () => {
+  it('installs non-destructively for claude, cursor, and codex, is idempotent, and removes cleanly', () => {
+    const dir = makeProject();
+    // Pre-existing user hooks that must be preserved
+    fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), JSON.stringify({
+      permissions: { allow: ['Read'] },
+      hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo user-hook' }] }] }
+    }, null, 2));
+    fs.mkdirSync(path.join(dir, '.cursor'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.cursor', 'hooks.json'), JSON.stringify({
+      version: 1,
+      hooks: { stop: [{ command: 'echo cursor-user' }] }
+    }, null, 2));
+
+    const first = installAgentHooks(dir, ['claude', 'cursor', 'codex', 'gemini']);
+    expect(first.shim).toBe('.luci/local/on-spec-gate.mjs');
+    expect(fs.existsSync(path.join(dir, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(true);
+    expect(first.results.map(r => [r.agent, r.action])).toEqual([
+      ['claude', 'updated'],
+      ['cursor', 'updated'],
+      ['codex', 'created']
+    ]);
+    expect(installedAgentHooks(dir)).toEqual(['claude', 'cursor', 'codex']);
+
+    const claudeCfg = JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8'));
+    expect(claudeCfg.permissions).toEqual({ allow: ['Read'] });
+    expect(claudeCfg.hooks.Stop).toHaveLength(2);
+    expect(claudeCfg.hooks.Stop[1].hooks[0].command).toBe('node .luci/local/on-spec-gate.mjs --agent claude');
+
+    const cursorCfg = JSON.parse(fs.readFileSync(path.join(dir, '.cursor', 'hooks.json'), 'utf8'));
+    expect(cursorCfg.version).toBe(1);
+    expect(cursorCfg.hooks.stop).toHaveLength(2);
+    expect(cursorCfg.hooks.stop[1]).toEqual({
+      command: 'node .luci/local/on-spec-gate.mjs --agent cursor',
+      loop_limit: 2
+    });
+
+    const codexCfg = JSON.parse(fs.readFileSync(path.join(dir, '.codex', 'hooks.json'), 'utf8'));
+    expect(codexCfg.hooks.Stop[0].hooks[0].command).toBe('node .luci/local/on-spec-gate.mjs --agent codex');
+
+    // Re-running is idempotent
+    const second = installAgentHooks(dir, ['claude', 'cursor', 'codex']);
+    expect(second.results.every(r => r.action === 'unchanged')).toBe(true);
+
+    // Removing removes only Luci's entries
+    const removed = removeAgentHooks(dir);
+    expect(removed).toHaveLength(3);
+    expect(installedAgentHooks(dir)).toEqual([]);
+    const claudeAfter = JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8'));
+    expect(claudeAfter.hooks.Stop).toHaveLength(1);
+    expect(claudeAfter.hooks.Stop[0].hooks[0].command).toBe('echo user-hook');
+    const cursorAfter = JSON.parse(fs.readFileSync(path.join(dir, '.cursor', 'hooks.json'), 'utf8'));
+    expect(cursorAfter.hooks.stop).toHaveLength(1);
+    expect(cursorAfter.hooks.stop[0].command).toBe('echo cursor-user');
+  });
+});
+
+describe('evaluateAgentGate', () => {
+  it('enforces the 2-round limit and stale-check loop guard for Claude Code and Codex', () => {
+    const dir = makeProject();
+    const store = new SpecStore(dir);
+    store.saveVerdicts({
+      components: [makeDrift()],
+      at: '2026-11-29T12:00:00.000Z'
+    });
+
+    // Stop #1 -> blocks with exit 2 and increments fixRounds to 1
+    const r1 = evaluateAgentGate(dir, {
+      agent: 'claude',
+      stdinText: JSON.stringify({ stop_hook_active: false }),
+      now: '2026-11-29T12:00:05.000Z'
+    });
+    expect(r1.exitCode).toBe(2);
+    expect(r1.blocked).toBe(true);
+    expect(r1.stderr).toContain('Pricing Card');
+    expect(r1.stderr).toContain('[1440px] padding 14px, rule says 16px (--space-4)');
+    expect(r1.stderr).toContain('fix round 1/2');
+    expect(store.readState().components[0]?.fixRounds).toBe(1);
+
+    // Loop guard: immediate stop with stop_hook_active=true and no fresh check -> allows stop (exit 0)
+    const stale = evaluateAgentGate(dir, {
+      agent: 'claude',
+      stdinText: JSON.stringify({ stop_hook_active: true }),
+      now: '2026-11-29T12:00:08.000Z'
+    });
+    expect(stale.exitCode).toBe(0);
+    expect(stale.blocked).toBe(false);
+    expect(stale.reason).toBe('loop-guard');
+
+    // Fresh check arrives after agent edit (still drifting) -> Stop #2 blocks (round 2/2)
+    store.saveVerdicts({
+      components: [makeDrift()],
+      at: '2026-11-29T12:00:15.000Z'
+    });
+    const r2 = evaluateAgentGate(dir, {
+      agent: 'codex',
+      stdinText: JSON.stringify({ stop_hook_active: true }),
+      now: '2026-11-29T12:00:20.000Z'
+    });
+    expect(r2.exitCode).toBe(2);
+    expect(r2.blocked).toBe(true);
+    expect(r2.stderr).toContain('fix round 2/2');
+    expect(store.readState().components[0]?.fixRounds).toBe(2);
+
+    // Fresh check arrives still drifting -> Stop #3 hits limit, marks needsHuman, allows stop (exit 0)
+    store.saveVerdicts({
+      components: [makeDrift()],
+      at: '2026-11-29T12:00:25.000Z'
+    });
+    const r3 = evaluateAgentGate(dir, {
+      agent: 'claude',
+      stdinText: JSON.stringify({ stop_hook_active: true }),
+      now: '2026-11-29T12:00:30.000Z'
+    });
+    expect(r3.exitCode).toBe(0);
+    expect(r3.blocked).toBe(false);
+    expect(r3.reason).toBe('limit-reached');
+    expect(r3.needsHumanCount).toBe(1);
+    expect(r3.stdout).toContain('1 need you');
+    expect(store.readState().components[0]?.needsHuman).toBe(true);
+  });
+
+  it('handles Cursor JSON protocol including Windows UTF-8 BOM and loop_count cap', () => {
+    const dir = makeProject();
+    const store = new SpecStore(dir);
+    store.saveVerdicts({ components: [makeDrift()], at: '2026-11-29T12:00:00.000Z' });
+
+    const r1 = evaluateAgentGate(dir, {
+      agent: 'cursor',
+      stdinText: `\uFEFF${JSON.stringify({ hook_event_name: 'stop', status: 'completed', loop_count: 0 })}`,
+      now: '2026-11-29T12:00:05.000Z'
+    });
+    expect(r1.exitCode).toBe(0);
+    expect(r1.blocked).toBe(true);
+    const out1 = JSON.parse(r1.stdout);
+    expect(out1.followup_message).toContain('Pricing Card');
+
+    // loop_count >= 2 stops cleanly with {}
+    const r2 = evaluateAgentGate(dir, {
+      agent: 'cursor',
+      stdinText: JSON.stringify({ hook_event_name: 'stop', status: 'completed', loop_count: 2 }),
+      now: '2026-11-29T12:00:10.000Z'
+    });
+    expect(r2.exitCode).toBe(0);
+    expect(r2.blocked).toBe(false);
+    expect(JSON.parse(r2.stdout)).toEqual({});
+  });
+
+  it('allows stop immediately when blockDone is disabled or no components are drifting', () => {
+    const dir = makeProject();
+    const store = new SpecStore(dir);
+    store.saveVerdicts({ components: [makeDrift()] });
+
+    writeOnSpecConfig(dir, { blockDone: false });
+    const disabled = evaluateAgentGate(dir, { agent: 'claude' });
+    expect(disabled.exitCode).toBe(0);
+    expect(disabled.reason).toBe('disabled');
+
+    writeOnSpecConfig(dir, { blockDone: true });
+    store.saveVerdicts({ components: [makeDrift({ state: 'on-spec', differences: [] })] });
+    const clean = evaluateAgentGate(dir, { agent: 'claude' });
+    expect(clean.exitCode).toBe(0);
+    expect(clean.reason).toBe('no-drift');
+  });
+});

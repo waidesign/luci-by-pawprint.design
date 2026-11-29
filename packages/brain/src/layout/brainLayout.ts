@@ -272,6 +272,7 @@ export function buildBrainJson(facts: ProjectFacts, existing: Readonly<Record<st
   const precedence = Array.isArray(edited) && edited.length && edited.every(p => typeof p === 'string' && p)
     ? (edited as string[])
     : [...PRECEDENCE];
+  const onSpec = existing['onSpec'];
   return {
     layout: LAYOUT_VERSION,
     generatedBy: `${PRODUCT.packageName}${version ? ` ${version}` : ''}`,
@@ -288,6 +289,7 @@ export function buildBrainJson(facts: ProjectFacts, existing: Readonly<Record<st
     },
     precedence,
     files: { ...BRAIN_JSON_FILES },
+    ...(isRecord(onSpec) ? { onSpec: onSpec as BrainJson['onSpec'] } : {}),
     ...extras
   };
 }

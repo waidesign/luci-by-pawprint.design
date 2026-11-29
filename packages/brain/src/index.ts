@@ -132,6 +132,28 @@ export {
   writeUserRole
 } from './memory/userProfile.js';
 export {
+  GATE_AGENTS,
+  type GateAgent,
+  GATE_SHIM_FILE,
+  GATE_SHIM_REL,
+  DEFAULT_ON_SPEC_CONFIG,
+  GATE_HOOK_FILES,
+  type HookInstallResult,
+  type GateEvalOptions,
+  type GateOutcome,
+  isGateAgent,
+  gateHookCommand,
+  isLuciGateCommand,
+  readOnSpecConfig,
+  writeOnSpecConfig,
+  renderGateShim,
+  writeGateShim,
+  installAgentHooks,
+  removeAgentHooks,
+  installedAgentHooks,
+  evaluateAgentGate
+} from './hooks/agentGate.js';
+export {
   DEFAULT_MAX_STORYBOOK_STORIES,
   type CrawlOptions,
   type CrawlPageResult,
