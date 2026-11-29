@@ -1,5 +1,16 @@
 import { AGENT_FILES, AGENT_NAMES, PRODUCT, type AgentId } from '@luci-dev/format';
-import { GLOBAL_INSTALL_TIP, WINDOWS_POWERSHELL_TIP, initProject, isLuciOnPath } from '@luci-dev/brain';
+import { SPEC_GATE_CLAIM } from '@luci-dev/format/capture';
+import {
+  GATE_HOOK_FILES,
+  GLOBAL_INSTALL_TIP,
+  WINDOWS_POWERSHELL_TIP,
+  initProject,
+  installAgentHooks,
+  isLuciOnPath,
+  toGateAgent,
+  writeOnSpecConfig,
+  type GateAgent
+} from '@luci-dev/brain';
 import { SkillRegistry } from '@luci-dev/skills';
 import { isHelp, parseFlags, type Command } from '../context.js';
 import { createLineAsker, runOnboarding } from '../onboarding.js';
@@ -75,7 +86,13 @@ export const initCommand: Command = async (rawArgs, ctx) => {
   section('Kept as they are', report.skipped, '=');
   section('Warnings', report.warnings, '!');
 
+  const configuredAgents = Object.keys(report.agents) as AgentId[];
+
   if (dryRun) {
+    const hookAgents = [...new Set(configuredAgents.map(toGateAgent).filter((a): a is GateAgent => a !== null))];
+    if (hookAgents.length > 0) {
+      ctx.out(`\nOn spec gate (dry run): would install stop hooks in ${hookAgents.map(a => GATE_HOOK_FILES[a]).join(', ')} (${SPEC_GATE_CLAIM})`);
+    }
     if (flags.has('--toolbar')) {
       ctx.out('');
       await toolbarCommand(['--dry-run'], ctx);
@@ -87,7 +104,7 @@ export const initCommand: Command = async (rawArgs, ctx) => {
     const asker = ctx.ask ? null : createLineAsker();
     const ask = ctx.ask ?? asker!.ask;
     try {
-      await runOnboarding({ projectDir: report.projectPath, ask, registry, log: ctx.out });
+      await runOnboarding({ projectDir: report.projectPath, ask, registry, log: ctx.out, agents: configuredAgents });
       if (flags.has('--toolbar')) await toolbarCommand([], ctx);
       else if (asker?.isClosed()) {
         ctx.out(`Not added. Any time later: ${PRODUCT.command} toolbar`);
@@ -96,6 +113,14 @@ export const initCommand: Command = async (rawArgs, ctx) => {
       asker?.close();
     }
   } else {
+    writeOnSpecConfig(report.projectPath, { blockDone: true });
+    const installed = installAgentHooks(report.projectPath, configuredAgents);
+    if (installed.results.length > 0) {
+      ctx.out(`\nOn spec gate: enabled (${SPEC_GATE_CLAIM}). Hook files: ${installed.results.map(r => r.file).join(', ')}. Change any time: ${PRODUCT.command} spec gate --off`);
+      for (const r of installed.results) {
+        if (r.note) ctx.out(`  Note (${r.agent}): ${r.note}`);
+      }
+    }
     if (report.packsSuggested.length) {
       // Onboarding offers packs itself; without it, list them so nothing is added silently
       ctx.out('\nSkill packs that fit this project (nothing added yet):');

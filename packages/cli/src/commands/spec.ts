@@ -1,0 +1,197 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { PRODUCT } from '@luci-dev/format';
+import {
+  SPEC_GATE_CLAIM,
+  formatSpecSummary
+} from '@luci-dev/format/capture';
+import { REVIEWER_ROLES, type ReviewerRole } from '@luci-dev/format/feedback';
+import {
+  GATE_AGENTS,
+  SpecStore,
+  evaluateAgentGate,
+  findProjectRoot,
+  installAgentHooks,
+  installedAgentHooks,
+  isGateAgent,
+  projectAgents,
+  readOnSpecConfig,
+  readUserProfile,
+  removeAgentHooks,
+  writeOnSpecConfig,
+  writeUserRole,
+  type GateAgent
+} from '@luci-dev/brain';
+import { isHelp, type Command } from '../context.js';
+
+export const SPEC_HELP = `spec [status | report [--out <file>] | gate [--agent <name> | --on | --off | --install | --remove] | role [role]]
+                        On spec status, markdown Spec report, agent gate hook, or your local role.`;
+
+async function readStdin(stdinText?: string): Promise<string> {
+  if (stdinText !== undefined) return stdinText;
+  if (process.stdin.isTTY || process.stdin.readableEnded) return '';
+  return await new Promise<string>(resolve => {
+    const chunks: Buffer[] = [];
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      process.stdin.removeListener('data', onData);
+      process.stdin.removeListener('end', done);
+      process.stdin.removeListener('error', done);
+      resolve(Buffer.concat(chunks).toString('utf8'));
+    };
+    const onData = (chunk: Buffer | string) => {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+    };
+    const timer = setTimeout(done, 500);
+    process.stdin.on('data', onData);
+    process.stdin.once('end', done);
+    process.stdin.once('error', done);
+  });
+}
+
+function matchRole(raw: string): ReviewerRole | null {
+  const lower = raw.trim().toLowerCase();
+  return REVIEWER_ROLES.find(r => r.toLowerCase() === lower) ?? null;
+}
+
+export const specCommand: Command = async (args, ctx) => {
+  if (isHelp(args)) {
+    ctx.out(`Usage: ${PRODUCT.command} ${SPEC_HELP}`);
+    return 0;
+  }
+
+  const [sub = 'report', ...rest] = args;
+  const root = findProjectRoot(ctx.cwd).root;
+
+  if (sub === 'report') {
+    let outFile: string | null = null;
+    for (let i = 0; i < rest.length; i++) {
+      const a = rest[i]!;
+      if (a === '--out') {
+        outFile = rest[++i] ?? null;
+        if (!outFile) {
+          ctx.err('--out requires a file path.');
+          return 1;
+        }
+      } else if (a.startsWith('--out=')) {
+        outFile = a.slice('--out='.length);
+      } else {
+        ctx.err(`Unknown option for spec report: ${a}`);
+        return 1;
+      }
+    }
+    const report = new SpecStore(root).formatReport();
+    if (outFile) {
+      const dest = path.resolve(ctx.cwd, outFile);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, report, 'utf8');
+      ctx.out(`Wrote Spec report to ${outFile}`);
+    } else {
+      ctx.out(report.trimEnd());
+    }
+    return 0;
+  }
+
+  if (sub === 'status') {
+    const state = new SpecStore(root).readState();
+    const config = readOnSpecConfig(root);
+    const hooks = installedAgentHooks(root);
+    ctx.out(formatSpecSummary(state.components));
+    ctx.out(`Agent gate: ${config.blockDone ? 'on' : 'off'} (hooks: ${hooks.length ? hooks.join(', ') : 'none'}). ${SPEC_GATE_CLAIM}`);
+    return 0;
+  }
+
+  if (sub === 'role') {
+    if (rest.length === 0) {
+      const profile = readUserProfile();
+      ctx.out(`Your role: ${profile.role}${profile.saved ? ' (~/.luci/profile.json)' : ' (default — not saved yet)'}`);
+      ctx.out(`Valid roles: ${REVIEWER_ROLES.join(', ')}`);
+      return 0;
+    }
+    const matched = matchRole(rest[0]!);
+    if (!matched) {
+      ctx.err(`Unknown role "${rest[0]}". Use one of: ${REVIEWER_ROLES.join(', ')} (roles only, never personal names).`);
+      return 1;
+    }
+    const saved = writeUserRole(matched);
+    ctx.out(`Saved role: ${saved.role} (~/.luci/profile.json)`);
+    return 0;
+  }
+
+  if (sub === 'gate') {
+    let agent: GateAgent | null = null;
+    let mode: 'eval' | 'on' | 'off' | 'install' | 'remove' = 'eval';
+    for (let i = 0; i < rest.length; i++) {
+      const a = rest[i]!;
+      if (a === '--on') mode = 'on';
+      else if (a === '--off') mode = 'off';
+      else if (a === '--install') mode = 'install';
+      else if (a === '--remove') mode = 'remove';
+      else if (a === '--agent' || a.startsWith('--agent=')) {
+        const val = a === '--agent' ? (rest[++i] ?? '') : a.slice('--agent='.length);
+        if (!isGateAgent(val)) {
+          ctx.err(`Unknown gate agent "${val}". Supported: ${GATE_AGENTS.join(', ')}.`);
+          return 1;
+        }
+        agent = val;
+      } else {
+        ctx.err(`Unknown option for spec gate: ${a}`);
+        return 1;
+      }
+    }
+
+    if (mode === 'on') {
+      writeOnSpecConfig(root, { blockDone: true });
+      const targets = agent ? [agent] : projectAgents(root);
+      const installed = installAgentHooks(root, targets);
+      ctx.out(`On spec agent gate enabled. ${SPEC_GATE_CLAIM}`);
+      for (const r of installed.results) {
+        ctx.out(`  ${r.action === 'unchanged' ? '=' : '+'} ${r.file}${r.note ? ` — ${r.note}` : ''}`);
+      }
+      return 0;
+    }
+
+    if (mode === 'off') {
+      writeOnSpecConfig(root, { blockDone: false });
+      ctx.out('On spec agent gate disabled. Agents will not be stopped for drift.');
+      return 0;
+    }
+
+    if (mode === 'install') {
+      const targets = agent ? [agent] : projectAgents(root);
+      const installed = installAgentHooks(root, targets);
+      if (installed.results.length === 0) {
+        ctx.out('No hook-capable agents configured (Claude Code, Cursor, or Codex).');
+        return 0;
+      }
+      ctx.out(`Installed On spec gate hooks (${SPEC_GATE_CLAIM}):`);
+      for (const r of installed.results) {
+        ctx.out(`  ${r.action === 'unchanged' ? '=' : '+'} ${r.file} (${r.action})${r.note ? ` — ${r.note}` : ''}`);
+      }
+      return 0;
+    }
+
+    if (mode === 'remove') {
+      const removed = removeAgentHooks(root, agent ? [agent] : GATE_AGENTS);
+      if (removed.length === 0) {
+        ctx.out('No Luci On spec gate hooks found.');
+      } else {
+        for (const r of removed) ctx.out(`  - ${r.file} (removed Luci On spec hook)`);
+      }
+      return 0;
+    }
+
+    const stdinText = await readStdin(ctx.stdinText);
+    const outcome = evaluateAgentGate(root, { agent: agent ?? 'claude', stdinText });
+    if (outcome.stdout) ctx.out(outcome.stdout.trimEnd());
+    if (outcome.stderr) ctx.err(outcome.stderr.trimEnd());
+    return outcome.exitCode;
+  }
+
+  ctx.err(`Unknown spec subcommand: ${sub}`);
+  ctx.err(`Usage: ${PRODUCT.command} ${SPEC_HELP}`);
+  return 1;
+};

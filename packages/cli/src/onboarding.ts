@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
-import { MEMORY_FILES, PRODUCT, PROJECT_GOAL_HEADING, PROJECT_RULES_HEADING, appendToSection, setSection, type SkillPack } from '@luci-dev/format';
-import { detectProject, memoryDir } from '@luci-dev/brain';
+import { MEMORY_FILES, PRODUCT, PROJECT_GOAL_HEADING, PROJECT_RULES_HEADING, appendToSection, setSection, type AgentId, type SkillPack } from '@luci-dev/format';
+import { detectProject, installAgentHooks, memoryDir, projectAgents, readBrainJsonObject, writeOnSpecConfig } from '@luci-dev/brain';
 import { SkillDiscovery, addPack, detectPacks, explainMatch, loadPacks, packSkills, readLock, selectSkills, writeCatalog, type SkillSource } from '@luci-dev/skills';
 
 const MAX_RULES = 20;
@@ -51,12 +51,15 @@ export interface OnboardingOptions {
   log?: (line: string) => void;
   /** Packs to offer (default: Luci's packs). */
   packs?: SkillPack[];
+  /** Agents configured for this project (used to install On spec gate hooks). */
+  agents?: readonly AgentId[];
 }
 
 export interface OnboardingResult {
   goal: string;
   rules: string[];
   written: string[];
+  onSpecBlockDone: boolean;
 }
 
 async function askSelection(ask: OnboardingOptions['ask'], log: (l: string) => void, question: string, count: number): Promise<number[]> {
@@ -82,14 +85,14 @@ export async function runOnboarding(options: OnboardingOptions): Promise<Onboard
   const root = memoryDir(projectDir);
   fs.mkdirSync(root, { recursive: true });
   const written: string[] = [];
-  const steps = 4;
+  const steps = 5;
   const step = (n: number, title: string) => log(`\n[${n}/${steps}] ${title}`);
 
   log('\nProject onboarding (press Enter to skip any question)');
 
   step(1, 'What are you building?');
   log('    One line is enough, e.g. "Marketing site for a bakery" or "Design system for our dashboard".');
-  const goal = (await ask('    > ')).trim();
+  const goal = String((await ask('    > ')) ?? '').trim();
   if (goal) {
     saveGoal(root, goal);
     written.push(`${MEM}/${MEMORY_FILES.context} (project goal)`);
@@ -158,7 +161,7 @@ export async function runOnboarding(options: OnboardingOptions): Promise<Onboard
   log('    e.g. "All API endpoints require auth", "Support Safari 15+", "Use the brand palette only".');
   const rules: string[] = [];
   while (rules.length < MAX_RULES) {
-    const rule = (await ask(rules.length === 0 ? '    Rule (Enter to skip): ' : '    Another rule (Enter to finish): ')).trim();
+    const rule = String((await ask(rules.length === 0 ? '    Rule (Enter to skip): ' : '    Another rule (Enter to finish): ')) ?? '').trim();
     if (!rule) break;
     rules.push(rule);
   }
@@ -170,12 +173,38 @@ export async function runOnboarding(options: OnboardingOptions): Promise<Onboard
     log('    Skipped.');
   }
 
+  step(5, 'Stop your agent from finishing while components drift?');
+  log('    Should Luci stop your agent from finishing until every changed component matches your rules?');
+  log('    Enforced in Claude Code; best effort in Cursor and Codex; MCP instructions only elsewhere.');
+  const gateAnswer = String((await ask('    (Y/n, Enter = Yes) > ')) ?? '').trim().toLowerCase();
+  const onSpecBlockDone = !(gateAnswer === 'n' || gateAnswer === 'no');
+  const hasBrainJson = readBrainJsonObject(projectDir) !== null;
+  if (hasBrainJson) {
+    writeOnSpecConfig(projectDir, { blockDone: onSpecBlockDone });
+  }
+  if (onSpecBlockDone) {
+    const agents = options.agents && options.agents.length > 0 ? options.agents : projectAgents(projectDir);
+    const installed = installAgentHooks(projectDir, agents);
+    if (installed.results.length > 0) {
+      const files = installed.results.map(r => r.file).join(', ');
+      written.push(`On spec gate (${files})`);
+      log(`    Enabled. Hook files: ${files}. Change any time in Dev Settings or \`${PRODUCT.command} spec gate --off\`.`);
+      for (const r of installed.results) {
+        if (r.note) log(`    Note (${r.agent}): ${r.note}`);
+      }
+    } else {
+      log(`    Enabled. Change any time in Dev Settings or \`${PRODUCT.command} spec gate --off\`.`);
+    }
+  } else {
+    log(`    Off. Enable any time in Dev Settings or \`${PRODUCT.command} spec gate --on\`.`);
+  }
+
   log('\nOnboarding complete.');
   if (written.length) {
     log('Saved:');
     for (const w of written) log(`  - ${w}`);
   }
-  return { goal, rules, written };
+  return { goal, rules, written, onSpecBlockDone };
 }
 
 /**

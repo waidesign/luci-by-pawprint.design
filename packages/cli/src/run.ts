@@ -7,6 +7,7 @@ import { MAP_HELP, mapCommand } from './commands/map.js';
 import { PACKS_HELP, packsCommand } from './commands/packs.js';
 import { SERVE_HELP, serveCommand } from './commands/serve.js';
 import { SKILLS_HELP, skillsCommand } from './commands/skills.js';
+import { SPEC_HELP, specCommand } from './commands/spec.js';
 import { TOOLBAR_HELP, toolbarCommand } from './commands/toolbar.js';
 import { TASK_HELP, taskCommand } from './commands/task.js';
 import { START_HELP, UPDATE_HELP, startCommand, updateCommand } from './commands/startUpdate.js';
@@ -41,6 +42,7 @@ const helpCommand: Command = async (_args, ctx) => {
   ctx.out(`  ${SERVE_HELP}`);
   ctx.out(`  ${TOOLBAR_HELP}`);
   ctx.out(`  ${CAPTURE_HELP}`);
+  ctx.out(`  ${SPEC_HELP}`);
   ctx.out(`  ${BENCHMARK_HELP}`);
   ctx.out('  version               Show the version');
   ctx.out('  help                  Show this help');
@@ -60,6 +62,7 @@ export const COMMANDS: Readonly<Record<string, Command>> = {
   toolbar: toolbarCommand,
   capture: captureCommand,
   captures: captureCommand,
+  spec: specCommand,
   benchmark: benchmarkCommand,
   eval: benchmarkCommand,
   start: startCommand,

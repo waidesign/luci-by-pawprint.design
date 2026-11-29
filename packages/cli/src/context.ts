@@ -13,6 +13,8 @@ export interface CliContext {
   pathEnv?: string;
   /** Platform for tests; defaults to process.platform. */
   platform?: NodeJS.Platform;
+  /** Optional stdin payload for tests (used by `luci spec gate`). */
+  stdinText?: string;
 }
 
 export type Command = (args: string[], ctx: CliContext) => Promise<number>;

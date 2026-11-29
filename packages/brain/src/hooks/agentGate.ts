@@ -44,6 +44,14 @@ export function isGateAgent(value: string): value is GateAgent {
   return (GATE_AGENTS as readonly string[]).includes(value);
 }
 
+/** Map an AgentId (e.g. 'claudeCode') or CLI GateAgent ('claude') to a GateAgent, or null if unsupported. */
+export function toGateAgent(agent: AgentId | GateAgent | string): GateAgent | null {
+  if (agent === 'claudeCode' || agent === 'claude' || agent === 'claude-code') return 'claude';
+  if (agent === 'cursor') return 'cursor';
+  if (agent === 'codex') return 'codex';
+  return null;
+}
+
 /** Command installed in agent hook configs: always invokes Node on Luci's local shim. */
 export function gateHookCommand(agent: GateAgent): string {
   return `node ${GATE_SHIM_REL} --agent ${agent}`;
@@ -237,7 +245,7 @@ export function installAgentHooks(
   projectDir: string,
   agents: readonly (AgentId | GateAgent)[]
 ): { shim: string | null; results: HookInstallResult[] } {
-  const targets = [...new Set(agents.filter((a): a is GateAgent => isGateAgent(a)))];
+  const targets = [...new Set(agents.map(toGateAgent).filter((a): a is GateAgent => a !== null))];
   if (targets.length === 0) return { shim: null, results: [] };
 
   const shim = writeGateShim(projectDir);

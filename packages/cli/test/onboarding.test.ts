@@ -33,7 +33,7 @@ describe('onboarding', () => {
 
   it('UI goal: saves the goal, selects matching skills, saves rules', async () => {
     const dir = await initialised();
-    const res = await runOnboarding({ projectDir: dir, registry, ask: scripted('A SaaS landing page with pricing for my startup', '', 'Support Safari 15+', '').ask, log: silent });
+    const res = await runOnboarding({ projectDir: dir, registry, ask: scripted('A SaaS landing page with pricing for my startup', '', 'Support Safari 15+', '', 'n').ask, log: silent });
 
     expect(readMemory(dir, 'context.md')).toContain('## Project Goal\nA SaaS landing page with pricing for my startup');
     expect(readMemory(dir, 'context.md')).not.toContain('Not written yet: one or two sentences');
@@ -47,6 +47,7 @@ describe('onboarding', () => {
     expect(rules).toMatch(/## Project-Specific Rules\n(<!--.*-->\n)?- Support Safari 15\+/);
     expect(rules).toContain('## Safety');
     expect(res.written).toHaveLength(3);
+    expect(res.onSpecBlockDone).toBe(false);
     expect(fs.existsSync(path.join(dir, '.luci', 'local', 'active-task.md'))).toBe(false);
   });
 
@@ -71,11 +72,24 @@ describe('onboarding', () => {
     const dir = await initialised();
     const contextBefore = readMemory(dir, 'context.md');
     const rulesBefore = readMemory(dir, 'rules.md');
-    const res = await runOnboarding({ projectDir: dir, registry, ask: scripted().ask, log: silent });
+    const res = await runOnboarding({ projectDir: dir, registry, ask: scripted('', '', 'n').ask, log: silent });
     expect(res.written).toEqual([]);
+    expect(res.onSpecBlockDone).toBe(false);
     expect(readMemory(dir, 'context.md')).toBe(contextBefore);
     expect(readMemory(dir, 'rules.md')).toBe(rulesBefore);
     expect(fs.existsSync(path.join(dir, '.luci', 'skills.lock.json'))).toBe(false);
+  });
+
+  it('pre-selects Yes for On spec agent gate and installs Claude/Cursor hooks on Enter', async () => {
+    const dir = await initialised();
+    const logs: string[] = [];
+    const res = await runOnboarding({ projectDir: dir, registry, ask: scripted('', '', '').ask, log: (m) => logs.push(m) });
+    expect(res.onSpecBlockDone).toBe(true);
+    expect(logs.join('\n')).toContain('Should Luci stop your agent from finishing until every changed component matches your rules?');
+    expect(logs.join('\n')).toContain('Enforced in Claude Code; best effort in Cursor and Codex; MCP instructions only elsewhere.');
+    expect(fs.existsSync(path.join(dir, '.claude', 'settings.json'))).toBe(true);
+    expect(fs.existsSync(path.join(dir, '.cursor', 'hooks.json'))).toBe(true);
+    expect(fs.existsSync(path.join(dir, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(true);
   });
 
   it('running twice does not duplicate rules', async () => {

@@ -1,0 +1,132 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { SpecStore, installedAgentHooks, readOnSpecConfig } from '@luci-dev/brain';
+import { run } from '../src/index.js';
+import { fakeContext, tempProject } from './helpers.js';
+
+const origHome = process.env['LUCI_HOME'];
+const extraTemps: string[] = [];
+
+afterEach(() => {
+  if (origHome === undefined) delete process.env['LUCI_HOME'];
+  else process.env['LUCI_HOME'] = origHome;
+  while (extraTemps.length) fs.rmSync(extraTemps.pop()!, { recursive: true, force: true });
+});
+
+describe('luci spec', () => {
+  it('prints status, markdown Spec report, and writes --out file', async () => {
+    const dir = tempProject();
+    await run(['init', '--yes'], fakeContext(dir).ctx);
+
+    new SpecStore(dir).saveVerdicts({
+      components: [
+        {
+          id: '.btn::/',
+          name: 'Primary Button',
+          selector: '.btn',
+          page: 'http://127.0.0.1:3000/',
+          ruleFile: '.luci/design/btn.design.md',
+          state: 'on-spec',
+          checkedAt: '2026-11-29T12:00:00.000Z',
+          widthsChecked: [375, 1440],
+          matches: 10,
+          differences: [],
+          fixRounds: 0,
+          needsHuman: false
+        }
+      ]
+    });
+
+    const st = fakeContext(dir);
+    expect(await run(['spec', 'status'], st.ctx)).toBe(0);
+    expect(st.text()).toContain('1/1 on spec');
+    expect(st.text()).toContain('Enforced in Claude Code, best effort elsewhere.');
+
+    const rep = fakeContext(dir);
+    expect(await run(['spec', 'report'], rep.ctx)).toBe(0);
+    expect(rep.text()).toContain('# Spec report');
+    expect(rep.text()).toContain('Matches your rules');
+
+    const outPath = path.join(dir, 'out', 'report.md');
+    const outRes = fakeContext(dir);
+    expect(await run(['spec', 'report', '--out', outPath], outRes.ctx)).toBe(0);
+    expect(fs.existsSync(outPath)).toBe(true);
+    expect(fs.readFileSync(outPath, 'utf8')).toContain('# Spec report');
+  });
+
+  it('toggles, installs, removes, and executes the agent gate', async () => {
+    const dir = tempProject();
+    await run(['init', '--yes'], fakeContext(dir).ctx);
+    expect(installedAgentHooks(dir)).toEqual(['claude', 'cursor']);
+
+    new SpecStore(dir).saveVerdicts({
+      components: [
+        {
+          id: '.card::/',
+          name: 'Pricing Card',
+          selector: '.card',
+          page: 'http://127.0.0.1:3000/',
+          ruleFile: '.luci/design/card.design.md',
+          state: 'drift',
+          checkedAt: '2026-11-29T12:00:00.000Z',
+          widthsChecked: [1440],
+          matches: 4,
+          differences: [{
+            kind: 'style',
+            part: 'container',
+            property: 'padding',
+            expected: '16px',
+            actual: '12px',
+            comment: 'padding 12px, rule says 16px',
+            priority: 'medium'
+          }],
+          fixRounds: 0,
+          needsHuman: false
+        }
+      ],
+      at: '2026-11-29T12:00:00.000Z'
+    });
+
+    // Gate blocks Claude Code with exit code 2 and stderr drift list
+    const gate = fakeContext(dir);
+    gate.ctx.stdinText = JSON.stringify({ stop_hook_active: false });
+    expect(await run(['spec', 'gate', '--agent', 'claude'], gate.ctx)).toBe(2);
+    expect(gate.errors()).toContain('Pricing Card');
+
+    // Turning gate off makes it exit 0
+    expect(await run(['spec', 'gate', '--off'], fakeContext(dir).ctx)).toBe(0);
+    expect(readOnSpecConfig(dir).blockDone).toBe(false);
+    const gateOff = fakeContext(dir);
+    gateOff.ctx.stdinText = '';
+    expect(await run(['spec', 'gate', '--agent', 'claude'], gateOff.ctx)).toBe(0);
+
+    // Turning back on + removing hooks
+    expect(await run(['spec', 'gate', '--on'], fakeContext(dir).ctx)).toBe(0);
+    expect(readOnSpecConfig(dir).blockDone).toBe(true);
+    expect(await run(['spec', 'gate', '--remove'], fakeContext(dir).ctx)).toBe(0);
+    expect(installedAgentHooks(dir)).toEqual([]);
+    expect(await run(['spec', 'gate', '--install', '--agent', 'codex'], fakeContext(dir).ctx)).toBe(0);
+    expect(installedAgentHooks(dir)).toEqual(['codex']);
+  });
+
+  it('reads and updates local user role in ~/.luci/profile.json (roles only)', async () => {
+    const dir = tempProject();
+    const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'luci-role-home-'));
+    extraTemps.push(fakeHome);
+    process.env['LUCI_HOME'] = fakeHome;
+
+    const getDefault = fakeContext(dir);
+    expect(await run(['spec', 'role'], getDefault.ctx)).toBe(0);
+    expect(getDefault.text()).toContain('Your role: Designer');
+
+    const setDev = fakeContext(dir);
+    expect(await run(['spec', 'role', 'developer'], setDev.ctx)).toBe(0);
+    expect(setDev.text()).toContain('Saved role: Developer');
+
+    const bad = fakeContext(dir);
+    expect(await run(['spec', 'role', 'Alice'], bad.ctx)).toBe(1);
+    expect(bad.errors()).toContain('roles only, never personal names');
+  });
+});

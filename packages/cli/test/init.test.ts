@@ -40,9 +40,9 @@ describe('luci init', () => {
   it('init -i with n or EOF leaves index.html untouched and skips toolbar (B-76)', async () => {
     const htmlContent = '<!DOCTYPE html><html><head></head><body><h1>Hello</h1></body></html>';
 
-    // Answering 'n' to toolbar offer
+    // Answering 'n' to toolbar offer (Goal, packs=n, Rule, finish rules, step 5 On spec gate=Enter/Yes, toolbar=n)
     const dirN = tempProject({ 'index.html': htmlContent });
-    const fN = fakeContext(dirN, { isTTY: true, answers: ['Goal', 'n', 'Rule', '', 'n'] });
+    const fN = fakeContext(dirN, { isTTY: true, answers: ['Goal', 'n', 'Rule', '', '', 'n'] });
     expect(await run(['init', '-i'], fN.ctx)).toBe(0);
     expect(fs.readFileSync(path.join(dirN, 'index.html'), 'utf8')).toBe(htmlContent);
     expect(fN.text()).toContain('Not added.');

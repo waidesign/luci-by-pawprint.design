@@ -142,6 +142,7 @@ export {
   type GateEvalOptions,
   type GateOutcome,
   isGateAgent,
+  toGateAgent,
   gateHookCommand,
   isLuciGateCommand,
   readOnSpecConfig,
