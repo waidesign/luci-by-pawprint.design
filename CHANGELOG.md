@@ -2,6 +2,15 @@
 
 All notable changes to Luci will be documented in this file.
 
+## Unreleased
+
+### On spec
+- **Four-state component verification:** Checks changed components on save/hot reload at two widths (project breakpoints from `.luci/design/` when present, else `375px` and `1440px`) using the Design Check engine: **On spec** (`Matches your rules`, with the approved Lucide `paw-print` icon), **Drift** (exact value vs. rule), **No rule** (prefers `No rule` over a wrong verdict, with **Add a rule?**), and **Excused** (requires a reason).
+- **Agent stop gate:** One-time `luci init` setup question (pre-selected Yes; changeable anytime in Dev Settings or `luci spec gate --on|--off`). **Enforced in Claude Code, best effort elsewhere.** Caps automatic retries at 2 fix rounds per component per task before handing off to `"N need you"` (Excuse, Update rule, or Send back with note).
+- **Rule provenance & challenge counter:** Stores rule origin, confirming role, timestamp, and decision history in `.luci/design/rules-meta.json`, surfaced via one-click **Why this rule?** from any Drift item. Flags rules challenged 3 times (`"This rule has been challenged N times. Review it?"`) with **Update rule** or **Keep as is (reviewed)**.
+- **Spec report, CLI & MCP:** Generates a plain markdown **Spec report** (copy from the devtool, print via `luci spec report [--out <file>]`, or read via MCP `get_spec_report` / extended `get_design_checks`). Adds `luci spec [status | report | gate | role]` and stores your local role in `~/.luci/profile.json` (roles only, never personal names).
+- **Calm devtool UI:** Adds the after-edit pill (`12/12 on spec`), On spec list panel (icon + word everywhere, never colour alone), optional on-page hover badge (off by default), and Dev Settings controls.
+
 ## 0.6.0 (not released yet)
 
 ### Highlights

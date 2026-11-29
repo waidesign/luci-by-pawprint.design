@@ -135,6 +135,7 @@ More:
 - **Text:** select words on the page (outside Annotate) and press **Add feedback**.
 - **Markers:** click a numbered marker on the page to open its note.
 - **After-Edit Blink:** when code updates change a noted element (or an auto-checked component), Luci pulses it briefly with a status pill, offers **Blink before/after** to peek at the pre-edit styles, and shows **Jump** if it is off-screen (toggle in **Menu → Feedback → After-Edit Blink**).
+- **On spec:** a calm after-edit pill (`12/12 on spec` or `10/12 on spec · 2 need you`) sits beside the bar across every mode. Click it to open the **On spec** list (`On spec`, `Drift`, `No rule`, `Excused`), inspect **Why this rule?** origin and history, decide on drifting items (**Excuse**, **Update rule**, **Send back**), or **Copy Spec report**. Manage your local role (`~/.luci/profile.json`), the agent stop gate, and the optional hover badge (off by default) in **Menu → Settings**.
 - **In the note form:** `Ctrl+Enter` (`Cmd+Enter` on a Mac) saves.
 - **`Esc`** closes the menu or the note form, then leaves Annotate.
 

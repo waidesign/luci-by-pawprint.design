@@ -58,6 +58,7 @@ The ones you will use most:
 | `luci serve` | Connect the dev toolbar to this project (leave it running) |
 | `luci toolbar` | Add the dev toolbar to your app |
 | `luci start` | Show the active task and the context an agent needs |
+| `luci spec` | Print the On spec report (`status`, `report`, `gate`, `role`) |
 | `luci skills use <task>` | Load the skills that fit a task |
 | `luci doctor` | Check the install and this project, and say how to fix what is wrong |
 | `luci update` | Refresh the files Luci wrote into this project |
@@ -111,7 +112,7 @@ Check which version you have with `luci --version`. The newest is on [npm](https
   - **Whole page**: The page's type, colours, spacing, components and a `## Sections` blueprint of its bands (header, hero, sections, footer).
   - **Design Basket**: Collect multiple elements across pages and download as a single `DESIGN.md`.
 - **Files**: `DESIGN.md` (Google Stitch format) by default, or Luci tables, Tailwind and CSS Variables. **Smart units** by default: rem for text and spacing, fluid `%`/`vw`/`vh` kept as written, px for borders, radii and shadows.
-- **Design Check**: Compares a built component with its saved design file, live, and checks again after every hot reload.
+- **Design Check & On spec**: Compares changed components against your saved rules on save/hot reload across two widths (`On spec`, `Drift`, `No rule`, `Excused`), shows a calm after-edit pill (`12/12 on spec`) with one-click **Why this rule?** history, generates a markdown **Spec report**, and gates agent completion (2 automatic fix rounds before `"N need you"`). **Enforced in Claude Code, best effort elsewhere.**
 - **Crawl a site**: `luci capture crawl <urls...>` captures several pages into one design system; `--storybook` crawls every story of a Storybook.
 
 ### 4. Feedback (`@luci-dev/feedback`)
