@@ -62,8 +62,10 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
         }
       });
 
-      await watcher.run({ forceAll: true });
+      const initialList = await watcher.run({ forceAll: true });
       const initialBuilt = watcher.verdictForElement(builtEl);
+      // Untouched page elements without a matching rule must NOT spam "No rule" on initial/forceAll runs
+      const initialAllCount = initialList.length;
 
       // Wait longer than 2x debounceMs to confirm Luci's own state-probing mutations do not loop
       await new Promise(r => setTimeout(r, 500));
@@ -106,9 +108,10 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
       return {
         initialState: initialBuilt?.state,
         initialDiffs: initialBuilt?.differences.length ?? 0,
+        initialAllCount,
         eventsBeforeRealEdit,
         afterEditState: afterEdit?.state,
-        secondEventMs: events[1]?.elapsedMs ?? 9999,
+        secondEventMs: events[events.length - 1]?.elapsedMs ?? 9999,
         ambiguousStates: amb.map((v: { state: string }) => v.state)
       };
     });
@@ -117,6 +120,7 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
 
     expect(result.initialState).toBe('drift');
     expect(result.initialDiffs).toBeGreaterThan(0);
+    expect(result.initialAllCount).toBe(1);
     expect(result.eventsBeforeRealEdit).toBe(1);
     expect(result.afterEditState).toBe('on-spec');
     expect(result.secondEventMs).toBeLessThan(2000);

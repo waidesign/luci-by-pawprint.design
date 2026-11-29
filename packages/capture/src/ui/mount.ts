@@ -73,6 +73,8 @@ export interface MountOptions {
   store?: StorageLike;
   /** On spec settings & local user role (v0.7). */
   onSpecSettings?: OnSpecSettingsBridge;
+  /** Reveals & focuses a component's On spec pin on the page (v0.7). */
+  onViewOnSpec?: (selector?: string) => void;
 }
 
 export interface ToolbarHandle {
@@ -145,6 +147,7 @@ export function mountToolbar(options: MountOptions = {}): ToolbarHandle {
     ...(options.onCheckRun ? { onCheckRun: options.onCheckRun } : {}),
     ...(options.store ? { store: options.store } : {}),
     ...(options.onSpecSettings ? { onSpecSettings: options.onSpecSettings } : {}),
+    ...(options.onViewOnSpec ? { onViewOnSpec: options.onViewOnSpec } : {}),
     onClose: () => { destroy(); options.onClose?.(); },
     registerPixelInput: (pick: (hex: string) => void) => { pixelInput = pick; }
   }), mountPoint);

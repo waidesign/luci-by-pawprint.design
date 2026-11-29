@@ -47,7 +47,7 @@ export interface SpecWatcherOptions {
   /** Current known verdicts / bindings from `.luci/local/on-spec.json`. */
   existingVerdicts?: () => SpecComponent[];
   /** Invoked whenever changed components are evaluated. */
-  onVerdicts: (verdicts: SpecComponent[], widths: number[]) => void;
+  onVerdicts: (verdicts: SpecComponent[], widths: number[], meta?: { replace?: boolean }) => void;
   /** Quiet window after last DOM/CSS mutation (default 250ms). */
   debounceMs?: number;
   /** Hard timeout for secondary width iframe (default 1500ms). */
@@ -380,9 +380,6 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
       const widths = extractProjectWidths(rules);
       const existing = options.existingVerdicts?.() ?? [];
       for (const prev of existing) {
-        if (prev.ruleFile && !explicitBindings.has(prev.selector)) {
-          explicitBindings.set(prev.selector, prev.ruleFile);
-        }
         if (!latestById.has(prev.id)) {
           latestById.set(prev.id, prev);
           selectorById.set(prev.id, prev.selector);
@@ -391,6 +388,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
 
       const live = liveSnapshot(doc);
       const pageUrl = win.location.href;
+      const pagePath = (() => { try { return new URL(pageUrl).pathname; } catch { return '/'; } })();
       const liveWidth = Math.round(win.innerWidth || widths[1]);
       const otherWidth = Math.abs(liveWidth - widths[0]) < Math.abs(liveWidth - widths[1]) ? widths[1] : widths[0];
 
@@ -431,6 +429,8 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
 
       const nextBaselines: Record<string, string> = { ...baselines };
       const dirty: { el: Element; entry: ElementSnapshot; id: string; match: MatchedRule }[] = [];
+      const matchedRuleIds = new Set<string>();
+      const changedIds = new Set<string>();
       const hasPriorBaselines = Object.keys(baselines).length > 0;
 
       for (const { el, entry } of candidates) {
@@ -442,21 +442,42 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
         const match = matchRuleForElement(el, entry, rules, explicitBindings);
         const changed = prevFp !== undefined && prevFp !== fp;
         const isFirstRun = !hasPriorBaselines || prevVerdict === undefined;
+        if (match.rule !== null) matchedRuleIds.add(id);
+        if (changed) changedIds.add(id);
+
+        // Only evaluate elements that match a saved rule, genuinely changed on the page, or hit an ambiguous rule collision.
+        // Never dump every untouched element on the page as "No rule" on initial load or Re-check.
         const shouldCheck =
-          Boolean(runOpts.forceAll) ||
+          (match.rule !== null && (Boolean(runOpts.forceAll) || changed || prevVerdict?.state === 'drift' || isFirstRun)) ||
           changed ||
-          prevVerdict?.state === 'drift' ||
-          (isFirstRun && match.rule !== null);
+          match.ambiguous;
 
         if (shouldCheck) {
           dirty.push({ el, entry, id, match });
         }
       }
 
+      // Prune stale entries on the current page whose rule was deleted/no longer matches,
+      // or untouched "no-rule" entries from earlier sessions.
+      let pruned = false;
+      for (const [id, prev] of Array.from(latestById.entries())) {
+        if (!id.endsWith(`::${pagePath}`)) continue;
+        const staleRule = Boolean(prev.ruleFile) && !matchedRuleIds.has(id);
+        const staleNoRule = prev.state === 'no-rule' && !changedIds.has(id) && (Boolean(runOpts.forceAll) || !hasPriorBaselines);
+        if (staleRule || staleNoRule) {
+          latestById.delete(id);
+          selectorById.delete(id);
+          pruned = true;
+        }
+      }
+
       baselines = nextBaselines;
       saveBaselines(win, `${storageKey}:${win.location.pathname}`, baselines);
 
-      if (dirty.length === 0) return [...latestById.values()];
+      if (dirty.length === 0) {
+        if (pruned) options.onVerdicts([...latestById.values()], widths, { replace: true });
+        return [...latestById.values()];
+      }
 
       // Check which dirty ruled elements actually have media queries targeting them
       const needsSecondWidth = dirty.filter(d => d.match.rule !== null && mediaQueriesFor(d.el).length > 0);
@@ -615,8 +636,8 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
         }
       });
 
-      if (updated.length > 0) {
-        options.onVerdicts([...latestById.values()], widths);
+      if (updated.length > 0 || pruned) {
+        options.onVerdicts([...latestById.values()], widths, pruned ? { replace: true } : undefined);
       }
       return [...latestById.values()];
     } finally {

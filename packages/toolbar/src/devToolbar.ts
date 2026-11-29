@@ -255,8 +255,8 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
       doc,
       loadRules: loadRuleFiles,
       existingVerdicts: () => onSpecState.components,
-      onVerdicts: (components: SpecComponent[], widths: number[]) => {
-        void backend.saveSpecVerdicts?.({ components, widths }).then(snap => {
+      onVerdicts: (components: SpecComponent[], widths: number[], meta?: { replace?: boolean }) => {
+        void backend.saveSpecVerdicts?.({ components, widths, ...(meta?.replace ? { replace: true } : {}) }).then(snap => {
           onSpecState = snap.state;
           onSpecSettings = snap.settings;
           onSpecUi?.update({
@@ -658,7 +658,11 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         ...(backend.saveCapture ? {
           saveToProject: async (fileName: string, markdown: string) => {
             const saved = await backend.saveCapture!(fileName, markdown);
-            void specWatcher?.run({ forceAll: true });
+            void specWatcher?.run({ forceAll: true }).then(() => {
+              if (!fileName.includes('.collection.') && !fileName.includes('.system.')) {
+                onSpecUi?.revealPins();
+              }
+            });
             return saved;
           }
         } : {}),
@@ -669,6 +673,9 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
             return removed;
           }
         } : {}),
+        onViewOnSpec: (selector?: string) => {
+          onSpecUi?.revealPins({ ...(selector ? { selector } : {}), openPopover: true });
+        },
         projectInfo,
         // Design check (v0.3): the project's design files, and each difference as a feedback note
         ...(backend.listCaptures && backend.readCapture ? { designs: { list: backend.listCaptures, read: backend.readCapture } } : {}),

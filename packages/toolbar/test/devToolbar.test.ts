@@ -601,10 +601,15 @@ describe('dev toolbar with luci serve (M6 Done when, automated)', { timeout: 90_
     await page.click('[data-action="save-to-project"]');
     const savedMsg = await page.locator('[data-part="saved"]').innerText();
     expect(savedMsg).toMatch(/^Saved \.luci\/design\/.+\.component\..+\.design\.md$/);
-    // Card stays open with "Saved to project" and an Unsave button
+    // Project actions live in their own grouped section, separate from the 4 icon buttons
+    expect(await page.locator('[data-part="project-actions"] [data-action="save-to-project"]').count()).toBe(1);
+    expect(await page.locator('[data-part="project-actions"] [data-action="make-rule"]').count()).toBe(1);
+    expect(await page.locator('.row.actions [data-action="save-to-project"]').count()).toBe(0);
+    // Card stays open with "Saved to project", an Unsave button, and a "Show on page" On spec pin link
     expect(await page.locator('[data-part="preview"]').isVisible()).toBe(true);
     expect(await page.locator('[data-action="save-to-project"]').innerText()).toContain('Saved to project');
     expect(await page.locator('[data-action="unsave-from-project"]').innerText()).toBe('Unsave');
+    expect(await page.locator('[data-action="view-on-spec-pin"]').count()).toBe(1);
     const name = savedMsg.replace(/^Saved \.luci\/design\//, '');
     expect(fs.existsSync(path.join(dir, '.luci', 'design', name))).toBe(true);
     expect(JSON.parse(await mcp('list_captures'))).toEqual([expect.objectContaining({ file: name, scope: 'component' })]);

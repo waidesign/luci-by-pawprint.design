@@ -159,10 +159,25 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       await page.hover('main a.cta');
       expect(await page.locator('[data-part="on-spec-hover-badge"]').count()).toBe(0);
 
-      // Click the calm after-edit pill to open the On spec list panel
+      // Drift auto-reveals Annotate-style on-page pin right on the drifted component; clicking opens focused popover
+      const pin = page.locator('[data-part="on-spec-pin"]').first();
+      await pin.waitFor();
+      expect(await pin.getAttribute('data-spec-state')).toBe('drift');
+      await pin.click();
+      await page.locator('[data-part="on-spec-popover"]').waitFor();
+      expect(await page.locator('[data-part="on-spec-highlight"]').count()).toBe(1);
+      await page.locator('[data-action="close-popover"]').click();
+      await page.locator('[data-part="on-spec-popover"]').waitFor({ state: 'detached' });
+
+      // Click the calm after-edit pill to open the On spec overview panel
       await page.click('[data-part="on-spec-pill"]');
       await page.locator('[data-part="on-spec-panel"]').waitFor();
       expect(await page.locator('[data-part="on-spec-panel"]').innerText()).toContain('Drift');
+
+      // Header buttons stay crisp & single-line (icon-only Re-check + non-wrapping Copy report)
+      const copyBox = await page.locator('[data-action="copy-spec-report"]').boundingBox();
+      expect(copyBox && copyBox.height).toBeLessThan(40);
+      expect(await page.locator('[data-action="check-now"]').getAttribute('aria-label')).toBe('Re-check');
 
       // 1-click "Why this rule?" shows origin, confirming role, and history
       await page.locator('[data-action="why-rule"]').first().click();

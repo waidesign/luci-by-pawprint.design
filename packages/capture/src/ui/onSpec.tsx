@@ -1,16 +1,16 @@
 /**
  * On spec devtool UI (v0.7, Brief 01 req. 1-4, 14-20, 22-23, 25):
- * - Calm after-edit pill ("12/12 on spec" / "10/12 on spec · 2 need you") with Lucide paw-print
+ * - Calm after-edit pill ("1/1 on spec" / "0/1 on spec · 1 drift") with Lucide paw-print
  *   that settles over 200ms ease-out when earned (off under prefers-reduced-motion).
- * - On spec list panel: icon + word everywhere, never colour alone, no red/alarms for drift.
- * - Human decisions: Excuse (reason required), Update rule (confirmation before saving),
- *   Send back (optional note), plus one-time local role prompt (~/.luci/profile.json).
- * - "Why this rule?" provenance & history view + challenge banner ("This rule has been challenged
- *   N times. Review it?") with Update rule or "Keep as is (reviewed)".
+ * - Annotate-style on-page component pins anchored directly to each tracked element,
+ *   with a focused single-component popover + element highlight ring on hover/click.
+ * - Compact overview panel with icon-only Re-check, pins toggle, single-line Copy report,
+ *   human-readable labels (raw CSS selectors tucked inside "Why this rule?"), and full
+ *   Excuse / Update rule / Send back / Why this rule? / one-time role prompt flows.
  * - Optional on-page hover badge (off by default).
  */
 import { h, render } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   SPEC_MATCHES_PHRASE,
   SPEC_STATE_LABELS,
@@ -28,10 +28,13 @@ import {
 import { REVIEWER_ROLES, type ReviewerRole } from '@luci-dev/format/feedback';
 import {
   Icon,
+  IconCheck,
   IconClose,
   IconCopy,
+  IconHide,
   IconInfo,
   IconOnSpec,
+  IconReset,
   IconSuccess,
   IconWarning,
   UI_CSS,
@@ -71,6 +74,8 @@ export interface OnSpecMountOptions {
 export interface OnSpecHandle {
   readonly host: HTMLElement;
   update(next: Partial<OnSpecStateView>): void;
+  /** Reveal on-page paw pins; optionally focus/highlight one component by selector. */
+  revealPins(options?: { selector?: string; openPopover?: boolean }): void;
   open(): void;
   close(): void;
   destroy(): void;
@@ -91,9 +96,49 @@ function StateIcon({ state, earned }: { state: SpecStateKind; earned?: boolean }
 
 const normalizeRuleKey = (ruleFile: string) => ruleFile.replace(/^\.luci\/design\//, '').replace(/^\/+/, '');
 
+function findLiveElement(doc: Document, selector: string): Element | null {
+  if (!selector) return null;
+  if (!selector.includes(' >> ')) {
+    try { return doc.querySelector(selector); } catch { return null; }
+  }
+  const parts = selector.split(' >> ');
+  let cur: Document | Element | ShadowRoot = doc;
+  for (const part of parts) {
+    try {
+      const next: Element | null = (cur as Document | Element).querySelector(part);
+      if (!next) return null;
+      cur = next.shadowRoot ?? next;
+    } catch {
+      return null;
+    }
+  }
+  return cur instanceof Element ? cur : null;
+}
+
+function elementSnippet(el: Element | null): string {
+  if (!el) return '';
+  const raw = (el.getAttribute('aria-label') || el.textContent || '').trim().replace(/\s+/g, ' ');
+  return raw.length > 36 ? `${raw.slice(0, 35)}…` : raw;
+}
+
+const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(v, Math.max(min, max)));
+
 interface PendingRoleAction {
   label: string;
   run: (role: ReviewerRole) => Promise<void>;
+}
+
+interface PinEntry {
+  comp: SpecComponent;
+  el: Element;
+  rect: DOMRect;
+  snippet: string;
+}
+
+interface RevealRequest {
+  seq: number;
+  selector?: string;
+  openPopover?: boolean;
 }
 
 interface OnSpecViewProps {
@@ -101,10 +146,12 @@ interface OnSpecViewProps {
   data: OnSpecStateView;
   open: boolean;
   setOpen: (v: boolean) => void;
+  revealReq: RevealRequest | null;
   callbacks: OnSpecCallbacks;
 }
 
-function OnSpecView({ doc, data, open, setOpen, callbacks }: OnSpecViewProps) {
+function OnSpecView({ doc, data, open, setOpen, revealReq, callbacks }: OnSpecViewProps) {
+  const win = doc.defaultView ?? window;
   const { state, rulesMeta, report, settings, profile } = data;
   const components = state.components;
   const [side, setSide] = useState<'left' | 'right'>(() => (readUiPrefs(doc).dock === 'left' ? 'right' : 'left'));
@@ -118,7 +165,13 @@ function OnSpecView({ doc, data, open, setOpen, callbacks }: OnSpecViewProps) {
   const [pendingRole, setPendingRole] = useState<PendingRoleAction | null>(null);
   const [chosenRole, setChosenRole] = useState<ReviewerRole>(profile.role);
 
-  // Track newly earned On spec IDs so the paw settles once per transition
+  // On-page Annotate-style pins: calm by default, auto-shown on drift, panel open, or after save
+  const [pinsVisible, setPinsVisible] = useState(false);
+  const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [layoutTick, setLayoutTick] = useState(0);
+
+  // Track newly earned On spec IDs & drift transitions
   const prevStatesRef = useRef<Map<string, SpecStateKind>>(new Map());
   const [earnedIds, setEarnedIds] = useState<Set<string>>(new Set());
   const [pillEarned, setPillEarned] = useState(false);
@@ -139,12 +192,18 @@ function OnSpecView({ doc, data, open, setOpen, callbacks }: OnSpecViewProps) {
   useEffect(() => {
     const prev = prevStatesRef.current;
     const newlyEarned = new Set<string>();
+    let newDrift = false;
     for (const c of components) {
-      if (c.state === 'on-spec' && prev.get(c.id) && prev.get(c.id) !== 'on-spec') {
+      const prevState = prev.get(c.id);
+      if (c.state === 'on-spec' && prevState && prevState !== 'on-spec') {
         newlyEarned.add(c.id);
+      }
+      if (c.state === 'drift' && prevState !== 'drift') {
+        newDrift = true;
       }
     }
     prevStatesRef.current = new Map(components.map(c => [c.id, c.state]));
+    if (newDrift) setPinsVisible(true);
     if (newlyEarned.size > 0) {
       setEarnedIds(newlyEarned);
       setPillEarned(true);
@@ -152,6 +211,63 @@ function OnSpecView({ doc, data, open, setOpen, callbacks }: OnSpecViewProps) {
       return () => clearTimeout(t);
     }
   }, [components]);
+
+  // Clear selected pin if its component was pruned
+  useEffect(() => {
+    if (selectedPinId && !components.some(c => c.id === selectedPinId)) {
+      setSelectedPinId(null);
+    }
+  }, [components, selectedPinId]);
+
+  // Handle explicit revealPins requests (e.g. after Save to project or "Show pin" click)
+  useEffect(() => {
+    if (!revealReq) return;
+    setPinsVisible(true);
+    setLayoutTick(t => t + 1);
+    if (revealReq.selector) {
+      const targetComp = components.find(c => c.selector === revealReq.selector) ?? null;
+      const el = findLiveElement(doc, revealReq.selector);
+      if (el && revealReq.openPopover) {
+        try { (el as HTMLElement).scrollIntoView?.({ behavior: 'smooth', block: 'center' }); } catch { /* ignore */ }
+      }
+      if (targetComp && revealReq.openPopover) {
+        setOpen(false);
+        setSelectedPinId(targetComp.id);
+      }
+    }
+  }, [revealReq?.seq]);
+
+  // Keep pin coordinates synced with page scroll & resize while pins or highlight are active
+  useEffect(() => {
+    if (!pinsVisible && !hoveredId && !selectedPinId) return;
+    let raf = 0;
+    const bump = () => {
+      if (raf) return;
+      raf = win.requestAnimationFrame(() => {
+        raf = 0;
+        setLayoutTick(t => t + 1);
+      });
+    };
+    win.addEventListener('scroll', bump, true);
+    win.addEventListener('resize', bump);
+    return () => {
+      if (raf) win.cancelAnimationFrame(raf);
+      win.removeEventListener('scroll', bump, true);
+      win.removeEventListener('resize', bump);
+    };
+  }, [win, pinsVisible, hoveredId, selectedPinId]);
+
+  // Escape closes an open pin popover or the overview panel
+  useEffect(() => {
+    if (!selectedPinId && !open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (selectedPinId) { setSelectedPinId(null); return; }
+      if (open) setOpen(false);
+    };
+    doc.addEventListener('keydown', onKey, true);
+    return () => doc.removeEventListener('keydown', onKey, true);
+  }, [doc, selectedPinId, open, setOpen]);
 
   useEffect(() => {
     if (!settings.hoverBadge || !callbacks.verdictForElement) {
@@ -173,7 +289,7 @@ function OnSpecView({ doc, data, open, setOpen, callbacks }: OnSpecViewProps) {
       setHoverInfo({
         state: verdict.state,
         name: verdict.name,
-        x: Math.max(8, Math.min(r.left, (doc.defaultView?.innerWidth ?? 1200) - 180)),
+        x: Math.max(8, Math.min(r.left, (win.innerWidth || 1200) - 180)),
         y: Math.max(8, r.top - 28)
       });
     };
@@ -184,7 +300,25 @@ function OnSpecView({ doc, data, open, setOpen, callbacks }: OnSpecViewProps) {
       doc.removeEventListener('pointermove', onMove, true);
       doc.removeEventListener('pointerleave', onLeave, true);
     };
-  }, [doc, settings.hoverBadge, callbacks.verdictForElement]);
+  }, [doc, win, settings.hoverBadge, callbacks.verdictForElement]);
+
+  // Compute live pin positions for components present on this page
+  const livePins = useMemo<PinEntry[]>(() => {
+    void layoutTick;
+    const out: PinEntry[] = [];
+    for (const comp of components) {
+      const el = findLiveElement(doc, comp.selector);
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      out.push({ comp, el, rect, snippet: elementSnippet(el) });
+    }
+    return out;
+  }, [doc, components, layoutTick]);
+
+  const pinById = useMemo(() => new Map(livePins.map(p => [p.comp.id, p])), [livePins]);
+  const selectedPin = selectedPinId ? pinById.get(selectedPinId) ?? null : null;
+  const activeHighlight = (hoveredId ? pinById.get(hoveredId) : null) ?? selectedPin ?? null;
 
   const withRoleCheck = async (label: string, run: (role: ReviewerRole) => Promise<void>) => {
     if (!profile.saved) {
@@ -221,7 +355,7 @@ function OnSpecView({ doc, data, open, setOpen, callbacks }: OnSpecViewProps) {
   const copyReport = async () => {
     const md = report || formatSpecReport(state, rulesMeta);
     try {
-      await doc.defaultView?.navigator.clipboard?.writeText(md);
+      await win.navigator.clipboard?.writeText(md);
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
@@ -229,11 +363,477 @@ function OnSpecView({ doc, data, open, setOpen, callbacks }: OnSpecViewProps) {
     }
   };
 
+  const locateComponent = (comp: SpecComponent) => {
+    const el = findLiveElement(doc, comp.selector);
+    setPinsVisible(true);
+    if (el) {
+      try { (el as HTMLElement).scrollIntoView?.({ behavior: 'smooth', block: 'center' }); } catch { /* ignore */ }
+    }
+    setLayoutTick(t => t + 1);
+    setOpen(false);
+    setSelectedPinId(comp.id);
+  };
+
+  const renderRolePrompt = () => (
+    pendingRole ? (
+      <div class="os-role-prompt" data-part="role-prompt">
+        <strong>Choose your role once</strong>
+        <p class="os-sub">Saved locally in <code>~/.luci/profile.json</code> (roles only, never personal names). Used when you Excuse or Update a rule.</p>
+        <div class="os-role-choices" role="radiogroup" aria-label="Your role">
+          {REVIEWER_ROLES.map(r => (
+            <button
+              key={r}
+              type="button"
+              class={`btn btn-sm ${chosenRole === r ? 'btn-primary' : 'btn-secondary'}`}
+              data-role-choice={r}
+              aria-pressed={chosenRole === r}
+              onClick={() => setChosenRole(r)}
+            >
+              {r}
+            </button>
+          ))}
+        </div>
+        <div class="os-actions">
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            data-action="role-confirm"
+            disabled={busy}
+            onClick={() => void confirmRoleAndContinue()}
+          >
+            Save role &amp; continue
+          </button>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            onClick={() => setPendingRole(null)}
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+    ) : null
+  );
+
+  const renderComponentBody = (comp: SpecComponent, snippet: string, mode: 'list' | 'popover') => {
+    const ruleKey = comp.ruleFile ? normalizeRuleKey(comp.ruleFile) : null;
+    const meta = ruleKey ? rulesMeta[ruleKey] ?? null : null;
+    const challenge = getRuleChallengeStatus(meta);
+    const isWhyOpen = whyOpenId === comp.id;
+    const isEditingThis = activeAction?.id === comp.id;
+    const showSnippet = snippet && snippet.toLowerCase() !== comp.name.toLowerCase();
+    const hasLiveEl = pinById.has(comp.id);
+
+    return (
+      <>
+        <div class="os-row-top">
+          <div class="os-comp-meta">
+            {mode === 'list' && hasLiveEl ? (
+              <button
+                type="button"
+                class="os-comp-link"
+                data-action="locate-component"
+                title={`Show on page (${comp.selector})`}
+                onClick={() => locateComponent(comp)}
+              >
+                <span class="os-comp-name">{comp.name}</span>
+                {showSnippet && <span class="os-comp-snippet">{snippet}</span>}
+              </button>
+            ) : (
+              <div class="os-comp-heading" title={comp.selector}>
+                <span class="os-comp-name">{comp.name}</span>
+                {showSnippet && <span class="os-comp-snippet">{snippet}</span>}
+              </div>
+            )}
+          </div>
+          <div class="os-row-right">
+            <span class="os-badge" data-part="on-spec-state" data-state={comp.state}>
+              <StateIcon state={comp.state} earned={earnedIds.has(comp.id)} />
+              <span>{SPEC_STATE_LABELS[comp.state]}</span>
+            </span>
+            {mode === 'popover' && (
+              <button
+                type="button"
+                class="btn-ghost btn-sm btn-icon"
+                data-action="close-popover"
+                aria-label="Close component check"
+                onClick={() => setSelectedPinId(null)}
+              >
+                <Icon icon={IconClose} size="compact" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {comp.state === 'on-spec' && (
+          <div class="os-on-spec-line">
+            <p class="os-sub">{SPEC_MATCHES_PHRASE}</p>
+            {comp.ruleFile && (
+              <button
+                type="button"
+                class="btn-ghost btn-sm"
+                data-action="why-rule"
+                aria-expanded={isWhyOpen}
+                onClick={() => setWhyOpenId(isWhyOpen ? null : comp.id)}
+              >
+                Why this rule?
+              </button>
+            )}
+          </div>
+        )}
+
+        {comp.state === 'drift' && (
+          <>
+            {comp.needsHuman && (
+              <p class="os-sub" data-part="needs-human-note">
+                <strong>Needs you</strong> — 2 automatic fix rounds reached. Choose Excuse, Update rule, or Send back.
+              </p>
+            )}
+            {comp.differences.length > 0 && (
+              <ul class="os-diffs">
+                {comp.differences.slice(0, 4).map((d, i) => (
+                  <li key={i}>{formatDriftDetail(d)}</li>
+                ))}
+                {comp.differences.length > 4 && (
+                  <li>+{comp.differences.length - 4} more differences</li>
+                )}
+              </ul>
+            )}
+            <div class="os-actions" data-part="decision-bar">
+              <button
+                type="button"
+                class="btn-secondary btn-sm"
+                data-action="excuse-open"
+                onClick={() => {
+                  setActiveAction({ id: comp.id, kind: 'excuse' });
+                  setExcuseReason('');
+                }}
+              >
+                Excuse
+              </button>
+              {comp.ruleFile && (
+                <button
+                  type="button"
+                  class="btn-secondary btn-sm"
+                  data-action="update-rule-open"
+                  onClick={() => setActiveAction({ id: comp.id, kind: 'update' })}
+                >
+                  Update rule
+                </button>
+              )}
+              <button
+                type="button"
+                class="btn-secondary btn-sm"
+                data-action="send-back-open"
+                onClick={() => {
+                  setActiveAction({ id: comp.id, kind: 'send-back' });
+                  setSendBackNote('');
+                }}
+              >
+                Send back
+              </button>
+              {comp.ruleFile && (
+                <button
+                  type="button"
+                  class="btn-ghost btn-sm"
+                  data-action="why-rule"
+                  aria-expanded={isWhyOpen}
+                  onClick={() => setWhyOpenId(isWhyOpen ? null : comp.id)}
+                >
+                  Why this rule?
+                </button>
+              )}
+            </div>
+          </>
+        )}
+
+        {comp.state === 'excused' && (
+          <>
+            <p class="os-sub" data-part="excuse-reason">
+              {comp.excuse ? `${comp.excuse.reason} — ${comp.excuse.role}, ${comp.excuse.at.slice(0, 10)}` : 'Excused'}
+            </p>
+            {comp.ruleFile && (
+              <div class="os-actions">
+                <button
+                  type="button"
+                  class="btn-ghost btn-sm"
+                  data-action="why-rule"
+                  aria-expanded={isWhyOpen}
+                  onClick={() => setWhyOpenId(isWhyOpen ? null : comp.id)}
+                >
+                  Why this rule?
+                </button>
+              </div>
+            )}
+          </>
+        )}
+
+        {comp.state === 'no-rule' && (
+          <div class="os-actions">
+            <span class="os-sub">No saved rule matches this component.</span>
+            <button
+              type="button"
+              class="btn-secondary btn-sm"
+              data-action="add-rule"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try { await callbacks.onAddRule({ component: comp }); } finally { setBusy(false); }
+              }}
+            >
+              Add a rule?
+            </button>
+          </div>
+        )}
+
+        {challenge.challenged && challenge.message && comp.ruleFile && (
+          <div class="os-challenge" data-part="challenge-banner">
+            <span>{challenge.message}</span>
+            <div class="os-actions">
+              <button
+                type="button"
+                class="btn-secondary btn-sm"
+                data-action="challenge-update-rule"
+                onClick={() => setActiveAction({ id: comp.id, kind: 'update' })}
+              >
+                Update rule
+              </button>
+              <button
+                type="button"
+                class="btn-ghost btn-sm"
+                data-action="mark-reviewed"
+                disabled={busy}
+                onClick={() => void withRoleCheck('Keep as is (reviewed)', async (role) => {
+                  await callbacks.onMarkReviewed({ ruleFile: comp.ruleFile!, role });
+                })}
+              >
+                Keep as is (reviewed)
+              </button>
+            </div>
+          </div>
+        )}
+
+        {isEditingThis && activeAction?.kind === 'excuse' && (
+          <div class="os-inline-box" data-part="excuse-box">
+            <label class="os-sub" for={`excuse-${mode}-${comp.id}`}>Reason (required)</label>
+            <input
+              id={`excuse-${mode}-${comp.id}`}
+              type="text"
+              data-part="excuse-input"
+              placeholder="Why is this difference intentional?"
+              value={excuseReason}
+              onInput={(e: Event) => setExcuseReason((e.currentTarget as HTMLInputElement).value)}
+            />
+            <div class="os-actions">
+              <button
+                type="button"
+                class="btn-primary btn-sm"
+                data-action="excuse-confirm"
+                disabled={busy || excuseReason.trim().length === 0}
+                onClick={() => void withRoleCheck('Excuse', async (role) => {
+                  await callbacks.onExcuse({ componentId: comp.id, reason: excuseReason.trim(), role });
+                  setActiveAction(null);
+                  setExcuseReason('');
+                })}
+              >
+                Save excuse
+              </button>
+              <button type="button" class="btn-ghost btn-sm" onClick={() => setActiveAction(null)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+
+        {isEditingThis && activeAction?.kind === 'update' && comp.ruleFile && (
+          <div class="os-inline-box" data-part="update-rule-confirm-box">
+            <p class="os-sub">Save the current build as the rule for <strong>{comp.name}</strong>? This updates <code>{comp.ruleFile}</code>.</p>
+            <div class="os-actions">
+              <button
+                type="button"
+                class="btn-primary btn-sm"
+                data-action="update-rule-confirm"
+                disabled={busy}
+                onClick={() => void withRoleCheck('Update rule', async (role) => {
+                  await callbacks.onUpdateRule({
+                    componentId: comp.id,
+                    ruleFile: comp.ruleFile!,
+                    selector: comp.selector,
+                    role
+                  });
+                  setActiveAction(null);
+                })}
+              >
+                Confirm update
+              </button>
+              <button type="button" class="btn-ghost btn-sm" onClick={() => setActiveAction(null)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+
+        {isEditingThis && activeAction?.kind === 'send-back' && (
+          <div class="os-inline-box" data-part="send-back-box">
+            <label class="os-sub" for={`sendback-${mode}-${comp.id}`}>Note for your agent (optional)</label>
+            <input
+              id={`sendback-${mode}-${comp.id}`}
+              type="text"
+              data-part="send-back-input"
+              placeholder="e.g. Use the 16px token from our spacing scale"
+              value={sendBackNote}
+              onInput={(e: Event) => setSendBackNote((e.currentTarget as HTMLInputElement).value)}
+            />
+            <div class="os-actions">
+              <button
+                type="button"
+                class="btn-primary btn-sm"
+                data-action="send-back-confirm"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  setErrorMsg(null);
+                  try {
+                    await callbacks.onSendBack({
+                      componentId: comp.id,
+                      ...(sendBackNote.trim() ? { note: sendBackNote.trim() } : {}),
+                      role: profile.role
+                    });
+                    setActiveAction(null);
+                    setSendBackNote('');
+                  } catch (err) {
+                    setErrorMsg(err instanceof Error ? err.message : String(err));
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                Send to agent
+              </button>
+              <button type="button" class="btn-ghost btn-sm" onClick={() => setActiveAction(null)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+
+        {isWhyOpen && comp.ruleFile && (
+          <div class="os-why" data-part="why-rule-card">
+            <strong>Why this rule?</strong>
+            <span>Rule file: <code>{comp.ruleFile}</code></span>
+            <span class="os-comp-sel">Selector: <code>{comp.selector}</code></span>
+            {meta ? (
+              <>
+                <span>Origin: {formatRuleOrigin(meta)}</span>
+                <span>Confirmed by: {meta.confirmedByRole} on {meta.confirmedAt.slice(0, 10)}</span>
+                {meta.history.length > 0 && (
+                  <ul class="os-history">
+                    {meta.history.slice(-8).map((entry, idx) => (
+                      <li key={idx}>
+                        <strong>{entry.kind}</strong> ({entry.role}, {entry.at.slice(0, 10)})
+                        {entry.reason ? ` — ${entry.reason}` : entry.note ? ` — ${entry.note}` : ''}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            ) : (
+              <span>Origin: Saved in .luci/design/</span>
+            )}
+          </div>
+        )}
+      </>
+    );
+  };
+
   const summaryText = formatSpecSummary(components);
+  const hasDrift = components.some(c => c.state === 'drift');
   const showPill = components.length > 0 || open;
+  const vw = win.innerWidth || 1280;
+  const vh = win.innerHeight || 800;
+
+  // Position focused popover near the selected element without leaving the viewport
+  const popoverStyle = useMemo(() => {
+    if (!selectedPin) return undefined;
+    const width = Math.min(400, vw - 24);
+    const left = clamp(selectedPin.rect.left, 12, vw - width - 12);
+    const spaceBelow = vh - selectedPin.rect.bottom - 16;
+    if (spaceBelow >= 220 || spaceBelow >= selectedPin.rect.top) {
+      return { left: `${left}px`, top: `${clamp(selectedPin.rect.bottom + 8, 12, vh - 120)}px`, width: `${width}px` };
+    }
+    return { left: `${left}px`, bottom: `${clamp(vh - selectedPin.rect.top + 8, 12, vh - 120)}px`, width: `${width}px` };
+  }, [selectedPin, vw, vh]);
 
   return (
     <div class="luci-theme" data-theme={readUiPrefs(doc).theme}>
+      {/* Subtle element highlight ring whenever hovering a pin/row or viewing a pin popover */}
+      {activeHighlight && (
+        <div
+          class="highlight os-highlight"
+          data-part="on-spec-highlight"
+          aria-hidden="true"
+          style={{
+            left: `${activeHighlight.rect.left - 3}px`,
+            top: `${activeHighlight.rect.top - 3}px`,
+            width: `${activeHighlight.rect.width + 6}px`,
+            height: `${activeHighlight.rect.height + 6}px`
+          }}
+        />
+      )}
+
+      {/* Annotate-style on-page component pins */}
+      {pinsVisible && livePins.map(({ comp, rect, snippet }) => {
+        const pinLeft = clamp(rect.right - 14, 8, vw - 52);
+        const pinTop = clamp(rect.top - 14, 8, vh - 36);
+        const isSelected = selectedPinId === comp.id;
+        const diffCount = comp.state === 'drift' ? comp.differences.length : 0;
+        const label = `${comp.name}${snippet && snippet.toLowerCase() !== comp.name.toLowerCase() ? ` (${snippet})` : ''}: ${SPEC_STATE_LABELS[comp.state]}`;
+
+        return (
+          <button
+            key={comp.id}
+            type="button"
+            class="os-pin"
+            data-part="on-spec-pin"
+            data-spec-state={comp.state}
+            data-component-id={comp.id}
+            data-selected={isSelected ? 'true' : undefined}
+            aria-label={label}
+            aria-expanded={isSelected}
+            title={label}
+            style={{ left: `${pinLeft}px`, top: `${pinTop}px` }}
+            onPointerEnter={() => setHoveredId(comp.id)}
+            onPointerLeave={() => setHoveredId(prev => (prev === comp.id ? null : prev))}
+            onClick={(e: Event) => {
+              e.stopPropagation();
+              setOpen(false);
+              setSelectedPinId(prev => (prev === comp.id ? null : comp.id));
+            }}
+          >
+            <span class={earnedIds.has(comp.id) ? 'os-paw-earned' : undefined}>
+              <Icon icon={IconOnSpec} size="compact" />
+            </span>
+            {diffCount > 0 && <span class="os-pin-count">{diffCount}</span>}
+          </button>
+        );
+      })}
+
+      {/* Focused single-component popover anchored right beside the clicked pin */}
+      {selectedPin && popoverStyle && (
+        <div
+          class="os-popover"
+          role="dialog"
+          aria-label={`On spec: ${selectedPin.comp.name}`}
+          data-part="on-spec-popover"
+          data-component-id={selectedPin.comp.id}
+          style={popoverStyle}
+        >
+          {errorMsg && <p class="os-sub" role="alert">{errorMsg}</p>}
+          {renderRolePrompt()}
+          {renderComponentBody(selectedPin.comp, selectedPin.snippet, 'popover')}
+        </div>
+      )}
+
       {hoverInfo && (
         <div
           class="os-hover-badge"
@@ -252,9 +852,15 @@ function OnSpecView({ doc, data, open, setOpen, callbacks }: OnSpecViewProps) {
           class="os-pill"
           data-part="on-spec-pill"
           data-side={side}
+          data-has-drift={hasDrift ? 'true' : undefined}
           aria-expanded={open}
           aria-label={`On spec: ${summaryText}`}
-          onClick={() => setOpen(!open)}
+          onClick={() => {
+            const nextOpen = !open;
+            setSelectedPinId(null);
+            setOpen(nextOpen);
+            if (nextOpen) setPinsVisible(true);
+          }}
         >
           <span class={pillEarned ? 'os-paw-earned' : undefined}>
             <Icon icon={IconOnSpec} size="compact" />
@@ -273,30 +879,51 @@ function OnSpecView({ doc, data, open, setOpen, callbacks }: OnSpecViewProps) {
             <div class="os-head-actions">
               <button
                 type="button"
-                class="btn btn-secondary btn-sm"
+                class="btn-secondary btn-sm btn-icon"
                 data-action="check-now"
+                aria-label="Re-check"
+                title="Re-check"
                 disabled={busy}
                 onClick={async () => {
                   setBusy(true);
                   try { await callbacks.onCheckNow(); } finally { setBusy(false); }
                 }}
               >
-                Re-check
+                <Icon icon={IconReset} size="compact" />
               </button>
               <button
                 type="button"
-                class="btn btn-secondary btn-sm"
+                class="btn-secondary btn-sm btn-icon"
+                data-action="toggle-pins"
+                aria-pressed={pinsVisible}
+                aria-label={pinsVisible ? 'Hide pins on page' : 'Show pins on page'}
+                title={pinsVisible ? 'Hide pins on page' : 'Show pins on page'}
+                onClick={() => {
+                  setPinsVisible(v => {
+                    const next = !v;
+                    if (!next) setSelectedPinId(null);
+                    return next;
+                  });
+                }}
+              >
+                <Icon icon={pinsVisible ? IconCheck : IconHide} size="compact" />
+              </button>
+              <button
+                type="button"
+                class="btn-secondary btn-sm btn-with-ico"
                 data-action="copy-spec-report"
+                title="Copy Spec report"
                 onClick={() => void copyReport()}
               >
-                <Icon icon={IconCopy} size="compact" />
-                <span>{copied ? 'Copied Spec report' : 'Copy Spec report'}</span>
+                <Icon icon={copied ? IconSuccess : IconCopy} size="compact" />
+                <span>{copied ? 'Copied' : 'Copy report'}</span>
               </button>
               <button
                 type="button"
-                class="btn btn-ghost btn-sm"
+                class="btn-ghost btn-sm btn-icon"
                 data-action="close-on-spec"
                 aria-label="Close On spec"
+                title="Close"
                 onClick={() => setOpen(false)}
               >
                 <Icon icon={IconClose} size="compact" />
@@ -311,331 +938,23 @@ function OnSpecView({ doc, data, open, setOpen, callbacks }: OnSpecViewProps) {
           </p>
 
           {errorMsg && <p class="os-sub" role="alert">{errorMsg}</p>}
-
-          {pendingRole && (
-            <div class="os-role-prompt" data-part="role-prompt">
-              <strong>Choose your role once</strong>
-              <p class="os-sub">Saved locally in <code>~/.luci/profile.json</code> (roles only, never personal names). Used when you Excuse or Update a rule.</p>
-              <div class="os-role-choices" role="radiogroup" aria-label="Your role">
-                {REVIEWER_ROLES.map(r => (
-                  <button
-                    key={r}
-                    type="button"
-                    class={`btn btn-sm ${chosenRole === r ? 'btn-primary' : 'btn-secondary'}`}
-                    data-role-choice={r}
-                    aria-pressed={chosenRole === r}
-                    onClick={() => setChosenRole(r)}
-                  >
-                    {r}
-                  </button>
-                ))}
-              </div>
-              <div class="os-actions">
-                <button
-                  type="button"
-                  class="btn btn-primary btn-sm"
-                  data-action="role-confirm"
-                  disabled={busy}
-                  onClick={() => void confirmRoleAndContinue()}
-                >
-                  Save role &amp; continue
-                </button>
-                <button
-                  type="button"
-                  class="btn btn-ghost btn-sm"
-                  onClick={() => setPendingRole(null)}
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          )}
+          {renderRolePrompt()}
 
           {components.length > 0 && (
             <ul class="os-list" data-part="on-spec-list">
               {components.map(comp => {
-                const ruleKey = comp.ruleFile ? normalizeRuleKey(comp.ruleFile) : null;
-                const meta = ruleKey ? rulesMeta[ruleKey] ?? null : null;
-                const challenge = getRuleChallengeStatus(meta);
-                const isWhyOpen = whyOpenId === comp.id;
-                const isEditingThis = activeAction?.id === comp.id;
-
+                const pin = pinById.get(comp.id);
                 return (
-                  <li key={comp.id} class="os-row" data-part="on-spec-row" data-spec-state={comp.state} data-component-id={comp.id}>
-                    <div class="os-row-top">
-                      <div>
-                        <div class="os-comp-name">{comp.name}</div>
-                        <div class="os-comp-sel">{comp.selector}</div>
-                      </div>
-                      <span class="os-badge" data-part="on-spec-state" data-state={comp.state}>
-                        <StateIcon state={comp.state} earned={earnedIds.has(comp.id)} />
-                        <span>{SPEC_STATE_LABELS[comp.state]}</span>
-                      </span>
-                    </div>
-
-                    {comp.state === 'on-spec' && (
-                      <p class="os-sub">{SPEC_MATCHES_PHRASE}</p>
-                    )}
-
-                    {comp.state === 'drift' && (
-                      <>
-                        {comp.needsHuman && (
-                          <p class="os-sub" data-part="needs-human-note">
-                            <strong>Needs you</strong> — 2 automatic fix rounds reached. Choose Excuse, Update rule, or Send back.
-                          </p>
-                        )}
-                        {comp.differences.length > 0 && (
-                          <ul class="os-diffs">
-                            {comp.differences.slice(0, 4).map((d, i) => (
-                              <li key={i}>{formatDriftDetail(d)}</li>
-                            ))}
-                            {comp.differences.length > 4 && (
-                              <li>+{comp.differences.length - 4} more differences</li>
-                            )}
-                          </ul>
-                        )}
-                        <div class="os-actions" data-part="decision-bar">
-                          <button
-                            type="button"
-                            class="btn btn-secondary btn-sm"
-                            data-action="excuse-open"
-                            onClick={() => {
-                              setActiveAction({ id: comp.id, kind: 'excuse' });
-                              setExcuseReason('');
-                            }}
-                          >
-                            Excuse
-                          </button>
-                          {comp.ruleFile && (
-                            <button
-                              type="button"
-                              class="btn btn-secondary btn-sm"
-                              data-action="update-rule-open"
-                              onClick={() => setActiveAction({ id: comp.id, kind: 'update' })}
-                            >
-                              Update rule
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            class="btn btn-secondary btn-sm"
-                            data-action="send-back-open"
-                            onClick={() => {
-                              setActiveAction({ id: comp.id, kind: 'send-back' });
-                              setSendBackNote('');
-                            }}
-                          >
-                            Send back
-                          </button>
-                          {comp.ruleFile && (
-                            <button
-                              type="button"
-                              class="btn btn-ghost btn-sm"
-                              data-action="why-rule"
-                              aria-expanded={isWhyOpen}
-                              onClick={() => setWhyOpenId(isWhyOpen ? null : comp.id)}
-                            >
-                              Why this rule?
-                            </button>
-                          )}
-                        </div>
-                      </>
-                    )}
-
-                    {comp.state === 'excused' && (
-                      <>
-                        <p class="os-sub" data-part="excuse-reason">
-                          {comp.excuse ? `${comp.excuse.reason} — ${comp.excuse.role}, ${comp.excuse.at.slice(0, 10)}` : 'Excused'}
-                        </p>
-                        {comp.ruleFile && (
-                          <div class="os-actions">
-                            <button
-                              type="button"
-                              class="btn btn-ghost btn-sm"
-                              data-action="why-rule"
-                              aria-expanded={isWhyOpen}
-                              onClick={() => setWhyOpenId(isWhyOpen ? null : comp.id)}
-                            >
-                              Why this rule?
-                            </button>
-                          </div>
-                        )}
-                      </>
-                    )}
-
-                    {comp.state === 'no-rule' && (
-                      <div class="os-actions">
-                        <span class="os-sub">No saved rule matches this component.</span>
-                        <button
-                          type="button"
-                          class="btn btn-secondary btn-sm"
-                          data-action="add-rule"
-                          disabled={busy}
-                          onClick={async () => {
-                            setBusy(true);
-                            try { await callbacks.onAddRule({ component: comp }); } finally { setBusy(false); }
-                          }}
-                        >
-                          Add a rule?
-                        </button>
-                      </div>
-                    )}
-
-                    {challenge.challenged && challenge.message && comp.ruleFile && (
-                      <div class="os-challenge" data-part="challenge-banner">
-                        <span>{challenge.message}</span>
-                        <div class="os-actions">
-                          <button
-                            type="button"
-                            class="btn btn-secondary btn-sm"
-                            data-action="challenge-update-rule"
-                            onClick={() => setActiveAction({ id: comp.id, kind: 'update' })}
-                          >
-                            Update rule
-                          </button>
-                          <button
-                            type="button"
-                            class="btn btn-ghost btn-sm"
-                            data-action="mark-reviewed"
-                            disabled={busy}
-                            onClick={() => void withRoleCheck('Keep as is (reviewed)', async (role) => {
-                              await callbacks.onMarkReviewed({ ruleFile: comp.ruleFile!, role });
-                            })}
-                          >
-                            Keep as is (reviewed)
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {isEditingThis && activeAction?.kind === 'excuse' && (
-                      <div class="os-inline-box" data-part="excuse-box">
-                        <label class="os-sub" for={`excuse-${comp.id}`}>Reason (required)</label>
-                        <input
-                          id={`excuse-${comp.id}`}
-                          type="text"
-                          data-part="excuse-input"
-                          placeholder="Why is this difference intentional?"
-                          value={excuseReason}
-                          onInput={(e: Event) => setExcuseReason((e.currentTarget as HTMLInputElement).value)}
-                        />
-                        <div class="os-actions">
-                          <button
-                            type="button"
-                            class="btn btn-primary btn-sm"
-                            data-action="excuse-confirm"
-                            disabled={busy || excuseReason.trim().length === 0}
-                            onClick={() => void withRoleCheck('Excuse', async (role) => {
-                              await callbacks.onExcuse({ componentId: comp.id, reason: excuseReason.trim(), role });
-                              setActiveAction(null);
-                              setExcuseReason('');
-                            })}
-                          >
-                            Save excuse
-                          </button>
-                          <button type="button" class="btn btn-ghost btn-sm" onClick={() => setActiveAction(null)}>
-                            Cancel
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {isEditingThis && activeAction?.kind === 'update' && comp.ruleFile && (
-                      <div class="os-inline-box" data-part="update-rule-confirm-box">
-                        <p class="os-sub">Save the current build as the rule for <strong>{comp.name}</strong>? This updates <code>{comp.ruleFile}</code>.</p>
-                        <div class="os-actions">
-                          <button
-                            type="button"
-                            class="btn btn-primary btn-sm"
-                            data-action="update-rule-confirm"
-                            disabled={busy}
-                            onClick={() => void withRoleCheck('Update rule', async (role) => {
-                              await callbacks.onUpdateRule({
-                                componentId: comp.id,
-                                ruleFile: comp.ruleFile!,
-                                selector: comp.selector,
-                                role
-                              });
-                              setActiveAction(null);
-                            })}
-                          >
-                            Confirm update
-                          </button>
-                          <button type="button" class="btn btn-ghost btn-sm" onClick={() => setActiveAction(null)}>
-                            Cancel
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {isEditingThis && activeAction?.kind === 'send-back' && (
-                      <div class="os-inline-box" data-part="send-back-box">
-                        <label class="os-sub" for={`sendback-${comp.id}`}>Note for your agent (optional)</label>
-                        <input
-                          id={`sendback-${comp.id}`}
-                          type="text"
-                          data-part="send-back-input"
-                          placeholder="e.g. Use the 16px token from our spacing scale"
-                          value={sendBackNote}
-                          onInput={(e: Event) => setSendBackNote((e.currentTarget as HTMLInputElement).value)}
-                        />
-                        <div class="os-actions">
-                          <button
-                            type="button"
-                            class="btn btn-primary btn-sm"
-                            data-action="send-back-confirm"
-                            disabled={busy}
-                            onClick={async () => {
-                              setBusy(true);
-                              setErrorMsg(null);
-                              try {
-                                await callbacks.onSendBack({
-                                  componentId: comp.id,
-                                  ...(sendBackNote.trim() ? { note: sendBackNote.trim() } : {}),
-                                  role: profile.role
-                                });
-                                setActiveAction(null);
-                                setSendBackNote('');
-                              } catch (err) {
-                                setErrorMsg(err instanceof Error ? err.message : String(err));
-                              } finally {
-                                setBusy(false);
-                              }
-                            }}
-                          >
-                            Send to agent
-                          </button>
-                          <button type="button" class="btn btn-ghost btn-sm" onClick={() => setActiveAction(null)}>
-                            Cancel
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {isWhyOpen && comp.ruleFile && (
-                      <div class="os-why" data-part="why-rule-card">
-                        <strong>Why this rule?</strong>
-                        <span>Rule file: <code>{comp.ruleFile}</code></span>
-                        {meta ? (
-                          <>
-                            <span>Origin: {formatRuleOrigin(meta)}</span>
-                            <span>Confirmed by: {meta.confirmedByRole} on {meta.confirmedAt.slice(0, 10)}</span>
-                            {meta.history.length > 0 && (
-                              <ul class="os-history">
-                                {meta.history.slice(-8).map((entry, idx) => (
-                                  <li key={idx}>
-                                    <strong>{entry.kind}</strong> ({entry.role}, {entry.at.slice(0, 10)})
-                                    {entry.reason ? ` — ${entry.reason}` : entry.note ? ` — ${entry.note}` : ''}
-                                  </li>
-                                ))}
-                              </ul>
-                            )}
-                          </>
-                        ) : (
-                          <span>Origin: Saved in .luci/design/</span>
-                        )}
-                      </div>
-                    )}
+                  <li
+                    key={comp.id}
+                    class="os-row"
+                    data-part="on-spec-row"
+                    data-spec-state={comp.state}
+                    data-component-id={comp.id}
+                    onPointerEnter={() => { if (pin) setHoveredId(comp.id); }}
+                    onPointerLeave={() => setHoveredId(prev => (prev === comp.id ? null : prev))}
+                  >
+                    {renderComponentBody(comp, pin?.snippet ?? '', 'list')}
                   </li>
                 );
               })}
@@ -647,7 +966,7 @@ function OnSpecView({ doc, data, open, setOpen, callbacks }: OnSpecViewProps) {
   );
 }
 
-/** Mount the calm On spec pill, panel, and optional hover badge in its own shadow root. */
+/** Mount the calm On spec pill, on-page pins, overview panel, and optional hover badge in its own shadow root. */
 export function mountOnSpec(options: OnSpecMountOptions): OnSpecHandle {
   const doc = options.doc ?? document;
   loadFonts(doc);
@@ -663,6 +982,8 @@ export function mountOnSpec(options: OnSpecMountOptions): OnSpecHandle {
 
   let data: OnSpecStateView = { ...options.initial };
   let isOpen = false;
+  let revealSeq = 0;
+  let revealReq: RevealRequest | null = null;
 
   const draw = () => {
     render(
@@ -671,6 +992,7 @@ export function mountOnSpec(options: OnSpecMountOptions): OnSpecHandle {
         data={data}
         open={isOpen}
         setOpen={(v) => { isOpen = v; draw(); }}
+        revealReq={revealReq}
         callbacks={options.callbacks}
       />,
       mountEl
@@ -683,6 +1005,11 @@ export function mountOnSpec(options: OnSpecMountOptions): OnSpecHandle {
     host,
     update(next) {
       data = { ...data, ...next };
+      draw();
+    },
+    revealPins(opts = {}) {
+      revealSeq += 1;
+      revealReq = { seq: revealSeq, ...opts };
       draw();
     },
     open() {

@@ -44,7 +44,7 @@ import { ButtonSpinner, Loading, nextPaint } from './loading.js';
 import { projectLabel } from './projectLabel.js';
 import { ModeSwitch, type ModeSwitchProps } from './modeSwitch.js';
 import {
-  Button, COPY, EmptyState, Icon, IconBasket, IconCheck, IconClose, IconColour, IconComponent, IconCopy, IconDownload, IconInfo, IconPage,
+  Button, COPY, EmptyState, Icon, IconBasket, IconCheck, IconClose, IconColour, IconComponent, IconCopy, IconDownload, IconInfo, IconOnSpec, IconPage,
   IconSpacing, IconSuccess, IconText, LUCI_REPO_URL, Mascot, RepoButton, Select, useShortcuts, type LucideIcon, type MascotPose
 } from '@luci-dev/ui';
 import { AppearanceControls, LuciLogo, useUiPrefs } from './theme.js';
@@ -132,6 +132,8 @@ export interface ToolbarProps {
   store?: StorageLike;
   /** On spec settings & local user role (v0.7). */
   onSpecSettings?: OnSpecSettingsBridge;
+  /** Reveals & focuses a component's On spec pin on the page (v0.7). */
+  onViewOnSpec?: (selector?: string) => void;
 }
 
 /** The check being watched, kept for this tab so a reload picks it up again (v0.4). */
@@ -267,33 +269,176 @@ function SaveButton(props: {
 export interface ProposedRule { path: string; existed: boolean; rule: string }
 
 /**
- * "Make it a rule" (v0.3.2): the capture is saved into the project, then a rule pointing at it is
- * proposed in .luci/memory/proposed/; the person keeps it by moving the line into rules.md.
+ * Grouped project actions for Capture preview: Save to project (+ Saved/Unsave/Remove states),
+ * Make it a rule, and On spec pin link — kept cleanly separated from the 4 quick icon buttons.
  */
-function RuleButton(props: { make: () => Promise<ProposedRule> }) {
-  const [state, setState] = useState<{ busy?: boolean; done?: ProposedRule; error?: string }>({});
-  const run = async () => {
-    setState({ busy: true });
+function ProjectActions(props: {
+  save?: () => Promise<{ path: string; replaced: boolean }>;
+  unsave?: () => Promise<void>;
+  makeRule?: () => Promise<ProposedRule>;
+  currentSnapshot?: string;
+  projectName?: string;
+  onDownload?: () => void;
+  onViewOnSpec?: () => void;
+}) {
+  const [saveState, setSaveState] = useState<{
+    busy?: boolean;
+    removing?: boolean;
+    confirmRemove?: boolean;
+    done?: string;
+    replaced?: boolean;
+    savedSnapshot?: string;
+    removedMsg?: string;
+    error?: string;
+  }>({});
+  const [ruleState, setRuleState] = useState<{ busy?: boolean; done?: ProposedRule; error?: string }>({});
+
+  const isSavedCurrent = Boolean(saveState.done) && (props.currentSnapshot === undefined || saveState.savedSnapshot === props.currentSnapshot);
+
+  const runSave = async () => {
+    if (!props.save) return;
+    setSaveState({ busy: true });
     try {
-      setState({ done: await props.make() });
+      const r = await props.save();
+      setSaveState({
+        done: `${r.replaced ? 'Replaced' : 'Saved'} ${r.path}`,
+        replaced: r.replaced,
+        savedSnapshot: props.currentSnapshot
+      });
     } catch (err) {
-      setState({ error: err instanceof Error ? err.message : String(err) });
+      setSaveState({ error: err instanceof Error ? err.message : String(err) });
     }
   };
+
+  const runUnsave = async () => {
+    if (!props.unsave) return;
+    if (saveState.replaced && !saveState.confirmRemove) {
+      setSaveState(prev => ({ ...prev, confirmRemove: true }));
+      return;
+    }
+    setSaveState(prev => ({ ...prev, removing: true, confirmRemove: false, error: undefined }));
+    try {
+      await props.unsave();
+      setSaveState({ removedMsg: 'Removed from project' });
+    } catch (err) {
+      setSaveState(prev => ({ ...prev, removing: false, error: err instanceof Error ? err.message : String(err) }));
+    }
+  };
+
+  const runMakeRule = async () => {
+    if (!props.makeRule) return;
+    setRuleState({ busy: true });
+    try {
+      setRuleState({ done: await props.makeRule() });
+    } catch (err) {
+      setRuleState({ error: err instanceof Error ? err.message : String(err) });
+    }
+  };
+
+  const label = props.projectName ? `Save to ${props.projectName}` : 'Save to project';
+  const title = props.projectName
+    ? `Into ${props.projectName}/.luci/design/, where your agent reads it`
+    : "Into the project's .luci/design/, where your agent reads it";
+
   return (
-    <>
-      <button type="button" class="btn-secondary" data-action="make-rule" disabled={state.busy || Boolean(state.done)}
-        title="Save it into the project and propose a rule for .luci/rules.md that points at it; you review the rule before it counts" onClick={() => void run()}>
-        {state.busy ? <><ButtonSpinner />Proposing…</> : state.done ? 'Rule proposed' : 'Make it a rule'}
-      </button>
-      {state.error && <span class="error" data-part="rule-error">{state.error}</span>}
-      {state.done && (
-        <div class="stack rule" data-part="rule">
-          <span class="dim">{state.done.existed ? 'This rule is already waiting for your review' : 'Proposed for your review'} in <code>{state.done.path}</code> (the capture is saved too). To keep it, move this line into <code>.luci/rules.md</code>; Luci never edits rules.md itself.</span>
-          <code data-part="rule-text">{state.done.rule}</code>
+    <div class="project-actions" data-part="project-actions">
+      <div class="project-actions-row">
+        {props.save && (
+          <button
+            type="button"
+            class={`btn-secondary btn-sm${isSavedCurrent ? ' btn-with-ico' : ''}`}
+            data-action="save-to-project"
+            data-saved={isSavedCurrent ? 'true' : undefined}
+            disabled={saveState.busy || saveState.removing || isSavedCurrent}
+            title={title}
+            onClick={(e) => { e.stopPropagation(); void runSave(); }}
+          >
+            {saveState.busy ? <><ButtonSpinner />Saving…</> : isSavedCurrent ? <><Icon icon={IconSuccess} size="compact" />Saved to project</> : label}
+          </button>
+        )}
+        {saveState.done && props.unsave && !saveState.confirmRemove && (
+          <button
+            type="button"
+            class="btn-ghost btn-sm"
+            data-action="unsave-from-project"
+            disabled={saveState.busy || saveState.removing}
+            onClick={(e) => { e.stopPropagation(); void runUnsave(); }}
+          >
+            {saveState.removing ? 'Removing…' : saveState.replaced ? 'Remove' : 'Unsave'}
+          </button>
+        )}
+        {saveState.done && props.unsave && saveState.confirmRemove && (
+          <>
+            <button
+              type="button"
+              class="btn-secondary btn-sm"
+              data-action="confirm-unsave"
+              disabled={saveState.removing}
+              onClick={(e) => { e.stopPropagation(); void runUnsave(); }}
+            >
+              Confirm remove
+            </button>
+            <button
+              type="button"
+              class="btn-ghost btn-sm"
+              onClick={(e) => { e.stopPropagation(); setSaveState(prev => ({ ...prev, confirmRemove: false })); }}
+            >
+              Cancel
+            </button>
+          </>
+        )}
+        {props.makeRule && (
+          <button
+            type="button"
+            class="btn-secondary btn-sm"
+            data-action="make-rule"
+            disabled={ruleState.busy || Boolean(ruleState.done)}
+            title="Save it into the project and propose a rule for .luci/rules.md that points at it; you review the rule before it counts"
+            onClick={(e) => { e.stopPropagation(); void runMakeRule(); }}
+          >
+            {ruleState.busy ? <><ButtonSpinner />Proposing…</> : ruleState.done ? 'Rule proposed' : 'Make it a rule'}
+          </button>
+        )}
+      </div>
+
+      {(saveState.done || saveState.removedMsg) && (
+        <div class="project-actions-meta">
+          {saveState.done && <span class="dim" data-part="saved">{saveState.done}</span>}
+          {saveState.removedMsg && <span class="dim" data-part="unsaved">{saveState.removedMsg}</span>}
+          {saveState.done && props.onViewOnSpec && (
+            <button
+              type="button"
+              class="btn-ghost btn-sm btn-with-ico"
+              data-action="view-on-spec-pin"
+              title="Highlight this component's On spec pin on the page"
+              onClick={(e) => { e.stopPropagation(); props.onViewOnSpec!(); }}
+            >
+              <Icon icon={IconOnSpec} size="compact" />
+              <span>Show on page</span>
+            </button>
+          )}
         </div>
       )}
-    </>
+
+      {saveState.error && (
+        <div class="project-actions-meta">
+          <span class="error" data-part="save-error">{saveState.error}</span>
+          {props.onDownload && (
+            <button type="button" class="btn-secondary btn-sm" data-action="download-fallback" onClick={props.onDownload}>
+              Download file instead
+            </button>
+          )}
+        </div>
+      )}
+
+      {ruleState.error && <span class="error" data-part="rule-error">{ruleState.error}</span>}
+      {ruleState.done && (
+        <div class="stack rule" data-part="rule">
+          <span class="dim">{ruleState.done.existed ? 'This rule is already waiting for your review' : 'Proposed for your review'} in <code>{ruleState.done.path}</code> (the capture is saved too). To keep it, move this line into <code>.luci/rules.md</code>; Luci never edits rules.md itself.</span>
+          <code data-part="rule-text">{ruleState.done.rule}</code>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -2270,20 +2415,23 @@ export function Toolbar(props: ToolbarProps) {
                     <Button variant="secondary" size="md" iconOnly tipAbove icon={added ? IconSuccess : IconBasket} data-action="add-to-basket"
                       label={added ? COPY.capture.actions.inBasket : COPY.capture.actions.addToBasket} onClick={() => { if (added) openBasket(); else void addCurrent(); }} />
                     {tool && <Button variant="secondary" size="md" iconOnly tipAbove icon={TOOL_ICONS[tool]} data-action="pick-again" label={COPY.capture.actions.pickAgain} onClick={() => startPicking(tool)} />}
-                    {props.saveToProject && output && (
-                      <SaveButton
-                        save={saveAll}
-                        {...(unsaveAll ? { unsave: unsaveAll } : {})}
-                        currentSnapshot={luciMarkdown}
-                        onDownload={sectionFiles.length ? downloadZip : download}
-                        projectName={activeProject?.name}
-                        key={output.fileName}
-                      />
-                    )}
-                    {props.makeRule && output && output.capture.meta.scope === 'component' && (
-                      <RuleButton make={() => props.makeRule!(output.fileName, luciMarkdown)} key={`rule ${output.fileName}`} />
-                    )}
                   </div>
+                  {output && (props.saveToProject || (props.makeRule && output.capture.meta.scope === 'component')) && (
+                    <ProjectActions
+                      {...(props.saveToProject ? { save: saveAll } : {})}
+                      {...(unsaveAll ? { unsave: unsaveAll } : {})}
+                      {...(props.makeRule && output.capture.meta.scope === 'component'
+                        ? { makeRule: () => props.makeRule!(output.fileName, luciMarkdown) }
+                        : {})}
+                      {...(props.onViewOnSpec && output.capture.meta.scope === 'component'
+                        ? { onViewOnSpec: () => props.onViewOnSpec!(output.capture.meta.selector) }
+                        : {})}
+                      currentSnapshot={luciMarkdown}
+                      onDownload={sectionFiles.length ? downloadZip : download}
+                      projectName={activeProject?.name}
+                      key={output.fileName}
+                    />
+                  )}
                 </div>
               </>
             ) : (
