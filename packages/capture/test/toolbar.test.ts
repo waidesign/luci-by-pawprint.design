@@ -924,11 +924,11 @@ describe('extension branding, settings panel and the brand kit themes', { timeou
 
     await page.click('[data-action="save-to-project"]');
     expect(await page.locator('[data-part="save-error"]').innerText()).toContain('Could not reach luci serve at http://127.0.0.1:4550');
-    expect(await page.locator('.actions [data-action="download-fallback"]').innerText()).toBe('Download file instead');
+    expect(await page.locator('[data-part="project-actions"] [data-action="download-fallback"]').innerText()).toBe('Download file instead');
 
     const [previewDownload] = await Promise.all([
       page.waitForEvent('download'),
-      page.click('.actions [data-action="download-fallback"]')
+      page.click('[data-part="project-actions"] [data-action="download-fallback"]')
     ]);
     expect(previewDownload.suggestedFilename()).toBe(fileName);
 
