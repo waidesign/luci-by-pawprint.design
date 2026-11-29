@@ -220,7 +220,7 @@ function SaveButton(props: {
           {props.unsave && !state.confirmRemove && (
             <button
               type="button"
-              class="btn-ghost btn-sm"
+              class="btn-danger btn-sm"
               data-action="unsave-from-project"
               disabled={state.busy || state.removing}
               onClick={(e) => { e.stopPropagation(); void runUnsave(); }}
@@ -232,7 +232,7 @@ function SaveButton(props: {
             <>
               <button
                 type="button"
-                class="btn-secondary btn-sm"
+                class="btn-danger btn-sm"
                 data-action="confirm-unsave"
                 disabled={state.removing}
                 onClick={(e) => { e.stopPropagation(); void runUnsave(); }}
@@ -359,7 +359,7 @@ function ProjectActions(props: {
         {saveState.done && props.unsave && !saveState.confirmRemove && (
           <button
             type="button"
-            class="btn-ghost btn-sm"
+            class="btn-danger btn-sm"
             data-action="unsave-from-project"
             disabled={saveState.busy || saveState.removing}
             onClick={(e) => { e.stopPropagation(); void runUnsave(); }}
@@ -371,7 +371,7 @@ function ProjectActions(props: {
           <>
             <button
               type="button"
-              class="btn-secondary btn-sm"
+              class="btn-danger btn-sm"
               data-action="confirm-unsave"
               disabled={saveState.removing}
               onClick={(e) => { e.stopPropagation(); void runUnsave(); }}
