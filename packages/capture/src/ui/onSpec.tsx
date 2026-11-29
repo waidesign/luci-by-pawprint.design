@@ -117,7 +117,8 @@ function findLiveElement(doc: Document, selector: string): Element | null {
 
 function elementSnippet(el: Element | null): string {
   if (!el) return '';
-  const raw = (el.getAttribute('aria-label') || el.textContent || '').trim().replace(/\s+/g, ' ');
+  const text = el.getAttribute('aria-label') || (el as HTMLElement).innerText || el.textContent || '';
+  const raw = text.trim().replace(/\s+/g, ' ');
   return raw.length > 36 ? `${raw.slice(0, 35)}…` : raw;
 }
 
@@ -141,22 +142,38 @@ interface RevealRequest {
   openPopover?: boolean;
 }
 
-interface OnSpecViewProps {
-  doc: Document;
+interface ExternalSnapshot {
   data: OnSpecStateView;
   open: boolean;
-  setOpen: (v: boolean) => void;
   revealReq: RevealRequest | null;
+}
+
+interface OnSpecStore {
+  get(): ExternalSnapshot;
+  setOpen(v: boolean): void;
+  subscribe(fn: () => void): () => void;
+}
+
+interface OnSpecViewProps {
+  doc: Document;
+  store: OnSpecStore;
   callbacks: OnSpecCallbacks;
 }
 
-function OnSpecView({ doc, data, open, setOpen, revealReq, callbacks }: OnSpecViewProps) {
+function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
   const win = doc.defaultView ?? window;
+  const [snap, setSnap] = useState<ExternalSnapshot>(() => store.get());
+  useEffect(() => store.subscribe(() => setSnap(store.get())), [store]);
+  const { data, open, revealReq } = snap;
+  const setOpen = (v: boolean) => store.setOpen(v);
+
   const { state, rulesMeta, report, settings, profile } = data;
   const components = state.components;
   const [side, setSide] = useState<'left' | 'right'>(() => (readUiPrefs(doc).dock === 'left' ? 'right' : 'left'));
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [checkState, setCheckState] = useState<'idle' | 'checking' | 'done'>('idle');
+  const checkDoneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [whyOpenId, setWhyOpenId] = useState<string | null>(null);
   const [activeAction, setActiveAction] = useState<{ id: string; kind: 'excuse' | 'update' | 'send-back' } | null>(null);
@@ -263,11 +280,11 @@ function OnSpecView({ doc, data, open, setOpen, revealReq, callbacks }: OnSpecVi
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (selectedPinId) { setSelectedPinId(null); return; }
-      if (open) setOpen(false);
+      if (open) store.setOpen(false);
     };
     doc.addEventListener('keydown', onKey, true);
     return () => doc.removeEventListener('keydown', onKey, true);
-  }, [doc, selectedPinId, open, setOpen]);
+  }, [doc, selectedPinId, open, store]);
 
   useEffect(() => {
     if (!settings.hoverBadge || !callbacks.verdictForElement) {
@@ -346,6 +363,37 @@ function OnSpecView({ doc, data, open, setOpen, revealReq, callbacks }: OnSpecVi
       setPendingRole(null);
       await action.run(chosenRole);
     } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  useEffect(() => () => {
+    if (checkDoneTimerRef.current) clearTimeout(checkDoneTimerRef.current);
+  }, []);
+
+  const runCheckNow = async () => {
+    if (busy || checkState === 'checking') return;
+    if (checkDoneTimerRef.current) {
+      clearTimeout(checkDoneTimerRef.current);
+      checkDoneTimerRef.current = null;
+    }
+    setBusy(true);
+    setCheckState('checking');
+    setErrorMsg(null);
+    try {
+      await Promise.all([
+        callbacks.onCheckNow(),
+        new Promise<void>(resolve => setTimeout(resolve, 260))
+      ]);
+      setCheckState('done');
+      checkDoneTimerRef.current = setTimeout(() => {
+        checkDoneTimerRef.current = null;
+        setCheckState('idle');
+      }, 1600);
+    } catch (err) {
+      setCheckState('idle');
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
@@ -781,8 +829,9 @@ function OnSpecView({ doc, data, open, setOpen, revealReq, callbacks }: OnSpecVi
         />
       )}
 
-      {/* Annotate-style on-page component pins */}
+      {/* Annotate-style on-page component pins (only while their element is inside the viewport) */}
       {pinsVisible && livePins.map(({ comp, rect, snippet }) => {
+        if (rect.bottom <= 0 || rect.top >= vh || rect.right <= 0 || rect.left >= vw) return null;
         const pinLeft = clamp(rect.right - 14, 8, vw - 52);
         const pinTop = clamp(rect.top - 14, 8, vh - 36);
         const isSelected = selectedPinId === comp.id;
@@ -879,17 +928,18 @@ function OnSpecView({ doc, data, open, setOpen, revealReq, callbacks }: OnSpecVi
             <div class="os-head-actions">
               <button
                 type="button"
-                class="btn-secondary btn-sm btn-icon"
+                class={`btn-secondary btn-sm btn-icon${checkState === 'done' ? ' os-btn-done' : ''}`}
                 data-action="check-now"
-                aria-label="Re-check"
-                title="Re-check"
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  try { await callbacks.onCheckNow(); } finally { setBusy(false); }
-                }}
+                data-check-state={checkState}
+                aria-busy={checkState === 'checking' ? 'true' : undefined}
+                aria-label={checkState === 'checking' ? 'Checking' : checkState === 'done' ? 'Checked' : 'Re-check'}
+                title={checkState === 'checking' ? 'Checking…' : checkState === 'done' ? 'Checked just now' : 'Re-check'}
+                disabled={busy || checkState === 'checking'}
+                onClick={() => void runCheckNow()}
               >
-                <Icon icon={IconReset} size="compact" />
+                <span class={checkState === 'checking' ? 'os-spin' : undefined}>
+                  <Icon icon={checkState === 'done' ? IconSuccess : IconReset} size="compact" />
+                </span>
               </button>
               <button
                 type="button"
@@ -932,9 +982,13 @@ function OnSpecView({ doc, data, open, setOpen, revealReq, callbacks }: OnSpecVi
           </div>
 
           <p class="os-summary" data-part="on-spec-summary">
-            {components.length === 0
-              ? 'No components checked yet. Save a component rule in Capture or edit a ruled component.'
-              : `${summaryText} · ${components.every(c => c.state === 'on-spec') ? SPEC_MATCHES_PHRASE : `Widths: ${state.widths.map(w => `${w}px`).join(', ')}`}`}
+            {checkState === 'checking'
+              ? 'Checking components…'
+              : checkState === 'done'
+                ? `${summaryText} · Checked just now`
+                : components.length === 0
+                  ? 'No components checked yet. Save a component rule in Capture or edit a ruled component.'
+                  : `${summaryText} · ${components.every(c => c.state === 'on-spec') ? SPEC_MATCHES_PHRASE : `Widths: ${state.widths.map(w => `${w}px`).join(', ')}`}`}
           </p>
 
           {errorMsg && <p class="os-sub" role="alert">{errorMsg}</p>}
@@ -971,6 +1025,9 @@ export function mountOnSpec(options: OnSpecMountOptions): OnSpecHandle {
   const doc = options.doc ?? document;
   loadFonts(doc);
 
+  // One On spec host per document
+  doc.querySelectorAll(ON_SPEC_TAG).forEach(el => el.remove());
+
   const host = doc.createElement(ON_SPEC_TAG);
   host.setAttribute(LUCI_UI_ATTRIBUTE, '');
   const root = host.attachShadow({ mode: 'open' });
@@ -980,47 +1037,50 @@ export function mountOnSpec(options: OnSpecMountOptions): OnSpecHandle {
   root.append(style, mountEl);
   doc.documentElement.appendChild(host);
 
-  let data: OnSpecStateView = { ...options.initial };
-  let isOpen = false;
+  let snap: ExternalSnapshot = {
+    data: { ...options.initial },
+    open: false,
+    revealReq: null
+  };
   let revealSeq = 0;
-  let revealReq: RevealRequest | null = null;
+  const listeners = new Set<() => void>();
+  const emit = () => { for (const fn of listeners) fn(); };
 
-  const draw = () => {
-    render(
-      <OnSpecView
-        doc={doc}
-        data={data}
-        open={isOpen}
-        setOpen={(v) => { isOpen = v; draw(); }}
-        revealReq={revealReq}
-        callbacks={options.callbacks}
-      />,
-      mountEl
-    );
+  const store: OnSpecStore = {
+    get: () => snap,
+    setOpen(v: boolean) {
+      if (snap.open === v) return;
+      snap = { ...snap, open: v };
+      emit();
+    },
+    subscribe(fn: () => void) {
+      listeners.add(fn);
+      return () => { listeners.delete(fn); };
+    }
   };
 
-  draw();
+  // Mount Preact root ONCE; all subsequent updates flow through React/Preact state via `store`
+  render(<OnSpecView doc={doc} store={store} callbacks={options.callbacks} />, mountEl);
 
   return {
     host,
     update(next) {
-      data = { ...data, ...next };
-      draw();
+      snap = { ...snap, data: { ...snap.data, ...next } };
+      emit();
     },
     revealPins(opts = {}) {
       revealSeq += 1;
-      revealReq = { seq: revealSeq, ...opts };
-      draw();
+      snap = { ...snap, revealReq: { seq: revealSeq, ...opts } };
+      emit();
     },
     open() {
-      isOpen = true;
-      draw();
+      store.setOpen(true);
     },
     close() {
-      isOpen = false;
-      draw();
+      store.setOpen(false);
     },
     destroy() {
+      listeners.clear();
       render(null, mountEl);
       host.remove();
     }

@@ -484,12 +484,24 @@ export const ON_SPEC_CSS = `
   0% { opacity: 0.45; transform: translateY(-2px) scale(0.92); }
   100% { opacity: 1; transform: translateY(0) scale(1); }
 }
+@keyframes luci-os-spin {
+  to { transform: rotate(-360deg); }
+}
 .os-paw-earned {
   display: inline-flex;
   animation: luci-paw-settle 200ms ease-out both;
 }
+.os-spin {
+  display: inline-flex;
+  animation: luci-os-spin 0.8s linear infinite;
+}
+.luci-theme button.os-btn-done,
+.luci-theme button.os-btn-done:hover:not(:disabled) {
+  background: var(--luci-color-success-bg);
+  color: var(--luci-color-success);
+}
 @media (prefers-reduced-motion: reduce) {
-  .os-paw-earned { animation: none; }
+  .os-paw-earned, .os-spin { animation: none; }
 }
 .luci-theme button.os-pill {
   position: fixed;

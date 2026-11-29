@@ -610,6 +610,13 @@ describe('dev toolbar with luci serve (M6 Done when, automated)', { timeout: 90_
     expect(await page.locator('[data-action="save-to-project"]').innerText()).toContain('Saved to project');
     expect(await page.locator('[data-action="unsave-from-project"]').innerText()).toBe('Unsave');
     expect(await page.locator('[data-action="view-on-spec-pin"]').count()).toBe(1);
+    // Clicking "Show on page" reveals the pin popover without duplicating the On spec tree or pill
+    await page.locator('[data-part="on-spec-pill"]').waitFor();
+    await page.click('[data-action="view-on-spec-pin"]');
+    await page.locator('[data-part="on-spec-popover"]').waitFor();
+    expect(await page.locator('[data-part="on-spec-pill"]').count()).toBe(1);
+    expect(await page.locator('[data-part="on-spec-pin"]').count()).toBe(1);
+    await page.click('[data-action="close-popover"]');
     const name = savedMsg.replace(/^Saved \.luci\/design\//, '');
     expect(fs.existsSync(path.join(dir, '.luci', 'design', name))).toBe(true);
     expect(JSON.parse(await mcp('list_captures'))).toEqual([expect.objectContaining({ file: name, scope: 'component' })]);

@@ -179,6 +179,18 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       expect(copyBox && copyBox.height).toBeLessThan(40);
       expect(await page.locator('[data-action="check-now"]').getAttribute('aria-label')).toBe('Re-check');
 
+      // Re-check shows loading ("checking") then "done" feedback
+      await page.locator('[data-action="check-now"]').click();
+      await page.locator('[data-action="check-now"][data-check-state="done"]').waitFor();
+      expect(await page.locator('[data-part="on-spec-summary"]').innerText()).toContain('Checked just now');
+
+      // Hide pins on page removes every pin cleanly (never leaves orphaned duplicate pins)
+      await page.locator('[data-action="toggle-pins"]').click();
+      expect(await page.locator('[data-part="on-spec-pin"]').count()).toBe(0);
+      expect(await page.locator('[data-part="on-spec-pill"]').count()).toBe(1);
+      await page.locator('[data-action="toggle-pins"]').click();
+      expect(await page.locator('[data-part="on-spec-pin"]').count()).toBe(1);
+
       // 1-click "Why this rule?" shows origin, confirming role, and history
       await page.locator('[data-action="why-rule"]').first().click();
       await page.locator('[data-part="why-rule-card"]').waitFor();
