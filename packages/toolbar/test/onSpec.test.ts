@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
 import { chromium, type Browser } from 'playwright';
-import { DesignStore, SpecStore, initProject, readOnSpecConfig, readUserRole } from '@luci-dev/brain';
+import { DesignStore, SpecStore, initProject, readOnSpecConfig, readUpdatePreferences, readUserRole } from '@luci-dev/brain';
 import { SkillRegistry } from '@luci-dev/skills';
 import { startBridge } from '../../cli/src/serve/bridge.js';
 import { serveApp, type AppServer } from '../../feedback/test/app.js';
@@ -247,6 +247,83 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       await page.hover('main a.cta');
       await page.locator('[data-part="on-spec-hover-badge"]').waitFor();
       expect(await page.locator('[data-part="on-spec-hover-badge"]').innerText()).toMatch(/On spec|Drift|Excused|No rule/);
+    } finally {
+      await ctx.close();
+      await bridge.close();
+    }
+  });
+
+  it('shows Update Available banner with release notes, dismisses it, and manages Updates settings in Dev Settings', async () => {
+    const fakeHome = makeTempDir('luci-home-updates-e2e-');
+    process.env['LUCI_HOME'] = fakeHome;
+
+    const dir = makeTempDir('luci-updates-e2e-');
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'demo' }));
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+
+    let upgraded = false;
+    const bridge = await startBridge({
+      projectDir: dir,
+      port: 0,
+      toolbarScript: () => bundle,
+      entryFile: '/usr/local/lib/node_modules/@luci-dev/cli/dist/bin.js',
+      fetchImpl: async (url) => ({
+        ok: true,
+        status: 200,
+        json: async () => url.includes('registry.npmjs.org')
+          ? { version: '9.9.0' }
+          : { tag_name: 'v9.9.0', body: '- Live On spec checks\n- Built-in update notifications', html_url: 'https://github.com/waidesign/Luci/releases/tag/v9.9.0' }
+      }),
+      upgradeRunner: () => {
+        upgraded = true;
+        return { status: 0, stdout: 'updated', stderr: '' };
+      }
+    });
+
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await ctx.addInitScript({ content: `window.__LUCI_BRIDGE__ = ${JSON.stringify(bridge.url)};\n${bundle}` });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(8000);
+    try {
+      await page.goto(`${app.origin}/`, { waitUntil: 'load' });
+      await page.locator('button.menu-btn').waitFor();
+
+      // Update Available banner appears automatically when a newer CLI release exists
+      const banner = page.locator('[data-part="update-banner"]');
+      await banner.waitFor({ timeout: 10_000 });
+      expect(await banner.innerText()).toContain('Luci v9.9.0 is available');
+
+      // Expand "What's new" to see release notes
+      await page.click('[data-action="banner-toggle-notes"]');
+      const notes = page.locator('[data-part="banner-release-notes"]');
+      await notes.waitFor();
+      expect(await notes.innerText()).toContain('Live On spec checks');
+
+      // Dismiss banner persists dismissedVersion in ~/.luci/profile.json
+      await page.click('[data-action="dismiss-update-banner"]');
+      await banner.waitFor({ state: 'detached' });
+      await page.waitForTimeout(200);
+      expect(readUpdatePreferences(fakeHome).dismissedVersion).toBe('9.9.0');
+
+      // Open Dev Settings and toggle Auto-update CLI & Check for updates, then trigger Update now
+      await page.locator('button.menu-btn').click();
+      await page.locator('[data-part="updates-settings"]').waitFor();
+      await page.click('[data-action="updates-auto-on"]');
+      await page.click('[data-action="updates-check-off"]');
+      await page.waitForTimeout(200);
+      expect(readUpdatePreferences(fakeHome)).toEqual({
+        check: false,
+        auto: true,
+        dismissedVersion: '9.9.0'
+      });
+
+      await page.click('[data-action="updates-check-on"]');
+      await page.click('[data-action="check-updates"]');
+      await page.locator('[data-action="apply-update"]').waitFor();
+      await page.click('[data-action="apply-update"]');
+      await page.locator('[data-part="update-apply-result"]').waitFor();
+      expect(upgraded).toBe(true);
+      expect(await page.locator('[data-part="update-apply-result"]').innerText()).toContain('Updated Luci');
     } finally {
       await ctx.close();
       await bridge.close();

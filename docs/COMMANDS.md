@@ -106,6 +106,7 @@ Check whether changed components match your saved rules, print the Spec report, 
 | :--- | :--- |
 | `luci doctor` | Check the install and this project's setup, and say how to fix what is wrong. `--json` for scripts. |
 | `luci update` | Refresh the files Luci wrote into this project: auto-detected sections, `brain.json`, agent files and the skill catalog. Your own rules, decisions and notes stay as they are. It does not update Luci itself. |
+| `luci upgrade` | Check for a newer Luci CLI release, show What's new highlights, and prompt to update (`--check`, `--notes`, `--yes`, `--auto on\|off`, `--check-updates on\|off`). Honors `LUCI_NO_UPDATE_CHECK=1`. |
 | `luci map` | The code map's status. `--update` builds or refreshes it; `--install` installs Graphify. |
 | `luci benchmark` | Show saved local evaluation reports from `eval/`. `--json` for scripts. `luci eval` works too. |
 | `luci version` | Show the installed version. Also `luci --version` or `luci -v`. |

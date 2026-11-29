@@ -17,6 +17,7 @@ import { createLineAsker, runOnboarding } from '../onboarding.js';
 import { cliVersion } from '../version.js';
 import { detectWrapperFolder, toolbarInstalledIn } from '../toolbarSetup.js';
 import { offerToolbar, toolbarCommand } from './toolbar.js';
+import { maybePromptForUpdate } from './upgrade.js';
 
 export const INIT_FLAGS = ['--dry-run', '--force', '--yes', '--non-interactive', '-i', '--interactive', '--toolbar'] as const;
 
@@ -67,6 +68,10 @@ export const initCommand: Command = async (rawArgs, ctx) => {
   const dryRun = flags.has('--dry-run');
   const interactive = flags.has('-i') || flags.has('--interactive')
     || (ctx.isTTY && !flags.has('--yes') && !flags.has('--non-interactive'));
+
+  if (interactive && !dryRun) {
+    await maybePromptForUpdate(ctx);
+  }
 
   let targetDir = ctx.cwd;
   const wrapper = detectWrapperFolder(ctx.cwd);

@@ -426,4 +426,63 @@ describe('luci serve: the bridge (M6.3)', () => {
     expect(fs.existsSync(ignoreFile)).toBe(true);
     expect(fs.readFileSync(ignoreFile, 'utf8')).toContain('*');
   });
+
+  it('serves /updates status, force-check, settings toggles, and upgrade apply', async () => {
+    const dir = tempProject({ 'package.json': JSON.stringify({ name: 'shop' }) });
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+    const fakeHome = tempProject({});
+    const origHome = process.env['LUCI_HOME'];
+    process.env['LUCI_HOME'] = fakeHome;
+    try {
+      let ranUpgrade = false;
+      const bridge = await startBridge({
+        projectDir: dir,
+        port: 0,
+        entryFile: '/usr/local/lib/node_modules/@luci-dev/cli/dist/bin.js',
+        fetchImpl: async (url) => ({
+          ok: true,
+          status: 200,
+          json: async () => url.includes('registry.npmjs.org')
+            ? { version: '9.9.0' }
+            : { tag_name: 'v9.9.0', body: '- Added On spec\n- Added update banner', html_url: 'https://github.com/waidesign/Luci/releases/tag/v9.9.0' }
+        }),
+        upgradeRunner: () => {
+          ranUpgrade = true;
+          return { status: 0, stdout: 'updated', stderr: '' };
+        }
+      });
+      bridges.push(bridge);
+
+      const getRes = await request(bridge, 'GET', '/updates');
+      expect(getRes.status).toBe(200);
+      expect(getRes.json()).toMatchObject({
+        latestVersion: '9.9.0',
+        updateAvailable: true,
+        dismissed: false,
+        preferences: { check: true, auto: false, dismissedVersion: null }
+      });
+      expect(getRes.json().releaseNotes).toContain('Added On spec');
+
+      const patchRes = await request(bridge, 'PATCH', '/updates/settings', {
+        body: { auto: true, dismissedVersion: '9.9.0' }
+      });
+      expect(patchRes.status).toBe(200);
+      expect(patchRes.json()).toMatchObject({
+        dismissed: true,
+        preferences: { check: true, auto: true, dismissedVersion: '9.9.0' }
+      });
+
+      const checkRes = await request(bridge, 'POST', '/updates/check', { body: {} });
+      expect(checkRes.status).toBe(200);
+      expect(checkRes.json().latestVersion).toBe('9.9.0');
+
+      const applyRes = await request(bridge, 'POST', '/updates/apply', { body: {} });
+      expect(applyRes.status).toBe(200);
+      expect(applyRes.json().ok).toBe(true);
+      expect(ranUpgrade).toBe(true);
+    } finally {
+      if (origHome === undefined) delete process.env['LUCI_HOME'];
+      else process.env['LUCI_HOME'] = origHome;
+    }
+  });
 });

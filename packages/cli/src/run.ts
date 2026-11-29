@@ -11,6 +11,7 @@ import { SPEC_HELP, specCommand } from './commands/spec.js';
 import { TOOLBAR_HELP, toolbarCommand } from './commands/toolbar.js';
 import { TASK_HELP, taskCommand } from './commands/task.js';
 import { START_HELP, UPDATE_HELP, startCommand, updateCommand } from './commands/startUpdate.js';
+import { UPGRADE_HELP, upgradeCommand } from './commands/upgrade.js';
 import { BENCHMARK_HELP, benchmarkCommand } from './commands/benchmark.js';
 import { isHelp, type CliContext, type Command } from './context.js';
 import { cliVersion } from './version.js';
@@ -43,6 +44,7 @@ const helpCommand: Command = async (_args, ctx) => {
   ctx.out(`  ${TOOLBAR_HELP}`);
   ctx.out(`  ${CAPTURE_HELP}`);
   ctx.out(`  ${SPEC_HELP}`);
+  ctx.out(`  ${UPGRADE_HELP}`);
   ctx.out(`  ${BENCHMARK_HELP}`);
   ctx.out('  version               Show the version');
   ctx.out('  help                  Show this help');
@@ -67,6 +69,7 @@ export const COMMANDS: Readonly<Record<string, Command>> = {
   eval: benchmarkCommand,
   start: startCommand,
   update: updateCommand,
+  upgrade: upgradeCommand,
   version: versionCommand,
   '--version': versionCommand,
   '-v': versionCommand,

@@ -74,6 +74,27 @@ export interface PromptRequest {
   includeSent?: boolean;
 }
 
+export interface UpdateStatusSnapshot {
+  currentVersion: string;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  dismissed: boolean;
+  checkedAt: string | null;
+  releaseNotes: string | null;
+  releaseUrl: string;
+  preferences: { check: boolean; auto: boolean; dismissedVersion: string | null };
+  install: { kind: 'npm' | 'pnpm' | 'local-dev'; canSelfUpdate: boolean; command: string };
+  offlineOrSkipped?: boolean;
+}
+
+export interface UpgradeApplyResult {
+  ok: boolean;
+  command: string;
+  updatedTo?: string | null;
+  message: string;
+  error?: string;
+}
+
 export interface FeedbackBackend {
   /** "project": saved in .luci/ through luci serve, where the agent sees it; "browser": this browser only. */
   readonly kind: 'project' | 'browser';
@@ -120,6 +141,14 @@ export interface FeedbackBackend {
   getSpecSettings?(): Promise<Required<OnSpecConfig> & { hooks?: string[] }>;
   /** Update On spec settings in .luci/brain.json. */
   setSpecSettings?(patch: Partial<OnSpecConfig>): Promise<Required<OnSpecConfig> & { hooks?: string[] }>;
+  /** Read cached/fresh Luci CLI update status and preferences (~/.luci/). */
+  getUpdates?(): Promise<UpdateStatusSnapshot>;
+  /** Force a fresh check for a newer Luci CLI release. */
+  checkUpdates?(): Promise<UpdateStatusSnapshot>;
+  /** Update check/auto-update/dismiss preferences in ~/.luci/profile.json. */
+  setUpdateSettings?(patch: Partial<{ check: boolean; auto: boolean; dismissedVersion: string | null }>): Promise<UpdateStatusSnapshot>;
+  /** Run safe CLI upgrade via luci serve. */
+  applyUpdate?(): Promise<UpgradeApplyResult>;
 }
 
 export class BridgeError extends Error {}
@@ -166,7 +195,11 @@ export function bridgeBackend(url: string, fetchImpl: typeof fetch = (...a) => f
     getUserProfile: () => call<{ role: ReviewerRole; saved: boolean }>('GET', '/profile'),
     setUserRole: (role) => call<{ role: ReviewerRole; saved: boolean }>('PUT', '/profile', { role }),
     getSpecSettings: () => call<Required<OnSpecConfig> & { hooks?: string[] }>('GET', '/spec/settings'),
-    setSpecSettings: (patch) => call<Required<OnSpecConfig> & { hooks?: string[] }>('PATCH', '/spec/settings', patch)
+    setSpecSettings: (patch) => call<Required<OnSpecConfig> & { hooks?: string[] }>('PATCH', '/spec/settings', patch),
+    getUpdates: () => call<UpdateStatusSnapshot>('GET', '/updates'),
+    checkUpdates: () => call<UpdateStatusSnapshot>('POST', '/updates/check', {}),
+    setUpdateSettings: (patch) => call<UpdateStatusSnapshot>('PATCH', '/updates/settings', patch),
+    applyUpdate: () => call<UpgradeApplyResult>('POST', '/updates/apply', {})
   };
 }
 

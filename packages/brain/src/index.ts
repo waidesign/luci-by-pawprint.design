@@ -125,14 +125,44 @@ export {
 export {
   USER_PROFILE_FILE,
   DEFAULT_USER_ROLE,
+  DEFAULT_UPDATE_PREFERENCES,
   isReviewerRole,
+  type UpdatePreferences,
   type UserProfile,
   userProfilePath,
   hasSavedUserRole,
   readUserRole,
   readUserProfile,
-  writeUserRole
+  writeUserRole,
+  readUpdatePreferences,
+  writeUpdatePreferences
 } from './memory/userProfile.js';
+export {
+  UPDATE_CACHE_FILE,
+  UPDATE_CACHE_TTL_MS,
+  NPM_LATEST_URL,
+  GITHUB_REPO_SLUG,
+  GITHUB_RELEASES_PAGE,
+  NO_UPDATE_CHECK_ENV,
+  type UpdateCache,
+  type InstallMethod,
+  type UpdateStatus,
+  type UpgradeResult,
+  type FetchLike,
+  type CommandRunner,
+  type CheckUpdateOptions,
+  type RunUpgradeOptions,
+  compareSemver,
+  updateCachePath,
+  readUpdateCache,
+  writeUpdateCache,
+  clearUpdateCache,
+  detectInstallMethod,
+  formatReleaseNotesExcerpt,
+  isUpdateCheckEnvDisabled,
+  getUpdateStatus,
+  runCliUpgrade
+} from './updates/updateChecker.js';
 export {
   GATE_AGENTS,
   type GateAgent,

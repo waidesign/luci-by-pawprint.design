@@ -15,6 +15,16 @@ export interface CliContext {
   platform?: NodeJS.Platform;
   /** Optional stdin payload for tests (used by `luci spec gate`). */
   stdinText?: string;
+  /** Optional fetch override for tests (used by `luci upgrade` / update check). */
+  fetchImpl?: (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{
+    ok: boolean;
+    status: number;
+    json(): Promise<unknown>;
+  }>;
+  /** Optional command runner override for tests (used by `luci upgrade`). */
+  upgradeRunner?: (cmd: string, args: string[]) => { status: number | null; stdout: string; stderr: string; error?: Error };
+  /** Optional entry file override for tests (controls npm/pnpm/local-dev detection). */
+  entryFile?: string;
 }
 
 export type Command = (args: string[], ctx: CliContext) => Promise<number>;

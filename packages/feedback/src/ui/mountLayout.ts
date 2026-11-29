@@ -1,6 +1,6 @@
 /** Put Layout mode on a page, in its own shadow root (the page's preview stylesheet is the only thing it adds outside). */
 import { h, render } from 'preact';
-import { LUCI_UI_ATTRIBUTE, type ModeSwitchProps, type OnSpecSettingsBridge, type StorageLike } from '@luci-dev/capture';
+import { LUCI_UI_ATTRIBUTE, type ModeSwitchProps, type OnSpecSettingsBridge, type StorageLike, type UpdatesBridge } from '@luci-dev/capture';
 import { loadFonts } from '@luci-dev/ui';
 import type { FeedbackBackend } from '../backend.js';
 import { FEEDBACK_CSS } from './styles.js';
@@ -21,6 +21,7 @@ export interface LayoutMountOptions {
   };
   store?: StorageLike;
   onSpecSettings?: OnSpecSettingsBridge;
+  updates?: UpdatesBridge;
 }
 
 export function mountLayout(options: LayoutMountOptions): { host: HTMLElement; destroy(): void } {
@@ -58,6 +59,7 @@ export function mountLayout(options: LayoutMountOptions): { host: HTMLElement; d
     ...(options.projectInfo ? { projectInfo: options.projectInfo } : {}),
     ...(options.store ? { store: options.store } : {}),
     ...(options.onSpecSettings ? { onSpecSettings: options.onSpecSettings } : {}),
+    ...(options.updates ? { updates: options.updates } : {}),
     onClose: () => { destroy(); options.onClose?.(); }
   }), mountPoint);
   return { host, destroy };

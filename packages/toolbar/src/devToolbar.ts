@@ -7,8 +7,9 @@
  */
 import {
   LUCI_UI_ATTRIBUTE, TOOLBAR_REPLACE_EVENT, UI_PREFS_EVENT,
-  captureElementRuleMarkdown, mountOnSpec, mountToolbar, readUiPrefs, startSpecWatcher, writeUiPrefs,
-  type BarPlace, type BasketStore, type CheckNote, type OnSpecHandle, type OnSpecSettingsBridge, type SpecRuleFile, type SpecWatcherHandle
+  captureElementRuleMarkdown, mountOnSpec, mountToolbar, mountUpdateBanner, readUiPrefs, startSpecWatcher, writeUiPrefs,
+  type BarPlace, type BasketStore, type CheckNote, type OnSpecHandle, type OnSpecSettingsBridge,
+  type SpecRuleFile, type SpecWatcherHandle, type UpdateBannerHandle, type UpdatesBridge
 } from '@luci-dev/capture';
 import {
   DEFAULT_SPEC_WIDTHS,
@@ -208,12 +209,14 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
     }
     backend = bridgeB;
     startOnSpec();
+    startUpdateBanner();
     show(mode);
     return null;
   };
 
   let specWatcher: SpecWatcherHandle | null = null;
   let onSpecUi: OnSpecHandle | null = null;
+  let updateBanner: UpdateBannerHandle | null = null;
   let onSpecState: SpecTaskState = {
     version: 1,
     taskKey: 'default',
@@ -223,6 +226,47 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
   };
   let onSpecSettings: Required<OnSpecConfig> = { blockDone: true, hoverBadge: false };
   let onSpecProfile: { role: ReviewerRole; saved: boolean } = { role: 'Designer', saved: false };
+
+  const buildUpdatesBridge = (): UpdatesBridge | undefined => {
+    if (!connected || !backend.getUpdates || !backend.checkUpdates || !backend.setUpdateSettings || !backend.applyUpdate) {
+      return undefined;
+    }
+    const b = backend;
+    return {
+      getStatus: async () => {
+        const s = await b.getUpdates!();
+        updateBanner?.update(s);
+        return s;
+      },
+      checkNow: async () => {
+        const s = await b.checkUpdates!();
+        updateBanner?.update(s);
+        return s;
+      },
+      setSettings: async (patch) => {
+        const s = await b.setUpdateSettings!(patch);
+        updateBanner?.update(s);
+        return s;
+      },
+      applyUpdate: async () => b.applyUpdate!()
+    };
+  };
+
+  const stopUpdateBanner = () => {
+    updateBanner?.destroy();
+    updateBanner = null;
+  };
+
+  const startUpdateBanner = () => {
+    stopUpdateBanner();
+    const updatesBridge = buildUpdatesBridge();
+    if (!updatesBridge) return;
+    const banner = mountUpdateBanner({ doc, bridge: updatesBridge });
+    updateBanner = banner;
+    void updatesBridge.getStatus().then(status => {
+      if (updateBanner === banner) banner.update(status);
+    }).catch(() => undefined);
+  };
 
   const stopOnSpec = () => {
     specWatcher?.stop();
@@ -621,6 +665,8 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
           }
         : undefined;
 
+    const updatesBridge = buildUpdatesBridge();
+
     if (mode === 'feedback') {
       current = mountFeedback({
         doc,
@@ -631,6 +677,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         modes: modeSwitch(),
         projectInfo,
         ...(onSpecSettingsBridge ? { onSpecSettings: onSpecSettingsBridge } : {}),
+        ...(updatesBridge ? { updates: updatesBridge } : {}),
         ...(health.lastModifiedAt ? { projectLastModifiedAt: health.lastModifiedAt } : {}),
         store: storage,
         onClose: () => { current = null; showLauncher(); }
@@ -643,6 +690,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         ...(connected ? {} : { connectNote }),
         projectInfo,
         ...(onSpecSettingsBridge ? { onSpecSettings: onSpecSettingsBridge } : {}),
+        ...(updatesBridge ? { updates: updatesBridge } : {}),
         store: storage,
         onClose: () => { current = null; showLauncher(); }
       });
@@ -655,6 +703,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         modes: modeSwitch(),
         store: storage,
         ...(onSpecSettingsBridge ? { onSpecSettings: onSpecSettingsBridge } : {}),
+        ...(updatesBridge ? { updates: updatesBridge } : {}),
         ...(backend.saveCapture ? {
           saveToProject: async (fileName: string, markdown: string) => {
             const saved = await backend.saveCapture!(fileName, markdown);
@@ -716,6 +765,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
 
   show(mode);
   startOnSpec();
+  startUpdateBanner();
   return {
     get backend() { return backend; },
     connect,
@@ -723,6 +773,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
     show,
     destroy: () => {
       stopOnSpec();
+      stopUpdateBanner();
       doc.removeEventListener(TOOLBAR_REPLACE_EVENT, stepAside);
       doc.removeEventListener(UI_PREFS_EVENT, followPrefs);
       win.removeEventListener('resize', onResize);

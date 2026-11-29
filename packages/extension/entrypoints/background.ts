@@ -22,6 +22,10 @@ export const PROPOSE_RULE = 'luci:propose-rule';
 export const PROJECT_TOKENS = 'luci:project-tokens';
 export const SET_BRIDGE_URL = 'luci:set-bridge-url';
 export const CHECK_DEBUGGER = 'luci:check-debugger';
+export const UPDATES_GET = 'luci:updates-get';
+export const UPDATES_CHECK = 'luci:updates-check';
+export const UPDATES_SETTINGS = 'luci:updates-settings';
+export const UPDATES_APPLY = 'luci:updates-apply';
 
 async function bridgeUrl(): Promise<string> {
   try {
@@ -85,7 +89,7 @@ export default defineBackground(() => {
   });
 
   browser.runtime.onMessage.addListener((message: unknown, sender, sendResponse: (reply: Record<string, unknown>) => void) => {
-    const m = message as { type?: string; count?: number; options?: CdpReadOptions; section?: string; fileName?: string; markdown?: string; file?: string };
+    const m = message as { type?: string; count?: number; options?: CdpReadOptions; section?: string; fileName?: string; markdown?: string; file?: string; patch?: Record<string, unknown> };
     const tabId = sender.tab?.id;
     if (m?.type === OPEN_HELP) {
       // At a section of the help page when one is asked for (a plain id only)
@@ -246,6 +250,37 @@ export default defineBackground(() => {
             return;
           }
           sendResponse({ ok: true, result: data.tokens ?? [] });
+        } catch (err) {
+          sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+      })();
+      return true;
+    }
+    // CLI update status, check, settings, and upgrade via local bridge
+    if (m?.type === UPDATES_GET || m?.type === UPDATES_CHECK || m?.type === UPDATES_SETTINGS || m?.type === UPDATES_APPLY) {
+      void (async () => {
+        try {
+          const base = await bridgeUrl();
+          const route = m.type === UPDATES_GET ? '/updates'
+            : m.type === UPDATES_CHECK ? '/updates/check'
+            : m.type === UPDATES_SETTINGS ? '/updates/settings'
+            : '/updates/apply';
+          const method = m.type === UPDATES_GET ? 'GET'
+            : m.type === UPDATES_SETTINGS ? 'PATCH'
+            : 'POST';
+          const headers: Record<string, string> = { 'x-luci': '1' };
+          let body: string | undefined;
+          if (method !== 'GET') {
+            headers['content-type'] = 'application/json';
+            body = JSON.stringify(m.type === UPDATES_SETTINGS ? (m.patch ?? {}) : {});
+          }
+          const res = await fetch(`${base}${route}`, { method, headers, ...(body !== undefined ? { body } : {}) });
+          const data = await res.json().catch(() => ({})) as Record<string, unknown>;
+          if (!res.ok) {
+            sendResponse({ ok: false, error: String(data['error'] ?? `Bridge answered status ${res.status}.`) });
+            return;
+          }
+          sendResponse({ ok: true, result: data });
         } catch (err) {
           sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) });
         }

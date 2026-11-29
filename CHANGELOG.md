@@ -12,6 +12,10 @@ All notable changes to Luci will be documented in this file.
 - **Calm devtool UI & on-page pins:** Adds the after-edit pill (`2/2 on spec`), Annotate-style on-page component pins with focused single-component popovers and element highlight rings, hide/show pins toggle, icon-only **Re-check** with loading/done feedback, optional on-page hover badge (off by default), and Dev Settings controls.
 - **Capture project actions & dev-server resilience:** Groups **Save to project** (with **Saved to project**, danger-styled **Unsave / Remove**, and **Show on page** pin handoff) and **Make it a rule** in their own Capture section; writes `.luci/.ignore` on `luci init` and `luci serve` so Tailwind CSS v4 / Vite content scanners don't full-reload on save while keeping `.luci/design/` tracked in git; adds Windows `EPERM` fallback for atomic file writes and nested-folder / wrapper-folder guardrails in `luci init`, `luci toolbar`, and `luci serve`.
 
+### Updates & release notes
+- **Check for updates, release notes, and `luci upgrade`:** Adds a 24-hour cached read-only check against npm (`@luci-dev/cli`) and GitHub Releases (no telemetry or identifiers; disabled by `LUCI_NO_UPDATE_CHECK=1` or `CI`). Adds `luci upgrade [--check] [--notes] [--yes] [--auto on|off] [--check-updates on|off]` (keeping `luci update` for refreshing project `.luci/` files) and interactive update prompts before `luci serve` and `luci init`.
+- **GUI update banner & opt-in auto-update:** Adds a calm dismissible **Update available** banner with **What's new** release notes and **Update now** (or copyable command for local-dev checkouts), plus **Updates** settings (**Check now**, **Check for updates** on by default, **Auto-update CLI** off by default) in Dev Settings and Chrome Extension Settings.
+
 ## 0.6.0 (not released yet)
 
 ### Highlights

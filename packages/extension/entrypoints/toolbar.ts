@@ -1,6 +1,6 @@
 import { browser } from 'wxt/browser';
 import { defineUnlistedScript } from 'wxt/utils/define-unlisted-script';
-import { mountToolbar, type ForcedReading, type Mode, type SavedDesign, type ToolbarHandle } from '@luci-dev/capture';
+import { mountToolbar, type ForcedReading, type Mode, type SavedDesign, type ToolbarHandle, type UpdateStatusView, type UpgradeApplyView } from '@luci-dev/capture';
 import {
   mountReviewer,
   type ReviewerHandle,
@@ -201,7 +201,15 @@ async function mountTab(tab: ExtensionTab): Promise<void> {
     // Exact component states: the background attaches the debugger just for this reading
     readForcedStates: (count, options) => ask<ForcedReading>({ type: 'luci:read-states', count, options }),
     // Responsive capture: the background resizes this tab through the debugger, then puts it back
-    setViewportWidth: async (width) => { await ask<string>({ type: 'luci:set-viewport', width }); }
+    setViewportWidth: async (width) => { await ask<string>({ type: 'luci:set-viewport', width }); },
+    // Updates: extension version from manifest + CLI update status/controls when luci serve is running
+    extensionVersion: browser.runtime.getManifest().version,
+    updates: {
+      getStatus: () => ask<UpdateStatusView>({ type: 'luci:updates-get' }),
+      checkNow: () => ask<UpdateStatusView>({ type: 'luci:updates-check' }),
+      setSettings: (patch) => ask<UpdateStatusView>({ type: 'luci:updates-settings', patch }),
+      applyUpdate: () => ask<UpgradeApplyView>({ type: 'luci:updates-apply' })
+    }
   });
   holder.__luciToolbar = handle;
 }

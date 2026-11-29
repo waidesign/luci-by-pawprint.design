@@ -48,7 +48,7 @@ import {
   IconSpacing, IconSuccess, IconText, LUCI_REPO_URL, Mascot, RepoButton, Select, useShortcuts, type LucideIcon, type MascotPose
 } from '@luci-dev/ui';
 import { AppearanceControls, LuciLogo, useUiPrefs } from './theme.js';
-import { DevSettingsPanel, FEEDBACK_SETTINGS_KEY, type OnSpecSettingsBridge, type StorageLike } from './devSettings.js';
+import { DevSettingsPanel, FEEDBACK_SETTINGS_KEY, UpdatesSettingsSection, type OnSpecSettingsBridge, type StorageLike, type UpdatesBridge } from './devSettings.js';
 import { zip } from './zip.js';
 import { CheckResultPanel, DEFAULT_DIFF_OVERLAY, DiffOverlay, DesignChooser, type AddCheckNotes, type DesignSource, type DiffOverlayState } from './check.js';
 import {
@@ -134,6 +134,10 @@ export interface ToolbarProps {
   onSpecSettings?: OnSpecSettingsBridge;
   /** Reveals & focuses a component's On spec pin on the page (v0.7). */
   onViewOnSpec?: (selector?: string) => void;
+  /** Luci CLI update check, release notes, and opt-in auto-update bridge. */
+  updates?: UpdatesBridge;
+  /** Chrome Extension manifest version (extension shell only). */
+  extensionVersion?: string;
 }
 
 /** The check being watched, kept for this tab so a reload picks it up again (v0.4). */
@@ -1831,6 +1835,7 @@ export function Toolbar(props: ToolbarProps) {
               onCaptureSettingsChange={changeSettings}
               debuggerPermission={props.debuggerPermission}
               {...(props.onSpecSettings ? { onSpecSettings: props.onSpecSettings } : {})}
+              {...(props.updates ? { updates: props.updates } : {})}
               {...(props.onHelp ? { onHelp: props.onHelp } : {})}
             />
           ) : (
@@ -1936,6 +1941,15 @@ export function Toolbar(props: ToolbarProps) {
             <hr class="settings-divider" />
             <AppearanceControls prefs={uiPrefs} onChange={setUiPrefs} movable={Boolean(props.movable || props.modes)}
               moved={props.movable ? Boolean(place) : Boolean(props.modes && uiPrefs.devPlace)} />
+            {(props.updates || props.extensionVersion) && (
+              <>
+                <hr class="settings-divider" />
+                <UpdatesSettingsSection
+                  {...(props.updates ? { updates: props.updates } : {})}
+                  {...(props.extensionVersion ? { extensionVersion: props.extensionVersion } : {})}
+                />
+              </>
+            )}
             <hr class="settings-divider" />
             <div class="stack">
               <span class="field-label">Default file format</span>

@@ -1,9 +1,10 @@
 import { h } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import { PALETTE, RepoButton, Select } from '@luci-dev/ui';
+import { Icon, IconCopy, IconReset, IconSuccess, PALETTE, RepoButton, Select } from '@luci-dev/ui';
 import { DETAIL_LEVELS, REVIEWER_ROLES, type DetailLevel, type ReviewerRole } from '@luci-dev/format/feedback';
 import { SPEC_GATE_CLAIM, type CaptureSettings, type OnSpecConfig, type StyleSetting } from '@luci-dev/format/capture';
 import { AppearanceControls, type UiPrefs } from './theme.js';
+import { ButtonSpinner } from './loading.js';
 import { TOOLS } from './tools.js';
 import { projectLabel } from './projectLabel.js';
 
@@ -76,6 +77,296 @@ export interface OnSpecSettingsBridge {
   setRole: (role: ReviewerRole) => Promise<{ role: ReviewerRole; saved: boolean }>;
 }
 
+export interface UpdateStatusView {
+  currentVersion: string;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  dismissed: boolean;
+  checkedAt: string | null;
+  releaseNotes: string | null;
+  releaseUrl: string;
+  preferences: { check: boolean; auto: boolean; dismissedVersion: string | null };
+  install: { kind: 'npm' | 'pnpm' | 'local-dev'; canSelfUpdate: boolean; command: string };
+  offlineOrSkipped?: boolean;
+}
+
+export interface UpgradeApplyView {
+  ok: boolean;
+  command: string;
+  updatedTo?: string | null;
+  message: string;
+  error?: string;
+}
+
+export interface UpdatesBridge {
+  getStatus: () => Promise<UpdateStatusView>;
+  checkNow: () => Promise<UpdateStatusView>;
+  setSettings: (patch: Partial<{ check: boolean; auto: boolean; dismissedVersion: string | null }>) => Promise<UpdateStatusView>;
+  applyUpdate: () => Promise<UpgradeApplyView>;
+}
+
+/**
+ * Reusable Updates section for both Dev Settings (Feedback/Layout/Capture) and the Chrome Extension Settings panel.
+ */
+export function UpdatesSettingsSection(props: {
+  updates?: UpdatesBridge;
+  extensionVersion?: string;
+}) {
+  const [status, setStatus] = useState<UpdateStatusView | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [checkedJustNow, setCheckedJustNow] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [applyResult, setApplyResult] = useState<UpgradeApplyView | null>(null);
+  const [notesOpen, setNotesOpen] = useState(false);
+  const [copiedCmd, setCopiedCmd] = useState(false);
+
+  useEffect(() => {
+    if (!props.updates) return;
+    void props.updates.getStatus().then(setStatus, () => undefined);
+  }, [props.updates]);
+
+  if (!props.updates && !props.extensionVersion) return null;
+
+  const runCheck = async () => {
+    if (!props.updates || checking) return;
+    setChecking(true);
+    setCheckedJustNow(false);
+    setApplyResult(null);
+    try {
+      const [next] = await Promise.all([
+        props.updates.checkNow(),
+        new Promise<void>(r => setTimeout(r, 250))
+      ]);
+      setStatus(next);
+      setCheckedJustNow(true);
+      setTimeout(() => setCheckedJustNow(false), 1800);
+    } catch {
+      // ignore offline
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const runApply = async () => {
+    if (!props.updates || applying) return;
+    setApplying(true);
+    setApplyResult(null);
+    try {
+      const res = await props.updates.applyUpdate();
+      setApplyResult(res);
+      if (res.ok) {
+        const next = await props.updates.getStatus().catch(() => null);
+        if (next) setStatus(next);
+      }
+    } catch (err) {
+      setApplyResult({
+        ok: false,
+        command: status?.install.command ?? 'npm install -g @luci-dev/cli@latest',
+        message: err instanceof Error ? err.message : String(err)
+      });
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  const copyCommand = async (cmd: string) => {
+    try {
+      await navigator.clipboard?.writeText(cmd);
+      setCopiedCmd(true);
+      setTimeout(() => setCopiedCmd(false), 1800);
+    } catch { /* ignore */ }
+  };
+
+  const prefs = status?.preferences ?? { check: true, auto: false, dismissedVersion: null };
+  const versionLabel = status?.currentVersion
+    ? `CLI v${status.currentVersion}`
+    : props.extensionVersion
+      ? `Extension v${props.extensionVersion}`
+      : 'Luci';
+
+  return (
+    <div class="stack" data-part="updates-settings">
+      <div class="upd-head">
+        <span class="field-label">Updates</span>
+        <span class="dim" data-part="updates-version">
+          {versionLabel}
+          {props.extensionVersion && status?.currentVersion ? ` · Ext v${props.extensionVersion}` : ''}
+        </span>
+      </div>
+
+      {props.updates && (
+        <>
+          <div class="upd-card" data-part="updates-status">
+            <div class="upd-card-top">
+              <span class="upd-status-text">
+                {status?.updateAvailable && status.latestVersion
+                  ? `Luci v${status.latestVersion} is available`
+                  : status?.latestVersion
+                    ? `Up to date (v${status.currentVersion || status.latestVersion})`
+                    : status?.offlineOrSkipped
+                      ? 'Update check paused or offline'
+                      : 'Check for a newer Luci CLI release'}
+              </span>
+              <button
+                type="button"
+                class="btn-secondary btn-sm btn-with-ico"
+                data-action="check-updates"
+                disabled={checking}
+                onClick={() => void runCheck()}
+              >
+                {checking
+                  ? <><ButtonSpinner />Checking…</>
+                  : checkedJustNow
+                    ? <><Icon icon={IconSuccess} size="compact" />Checked</>
+                    : <><Icon icon={IconReset} size="compact" />Check now</>}
+              </button>
+            </div>
+
+            {status?.updateAvailable && status.latestVersion && (
+              <div class="stack" style={{ gap: '8px' }}>
+                <div class="row" style={{ gap: '6px', flexWrap: 'wrap' }}>
+                  {status.install.canSelfUpdate ? (
+                    <button
+                      type="button"
+                      class="btn-primary btn-sm"
+                      data-action="apply-update"
+                      disabled={applying}
+                      onClick={() => void runApply()}
+                    >
+                      {applying ? <><ButtonSpinner />Updating…</> : `Update to v${status.latestVersion}`}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      class="btn-secondary btn-sm btn-with-ico"
+                      data-action="copy-update-cmd"
+                      onClick={() => void copyCommand(status.install.command)}
+                    >
+                      <Icon icon={copiedCmd ? IconSuccess : IconCopy} size="compact" />
+                      <span>{copiedCmd ? 'Copied command' : 'Copy update command'}</span>
+                    </button>
+                  )}
+                  {(status.releaseNotes || status.releaseUrl) && (
+                    <button
+                      type="button"
+                      class="btn-ghost btn-sm"
+                      data-action="toggle-release-notes"
+                      aria-expanded={notesOpen}
+                      onClick={() => setNotesOpen(v => !v)}
+                    >
+                      {notesOpen ? 'Hide notes' : "What's new"}
+                    </button>
+                  )}
+                  {!status.dismissed && (
+                    <button
+                      type="button"
+                      class="btn-ghost btn-sm"
+                      data-action="dismiss-update"
+                      onClick={() => {
+                        void props.updates!.setSettings({ dismissedVersion: status.latestVersion }).then(setStatus, () => undefined);
+                      }}
+                    >
+                      Skip
+                    </button>
+                  )}
+                </div>
+
+                {notesOpen && (
+                  <div class="upd-notes" data-part="release-notes">
+                    {status.releaseNotes && <pre class="upd-notes-body">{status.releaseNotes}</pre>}
+                    <a class="btn-link" href={status.releaseUrl} target="_blank" rel="noopener noreferrer">
+                      Read full release notes
+                    </a>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {applyResult && (
+              <div class="stack" data-part="update-apply-result" style={{ gap: '4px' }}>
+                <span class={applyResult.ok ? 'dim' : 'error'}>{applyResult.message}</span>
+                {!applyResult.ok && (
+                  <button
+                    type="button"
+                    class="btn-secondary btn-sm btn-with-ico"
+                    data-action="copy-update-cmd"
+                    onClick={() => void copyCommand(applyResult.command)}
+                  >
+                    <Icon icon={copiedCmd ? IconSuccess : IconCopy} size="compact" />
+                    <span>{copiedCmd ? 'Copied' : applyResult.command}</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div class="stack" data-part="updates-check-toggle">
+            <span class="dim">Check for updates</span>
+            <div class="seg" role="group" aria-label="Check for updates">
+              <button
+                type="button"
+                data-action="updates-check-on"
+                aria-pressed={prefs.check}
+                onClick={() => {
+                  setStatus(prev => (prev ? { ...prev, preferences: { ...prev.preferences, check: true } } : prev));
+                  void props.updates!.setSettings({ check: true }).then(setStatus, () => undefined);
+                }}
+              >
+                On
+              </button>
+              <button
+                type="button"
+                data-action="updates-check-off"
+                aria-pressed={!prefs.check}
+                onClick={() => {
+                  setStatus(prev => (prev ? { ...prev, preferences: { ...prev.preferences, check: false } } : prev));
+                  void props.updates!.setSettings({ check: false }).then(setStatus, () => undefined);
+                }}
+              >
+                Off
+              </button>
+            </div>
+            <span class="dim">Checks npm and GitHub Releases once a day. Zero telemetry.</span>
+          </div>
+
+          <div class="stack" data-part="updates-auto-toggle">
+            <span class="dim">Auto-update CLI</span>
+            <div class="seg" role="group" aria-label="Auto-update CLI">
+              <button
+                type="button"
+                data-action="updates-auto-on"
+                aria-pressed={prefs.auto}
+                onClick={() => {
+                  setStatus(prev => (prev ? { ...prev, preferences: { ...prev.preferences, auto: true } } : prev));
+                  void props.updates!.setSettings({ auto: true }).then(setStatus, () => undefined);
+                }}
+              >
+                On
+              </button>
+              <button
+                type="button"
+                data-action="updates-auto-off"
+                aria-pressed={!prefs.auto}
+                onClick={() => {
+                  setStatus(prev => (prev ? { ...prev, preferences: { ...prev.preferences, auto: false } } : prev));
+                  void props.updates!.setSettings({ auto: false }).then(setStatus, () => undefined);
+                }}
+              >
+                Off
+              </button>
+            </div>
+            <span class="dim">Off by default. When On, `luci serve` and `luci init` update the global CLI automatically.</span>
+          </div>
+        </>
+      )}
+
+      {props.extensionVersion && (
+        <span class="dim">Chrome updates the extension automatically from the Chrome Web Store.</span>
+      )}
+    </div>
+  );
+}
+
 export interface DevSettingsPanelProps {
   /** The currently active tool/mode in dev toolbar: 'feedback' | 'layout' | 'capture'. */
   currentMode: DevToolTab;
@@ -107,6 +398,8 @@ export interface DevSettingsPanelProps {
   onClearAllFeedbackNotes?: () => void;
   /** On spec settings & local user role (v0.7, connected project only). */
   onSpecSettings?: OnSpecSettingsBridge;
+  /** Luci CLI update check, release notes, and opt-in auto-update bridge. */
+  updates?: UpdatesBridge;
 }
 
 /**
@@ -324,6 +617,13 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
               <span class="dim">Off by default. Shows a small calm chip when hovering checked components.</span>
             </div>
           </div>
+        </>
+      )}
+
+      {props.updates && (
+        <>
+          <hr class="settings-divider" />
+          <UpdatesSettingsSection updates={props.updates} />
         </>
       )}
 

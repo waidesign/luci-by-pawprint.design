@@ -25,6 +25,7 @@ import {
   SpecStore,
   ensureLuciIgnore,
   findStylesheets,
+  getUpdateStatus,
   installAgentHooks,
   installedAgentHooks,
   projectAgents,
@@ -32,8 +33,12 @@ import {
   readOnSpecConfig,
   readUserProfile,
   readUserRole,
+  runCliUpgrade,
   writeOnSpecConfig,
-  writeUserRole
+  writeUpdatePreferences,
+  writeUserRole,
+  type CommandRunner,
+  type FetchLike
 } from '@luci-dev/brain';
 import {
   buildBaseline,
@@ -42,6 +47,7 @@ import {
   specComponentSchema
 } from '@luci-dev/format/capture';
 import { serverResolver } from './resolve.js';
+import { cliVersion } from '../version.js';
 import { PRODUCT } from '@luci-dev/format';
 import { DETAIL_LEVELS, FEEDBACK_INTENTS, FEEDBACK_PRIORITIES, REVIEWER_ROLES, designCheckSchema, feedbackItemSchema, formatFeedbackPrompt, layoutSchema, wireframeSchema } from '@luci-dev/format/feedback';
 
@@ -60,6 +66,10 @@ export interface BridgeOptions {
   version?: string;
   /** More browser extensions to answer, by ID, besides Luci's own (an unpacked build has an ID of its own). */
   extensionIds?: readonly string[];
+  /** Optional test overrides for /updates endpoints. */
+  fetchImpl?: FetchLike;
+  upgradeRunner?: CommandRunner;
+  entryFile?: string;
 }
 
 export interface Bridge {
@@ -169,6 +179,12 @@ const specSendBackBodySchema = z.object({
   note: z.string().max(2000).optional(),
   role: z.enum(REVIEWER_ROLES).optional()
 });
+const updateSettingsBodySchema = z.object({
+  check: z.boolean().optional(),
+  auto: z.boolean().optional(),
+  dismissedVersion: z.string().max(40).nullable().optional()
+});
+
 const profileBodySchema = z.object({
   role: z.enum(REVIEWER_ROLES)
 });
@@ -553,6 +569,56 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
           installAgentHooks(options.projectDir, projectAgents(options.projectDir));
         }
         send(200, { ...settings, hooks: installedAgentHooks(options.projectDir) });
+        return;
+      }
+      // Update checker & opt-in CLI upgrader (v0.7): works with ~/.luci/ even before project init
+      const currentVersion = options.version || cliVersion();
+      if (route === '/updates' && req.method === 'GET') {
+        const status = await getUpdateStatus({
+          currentVersion,
+          ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+          ...(options.entryFile ? { entryFile: options.entryFile } : {})
+        });
+        send(200, status);
+        return;
+      }
+      if (route === '/updates/check' && req.method === 'POST') {
+        const status = await getUpdateStatus({
+          currentVersion,
+          force: true,
+          ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+          ...(options.entryFile ? { entryFile: options.entryFile } : {})
+        });
+        send(200, status);
+        return;
+      }
+      if (route === '/updates/settings' && req.method === 'PATCH') {
+        const body = parse(updateSettingsBodySchema, await readBody(req, res));
+        writeUpdatePreferences({
+          ...(body.check !== undefined ? { check: body.check } : {}),
+          ...(body.auto !== undefined ? { auto: body.auto } : {}),
+          ...(body.dismissedVersion !== undefined ? { dismissedVersion: body.dismissedVersion } : {})
+        });
+        const status = await getUpdateStatus({
+          currentVersion,
+          cacheOnly: true,
+          ...(options.entryFile ? { entryFile: options.entryFile } : {})
+        });
+        send(200, status);
+        return;
+      }
+      if (route === '/updates/apply' && req.method === 'POST') {
+        const current = await getUpdateStatus({
+          currentVersion,
+          cacheOnly: true,
+          ...(options.entryFile ? { entryFile: options.entryFile } : {})
+        });
+        const result = runCliUpgrade({
+          targetVersion: current.latestVersion,
+          ...(options.entryFile ? { entryFile: options.entryFile } : {}),
+          ...(options.upgradeRunner ? { runner: options.upgradeRunner } : {})
+        });
+        send(200, result);
         return;
       }
       throw new HttpError(404, 'Not found.');

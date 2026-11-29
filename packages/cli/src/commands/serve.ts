@@ -7,6 +7,7 @@ import { isHelp, type Command } from '../context.js';
 import { cliVersion } from '../version.js';
 import { findAllToolbarTargets, findToolbarTarget, manualToolbarHelp, toolbarInstalledIn } from '../toolbarSetup.js';
 import { offerToolbar } from './toolbar.js';
+import { maybePromptForUpdate } from './upgrade.js';
 
 export const SERVE_HELP = `serve [--port <n>] [--allow-extension <id>]
                         Connect the dev toolbar to this project (feedback and captures in ${PRODUCT.projectDir}/).
@@ -47,6 +48,10 @@ export const serveCommand: Command = async (args, ctx) => {
     }
   }
   if (port > 65535) { ctx.err(`Not a port: ${port}`); return 1; }
+
+  if (ctx.isTTY) {
+    await maybePromptForUpdate(ctx);
+  }
 
   let bridge;
   const root = findProjectRoot(ctx.cwd).root;

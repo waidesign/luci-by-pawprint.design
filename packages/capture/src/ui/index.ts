@@ -7,11 +7,12 @@ export { Toolbar, type ProposedRule, type ToolbarProps } from './toolbar.js';
 export { TOOLBAR_CSS } from './styles.js';
 export { ON_SPEC_CSS, FULL_TOOLBAR_CSS } from './styles.js';
 export { ON_SPEC_TAG, mountOnSpec, type OnSpecCallbacks, type OnSpecHandle, type OnSpecMountOptions, type OnSpecStateView } from './onSpec.js';
+export { UPDATE_BANNER_TAG, mountUpdateBanner, type UpdateBannerHandle } from './updateBanner.js';
 export { ButtonSpinner, Loading, nextPaint } from './loading.js';
 export { ModeSwitch, type Mode, type ModeSwitchProps } from './modeSwitch.js';
 export { CHECK_HINT, CheckResultPanel, DEFAULT_DIFF_OVERLAY, DiffOverlay, DesignChooser, type AddCheckNotes, type DesignSource, type DiffOverlayState, type SavedDesign } from './check.js';
 export * from './theme.js';
-export { DevSettingsPanel, MARKER_COLORS, DEFAULT_FEEDBACK_SETTINGS, FEEDBACK_SETTINGS_KEY, CAPTURE_SETTINGS_KEY, type FeedbackSettings, type DevSettingsPanelProps, type DevToolTab, type OnSpecSettingsBridge, type StorageLike } from './devSettings.js';
+export { DevSettingsPanel, UpdatesSettingsSection, MARKER_COLORS, DEFAULT_FEEDBACK_SETTINGS, FEEDBACK_SETTINGS_KEY, CAPTURE_SETTINGS_KEY, type FeedbackSettings, type DevSettingsPanelProps, type DevToolTab, type OnSpecSettingsBridge, type UpdatesBridge, type UpdateStatusView, type UpgradeApplyView, type StorageLike } from './devSettings.js';
 export { RemapSection, pageTokenStore, remapOutput, type MyTokensSource } from './remap.js';
 export {
   SPEC_BASELINES_KEY,

@@ -11,7 +11,7 @@ import { Button, IconAdd, IconClose, IconCopy, IconNewPage, IconRedo, IconReset,
 
 /** Layout's single-key shortcuts (in each tooltip); Undo and Redo keep Ctrl+Z and Ctrl+Shift+Z. */
 export const LAYOUT_KEYS = { select: 'S', insert: 'I', newPage: 'N' } as const;
-import { AppearanceControls, ButtonSpinner, DevSettingsPanel, Loading, LuciLogo, ModeSwitch, elementAt, isLuciUi, parentOf, scrollableAncestor, selectorFor, touchScreen, useUiPrefs, type ModeSwitchProps, type OnSpecSettingsBridge, type StorageLike } from '@luci-dev/capture';
+import { AppearanceControls, ButtonSpinner, DevSettingsPanel, Loading, LuciLogo, ModeSwitch, elementAt, isLuciUi, parentOf, scrollableAncestor, selectorFor, touchScreen, useUiPrefs, type ModeSwitchProps, type OnSpecSettingsBridge, type StorageLike, type UpdatesBridge } from '@luci-dev/capture';
 import { formatLayoutPrompt, layoutChangeText, routeOf, type LayoutPromptElement, type Part } from '@luci-dev/format/feedback';
 import type { FeedbackBackend } from '../backend.js';
 import { startSize } from '../layout/catalog.js';
@@ -34,6 +34,7 @@ export interface LayoutProps {
   };
   store?: StorageLike;
   onSpecSettings?: OnSpecSettingsBridge;
+  updates?: UpdatesBridge;
 }
 
 /** The 8 handles: sides and corners. */
@@ -648,6 +649,7 @@ export function Layout(props: LayoutProps) {
             projectInfo={props.projectInfo}
             store={props.store}
             {...(props.onSpecSettings ? { onSpecSettings: props.onSpecSettings } : {})}
+            {...(props.updates ? { updates: props.updates } : {})}
           />
         ) : (
           <div class="panel" role="dialog" aria-label="Layout settings" data-part="settings">
