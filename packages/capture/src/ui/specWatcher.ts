@@ -175,22 +175,19 @@ export function matchRuleForElement(
   if (selectorMatches.length === 1) return { rule: selectorMatches[0]!, ambiguous: false };
   if (selectorMatches.length > 1) return { rule: null, ambiguous: true };
 
-  // 3. Unambiguous component name or type match
+  // 3. Unambiguous explicit component-name match (data-component or aria-label matching rule.name).
+  // Never guess by generic HTML component type alone (e.g. matching every secondary <button>
+  // against a primary-button rule): Brief 01 req. 8 "prefer No rule over a wrong verdict".
   const elHint = normalizeName(
     el.getAttribute('data-component') ||
     el.getAttribute('aria-label') ||
-    (el.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 60)
+    ''
   );
   if (elHint) {
     const nameMatches = componentRules.filter(r => normalizeName(r.name) === elHint);
     if (nameMatches.length === 1) return { rule: nameMatches[0]!, ambiguous: false };
     if (nameMatches.length > 1) return { rule: null, ambiguous: true };
   }
-
-  const kind = componentType(entry);
-  const typeMatches = componentRules.filter(r => r.type.toLowerCase() === kind.toLowerCase());
-  if (typeMatches.length === 1) return { rule: typeMatches[0]!, ambiguous: false };
-  if (typeMatches.length > 1) return { rule: null, ambiguous: true };
 
   return { rule: null, ambiguous: false };
 }

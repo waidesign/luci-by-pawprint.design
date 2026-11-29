@@ -203,12 +203,12 @@ function SaveButton(props: {
     <>
       <button
         type="button"
-        class="btn-secondary"
+        class={`btn-secondary${isSavedCurrent ? ' btn-with-ico' : ''}`}
         data-action="save-to-project"
         data-saved={isSavedCurrent ? 'true' : undefined}
         disabled={state.busy || state.removing || isSavedCurrent}
         title={title}
-        onClick={() => void run()}
+        onClick={(e) => { e.stopPropagation(); void run(); }}
       >
         {state.busy ? <><ButtonSpinner />Saving…</> : isSavedCurrent ? <><Icon icon={IconSuccess} size="compact" />Saved to project</> : label}
       </button>
@@ -221,7 +221,7 @@ function SaveButton(props: {
               class="btn-ghost btn-sm"
               data-action="unsave-from-project"
               disabled={state.busy || state.removing}
-              onClick={() => void runUnsave()}
+              onClick={(e) => { e.stopPropagation(); void runUnsave(); }}
             >
               {state.removing ? 'Removing…' : state.replaced ? 'Remove' : 'Unsave'}
             </button>
@@ -233,14 +233,14 @@ function SaveButton(props: {
                 class="btn-secondary btn-sm"
                 data-action="confirm-unsave"
                 disabled={state.removing}
-                onClick={() => void runUnsave()}
+                onClick={(e) => { e.stopPropagation(); void runUnsave(); }}
               >
                 Confirm remove
               </button>
               <button
                 type="button"
                 class="btn-ghost btn-sm"
-                onClick={() => setState(prev => ({ ...prev, confirmRemove: false }))}
+                onClick={(e) => { e.stopPropagation(); setState(prev => ({ ...prev, confirmRemove: false })); }}
               >
                 Cancel
               </button>

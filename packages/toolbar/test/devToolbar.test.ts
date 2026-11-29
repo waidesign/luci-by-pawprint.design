@@ -601,9 +601,21 @@ describe('dev toolbar with luci serve (M6 Done when, automated)', { timeout: 90_
     await page.click('[data-action="save-to-project"]');
     const savedMsg = await page.locator('[data-part="saved"]').innerText();
     expect(savedMsg).toMatch(/^Saved \.luci\/design\/.+\.component\..+\.design\.md$/);
+    // Card stays open with "Saved to project" and an Unsave button
+    expect(await page.locator('[data-part="preview"]').isVisible()).toBe(true);
+    expect(await page.locator('[data-action="save-to-project"]').innerText()).toContain('Saved to project');
+    expect(await page.locator('[data-action="unsave-from-project"]').innerText()).toBe('Unsave');
     const name = savedMsg.replace(/^Saved \.luci\/design\//, '');
     expect(fs.existsSync(path.join(dir, '.luci', 'design', name))).toBe(true);
     expect(JSON.parse(await mcp('list_captures'))).toEqual([expect.objectContaining({ file: name, scope: 'component' })]);
+    // Unsave removes the file and keeps the card open, then re-save restores it
+    await page.click('[data-action="unsave-from-project"]');
+    await page.locator('[data-part="unsaved"]').waitFor();
+    expect(await page.locator('[data-part="preview"]').isVisible()).toBe(true);
+    expect(fs.existsSync(path.join(dir, '.luci', 'design', name))).toBe(false);
+    await page.click('[data-action="save-to-project"]');
+    await page.locator('[data-part="saved"]').waitFor();
+    expect(fs.existsSync(path.join(dir, '.luci', 'design', name))).toBe(true);
     // A section (v0.2): Save to project writes the section file and its component files
     await page.click('button[data-tool="component"]');
     await page.click('main > section > h1', { force: true });
