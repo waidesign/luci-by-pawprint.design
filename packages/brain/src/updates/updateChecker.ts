@@ -338,7 +338,19 @@ export function runCliUpgrade(options: RunUpgradeOptions = {}): UpgradeResult {
     ? ['pnpm', ['add', '-g', spec]]
     : ['npm', ['install', '-g', spec]];
 
-  const res = runner(cmd, args);
+  let res = runner(cmd, args);
+  if ((res.error || res.status !== 0) && install.kind === 'npm') {
+    const firstErr = `${res.error?.message ?? ''}\n${res.stderr}\n${res.stdout}`;
+    if (/\bETARGET\b|No matching version found/i.test(firstErr)) {
+      res = runner(cmd, [...args, '--prefer-online']);
+    }
+    if (res.error || res.status !== 0) {
+      const nextErr = `${res.error?.message ?? ''}\n${res.stderr}\n${res.stdout}`;
+      if (/\bEEXIST\b|file already exists/i.test(nextErr)) {
+        res = runner(cmd, [...args, '--force']);
+      }
+    }
+  }
   if (res.error || res.status !== 0) {
     const detail = (res.error?.message || res.stderr || res.stdout || `exit code ${res.status ?? 'unknown'}`).trim();
     return {

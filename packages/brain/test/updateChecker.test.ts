@@ -146,5 +146,45 @@ describe('updateChecker & user update preferences', () => {
     });
     expect(okRes.ok).toBe(true);
     expect(calls).toEqual(['npm install -g @luci-dev/cli@0.7.0']);
+
+    // Retries automatically with --force when Windows already has an older luci.ps1 shim (EEXIST)
+    const eexistCalls: string[] = [];
+    const eexistRes = runCliUpgrade({
+      homeDir: home,
+      entryFile: globalEntry,
+      targetVersion: '0.7.0',
+      runner: (cmd, args) => {
+        eexistCalls.push(`${cmd} ${args.join(' ')}`);
+        if (!args.includes('--force')) {
+          return { status: 1, stdout: '', stderr: 'npm error code EEXIST\nnpm error File exists: luci.ps1' };
+        }
+        return { status: 0, stdout: 'added 1 package', stderr: '' };
+      }
+    });
+    expect(eexistRes.ok).toBe(true);
+    expect(eexistCalls).toEqual([
+      'npm install -g @luci-dev/cli@0.7.0',
+      'npm install -g @luci-dev/cli@0.7.0 --force'
+    ]);
+
+    // Retries automatically with --prefer-online on stale npm cache ETARGET
+    const etargetCalls: string[] = [];
+    const etargetRes = runCliUpgrade({
+      homeDir: home,
+      entryFile: globalEntry,
+      targetVersion: '0.7.0',
+      runner: (cmd, args) => {
+        etargetCalls.push(`${cmd} ${args.join(' ')}`);
+        if (!args.includes('--prefer-online')) {
+          return { status: 1, stdout: '', stderr: 'npm error code ETARGET\nnpm error No matching version found' };
+        }
+        return { status: 0, stdout: 'added 1 package', stderr: '' };
+      }
+    });
+    expect(etargetRes.ok).toBe(true);
+    expect(etargetCalls).toEqual([
+      'npm install -g @luci-dev/cli@0.7.0',
+      'npm install -g @luci-dev/cli@0.7.0 --prefer-online'
+    ]);
   });
 });
