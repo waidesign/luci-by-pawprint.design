@@ -655,7 +655,13 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         modes: modeSwitch(),
         store: storage,
         ...(onSpecSettingsBridge ? { onSpecSettings: onSpecSettingsBridge } : {}),
-        ...(backend.saveCapture ? { saveToProject: backend.saveCapture } : {}),
+        ...(backend.saveCapture ? {
+          saveToProject: async (fileName: string, markdown: string) => {
+            const saved = await backend.saveCapture!(fileName, markdown);
+            void specWatcher?.run({ forceAll: true });
+            return saved;
+          }
+        } : {}),
         projectInfo,
         // Design check (v0.3): the project's design files, and each difference as a feedback note
         ...(backend.listCaptures && backend.readCapture ? { designs: { list: backend.listCaptures, read: backend.readCapture } } : {}),
@@ -680,6 +686,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         ...(backend.saveCapture && backend.proposeRule ? {
           makeRule: async (fileName: string, markdown: string) => {
             await backend.saveCapture!(fileName, markdown);
+            void specWatcher?.run({ forceAll: true });
             return backend.proposeRule!(fileName);
           }
         } : {}),

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SpecComponent } from '@luci-dev/format/capture';
 import {
   DesignStore,
@@ -13,6 +13,7 @@ import {
   readUserProfile,
   readUserRole,
   writeActiveTask,
+  writeAtomic,
   writeUserRole
 } from '../src/index.js';
 
@@ -219,5 +220,27 @@ describe('SpecStore', () => {
 
     archiveActiveTask(dir, 'done');
     expect(store.readState().components).toHaveLength(0);
+  });
+
+  it('writeAtomic recovers from transient Windows EPERM on rename without leaving .tmp files', () => {
+    const dir = makeProject();
+    const target = path.join(dir, '.luci', 'design', 'locked.design.md');
+    fs.writeFileSync(target, 'old', 'utf8');
+
+    const platformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    const renameSpy = vi.spyOn(fs, 'renameSync').mockImplementation(() => {
+      const err = new Error('EPERM: operation not permitted') as NodeJS.ErrnoException;
+      err.code = 'EPERM';
+      throw err;
+    });
+    try {
+      writeAtomic(target, 'new content');
+      expect(fs.readFileSync(target, 'utf8')).toBe('new content');
+      const leftTmp = fs.readdirSync(path.dirname(target)).filter(f => f.endsWith('.tmp'));
+      expect(leftTmp).toEqual([]);
+    } finally {
+      renameSpy.mockRestore();
+      platformSpy.mockRestore();
+    }
   });
 });

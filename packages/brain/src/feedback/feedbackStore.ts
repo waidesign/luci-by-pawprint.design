@@ -47,13 +47,25 @@ export class FeedbackError extends Error {}
 
 const now = () => new Date().toISOString();
 
-/** Write a file in one step: a reader sees the old file or the new one, never half of it. */
+/** Write a file in one step: a reader sees the old file or the new one, never half of it.
+ * On Windows, an open editor or antivirus scanner can briefly hold the destination file and cause
+ * renameSync to throw EPERM/EBUSY; fall back to overwriting the destination in place and clean up. */
 export function writeAtomic(file: string, text: string): void {
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   fs.writeFileSync(tmp, text, 'utf8');
   try {
     fs.renameSync(tmp, file);
   } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (process.platform === 'win32' && (code === 'EPERM' || code === 'EBUSY' || code === 'EACCES')) {
+      try {
+        fs.writeFileSync(file, text, 'utf8');
+        fs.rmSync(tmp, { force: true });
+        return;
+      } catch {
+        // fall through to clean up tmp and rethrow original error
+      }
+    }
     fs.rmSync(tmp, { force: true });
     throw err;
   }
