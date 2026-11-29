@@ -6,7 +6,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { TOOLBAR_CSS } from '@luci-dev/capture';
+import { ON_SPEC_CSS, TOOLBAR_CSS } from '@luci-dev/capture';
 import { FEEDBACK_CSS } from '@luci-dev/feedback';
 import { ICON_NAMES, IconOnSpec } from '../src/icons.js';
 
@@ -40,7 +40,7 @@ describe('surfaces use the tokens only', () => {
     expect(found).toEqual([]);
   });
   it('no rgb(), hsl() or named colours in the surface styles', () => {
-    for (const css of [TOOLBAR_CSS, FEEDBACK_CSS]) {
+    for (const css of [TOOLBAR_CSS, ON_SPEC_CSS, FEEDBACK_CSS]) {
       const own = css.replace(/:host, :root \{[\s\S]*?\n\}/, '');
       expect(own).not.toMatch(/\b(rgba?|hsla?)\(/);
       expect(own).not.toMatch(/:\s*(white|black)\b/);
@@ -58,7 +58,7 @@ describe('strokes (the brand kit, section 4)', () => {
 
   it('no border or outline in ginger, lime, pink, gold, a status colour or solid Charcoal, except the focus ring', () => {
     const bad: string[] = [];
-    for (const css of [TOOLBAR_CSS, FEEDBACK_CSS]) {
+    for (const css of [TOOLBAR_CSS, ON_SPEC_CSS, FEEDBACK_CSS]) {
       for (const [selector, body] of rules(css)) {
         if (OVERLAYS.test(selector)) continue;
         for (const decl of body.split(';')) {
@@ -72,7 +72,7 @@ describe('strokes (the brand kit, section 4)', () => {
     expect(bad).toEqual([]);
   });
   it('no left-border accent stripes and no borders thicker than 1 px on components', () => {
-    for (const css of [TOOLBAR_CSS, FEEDBACK_CSS]) {
+    for (const css of [TOOLBAR_CSS, ON_SPEC_CSS, FEEDBACK_CSS]) {
       for (const [selector, body] of rules(css)) {
         if (OVERLAYS.test(selector) || /\.wf-block/.test(selector)) continue;
         expect(body, selector).not.toMatch(/border-left\s*:\s*[2-9]px/);
@@ -93,7 +93,7 @@ describe('B-68: WCAG AA contrast & valid tokens', () => {
     }
 
     const missing: string[] = [];
-    for (const css of [TOOLBAR_CSS, FEEDBACK_CSS]) {
+    for (const css of [TOOLBAR_CSS, ON_SPEC_CSS, FEEDBACK_CSS]) {
       for (const m of css.matchAll(/var\((--luci-[a-z0-9-]+)\)/g)) {
         if (!defined.has(m[1]!)) missing.push(m[1]!);
       }

@@ -6,10 +6,23 @@
  * how to connect.
  */
 import {
-  LUCI_UI_ATTRIBUTE, TOOLBAR_REPLACE_EVENT, UI_PREFS_EVENT, mountToolbar, readUiPrefs, writeUiPrefs,
-  type BarPlace, type BasketStore, type CheckNote
+  LUCI_UI_ATTRIBUTE, TOOLBAR_REPLACE_EVENT, UI_PREFS_EVENT,
+  captureElementRuleMarkdown, mountOnSpec, mountToolbar, readUiPrefs, startSpecWatcher, writeUiPrefs,
+  type BarPlace, type BasketStore, type CheckNote, type OnSpecHandle, type SpecRuleFile, type SpecWatcherHandle
 } from '@luci-dev/capture';
-import { basketItemSchema, type BasketItem, type CaptureSettings, type CheckRun } from '@luci-dev/format/capture';
+import {
+  DEFAULT_SPEC_WIDTHS,
+  basketItemSchema,
+  captureFileName,
+  readComponentFile,
+  type BasketItem,
+  type CaptureSettings,
+  type CheckRun,
+  type OnSpecConfig,
+  type SpecComponent,
+  type SpecTaskState
+} from '@luci-dev/format/capture';
+import type { ReviewerRole } from '@luci-dev/format/feedback';
 import { ANIMATIONS_CSS, COPY, TOKENS_CSS, mascotSvg } from '@luci-dev/ui';
 import {
   DEFAULT_FEEDBACK_SETTINGS,
@@ -194,8 +207,149 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
       }
     }
     backend = bridgeB;
+    startOnSpec();
     show(mode);
     return null;
+  };
+
+  let specWatcher: SpecWatcherHandle | null = null;
+  let onSpecUi: OnSpecHandle | null = null;
+  let onSpecState: SpecTaskState = {
+    version: 1,
+    taskKey: 'default',
+    updatedAt: new Date().toISOString(),
+    widths: [...DEFAULT_SPEC_WIDTHS],
+    components: []
+  };
+  let onSpecSettings: Required<OnSpecConfig> = { blockDone: true, hoverBadge: false };
+  let onSpecProfile: { role: ReviewerRole; saved: boolean } = { role: 'Designer', saved: false };
+
+  const stopOnSpec = () => {
+    specWatcher?.stop();
+    specWatcher = null;
+    onSpecUi?.destroy();
+    onSpecUi = null;
+  };
+
+  const loadRuleFiles = async (): Promise<SpecRuleFile[]> => {
+    if (!backend.listCaptures || !backend.readCapture) return [];
+    const listed = await backend.listCaptures();
+    const componentFiles = listed.filter(f => f.scope === 'component');
+    const out: SpecRuleFile[] = [];
+    for (const f of componentFiles) {
+      try {
+        const markdown = await backend.readCapture(f.file);
+        out.push({ file: f.file, name: f.name || f.file, type: f.type || 'component', markdown });
+      } catch {
+        // skip unreadable rule file
+      }
+    }
+    return out;
+  };
+
+  const startOnSpec = () => {
+    stopOnSpec();
+    if (!connected || !backend.getSpec || !backend.saveSpecVerdicts) return;
+
+    const watcher = startSpecWatcher({
+      doc,
+      loadRules: loadRuleFiles,
+      existingVerdicts: () => onSpecState.components,
+      onVerdicts: (components: SpecComponent[], widths: number[]) => {
+        void backend.saveSpecVerdicts?.({ components, widths }).then(snap => {
+          onSpecState = snap.state;
+          onSpecSettings = snap.settings;
+          onSpecUi?.update({
+            state: snap.state,
+            rulesMeta: snap.rulesMeta,
+            report: snap.report,
+            settings: snap.settings
+          });
+        }).catch(() => undefined);
+      }
+    });
+    specWatcher = watcher;
+
+    const ui = mountOnSpec({
+      doc,
+      initial: {
+        state: onSpecState,
+        rulesMeta: {},
+        report: '',
+        settings: onSpecSettings,
+        profile: onSpecProfile
+      },
+      callbacks: {
+        onExcuse: async ({ componentId, reason, role }) => {
+          if (!backend.excuseSpec) return;
+          const snap = await backend.excuseSpec({ componentId, reason, role });
+          onSpecState = snap.state;
+          ui.update({ state: snap.state, rulesMeta: snap.rulesMeta, report: snap.report, settings: snap.settings });
+        },
+        onUpdateRule: async ({ componentId, ruleFile, selector, role }) => {
+          if (!backend.updateSpecRule) return;
+          const el = doc.querySelector(selector);
+          if (!el) throw new Error(`Could not find ${selector} on this page.`);
+          const markdown = await captureElementRuleMarkdown(el, doc);
+          if (!markdown) throw new Error(`Could not capture ${selector} to update its rule.`);
+          const snap = await backend.updateSpecRule({ componentId, ruleFile, markdown, role });
+          onSpecState = snap.state;
+          ui.update({ state: snap.state, rulesMeta: snap.rulesMeta, report: snap.report, settings: snap.settings });
+        },
+        onSendBack: async ({ componentId, note, role }) => {
+          if (!backend.sendBackSpec) return;
+          const snap = await backend.sendBackSpec({ componentId, ...(note ? { note } : {}), role });
+          onSpecState = snap.state;
+          ui.update({ state: snap.state, rulesMeta: snap.rulesMeta, report: snap.report, settings: snap.settings });
+        },
+        onMarkReviewed: async ({ ruleFile, role }) => {
+          if (!backend.markRuleReviewed) return;
+          const res = await backend.markRuleReviewed({ ruleFile, role });
+          ui.update({ rulesMeta: res.rulesMeta, report: res.report });
+        },
+        onAddRule: async ({ component }) => {
+          if (!backend.saveCapture) return;
+          const el = doc.querySelector(component.selector);
+          if (!el) throw new Error(`Could not find ${component.selector} on this page.`);
+          const markdown = await captureElementRuleMarkdown(el, doc);
+          if (!markdown) throw new Error(`Could not capture ${component.selector}.`);
+          const parsed = readComponentFile(markdown);
+          if (!parsed.ok) throw new Error(parsed.error);
+          const fileName = captureFileName(parsed.value.meta);
+          const saved = await backend.saveCapture(fileName, markdown);
+          watcher.bindRule(component.selector, saved.path);
+          await watcher.run({ forceAll: true });
+        },
+        onCheckNow: async () => {
+          await watcher.run({ forceAll: true });
+        },
+        onSaveRole: async (role) => {
+          if (!backend.setUserRole) return;
+          const saved = await backend.setUserRole(role);
+          onSpecProfile = saved;
+          ui.update({ profile: saved });
+        },
+        verdictForElement: (el) => watcher.verdictForElement(el)
+      }
+    });
+    onSpecUi = ui;
+
+    void Promise.all([
+      backend.getSpec().catch(() => null),
+      backend.getUserProfile?.().catch(() => null) ?? Promise.resolve(null)
+    ]).then(([snap, prof]) => {
+      if (onSpecUi !== ui) return;
+      if (snap) {
+        onSpecState = snap.state;
+        onSpecSettings = snap.settings;
+      }
+      if (prof) onSpecProfile = prof;
+      ui.update({
+        ...(snap ? { state: snap.state, rulesMeta: snap.rulesMeta, report: snap.report, settings: snap.settings } : {}),
+        ...(prof ? { profile: prof } : {})
+      });
+      void watcher.run();
+    });
   };
 
   let session: KeyValue | null = null;
@@ -476,7 +630,13 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         addCheckNotes: (el, notes) => addCheckNotes(backend, doc, el, notes),
         // Automatic design check (v0.4): check again when the page changes; each run goes to the project for the agent
         autoCheck: true,
-        ...(backend.saveCheck ? { onCheckRun: (run: CheckRun) => backend.saveCheck!(run).catch(() => undefined) } : {}),
+        ...(backend.saveCheck ? {
+          onCheckRun: (run: CheckRun) => {
+            specWatcher?.bindRule(run.selector, run.design);
+            void specWatcher?.run();
+            return backend.saveCheck!(run).catch(() => undefined);
+          }
+        } : {}),
         // "Use my tokens" (v0.4): the project's own tokens through luci serve, or tokens pasted in this browser
         myTokens: {
           ...(backend.projectTokens ? { project: backend.projectTokens } : {}),
@@ -502,12 +662,14 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
   };
 
   show(mode);
+  startOnSpec();
   return {
     get backend() { return backend; },
     connect,
     mode: () => mode,
     show,
     destroy: () => {
+      stopOnSpec();
       doc.removeEventListener(TOOLBAR_REPLACE_EVENT, stepAside);
       doc.removeEventListener(UI_PREFS_EVENT, followPrefs);
       win.removeEventListener('resize', onResize);

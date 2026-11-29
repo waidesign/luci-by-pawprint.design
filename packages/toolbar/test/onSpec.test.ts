@@ -1,0 +1,196 @@
+/// <reference lib="dom" />
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { build } from 'esbuild';
+import { chromium, type Browser } from 'playwright';
+import { DesignStore, SpecStore, initProject, readUserRole } from '@luci-dev/brain';
+import { SkillRegistry } from '@luci-dev/skills';
+import { startBridge } from '../../cli/src/serve/bridge.js';
+import { serveApp, type AppServer } from '../../feedback/test/app.js';
+
+const temps: string[] = [];
+const origHome = process.env['LUCI_HOME'];
+
+function makeTempDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  temps.push(dir);
+  return dir;
+}
+
+let browser: Browser;
+let app: AppServer;
+let bundle: string;
+
+beforeAll(async () => {
+  const entry = fileURLToPath(new URL('../src/script.ts', import.meta.url));
+  const built = build({ entryPoints: [entry], bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, logLevel: 'silent' });
+  [browser, app, bundle] = await Promise.all([chromium.launch(), serveApp(), built.then(r => r.outputFiles[0]!.text)]);
+}, 60_000);
+
+afterAll(async () => {
+  if (origHome === undefined) delete process.env['LUCI_HOME'];
+  else process.env['LUCI_HOME'] = origHome;
+  await browser?.close();
+  await app?.close();
+  for (const dir of temps.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+const SAMPLE_CTA_RULE = [
+  '---',
+  'name: primary-cta',
+  'scope: component',
+  'type: button',
+  'source: https://example.com',
+  'selector: main a.cta',
+  'captured: 2026-11-29',
+  'method: measured',
+  '---',
+  '',
+  '## Tokens',
+  'None.',
+  '',
+  '## Anatomy',
+  '- container — a: padding 24px, background-color #0f62fe, border-radius 99px',
+  '',
+  '## States',
+  'None.',
+  '',
+  '## Motion',
+  'None.',
+  ''
+].join('\n');
+
+describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
+  it('shows after-edit pill, On spec list, Why this rule, one-time role prompt, Excuse, challenge banner, Update rule, and Spec report copy', async () => {
+    const fakeHome = makeTempDir('luci-home-e2e-');
+    process.env['LUCI_HOME'] = fakeHome;
+
+    const dir = makeTempDir('luci-onspec-e2e-');
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'demo' }));
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+
+    const ruleFile = 'example-com.component.primary-cta.design.md';
+    new DesignStore(dir).save(ruleFile, SAMPLE_CTA_RULE);
+    const specStore = new SpecStore(dir);
+    specStore.recordRuleCreated(ruleFile, { origin: 'capture', originDetail: 'https://example.com', role: 'Designer' });
+    // Pre-seed 2 prior excuses so the 3rd Excuse in the UI triggers the challenge banner
+    specStore.saveVerdicts({
+      components: [{
+        id: 'main a.cta::/',
+        name: 'primary-cta',
+        selector: 'main a.cta',
+        page: `${app.origin}/`,
+        ruleFile: `.luci/design/${ruleFile}`,
+        state: 'drift',
+        checkedAt: '2026-11-29T12:00:00.000Z',
+        widthsChecked: [375, 1440],
+        matches: 3,
+        differences: [{
+          kind: 'style',
+          part: 'container',
+          property: 'padding',
+          expected: '24px',
+          actual: '10px 18px',
+          comment: 'padding 10px 18px, rule says 24px',
+          priority: 'medium'
+        }],
+        fixRounds: 2,
+        needsHuman: true
+      }]
+    });
+    specStore.excuse({ componentId: 'main a.cta::/', reason: 'Prior excuse 1', role: 'Designer' });
+    specStore.excuse({ componentId: 'main a.cta::/', reason: 'Prior excuse 2', role: 'Designer' });
+    // Put it back in drift (needsHuman) so the user can interact with it
+    specStore.saveVerdicts({
+      components: [{
+        id: 'main a.cta::/',
+        name: 'primary-cta',
+        selector: 'main a.cta',
+        page: `${app.origin}/`,
+        ruleFile: `.luci/design/${ruleFile}`,
+        state: 'drift',
+        checkedAt: '2026-11-29T12:01:00.000Z',
+        widthsChecked: [375, 1440],
+        matches: 3,
+        differences: [{
+          kind: 'style',
+          part: 'container',
+          property: 'padding',
+          expected: '24px',
+          actual: '10px 18px',
+          comment: 'padding 10px 18px, rule says 24px',
+          priority: 'medium'
+        }],
+        fixRounds: 2,
+        needsHuman: true
+      }],
+      replace: true
+    });
+
+    const bridge = await startBridge({ projectDir: dir, port: 0 });
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: app.origin });
+    await ctx.addInitScript({ content: `window.__LUCI_BRIDGE__ = ${JSON.stringify(bridge.url)};\n${bundle}` });
+
+    try {
+      const page = await ctx.newPage();
+      page.setDefaultTimeout(8000);
+      await page.goto(`${app.origin}/`);
+      await page.locator('[data-part="on-spec-pill"]').waitFor();
+
+      // Hover badge is OFF by default
+      await page.hover('main a.cta');
+      expect(await page.locator('[data-part="on-spec-hover-badge"]').count()).toBe(0);
+
+      // Click the calm after-edit pill to open the On spec list panel
+      await page.click('[data-part="on-spec-pill"]');
+      await page.locator('[data-part="on-spec-panel"]').waitFor();
+      expect(await page.locator('[data-part="on-spec-panel"]').innerText()).toContain('Drift');
+
+      // 1-click "Why this rule?" shows origin, confirming role, and history
+      await page.locator('[data-action="why-rule"]').first().click();
+      await page.locator('[data-part="why-rule-card"]').waitFor();
+      const whyText = await page.locator('[data-part="why-rule-card"]').innerText();
+      expect(whyText).toContain('Captured from https://example.com');
+      expect(whyText).toContain('Designer');
+      expect(whyText).toContain('Prior excuse 1');
+
+      // Excuse requires non-empty reason; triggers one-time role prompt before saving
+      await page.locator('[data-action="excuse-open"]').first().click();
+      const confirmExcuse = page.locator('[data-action="excuse-confirm"]');
+      expect(await confirmExcuse.isDisabled()).toBe(true);
+      await page.fill('[data-part="excuse-input"]', 'Compact hero button');
+      expect(await confirmExcuse.isDisabled()).toBe(false);
+      await confirmExcuse.click();
+
+      // One-time local role prompt appears (roles only)
+      await page.locator('[data-part="role-prompt"]').waitFor();
+      await page.click('[data-role-choice="Developer"]');
+      await page.click('[data-action="role-confirm"]');
+      await page.locator('[data-part="role-prompt"]').waitFor({ state: 'detached' });
+      expect(readUserRole(fakeHome)).toBe('Developer');
+
+      // Row is now Excused, and 3rd excuse triggers the calm challenge banner
+      const excusedRow = page.locator('[data-part="excuse-reason"]', { hasText: 'Compact hero button' });
+      await excusedRow.waitFor();
+      await page.locator('[data-part="challenge-banner"]').first().waitFor();
+      expect(await page.locator('[data-part="challenge-banner"]').first().innerText()).toContain('This rule has been challenged 3 times. Review it?');
+
+      // Clicking "Keep as is (reviewed)" clears the challenge banner
+      await page.locator('[data-action="mark-reviewed"]').first().click();
+      await page.locator('[data-part="challenge-banner"]').first().waitFor({ state: 'detached' });
+
+      // Copy Spec report copies markdown report to clipboard
+      await page.click('[data-action="copy-spec-report"]');
+      const copied = await page.evaluate(() => navigator.clipboard.readText());
+      expect(copied).toContain('# Spec report');
+      expect(copied).toContain('Compact hero button');
+    } finally {
+      await ctx.close();
+      await bridge.close();
+    }
+  });
+});

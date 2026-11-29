@@ -465,3 +465,161 @@ button .spinner { display: inline-block; width: 12px; height: 12px; vertical-ali
   flex: none;
 }
 `;
+
+/** Calm On spec UI styles (v0.7): pill, list panel, rule provenance, challenge banner, hover badge. */
+export const ON_SPEC_CSS = `
+@keyframes luci-paw-settle {
+  0% { opacity: 0.45; transform: translateY(-2px) scale(0.92); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+.os-paw-earned {
+  display: inline-flex;
+  animation: luci-paw-settle 200ms ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .os-paw-earned { animation: none; }
+}
+.os-pill {
+  position: fixed;
+  bottom: var(--luci-space-12);
+  left: var(--luci-space-12);
+  z-index: 2147483646;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--luci-space-8);
+  min-height: 36px;
+  padding: 6px var(--luci-space-16) 6px var(--luci-space-12);
+  border: 0;
+  border-radius: var(--luci-radius-full);
+  background: var(--luci-color-bar);
+  color: var(--luci-color-bar-ink);
+  font: 500 var(--luci-type-small-size)/var(--luci-type-small-line) var(--luci-font-body);
+  box-shadow: var(--luci-shadow-edge), var(--luci-shadow-float);
+  cursor: pointer;
+  transition: background-color var(--luci-motion-fast);
+}
+.os-pill[data-side="right"] { left: auto; right: var(--luci-space-12); }
+.os-pill:hover { background: var(--luci-color-bar-hover); }
+.os-pill:focus-visible { outline: 2px solid var(--luci-color-focus); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .os-pill { transition: none; } }
+
+.os-panel {
+  position: fixed;
+  bottom: 56px;
+  left: var(--luci-space-12);
+  z-index: 2147483646;
+  width: min(500px, calc(100vw - 24px));
+  max-height: min(72vh, 640px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--luci-space-12);
+  padding: var(--luci-space-20);
+  background: var(--luci-color-surface);
+  color: var(--luci-color-ink);
+  border-radius: var(--luci-radius-xl);
+  box-shadow: var(--luci-elevation);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-family: var(--luci-font-body);
+}
+.os-panel[data-side="right"] { left: auto; right: var(--luci-space-12); }
+.os-head { display: flex; align-items: center; justify-content: space-between; gap: var(--luci-space-8); flex-wrap: wrap; }
+.os-title { display: inline-flex; align-items: center; gap: var(--luci-space-8); margin: 0; font: var(--luci-type-title-weight) var(--luci-type-title-size)/var(--luci-type-title-line) var(--luci-font-display); }
+.os-head-actions { display: inline-flex; align-items: center; gap: var(--luci-space-8); }
+.os-summary { margin: 0; color: var(--luci-color-ink-secondary); font-size: var(--luci-type-small-size); line-height: var(--luci-type-small-line); }
+.os-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--luci-space-8); }
+.os-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--luci-space-8);
+  padding: var(--luci-space-12);
+  background: var(--luci-color-surface-raised);
+  border: 1px solid var(--luci-color-stroke-subtle);
+  border-radius: var(--luci-radius-lg);
+}
+.os-row-top { display: flex; align-items: center; justify-content: space-between; gap: var(--luci-space-8); flex-wrap: wrap; }
+.os-comp-name { font-weight: 600; color: var(--luci-color-ink); }
+.os-comp-sel { font: var(--luci-type-code-weight) 12px/1.4 var(--luci-font-code); color: var(--luci-color-ink-secondary); }
+.os-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--luci-space-4);
+  padding: 2px var(--luci-space-8);
+  border-radius: var(--luci-radius-full);
+  font-size: var(--luci-type-micro-size);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.os-badge[data-state="on-spec"] { background: var(--luci-color-success-bg); color: var(--luci-color-success); }
+.os-badge[data-state="drift"] { background: var(--luci-color-warning-bg); color: var(--luci-color-warning); }
+.os-badge[data-state="no-rule"] { background: var(--luci-color-surface-sunken); color: var(--luci-color-ink-secondary); }
+.os-badge[data-state="excused"] { background: var(--luci-color-surface-sunken); color: var(--luci-color-ink); }
+.os-sub { margin: 0; color: var(--luci-color-ink-secondary); font-size: var(--luci-type-small-size); line-height: var(--luci-type-small-line); }
+.os-diffs { margin: 0; padding-left: var(--luci-space-16); display: flex; flex-direction: column; gap: var(--luci-space-4); font-size: var(--luci-type-small-size); color: var(--luci-color-ink); }
+.os-actions { display: flex; align-items: center; gap: var(--luci-space-8); flex-wrap: wrap; }
+.os-inline-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--luci-space-8);
+  padding: var(--luci-space-12);
+  background: var(--luci-color-surface-sunken);
+  border-radius: var(--luci-radius-md);
+}
+.os-inline-box input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px var(--luci-space-8);
+  border: 1px solid var(--luci-color-stroke-subtle);
+  border-radius: var(--luci-radius-sm);
+  background: var(--luci-color-surface-raised);
+  color: var(--luci-color-ink);
+  font: inherit;
+}
+.os-challenge {
+  display: flex;
+  flex-direction: column;
+  gap: var(--luci-space-8);
+  padding: var(--luci-space-12);
+  background: var(--luci-color-warning-bg);
+  color: var(--luci-color-ink);
+  border-radius: var(--luci-radius-md);
+  font-size: var(--luci-type-small-size);
+}
+.os-why {
+  display: flex;
+  flex-direction: column;
+  gap: var(--luci-space-4);
+  padding: var(--luci-space-12);
+  background: var(--luci-color-surface-sunken);
+  border-radius: var(--luci-radius-md);
+  font-size: var(--luci-type-small-size);
+}
+.os-history { margin: var(--luci-space-4) 0 0; padding-left: var(--luci-space-16); display: flex; flex-direction: column; gap: var(--luci-space-4); color: var(--luci-color-ink-secondary); }
+.os-role-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--luci-space-8);
+  padding: var(--luci-space-12);
+  background: var(--luci-color-primary-soft);
+  border-radius: var(--luci-radius-lg);
+  font-size: var(--luci-type-small-size);
+}
+.os-role-choices { display: flex; gap: var(--luci-space-4); flex-wrap: wrap; }
+.os-hover-badge {
+  position: fixed;
+  z-index: 2147483645;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--luci-space-4);
+  padding: 3px var(--luci-space-8);
+  border-radius: var(--luci-radius-full);
+  background: var(--luci-color-bar);
+  color: var(--luci-color-bar-ink);
+  font: 600 var(--luci-type-micro-size)/1.3 var(--luci-font-body);
+  box-shadow: var(--luci-shadow-float);
+  white-space: nowrap;
+}
+`;
+
+export const FULL_TOOLBAR_CSS = `${TOOLBAR_CSS}\n${ON_SPEC_CSS}`;

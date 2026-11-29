@@ -5,6 +5,8 @@ export * from './zip.js';
 export { TOOLBAR_REPLACE_EVENT, TOOLBAR_TAG, mountToolbar, type MountOptions, type ToolbarHandle } from './mount.js';
 export { Toolbar, type ProposedRule, type ToolbarProps } from './toolbar.js';
 export { TOOLBAR_CSS } from './styles.js';
+export { ON_SPEC_CSS, FULL_TOOLBAR_CSS } from './styles.js';
+export { ON_SPEC_TAG, mountOnSpec, type OnSpecCallbacks, type OnSpecHandle, type OnSpecMountOptions, type OnSpecStateView } from './onSpec.js';
 export { ButtonSpinner, Loading, nextPaint } from './loading.js';
 export { ModeSwitch, type Mode, type ModeSwitchProps } from './modeSwitch.js';
 export { CHECK_HINT, CheckResultPanel, DEFAULT_DIFF_OVERLAY, DiffOverlay, DesignChooser, type AddCheckNotes, type DesignSource, type DiffOverlayState, type SavedDesign } from './check.js';
