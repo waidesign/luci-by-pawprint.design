@@ -112,6 +112,26 @@ export { type CaptureRule, captureRule, proposeCaptureRule } from './design/capt
 export { type BaselineReport, MAX_STYLESHEETS, canWriteBaseline, findStylesheets, writeBaseline } from './design/baseline.js';
 export { CHECKS_FILE, CheckStore, MAX_CHECK_RUNS } from './design/checkStore.js';
 export {
+  ON_SPEC_FILE,
+  SPEC_REPORT_FILE,
+  RULES_META_FILE,
+  SpecError,
+  SpecStore,
+  activeTaskKey,
+  normalizeRuleKey
+} from './design/specStore.js';
+export {
+  USER_PROFILE_FILE,
+  DEFAULT_USER_ROLE,
+  isReviewerRole,
+  type UserProfile,
+  userProfilePath,
+  hasSavedUserRole,
+  readUserRole,
+  readUserProfile,
+  writeUserRole
+} from './memory/userProfile.js';
+export {
   DEFAULT_MAX_STORYBOOK_STORIES,
   type CrawlOptions,
   type CrawlPageResult,
