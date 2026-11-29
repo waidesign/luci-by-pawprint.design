@@ -6,6 +6,7 @@ import {
   TEMPLATES_DIR,
   buildBrainJson,
   ensureLocalDir,
+  ensureLuciIgnore,
   memoryDir,
   memoryPath,
   projectFacts,
@@ -72,6 +73,10 @@ export function writeBrain(dir: string, info: ProjectInfo, options: WriteBrainOp
   const gitignore = `${MEMORY_FILES.local}/.gitignore`;
   if (!fs.existsSync(path.join(root, gitignore))) report.created.push(memoryPath(gitignore));
   if (!dryRun) ensureLocalDir(dir);
+
+  const scannerIgnore = '.ignore';
+  if (!fs.existsSync(path.join(root, scannerIgnore))) report.created.push(memoryPath(scannerIgnore));
+  if (!dryRun) ensureLuciIgnore(dir);
 
   // Starter project skills (Luci Skill Standard folders): short, committed with the project
   const starterDir = path.join(options.templatesDir ?? TEMPLATES_DIR, MEMORY_FILES.skills);

@@ -12,7 +12,7 @@ const reactProject = () => tempProject({
 });
 const STARTER_SKILLS = ['code-review', 'debugging', 'implement-feature', 'security-basics', 'testing'];
 const LAYOUT_FILES = [
-  'README.md', 'brain.json', 'context.md', 'decisions/README.md', 'local/.gitignore', 'local/global-brain.md',
+  '.ignore', 'README.md', 'brain.json', 'context.md', 'decisions/README.md', 'local/.gitignore', 'local/global-brain.md',
   'memory/proposed/README.md', 'playbook.md', 'project-skills.md', 'rules.md',
   ...STARTER_SKILLS.flatMap(s => [`skills/${s}/SKILL.md`, `skills/${s}/luci.json`])
 ].sort();

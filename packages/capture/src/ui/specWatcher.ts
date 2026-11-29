@@ -130,9 +130,19 @@ function elementFingerprint(win: Window, el: Element): string {
 function isLuciNode(node: Node | null): boolean {
   for (let n: Node | null = node; n; n = n.parentNode) {
     if (n instanceof Element) {
-      if (n.hasAttribute(LUCI_UI_ATTRIBUTE) || n.tagName.toLowerCase() === 'luci-toolbar') return true;
+      const tag = n.tagName.toLowerCase();
+      if (n.hasAttribute(LUCI_UI_ATTRIBUTE) || tag.startsWith('luci-')) return true;
       if (n.tagName === 'IFRAME' && (n as HTMLIFrameElement).name === LUCI_FRAME_NAME) return true;
     }
+  }
+  return false;
+}
+
+function isLuciMutation(m: MutationRecord): boolean {
+  if (isLuciNode(m.target)) return true;
+  if (m.type === 'childList') {
+    const nodes = [...Array.from(m.addedNodes), ...Array.from(m.removedNodes)];
+    if (nodes.length > 0 && nodes.every(n => isLuciNode(n))) return true;
   }
   return false;
 }
@@ -275,6 +285,23 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
   let timer: ReturnType<typeof setTimeout> | null = null;
   let running = false;
   let rerunRequested = false;
+  let suppressingMutations = false;
+  let observer: MutationObserver | null = null;
+
+  /**
+   * Suppress MutationObserver callbacks while Luci probes element states (`readComponentStates`
+   * toggles inline `style`/`disabled`) or mounts its hidden width iframe, and drain any queued
+   * records before re-enabling so self-induced mutations never re-trigger an infinite loop.
+   */
+  async function withMutedObserver<T>(fn: () => Promise<T>): Promise<T> {
+    suppressingMutations = true;
+    try {
+      return await fn();
+    } finally {
+      observer?.takeRecords();
+      suppressingMutations = false;
+    }
+  }
 
   const destroyWarmFrame = () => {
     if (warmFrame) {
@@ -437,154 +464,156 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
       let frameLive: LiveSnapshot | null = null;
       let frameBlockedNote: string | undefined;
 
-      if (needsSecondWidth.length > 0) {
-        frameDoc = await getWarmFrameDoc(otherWidth);
-        if (frameDoc) {
-          frameLive = liveSnapshot(frameDoc);
-        } else {
-          frameBlockedNote = `Checked at ${liveWidth}px only — frame blocked`;
-        }
-      }
-
-      const checkedAt = new Date().toISOString();
       const updated: SpecComponent[] = [];
-
-      for (const item of dirty) {
-        const { el, entry, id, match } = item;
-        const prev = latestById.get(id);
-        const textLabel = (el.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 40);
-        const displayName = match.rule?.name || el.getAttribute('data-component') || el.getAttribute('aria-label') || textLabel || componentType(entry);
-
-        if (!match.rule) {
-          const verdict: SpecComponent = {
-            id,
-            name: displayName,
-            selector: entry.selector,
-            page: pageUrl,
-            ruleFile: null,
-            state: 'no-rule',
-            checkedAt,
-            widthsChecked: [liveWidth],
-            matches: 0,
-            differences: [],
-            fixRounds: 0,
-            needsHuman: false
-          };
-          latestById.set(id, verdict);
-          selectorById.set(id, entry.selector);
-          updated.push(verdict);
-          continue;
+      await withMutedObserver(async () => {
+        if (needsSecondWidth.length > 0) {
+          frameDoc = await getWarmFrameDoc(otherWidth);
+          if (frameDoc) {
+            frameLive = liveSnapshot(frameDoc);
+          } else {
+            frameBlockedNote = `Checked at ${liveWidth}px only — frame blocked`;
+          }
         }
 
-        const ruleFile = `.luci/design/${match.rule.file}`;
-        const choice: DesignChoice = {
-          label: `${match.rule.name} (${match.rule.type})`,
-          file: ruleFile,
-          markdown: match.rule.markdown
-        };
-        const liveCheck = await checkAgainst(live, entry, choice);
-        if (!liveCheck.ok) {
-          const verdict: SpecComponent = {
-            id,
-            name: displayName,
-            selector: entry.selector,
-            page: pageUrl,
-            ruleFile: null,
-            state: 'no-rule',
-            checkedAt,
-            widthsChecked: [liveWidth],
-            matches: 0,
-            differences: [],
-            fixRounds: 0,
-            needsHuman: false,
-            note: liveCheck.message
+        const checkedAt = new Date().toISOString();
+
+        for (const item of dirty) {
+          const { el, entry, id, match } = item;
+          const prev = latestById.get(id);
+          const textLabel = (el.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 40);
+          const displayName = match.rule?.name || el.getAttribute('data-component') || el.getAttribute('aria-label') || textLabel || componentType(entry);
+
+          if (!match.rule) {
+            const verdict: SpecComponent = {
+              id,
+              name: displayName,
+              selector: entry.selector,
+              page: pageUrl,
+              ruleFile: null,
+              state: 'no-rule',
+              checkedAt,
+              widthsChecked: [liveWidth],
+              matches: 0,
+              differences: [],
+              fixRounds: 0,
+              needsHuman: false
+            };
+            latestById.set(id, verdict);
+            selectorById.set(id, entry.selector);
+            updated.push(verdict);
+            continue;
+          }
+
+          const ruleFile = `.luci/design/${match.rule.file}`;
+          const choice: DesignChoice = {
+            label: `${match.rule.name} (${match.rule.type})`,
+            file: ruleFile,
+            markdown: match.rule.markdown
           };
-          latestById.set(id, verdict);
-          selectorById.set(id, entry.selector);
-          updated.push(verdict);
-          continue;
-        }
+          const liveCheck = await checkAgainst(live, entry, choice);
+          if (!liveCheck.ok) {
+            const verdict: SpecComponent = {
+              id,
+              name: displayName,
+              selector: entry.selector,
+              page: pageUrl,
+              ruleFile: null,
+              state: 'no-rule',
+              checkedAt,
+              widthsChecked: [liveWidth],
+              matches: 0,
+              differences: [],
+              fixRounds: 0,
+              needsHuman: false,
+              note: liveCheck.message
+            };
+            latestById.set(id, verdict);
+            selectorById.set(id, entry.selector);
+            updated.push(verdict);
+            continue;
+          }
 
-        const builtSpec = readBuiltSpec(live, entry);
-        const primary = evaluateSpecVerdict({
-          ruleFile,
-          ambiguousRule: match.ambiguous,
-          design: liveCheck.design,
-          built: builtSpec,
-          result: liveCheck.result,
-          stylesReadable: live.snapshot.stylesReadable,
-          excuse: prev?.excuse ?? null,
-          width: liveWidth
-        });
+          const builtSpec = readBuiltSpec(live, entry);
+          const primary = evaluateSpecVerdict({
+            ruleFile,
+            ambiguousRule: match.ambiguous,
+            design: liveCheck.design,
+            built: builtSpec,
+            result: liveCheck.result,
+            stylesReadable: live.snapshot.stylesReadable,
+            excuse: prev?.excuse ?? null,
+            width: liveWidth
+          });
 
-        let combinedDiffs: SpecDifference[] = [...primary.differences];
-        let totalMatches = primary.matches;
-        let finalState = primary.state;
-        const widthsChecked: number[] = [liveWidth];
-        let note: string | undefined;
+          let combinedDiffs: SpecDifference[] = [...primary.differences];
+          let totalMatches = primary.matches;
+          let finalState = primary.state;
+          const widthsChecked: number[] = [liveWidth];
+          let note: string | undefined;
 
-        const hasMq = mediaQueriesFor(el).length > 0;
-        if (!hasMq) {
-          // No media queries apply to this element -> styles are identical across both widths (0ms fast path).
-          if (!widthsChecked.includes(otherWidth)) widthsChecked.push(otherWidth);
-        } else if (frameDoc && frameLive && finalState !== 'no-rule') {
-          const otherEl = findBySelector(frameDoc, entry.selector);
-          const otherEntry = otherEl ? frameLive.entryFor(otherEl) : null;
-          if (otherEl && otherEntry) {
-            const otherCheck = await checkAgainst(frameLive, otherEntry, choice);
-            if (otherCheck.ok) {
-              const otherBuilt = readBuiltSpec(frameLive, otherEntry);
-              const secondary = evaluateSpecVerdict({
-                ruleFile,
-                design: otherCheck.design,
-                built: otherBuilt,
-                result: otherCheck.result,
-                stylesReadable: frameLive.snapshot.stylesReadable,
-                excuse: prev?.excuse ?? null,
-                width: otherWidth
-              });
-              widthsChecked.push(otherWidth);
-              totalMatches = Math.max(totalMatches, secondary.matches);
-              const seenDiffKey = new Set(combinedDiffs.map(d => `${d.part}|${d.state ?? ''}|${d.property}|${d.expected}|${d.actual}`));
-              for (const d of secondary.differences) {
-                const k = `${d.part}|${d.state ?? ''}|${d.property}|${d.expected}|${d.actual}`;
-                if (!seenDiffKey.has(k)) {
-                  seenDiffKey.add(k);
-                  combinedDiffs.push(d);
+          const hasMq = mediaQueriesFor(el).length > 0;
+          if (!hasMq) {
+            // No media queries apply to this element -> styles are identical across both widths (0ms fast path).
+            if (!widthsChecked.includes(otherWidth)) widthsChecked.push(otherWidth);
+          } else if (frameDoc && frameLive && finalState !== 'no-rule') {
+            const otherEl = findBySelector(frameDoc, entry.selector);
+            const otherEntry = otherEl ? frameLive.entryFor(otherEl) : null;
+            if (otherEl && otherEntry) {
+              const otherCheck = await checkAgainst(frameLive, otherEntry, choice);
+              if (otherCheck.ok) {
+                const otherBuilt = readBuiltSpec(frameLive, otherEntry);
+                const secondary = evaluateSpecVerdict({
+                  ruleFile,
+                  design: otherCheck.design,
+                  built: otherBuilt,
+                  result: otherCheck.result,
+                  stylesReadable: frameLive.snapshot.stylesReadable,
+                  excuse: prev?.excuse ?? null,
+                  width: otherWidth
+                });
+                widthsChecked.push(otherWidth);
+                totalMatches = Math.max(totalMatches, secondary.matches);
+                const seenDiffKey = new Set(combinedDiffs.map(d => `${d.part}|${d.state ?? ''}|${d.property}|${d.expected}|${d.actual}`));
+                for (const d of secondary.differences) {
+                  const k = `${d.part}|${d.state ?? ''}|${d.property}|${d.expected}|${d.actual}`;
+                  if (!seenDiffKey.has(k)) {
+                    seenDiffKey.add(k);
+                    combinedDiffs.push(d);
+                  }
+                }
+                if (combinedDiffs.length > 0 && finalState === 'on-spec') {
+                  finalState = prev?.excuse ? 'excused' : 'drift';
                 }
               }
-              if (combinedDiffs.length > 0 && finalState === 'on-spec') {
-                finalState = prev?.excuse ? 'excused' : 'drift';
-              }
             }
+          } else if (hasMq && frameBlockedNote) {
+            note = frameBlockedNote;
           }
-        } else if (hasMq && frameBlockedNote) {
-          note = frameBlockedNote;
+
+          widthsChecked.sort((a, b) => a - b);
+
+          const verdict: SpecComponent = {
+            id,
+            name: displayName,
+            selector: entry.selector,
+            page: pageUrl,
+            ruleFile: finalState === 'no-rule' ? null : ruleFile,
+            state: finalState,
+            checkedAt,
+            widthsChecked,
+            matches: totalMatches,
+            differences: combinedDiffs,
+            fixRounds: finalState === 'on-spec' ? 0 : (prev?.fixRounds ?? 0),
+            needsHuman: finalState === 'drift' ? Boolean(prev?.needsHuman) : false,
+            lastBlockedAt: finalState === 'drift' ? (prev?.lastBlockedAt ?? null) : null,
+            ...(note ? { note } : {}),
+            ...(finalState === 'excused' && prev?.excuse ? { excuse: prev.excuse } : {})
+          };
+          latestById.set(id, verdict);
+          selectorById.set(id, entry.selector);
+          updated.push(verdict);
         }
-
-        widthsChecked.sort((a, b) => a - b);
-
-        const verdict: SpecComponent = {
-          id,
-          name: displayName,
-          selector: entry.selector,
-          page: pageUrl,
-          ruleFile: finalState === 'no-rule' ? null : ruleFile,
-          state: finalState,
-          checkedAt,
-          widthsChecked,
-          matches: totalMatches,
-          differences: combinedDiffs,
-          fixRounds: finalState === 'on-spec' ? 0 : (prev?.fixRounds ?? 0),
-          needsHuman: finalState === 'drift' ? Boolean(prev?.needsHuman) : false,
-          lastBlockedAt: finalState === 'drift' ? (prev?.lastBlockedAt ?? null) : null,
-          ...(note ? { note } : {}),
-          ...(finalState === 'excused' && prev?.excuse ? { excuse: prev.excuse } : {})
-        };
-        latestById.set(id, verdict);
-        selectorById.set(id, entry.selector);
-        updated.push(verdict);
-      }
+      });
 
       if (updated.length > 0) {
         options.onVerdicts([...latestById.values()], widths);
@@ -608,9 +637,9 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
     }, debounceMs);
   }
 
-  const observer = new MutationObserver(mutations => {
-    if (stopped) return;
-    const meaningful = mutations.some(m => !isLuciNode(m.target));
+  observer = new MutationObserver(mutations => {
+    if (stopped || suppressingMutations) return;
+    const meaningful = mutations.some(m => !isLuciMutation(m));
     if (meaningful) scheduleCheck();
   });
 
@@ -653,7 +682,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
     stop() {
       stopped = true;
       if (timer) clearTimeout(timer);
-      observer.disconnect();
+      observer?.disconnect();
       doc.removeEventListener('load', onSheetLoad, true);
       destroyWarmFrame();
     }

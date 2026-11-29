@@ -479,7 +479,7 @@ export const ON_SPEC_CSS = `
 @media (prefers-reduced-motion: reduce) {
   .os-paw-earned { animation: none; }
 }
-.os-pill {
+.luci-theme button.os-pill {
   position: fixed;
   bottom: var(--luci-space-12);
   left: var(--luci-space-12);
@@ -498,10 +498,10 @@ export const ON_SPEC_CSS = `
   cursor: pointer;
   transition: background-color var(--luci-motion-fast);
 }
-.os-pill[data-side="right"] { left: auto; right: var(--luci-space-12); }
-.os-pill:hover { background: var(--luci-color-bar-hover); }
-.os-pill:focus-visible { outline: 2px solid var(--luci-color-focus); outline-offset: 2px; }
-@media (prefers-reduced-motion: reduce) { .os-pill { transition: none; } }
+.luci-theme button.os-pill[data-side="right"] { left: auto; right: var(--luci-space-12); }
+.luci-theme button.os-pill:hover:not(:disabled) { background: var(--luci-color-bar-hover); }
+.luci-theme button.os-pill:focus-visible { outline: 2px solid var(--luci-color-focus); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .luci-theme button.os-pill { transition: none; } }
 
 .os-panel {
   position: fixed;

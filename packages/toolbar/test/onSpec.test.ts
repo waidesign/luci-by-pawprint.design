@@ -141,6 +141,20 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       await page.goto(`${app.origin}/`);
       await page.locator('[data-part="on-spec-pill"]').waitFor();
 
+      // Pill must beat .luci-theme button specificity: fixed inside viewport with solid Charcoal fill
+      const pillStyle = await page.locator('[data-part="on-spec-pill"]').evaluate((el) => {
+        const cs = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return {
+          position: cs.position,
+          backgroundColor: cs.backgroundColor,
+          inViewport: r.top >= 0 && r.bottom <= window.innerHeight && r.width > 0 && r.height > 0
+        };
+      });
+      expect(pillStyle.position).toBe('fixed');
+      expect(pillStyle.backgroundColor).not.toBe('rgba(0, 0, 0, 0)');
+      expect(pillStyle.inViewport).toBe(true);
+
       // Hover badge is OFF by default
       await page.hover('main a.cta');
       expect(await page.locator('[data-part="on-spec-hover-badge"]').count()).toBe(0);

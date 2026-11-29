@@ -48,7 +48,7 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
       let t0 = performance.now();
       const watcher = api.startSpecWatcher({
         doc: document,
-        debounceMs: 80,
+        debounceMs: 200,
         loadRules: async () => [{
           file: 'check.component.primary-button.design.md',
           name: 'primary-button',
@@ -64,6 +64,10 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
 
       await watcher.run({ forceAll: true });
       const initialBuilt = watcher.verdictForElement(builtEl);
+
+      // Wait longer than 2x debounceMs to confirm Luci's own state-probing mutations do not loop
+      await new Promise(r => setTimeout(r, 500));
+      const eventsBeforeRealEdit = events.length;
 
       // Now simulate a real CSS edit fixing the 3 differences using the page's tokens
       t0 = performance.now();
@@ -102,6 +106,7 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
       return {
         initialState: initialBuilt?.state,
         initialDiffs: initialBuilt?.differences.length ?? 0,
+        eventsBeforeRealEdit,
         afterEditState: afterEdit?.state,
         secondEventMs: events[1]?.elapsedMs ?? 9999,
         ambiguousStates: amb.map((v: { state: string }) => v.state)
@@ -112,6 +117,7 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
 
     expect(result.initialState).toBe('drift');
     expect(result.initialDiffs).toBeGreaterThan(0);
+    expect(result.eventsBeforeRealEdit).toBe(1);
     expect(result.afterEditState).toBe('on-spec');
     expect(result.secondEventMs).toBeLessThan(2000);
     expect(result.ambiguousStates.every((s: string) => s === 'no-rule')).toBe(true);

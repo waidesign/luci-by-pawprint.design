@@ -23,6 +23,7 @@ import {
   FeedbackStore,
   SpecError,
   SpecStore,
+  ensureLuciIgnore,
   findStylesheets,
   installAgentHooks,
   installedAgentHooks,
@@ -260,6 +261,8 @@ function readProjectLastModified(projectDir: string): string | undefined {
 }
 
 export function startBridge(options: BridgeOptions): Promise<Bridge> {
+  // Keep Tailwind v4 / content scanners from watching .luci/design/ and triggering Vite full-reloads on save
+  try { ensureLuciIgnore(options.projectDir); } catch { /* read-only or uninitialized */ }
   const feedback = new FeedbackStore(options.projectDir);
   const design = new DesignStore(options.projectDir);
   const checks = new CheckStore(options.projectDir);

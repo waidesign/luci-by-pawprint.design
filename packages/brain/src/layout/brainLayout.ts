@@ -311,6 +311,28 @@ export function readBrainJsonObject(projectDir: string): Record<string, unknown>
   return json.ok && isRecord(json.value) ? json.value : null;
 }
 
+/**
+ * Keeps CSS/bundler content scanners (such as Tailwind CSS v4's Oxide scanner) from scanning or
+ * watching `.luci/` files — which otherwise causes Vite full-reloads on every Save to project —
+ * while leaving `.luci/design/` and rules tracked in git (git does not read `.ignore`).
+ */
+export const LUCI_SCANNER_IGNORE = [
+  '# Keep CSS and bundler content scanners (e.g. Tailwind CSS v4) from watching Luci files.',
+  '# Git does not read .ignore, so tracked files like .luci/design/ stay in version control.',
+  '*',
+  ''
+].join('\n');
+
+/** Write `.luci/.ignore` if `.luci/` exists and `.ignore` is missing. Returns true if created. */
+export function ensureLuciIgnore(projectDir: string): boolean {
+  const root = memoryDir(projectDir);
+  if (!fs.existsSync(root)) return false;
+  const ignore = path.join(root, '.ignore');
+  if (fs.existsSync(ignore)) return false;
+  fs.writeFileSync(ignore, LUCI_SCANNER_IGNORE, 'utf8');
+  return true;
+}
+
 /** The local/ folder keeps itself out of git, so no edit to the project's .gitignore is needed. */
 export function ensureLocalDir(projectDir: string): string {
   const dir = path.join(memoryDir(projectDir), MEMORY_FILES.local);

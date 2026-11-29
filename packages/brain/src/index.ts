@@ -28,6 +28,8 @@ export {
   buildBrainJson,
   readBrainJson,
   readBrainJsonObject,
+  LUCI_SCANNER_IGNORE,
+  ensureLuciIgnore,
   ensureLocalDir
 } from './layout/brainLayout.js';
 export { type WriteBrainOptions, type WriteReport, writeBrain } from './layout/writeBrain.js';

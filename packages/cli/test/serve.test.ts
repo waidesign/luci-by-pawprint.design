@@ -407,9 +407,23 @@ describe('luci serve: the bridge (M6.3)', () => {
       expect(rev.status).toBe(200);
       expect(rev.json().challenge.challenged).toBe(false);
       expect(fs.existsSync(path.join(dir, '.luci', 'design', 'rules-meta.json'))).toBe(true);
+      expect(fs.existsSync(path.join(dir, '.luci', '.ignore'))).toBe(true);
+      expect(fs.readFileSync(path.join(dir, '.luci', '.ignore'), 'utf8')).toContain('*');
     } finally {
       if (origHome === undefined) delete process.env['LUCI_HOME'];
       else process.env['LUCI_HOME'] = origHome;
     }
+  });
+
+  it('startBridge backfills .luci/.ignore on existing initialized projects (prevents Vite/Tailwind v4 full-reload)', async () => {
+    const dir = tempProject({ 'package.json': JSON.stringify({ name: 'tw4-app' }) });
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+    const ignoreFile = path.join(dir, '.luci', '.ignore');
+    fs.unlinkSync(ignoreFile);
+    expect(fs.existsSync(ignoreFile)).toBe(false);
+    const bridge = await startBridge({ projectDir: dir, port: 0 });
+    bridges.push(bridge);
+    expect(fs.existsSync(ignoreFile)).toBe(true);
+    expect(fs.readFileSync(ignoreFile, 'utf8')).toContain('*');
   });
 });
