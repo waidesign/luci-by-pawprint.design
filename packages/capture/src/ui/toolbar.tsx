@@ -1776,16 +1776,28 @@ export function Toolbar(props: ToolbarProps) {
           <span class="bar-sep" aria-hidden="true" />
           {/* The tool in use stays marked while the menu or the basket is open: the pill always says where you are */}
           {TOOLS.map(t => (
-            <Button iconOnly size="lg" class="tool" icon={TOOL_ICONS[t]} label={COPY.capture.tools[t]} shortcut={KEYS[t]} data-tool={t}
+            <Button iconOnly size="lg" class="tool" icon={TOOL_ICONS[t]} label={COPY.capture.tools[t]}
+              tip={t === 'component'
+                ? 'Measure styles, tokens, states and anatomy of an element'
+                : t === 'text'
+                  ? 'Read font family, size, weight and line height'
+                  : t === 'color'
+                    ? 'Inspect fill colour, token and contrast — or Pixel eyedropper'
+                    : 'Measure padding, margin or drag between two elements'}
+              shortcut={KEYS[t]} data-tool={t}
               aria-pressed={currentTool === t} onClick={() => pickTool(t)} />
           ))}
-          <Button iconOnly size="lg" class="tool" icon={IconPage} label={COPY.capture.tools.page} shortcut={KEYS.page} data-action="whole-page"
+          <Button iconOnly size="lg" class="tool" icon={IconPage} label={COPY.capture.tools.page}
+            tip="Capture text, colours, spacing, components and sections for this whole page"
+            shortcut={KEYS.page} data-action="whole-page"
             aria-pressed={wholePage && (pageBusy || Boolean(result))} onClick={captureWholePage} />
-          <Button iconOnly size="lg" class="tool" icon={IconCheck} label={COPY.capture.tools.check} shortcut={KEYS.check} data-action="check"
+          <Button iconOnly size="lg" class="tool" icon={IconCheck} label={COPY.capture.tools.check}
+            tip="Compare a built element against a saved .design.md file, part by part"
+            shortcut={KEYS.check} data-action="check"
             aria-pressed={checking} onClick={openCheck} />
           <span class="bar-sep" aria-hidden="true" />
           <button type="button" class="basket-pill" data-action="basket" aria-pressed={basketOpen && !settingsOpen} aria-label={COPY.capture.basketLabel(basket.length)}
-            aria-keyshortcuts={KEYS.basket} data-tip={`Basket  ${KEYS.basket}`} onClick={toggleBasket}>
+            aria-keyshortcuts={KEYS.basket} data-tip={`Basket  ${KEYS.basket} · Collect, compare, merge or send captures`} onClick={toggleBasket}>
             <Icon icon={IconBasket} /><span class="basket-full">{COPY.capture.basket(basket.length)}</span><span class="basket-n">{basket.length}</span>
           </button>
           <Button iconOnly size="lg" class="tool" icon={IconClose} label={COPY.common.close} data-action="close" onClick={props.onClose} />

@@ -727,12 +727,17 @@ describe('extension branding, settings panel and the brand kit themes', { timeou
       const b = page.locator(`button[data-tool="${t}"]`);
       expect(await b.locator('svg.icon').count(), t).toBe(1);
       expect(await b.getAttribute('aria-label'), t).toBeTruthy();
-      // The tooltip: the name, then the key
-      expect(await b.getAttribute('data-tip'), t).toBe(`${await b.getAttribute('aria-label')}  ${await b.getAttribute('aria-keyshortcuts')}`);
+      // The tooltip: the name, a short description of how the tool works, then the key
+      const tip = await b.getAttribute('data-tip');
+      const label = await b.getAttribute('aria-label');
+      const key = await b.getAttribute('aria-keyshortcuts');
+      expect(tip, t).toContain(`${label}  `);
+      expect(tip, t).toMatch(new RegExp(`  ${key}$`));
+      expect((tip ?? '').length, t).toBeGreaterThan(`${label}  ${key}`.length);
     }
     expect(await page.locator('.bar').evaluate(e => getComputedStyle(e).backgroundColor)).toBe('rgb(43, 43, 43)');
-    // Shortcuts: C picks Colour, which shows as on (ginger-400, Charcoal); the tooltip names the key
-    expect(await page.locator('button[data-tool="color"]').getAttribute('data-tip')).toBe('Colour  C');
+    // Shortcuts: C picks Colour, which shows as on (ginger-400, Charcoal); the tooltip names the tool, how it works, and the key
+    expect(await page.locator('button[data-tool="color"]').getAttribute('data-tip')).toMatch(/^Colour  .+  C$/);
     await page.keyboard.press('c');
     const colourTool = page.locator('button[data-tool="color"]');
     expect(await colourTool.getAttribute('aria-pressed')).toBe('true');

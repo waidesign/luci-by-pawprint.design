@@ -521,6 +521,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 type="button"
                 class="btn-ghost btn-sm"
                 data-action="why-rule"
+                title="Inspect where this saved rule came from and its decision history"
                 aria-expanded={isWhyOpen}
                 onClick={() => setWhyOpenId(isWhyOpen ? null : comp.id)}
               >
@@ -552,6 +553,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 type="button"
                 class="btn-secondary btn-sm"
                 data-action="excuse-open"
+                title="Allow this drift with a required reason (records your role and clears the gate for this item)"
                 onClick={() => {
                   setActiveAction({ id: comp.id, kind: 'excuse' });
                   setExcuseReason('');
@@ -564,6 +566,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                   type="button"
                   class="btn-secondary btn-sm"
                   data-action="update-rule-open"
+                  title="Replace the saved .design.md rule with this component's current live styles"
                   onClick={() => setActiveAction({ id: comp.id, kind: 'update' })}
                 >
                   Update rule
@@ -573,6 +576,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 type="button"
                 class="btn-secondary btn-sm"
                 data-action="send-back-open"
+                title="Queue a Feedback fix note for your agent and reset its 2 automatic fix rounds"
                 onClick={() => {
                   setActiveAction({ id: comp.id, kind: 'send-back' });
                   setSendBackNote('');
@@ -585,6 +589,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                   type="button"
                   class="btn-ghost btn-sm"
                   data-action="why-rule"
+                  title="Inspect where this saved rule came from and its decision history"
                   aria-expanded={isWhyOpen}
                   onClick={() => setWhyOpenId(isWhyOpen ? null : comp.id)}
                 >
@@ -623,6 +628,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
               type="button"
               class="btn-secondary btn-sm"
               data-action="add-rule"
+              title="Capture this component right now as a saved rule in .luci/design/"
               disabled={busy}
               onClick={async () => {
                 setBusy(true);
@@ -642,6 +648,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 type="button"
                 class="btn-secondary btn-sm"
                 data-action="challenge-update-rule"
+                title="Replace the saved rule with this component's current live styles"
                 onClick={() => setActiveAction({ id: comp.id, kind: 'update' })}
               >
                 Update rule
@@ -650,6 +657,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 type="button"
                 class="btn-ghost btn-sm"
                 data-action="mark-reviewed"
+                title="Confirm the saved rule is still right and clear this challenge banner"
                 disabled={busy}
                 onClick={() => void withRoleCheck('Keep as is (reviewed)', async (role) => {
                   await callbacks.onMarkReviewed({ ruleFile: comp.ruleFile!, role });
@@ -767,13 +775,13 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
 
         {isWhyOpen && comp.ruleFile && (
           <div class="os-why" data-part="why-rule-card">
-            <strong>Why this rule?</strong>
+            <strong>Why this rule? (Saved history)</strong>
             <span>Rule file: <code>{comp.ruleFile}</code></span>
             <span class="os-comp-sel">Selector: <code>{comp.selector}</code></span>
             {meta ? (
               <>
                 <span>Origin: {formatRuleOrigin(meta)}</span>
-                <span>Confirmed by: {meta.confirmedByRole} on {meta.confirmedAt.slice(0, 10)}</span>
+                <span>Originally confirmed by: {meta.confirmedByRole} on {meta.confirmedAt.slice(0, 10)}</span>
                 {meta.history.length > 0 && (
                   <ul class="os-history">
                     {meta.history.slice(-8).map((entry, idx) => (
@@ -788,6 +796,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
             ) : (
               <span>Origin: Saved in .luci/design/</span>
             )}
+            <span class="os-comp-sel">Your current role: {profile.role} (used for new decisions)</span>
           </div>
         )}
       </>
@@ -904,6 +913,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           data-has-drift={hasDrift ? 'true' : undefined}
           aria-expanded={open}
           aria-label={`On spec: ${summaryText}`}
+          title="On spec: click to view component verdicts, drift actions and Spec report"
           onClick={() => {
             const nextOpen = !open;
             setSelectedPinId(null);
@@ -933,7 +943,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 data-check-state={checkState}
                 aria-busy={checkState === 'checking' ? 'true' : undefined}
                 aria-label={checkState === 'checking' ? 'Checking' : checkState === 'done' ? 'Checked' : 'Re-check'}
-                title={checkState === 'checking' ? 'Checking…' : checkState === 'done' ? 'Checked just now' : 'Re-check'}
+                title={checkState === 'checking' ? 'Checking…' : checkState === 'done' ? 'Checked just now' : 'Re-run On spec checks at both widths right now'}
                 disabled={busy || checkState === 'checking'}
                 onClick={() => void runCheckNow()}
               >
@@ -947,7 +957,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 data-action="toggle-pins"
                 aria-pressed={pinsVisible}
                 aria-label={pinsVisible ? 'Hide pins on page' : 'Show pins on page'}
-                title={pinsVisible ? 'Hide pins on page' : 'Show pins on page'}
+                title={pinsVisible ? 'Hide on-page component pins' : 'Show on-page component pins'}
                 onClick={() => {
                   setPinsVisible(v => {
                     const next = !v;
@@ -962,7 +972,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 type="button"
                 class="btn-secondary btn-sm btn-with-ico"
                 data-action="copy-spec-report"
-                title="Copy Spec report"
+                title="Copy a markdown Spec report of every checked component"
                 onClick={() => void copyReport()}
               >
                 <Icon icon={copied ? IconSuccess : IconCopy} size="compact" />
@@ -973,7 +983,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 class="btn-ghost btn-sm btn-icon"
                 data-action="close-on-spec"
                 aria-label="Close On spec"
-                title="Close"
+                title="Close On spec panel"
                 onClick={() => setOpen(false)}
               >
                 <Icon icon={IconClose} size="compact" />
@@ -985,10 +995,10 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
             {checkState === 'checking'
               ? 'Checking components…'
               : checkState === 'done'
-                ? `${summaryText} · Checked just now`
+                ? `${summaryText} · Checked just now · Role: ${profile.role}`
                 : components.length === 0
-                  ? 'No components checked yet. Save a component rule in Capture or edit a ruled component.'
-                  : `${summaryText} · ${components.every(c => c.state === 'on-spec') ? SPEC_MATCHES_PHRASE : `Widths: ${state.widths.map(w => `${w}px`).join(', ')}`}`}
+                  ? `No components checked yet. Save a component rule in Capture or edit a ruled component. · Role: ${profile.role}`
+                  : `${summaryText} · ${components.every(c => c.state === 'on-spec') ? SPEC_MATCHES_PHRASE : `Widths: ${state.widths.map(w => `${w}px`).join(', ')}`} · Role: ${profile.role}`}
           </p>
 
           {errorMsg && <p class="os-sub" role="alert">{errorMsg}</p>}

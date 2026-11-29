@@ -822,14 +822,19 @@ export function Feedback(props: FeedbackProps) {
           data-tip={`Menu  ${FEEDBACK_KEYS.menu}`} onClick={toggleSettings}><LuciLogo size={48} /></button>
         {props.modes && <ModeSwitch {...props.modes} />}
         <span class="bar-sep" aria-hidden="true" />
-        <Button iconOnly size="lg" class="tool" icon={IconAnnotate} label="Annotate" shortcut={FEEDBACK_KEYS.annotate} aria-pressed={annotating} data-action="annotate" onClick={toggleAnnotate} />
+        <Button iconOnly size="lg" class="tool" icon={IconAnnotate} label="Annotate"
+          tip="Click an element to pin a note with its source file (or select text directly)"
+          shortcut={FEEDBACK_KEYS.annotate} aria-pressed={annotating} data-action="annotate" onClick={toggleAnnotate} />
         <span class="split">
           <Button iconOnly size="lg" class="tool" icon={IconCopy} data-action="copy-prompt" disabled={!scope.count} badge={scope.count || undefined}
             label={`Copy prompt${scope.count ? ` (${scope.label})` : ''}`}
+            tip="Copy open notes from every page into one prompt for your agent"
             onClick={() => void copyPrompt(scope.includeSent)} />
           <Button iconOnly class="caret" icon={IconChevron} label="Choose what to copy" data-action="copy-menu" aria-expanded={copyMenu} disabled={!openCount} onClick={() => setCopyMenu(m => !m)} />
         </span>
-        <Button iconOnly size="lg" class="tool" icon={IconNotes} label={`Notes (${items.length})`} badge={items.length || undefined} shortcut={FEEDBACK_KEYS.notes}
+        <Button iconOnly size="lg" class="tool" icon={IconNotes} label={`Notes (${items.length})`}
+          tip="Review notes by page, mark done, or import Team Feedback reviews"
+          badge={items.length || undefined} shortcut={FEEDBACK_KEYS.notes}
           aria-pressed={panel === 'items'} data-action="items" onClick={toggleNotes} />
         <Button iconOnly size="lg" class="tool" icon={IconPause} label={paused ? 'Resume' : 'Pause'} tip={paused ? undefined : 'Freezes the page\'s animations'} shortcut={FEEDBACK_KEYS.pause}
           aria-pressed={paused} data-action="pause" onClick={() => setPaused(p => !p)} />

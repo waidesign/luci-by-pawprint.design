@@ -44,9 +44,9 @@ export const LAUNCHER_TAG = 'luci-launcher';
 export type Mode = 'feedback' | 'layout' | 'capture';
 /** The modes, as the switch shows them. */
 export const MODES = [
-  { id: 'feedback', label: 'Feedback', title: 'Feedback: leave notes on your app for your coding agent' },
-  { id: 'layout', label: 'Layout', title: 'Layout: resize, move and space elements on the live page, then send the plan to your agent' },
-  { id: 'capture', label: 'Capture', title: 'Capture: take a component, text, color or spacing as a design file' }
+  { id: 'feedback', label: 'Feedback', title: 'Feedback: click elements or highlight text to pin notes with source lines for your agent' },
+  { id: 'layout', label: 'Layout', title: 'Layout: resize, move, insert parts or sketch a new page, then send the plan to your agent' },
+  { id: 'capture', label: 'Capture', title: 'Capture: measure components, text, colours, spacing or check builds against saved rules' }
 ] as const;
 
 export interface DevToolbarOptions {

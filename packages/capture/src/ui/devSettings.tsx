@@ -200,9 +200,11 @@ export function UpdatesSettingsSection(props: {
             <div class="upd-card-top">
               <span class="upd-status-text">
                 {status?.updateAvailable && status.latestVersion
-                  ? `Luci v${status.latestVersion} is available`
+                  ? `Update available: Luci v${status.latestVersion} (you have v${status.currentVersion})`
                   : status?.latestVersion
-                    ? `Up to date (v${status.currentVersion || status.latestVersion})`
+                    ? (status.currentVersion && status.latestVersion !== status.currentVersion
+                      ? `No updates available · On v${status.currentVersion} (latest: v${status.latestVersion})`
+                      : `No updates available · Up to date (v${status.currentVersion || status.latestVersion})`)
                     : status?.offlineOrSkipped
                       ? 'Update check paused or offline'
                       : 'Check for a newer Luci CLI release'}
