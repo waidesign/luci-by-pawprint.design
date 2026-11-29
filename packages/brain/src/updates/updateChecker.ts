@@ -192,13 +192,13 @@ export interface CheckUpdateOptions {
 
 export function isUpdateCheckEnvDisabled(
   env: NodeJS.ProcessEnv = process.env,
-  options: { allowVitest?: boolean } = {}
+  options: { allowInjectedFetch?: boolean } = {}
 ): boolean {
   const flag = (env[NO_UPDATE_CHECK_ENV] ?? '').trim().toLowerCase();
   if (flag === '1' || flag === 'true' || flag === 'yes') return true;
+  if (options.allowInjectedFetch) return false;
   const ci = (env['CI'] ?? '').trim().toLowerCase();
   if (ci === '1' || ci === 'true') return true;
-  if (options.allowVitest) return false;
   return Boolean(env['VITEST']);
 }
 
@@ -232,7 +232,7 @@ export async function getUpdateStatus(options: CheckUpdateOptions): Promise<Upda
   let active = cached;
   let offlineOrSkipped = false;
 
-  const envDisabled = isUpdateCheckEnvDisabled(env, { allowVitest: Boolean(options.fetchImpl) });
+  const envDisabled = isUpdateCheckEnvDisabled(env, { allowInjectedFetch: Boolean(options.fetchImpl) });
   const shouldFetch =
     !cacheOnly &&
     Boolean(fetchImpl) &&
