@@ -126,4 +126,38 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
     expect(result.secondEventMs).toBeLessThan(2000);
     expect(result.ambiguousStates.every((s: string) => s === 'no-rule')).toBe(true);
   });
+
+  it('displayNameForElement uses clean landmark, aria-label, and heading names instead of concatenated child text', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    await page.setContent(`
+      <header><a href="/">Luci</a><nav aria-label="Main navigation"><a>Devtool</a><a>Docs</a></nav><button>Get started</button></header>
+      <a class="card"><h3>On spec &amp; agent gate</h3><p>Long body description here</p><span>See On spec</span></a>
+      <footer><p>Get local-first design control experience</p><a>Privacy</a></footer>
+    `);
+    await page.addScriptTag({ content: bundle });
+    const names = await page.evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const api = (window as any).LuciCapture;
+      const live = api.liveSnapshot(document);
+      const forSel = (sel: string) => {
+        const el = document.querySelector(sel)!;
+        const entry = live.entryFor(el);
+        return api.displayNameForElement(el, entry, null);
+      };
+      return {
+        header: forSel('header'),
+        nav: forSel('nav'),
+        card: forSel('a.card'),
+        footer: forSel('footer')
+      };
+    });
+    await context.close();
+    expect(names).toEqual({
+      header: 'Header',
+      nav: 'Main navigation',
+      card: 'On spec & agent gate',
+      footer: 'Footer'
+    });
+  });
 });

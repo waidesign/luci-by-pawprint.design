@@ -99,6 +99,52 @@ export function extractProjectWidths(rules: readonly SpecRuleFile[]): [number, n
   return [DEFAULT_SPEC_WIDTHS[0], DEFAULT_SPEC_WIDTHS[1]];
 }
 
+const LANDMARK_LABELS: Record<string, string> = {
+  header: 'Header',
+  footer: 'Footer',
+  nav: 'Navigation',
+  main: 'Main',
+  aside: 'Aside'
+};
+
+/**
+ * Clean human-readable label for a live component in On spec lists and Spec reports.
+ * Prefers saved rule name, explicit data-component / aria-label / aria-labelledby, then
+ * landmark names (avoiding mashed-together child textContent on header/footer/nav),
+ * then clean visible text (innerText when available, falling back to textContent).
+ */
+export function displayNameForElement(
+  el: Element,
+  entry: ElementSnapshot,
+  ruleName?: string | null
+): string {
+  if (ruleName?.trim()) return ruleName.trim();
+  const explicit = el.getAttribute('data-component') || el.getAttribute('aria-label');
+  if (explicit?.trim()) return explicit.trim();
+  const labelledBy = el.getAttribute('aria-labelledby');
+  if (labelledBy && el.ownerDocument) {
+    const labelText = labelledBy
+      .split(/\s+/)
+      .map(id => el.ownerDocument.getElementById(id)?.textContent?.trim() ?? '')
+      .filter(Boolean)
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .slice(0, 40);
+    if (labelText) return labelText;
+  }
+  const tag = el.tagName.toLowerCase();
+  const landmark = LANDMARK_LABELS[tag];
+  if (landmark) return landmark;
+
+  const heading = el.querySelector('h1, h2, h3, h4, h5, h6');
+  const rawText = (heading
+    ? ((heading as HTMLElement).innerText || heading.textContent || '')
+    : ((el as HTMLElement).innerText || el.textContent || '')
+  ).trim().replace(/\s+/g, ' ');
+  if (rawText) return rawText.slice(0, 40);
+  return componentType(entry);
+}
+
 const normalizeName = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
 function parseRuleSelector(markdown: string): string | undefined {
@@ -501,8 +547,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
         for (const item of dirty) {
           const { el, entry, id, match } = item;
           const prev = latestById.get(id);
-          const textLabel = (el.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 40);
-          const displayName = match.rule?.name || el.getAttribute('data-component') || el.getAttribute('aria-label') || textLabel || componentType(entry);
+          const displayName = displayNameForElement(el, entry, match.rule?.name);
 
           if (!match.rule) {
             const verdict: SpecComponent = {

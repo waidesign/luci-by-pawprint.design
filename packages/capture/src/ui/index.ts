@@ -17,6 +17,7 @@ export { RemapSection, pageTokenStore, remapOutput, type MyTokensSource } from '
 export {
   SPEC_BASELINES_KEY,
   captureElementRuleMarkdown,
+  displayNameForElement,
   extractProjectWidths,
   matchRuleForElement,
   startSpecWatcher,
