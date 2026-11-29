@@ -15,8 +15,31 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { z } from 'zod';
-import { CheckStore, DesignError, DesignStore, FeedbackError, FeedbackStore, findStylesheets, proposeCaptureRule } from '@luci-dev/brain';
-import { buildBaseline, checkRunSchema } from '@luci-dev/format/capture';
+import {
+  CheckStore,
+  DesignError,
+  DesignStore,
+  FeedbackError,
+  FeedbackStore,
+  SpecError,
+  SpecStore,
+  findStylesheets,
+  installAgentHooks,
+  installedAgentHooks,
+  projectAgents,
+  proposeCaptureRule,
+  readOnSpecConfig,
+  readUserProfile,
+  readUserRole,
+  writeOnSpecConfig,
+  writeUserRole
+} from '@luci-dev/brain';
+import {
+  buildBaseline,
+  checkRunSchema,
+  onSpecConfigSchema,
+  specComponentSchema
+} from '@luci-dev/format/capture';
 import { serverResolver } from './resolve.js';
 import { PRODUCT } from '@luci-dev/format';
 import { DETAIL_LEVELS, FEEDBACK_INTENTS, FEEDBACK_PRIORITIES, REVIEWER_ROLES, designCheckSchema, feedbackItemSchema, formatFeedbackPrompt, layoutSchema, wireframeSchema } from '@luci-dev/format/feedback';
@@ -117,6 +140,37 @@ const resolveSchema = z.object({
 });
 const designSchema = z.object({ fileName: z.string().min(1), markdown: z.string().min(1) });
 const ruleSchema = z.object({ file: z.string().min(1).max(200) });
+const specVerdictsSchema = z.object({
+  components: z.array(specComponentSchema).max(500),
+  widths: z.array(z.number().int().positive()).min(1).max(4).optional(),
+  replace: z.boolean().optional()
+});
+const specExcuseBodySchema = z.object({
+  componentId: z.string().min(1).max(1200),
+  reason: z.string().trim().min(1).max(2000),
+  role: z.enum(REVIEWER_ROLES).optional(),
+  property: z.string().max(200).optional()
+});
+const specUpdateRuleBodySchema = z.object({
+  componentId: z.string().min(1).max(1200).optional(),
+  ruleFile: z.string().min(1).max(1000),
+  markdown: z.string().min(1),
+  role: z.enum(REVIEWER_ROLES).optional(),
+  note: z.string().max(2000).optional()
+});
+const specReviewedBodySchema = z.object({
+  ruleFile: z.string().min(1).max(1000),
+  role: z.enum(REVIEWER_ROLES).optional(),
+  note: z.string().max(2000).optional()
+});
+const specSendBackBodySchema = z.object({
+  componentId: z.string().min(1).max(1200),
+  note: z.string().max(2000).optional(),
+  role: z.enum(REVIEWER_ROLES).optional()
+});
+const profileBodySchema = z.object({
+  role: z.enum(REVIEWER_ROLES)
+});
 
 class HttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -209,6 +263,7 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
   const feedback = new FeedbackStore(options.projectDir);
   const design = new DesignStore(options.projectDir);
   const checks = new CheckStore(options.projectDir);
+  const spec = new SpecStore(options.projectDir);
   const resolveServer = serverResolver(options.projectDir);
   const extensionIds = [...LUCI_EXTENSION_IDS, ...(options.extensionIds ?? [])];
   const allowed = (o: string) => isAllowedOrigin(o, extensionIds);
@@ -230,7 +285,7 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
         Object.assign(headers, {
           'access-control-allow-origin': origin,
           vary: 'Origin',
-          'access-control-allow-methods': 'GET, POST, PATCH, DELETE, OPTIONS',
+          'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
           'access-control-allow-headers': `content-type, ${BRIDGE_HEADER}`,
           'access-control-allow-private-network': 'true',
           'access-control-max-age': '600'
@@ -357,14 +412,147 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
       }
       if (route === '/design' && req.method === 'POST') {
         const body = parse(designSchema, await readBody(req, res));
-        send(201, design.save(body.fileName, body.markdown));
+        const saved = design.save(body.fileName, body.markdown);
+        if (!body.fileName.includes('.collection.')) {
+          spec.recordRuleCreated(body.fileName, {
+            origin: 'capture',
+            role: readUserRole(),
+            note: saved.replaced ? 'Replaced from Capture toolbar' : 'Saved from Capture toolbar'
+          });
+        }
+        send(201, saved);
+        return;
+      }
+      // On spec (v0.7): verdicts, human decisions (Excuse, Update rule, Send back, Reviewed), profile & settings
+      if (route === '/spec' && req.method === 'GET') {
+        const state = spec.readState();
+        const rulesMeta = spec.listRulesMeta();
+        send(200, { state, rulesMeta, report: spec.formatReport(), settings: readOnSpecConfig(options.projectDir) });
+        return;
+      }
+      if (route === '/spec/verdicts' && req.method === 'POST') {
+        const body = parse(specVerdictsSchema, await readBody(req, res));
+        const state = spec.saveVerdicts({
+          components: body.components,
+          ...(body.widths ? { widths: body.widths } : {}),
+          ...(body.replace !== undefined ? { replace: body.replace } : {})
+        });
+        const rulesMeta = spec.listRulesMeta();
+        send(200, { state, rulesMeta, report: spec.formatReport(), settings: readOnSpecConfig(options.projectDir) });
+        return;
+      }
+      if (route === '/spec/excuse' && req.method === 'POST') {
+        const body = parse(specExcuseBodySchema, await readBody(req, res));
+        const role = body.role ?? readUserRole();
+        const resExcuse = spec.excuse({
+          componentId: body.componentId,
+          reason: body.reason,
+          role,
+          ...(body.property ? { property: body.property } : {})
+        });
+        const rulesMeta = spec.listRulesMeta();
+        send(200, {
+          state: resExcuse.state,
+          meta: resExcuse.meta,
+          challenge: resExcuse.challenge,
+          rulesMeta,
+          report: spec.formatReport(),
+          settings: readOnSpecConfig(options.projectDir)
+        });
+        return;
+      }
+      if (route === '/spec/update-rule' && req.method === 'POST') {
+        const body = parse(specUpdateRuleBodySchema, await readBody(req, res));
+        const role = body.role ?? readUserRole();
+        const resUpdate = spec.updateRule({
+          ...(body.componentId ? { componentId: body.componentId } : {}),
+          ruleFile: body.ruleFile,
+          markdown: body.markdown,
+          role,
+          ...(body.note ? { note: body.note } : {})
+        });
+        const rulesMeta = spec.listRulesMeta();
+        send(200, {
+          saved: resUpdate.saved,
+          state: resUpdate.state,
+          meta: resUpdate.meta,
+          rulesMeta,
+          report: spec.formatReport(),
+          settings: readOnSpecConfig(options.projectDir)
+        });
+        return;
+      }
+      if (route === '/spec/reviewed' && req.method === 'POST') {
+        const body = parse(specReviewedBodySchema, await readBody(req, res));
+        const role = body.role ?? readUserRole();
+        const resReviewed = spec.markRuleReviewed({
+          ruleFile: body.ruleFile,
+          role,
+          ...(body.note ? { note: body.note } : {})
+        });
+        const rulesMeta = spec.listRulesMeta();
+        send(200, {
+          meta: resReviewed.meta,
+          challenge: resReviewed.challenge,
+          rulesMeta,
+          report: spec.formatReport()
+        });
+        return;
+      }
+      if (route === '/spec/send-back' && req.method === 'POST') {
+        const body = parse(specSendBackBodySchema, await readBody(req, res));
+        const role = body.role ?? readUserRole();
+        const resBack = spec.sendBack({
+          componentId: body.componentId,
+          ...(body.note ? { note: body.note } : {}),
+          role
+        });
+        const rulesMeta = spec.listRulesMeta();
+        send(200, {
+          state: resBack.state,
+          feedbackRef: resBack.feedbackRef,
+          rulesMeta,
+          report: spec.formatReport(),
+          settings: readOnSpecConfig(options.projectDir)
+        });
+        return;
+      }
+      if (route === '/profile' && req.method === 'GET') {
+        send(200, readUserProfile());
+        return;
+      }
+      if (route === '/profile' && req.method === 'PUT') {
+        const body = parse(profileBodySchema, await readBody(req, res));
+        const saved = writeUserRole(body.role);
+        send(200, { role: saved.role, saved: true });
+        return;
+      }
+      if (route === '/spec/settings' && req.method === 'GET') {
+        send(200, { ...readOnSpecConfig(options.projectDir), hooks: installedAgentHooks(options.projectDir) });
+        return;
+      }
+      if (route === '/spec/settings' && req.method === 'PATCH') {
+        const body = parse(onSpecConfigSchema, await readBody(req, res));
+        const settings = writeOnSpecConfig(options.projectDir, body);
+        if (body.blockDone === true) {
+          installAgentHooks(options.projectDir, projectAgents(options.projectDir));
+        }
+        send(200, { ...settings, hooks: installedAgentHooks(options.projectDir) });
         return;
       }
       throw new HttpError(404, 'Not found.');
     };
 
     handle().catch((err: unknown) => {
-      const status = err instanceof HttpError ? err.status : err instanceof FeedbackError ? (/No feedback item/.test(err.message) ? 404 : 409) : err instanceof DesignError || err instanceof URIError ? 400 : 500;
+      const status = err instanceof HttpError
+        ? err.status
+        : err instanceof FeedbackError
+          ? (/No feedback item/.test(err.message) ? 404 : 409)
+          : err instanceof SpecError
+            ? (/not found/i.test(err.message) ? 404 : 400)
+            : err instanceof DesignError || err instanceof URIError
+              ? 400
+              : 500;
       if (!res.headersSent) send(status, { error: err instanceof Error ? err.message : String(err) });
     });
   });

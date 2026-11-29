@@ -9,7 +9,20 @@ import path from 'node:path';
 import { z } from 'zod';
 import { MEMORY_FILES, PROPOSAL_TARGETS, PRODUCT, formatProposal, hideHomePaths } from '@luci-dev/format';
 import { DETAIL_LEVELS, FEEDBACK_STATUSES, formatFeedbackPrompt, layoutChangeText, sourceText as feedbackSourceText, type FeedbackItem } from '@luci-dev/format/feedback';
-import { buildLayoutTree, compareComponentFiles, formatCheckRun, formatCheckRunWithNotes, formatCompareReport, formatLayoutTree, parseCapture, readComponentFile } from '@luci-dev/format/capture';
+import {
+  SPEC_STATE_LABELS,
+  buildLayoutTree,
+  compareComponentFiles,
+  formatAgentSummaryLine,
+  formatCheckRun,
+  formatCheckRunWithNotes,
+  formatCompareReport,
+  formatDriftDetail,
+  formatLayoutTree,
+  formatRuleOrigin,
+  parseCapture,
+  readComponentFile
+} from '@luci-dev/format/capture';
 import {
   CODE_MAP_SETUP_HINT,
   CodeMap,
@@ -18,6 +31,7 @@ import {
   DesignStore,
   FeedbackStore,
   MemoryEngine,
+  SpecStore,
   detectProject,
   findProjectRoot,
   locateGraph,
@@ -28,6 +42,7 @@ import {
   loadProjectContext,
   memoryDir,
   memoryPath,
+  normalizeRuleKey,
   proposeCaptureRule,
   readActiveTask,
   startProject
@@ -556,17 +571,57 @@ export const TOOLS: readonly LuciTool[] = [
     }),
 
   tool('get_design_checks',
-    `The latest design checks from the dev toolbar (v0.4, automatic design check): each built component checked against its design file, re-checked by the toolbar whenever the page changes (after your edits reload it), with every difference left. Use it after changing a component the person is checking, to see whether it now matches; when differences remain, fix them and read this again. Reads only (${PRODUCT.projectDir}/${MEMORY_FILES.design}/checks.json).`,
+    `The latest design checks and On spec verdicts from the dev toolbar: each built component checked against its design file, re-checked whenever the page changes, with every difference left, rule origin, and the suggested closing line ("Done · X/Y on spec · N need you"). Use it after changing a component to see whether it now matches your rules. Reads only.`,
     { projectPath }, READ,
     (args, deps) => {
       const root = targetRoot(args, deps);
       const store = new CheckStore(root);
       if (!store.available) return notInitialized(store.projectDir);
       const runs = store.list();
-      if (!runs.length) return text('No design checks yet. The person runs one with the dev toolbar (Capture, Check), and the toolbar sends each run here.');
+      const specStore = new SpecStore(root);
+      const specState = specStore.readState();
+      const rulesMeta = specStore.listRulesMeta();
+      if (!runs.length && !specState.components.length) {
+        return text('No design checks yet. The person runs one with the dev toolbar (Capture, Check) or edits a ruled component, and the toolbar sends each run here.');
+      }
       const feedback = new FeedbackStore(root);
       const openNotes = feedback.available ? feedback.open().filter(i => i.check) : [];
-      return text(`# Design checks: ${runs.length}\n\n${runs.map(r => formatCheckRunWithNotes(r, openNotes)).join('\n\n')}\n`);
+      const sections: string[] = [];
+      if (runs.length) {
+        sections.push(`# Design checks: ${runs.length}\n\n${runs.map(r => formatCheckRunWithNotes(r, openNotes)).join('\n\n')}`);
+      }
+      if (specState.components.length) {
+        const lines: string[] = ['## On spec verdicts'];
+        for (const c of specState.components) {
+          const ruleKey = c.ruleFile ? normalizeRuleKey(c.ruleFile) : '';
+          const meta = ruleKey ? rulesMeta[ruleKey] : undefined;
+          const origin = meta ? ` · ${formatRuleOrigin(meta)} (${meta.confirmedByRole})` : '';
+          const rounds = c.state === 'drift'
+            ? (c.needsHuman ? ' · needs you (2 fix rounds reached)' : ` · fix round ${c.fixRounds}/2`)
+            : '';
+          const detail = c.state === 'drift' && c.differences.length
+            ? ` — ${c.differences.slice(0, 3).map(formatDriftDetail).join('; ')}`
+            : c.state === 'excused' && c.excuse
+              ? ` — ${c.excuse.reason} (${c.excuse.role})`
+              : c.state === 'no-rule'
+                ? ' — Add a rule?'
+                : ' — Matches your rules';
+          lines.push(`- **${c.name}** (\`${c.selector}\`): ${SPEC_STATE_LABELS[c.state]}${rounds}${origin}${detail}`);
+        }
+        lines.push('', `Suggested final line: ${formatAgentSummaryLine(specState)}`);
+        sections.push(lines.join('\n'));
+      }
+      return text(`${sections.join('\n\n')}\n`);
+    }),
+
+  tool('get_spec_report',
+    `The current markdown Spec report: totals, per-component On spec states (On spec, Drift, No rule, Excused), exact drift differences, Excused reasons, No-rule list, and the suggested final line ("Done · X/Y on spec · N need you"). Reads only.`,
+    { projectPath }, READ,
+    (args, deps) => {
+      const root = targetRoot(args, deps);
+      const store = new SpecStore(root);
+      if (!store.available) return notInitialized(store.projectDir);
+      return text(store.formatReport());
     }),
 
   tool('compare_captures',

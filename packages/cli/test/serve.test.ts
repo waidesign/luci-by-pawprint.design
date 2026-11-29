@@ -329,4 +329,79 @@ describe('luci serve: the bridge (M6.3)', () => {
     // offerToolbar was prompted with index.html found at root
     expect(asked.some(q => q.includes('index.html'))).toBe(true);
   });
+
+  it('On spec bridge routes: verdicts, excuse, update-rule, reviewed, send-back, profile, settings', async () => {
+    const origHome = process.env['LUCI_HOME'];
+    const fakeHome = tempProject({});
+    process.env['LUCI_HOME'] = fakeHome;
+    try {
+      const { dir, bridge } = await project();
+      const golden = fs.readFileSync(fileURLToPath(new URL('../../format/fixtures/capture/example-com.component.card.design.md', import.meta.url)), 'utf8');
+      expect((await request(bridge, 'POST', '/design', { body: { fileName: 'example-com.component.card.design.md', markdown: golden } })).status).toBe(201);
+
+      // Profile get/put
+      expect((await request(bridge, 'GET', '/profile')).json()).toEqual({ role: 'Designer', saved: false });
+      expect((await request(bridge, 'PUT', '/profile', { body: { role: 'Developer' } })).json()).toEqual({ role: 'Developer', saved: true });
+      expect((await request(bridge, 'PUT', '/profile', { body: { role: 'Bob' } })).status).toBe(400);
+
+      // Settings get/patch
+      expect((await request(bridge, 'GET', '/spec/settings')).json()).toMatchObject({ blockDone: true, hoverBadge: false });
+      expect((await request(bridge, 'PATCH', '/spec/settings', { body: { hoverBadge: true } })).json()).toMatchObject({ blockDone: true, hoverBadge: true });
+
+      // Save verdicts
+      const comp = {
+        id: '.card::/',
+        name: 'Card',
+        selector: '.card',
+        page: 'http://127.0.0.1:3000/',
+        ruleFile: '.luci/design/example-com.component.card.design.md',
+        state: 'drift' as const,
+        checkedAt: '2026-11-29T12:00:00.000Z',
+        widthsChecked: [375, 1440],
+        matches: 5,
+        differences: [{
+          kind: 'style' as const,
+          part: 'container',
+          property: 'padding',
+          expected: '16px',
+          actual: '12px',
+          comment: 'padding 12px, rule says 16px',
+          priority: 'medium' as const
+        }],
+        fixRounds: 2,
+        needsHuman: true
+      };
+      const saved = await request(bridge, 'POST', '/spec/verdicts', { body: { components: [comp] } });
+      expect(saved.status).toBe(200);
+      expect(saved.json().report).toContain('# Spec report');
+
+      // Excuse requires non-empty reason
+      expect((await request(bridge, 'POST', '/spec/excuse', { body: { componentId: '.card::/', reason: '  ' } })).status).toBe(400);
+      const excused = await request(bridge, 'POST', '/spec/excuse', { body: { componentId: '.card::/', reason: 'Compact banner' } });
+      expect(excused.status).toBe(200);
+      expect(excused.json().state.components[0].state).toBe('excused');
+
+      // Send back resets fixRounds and queues a Feedback note
+      const back = await request(bridge, 'POST', '/spec/send-back', { body: { componentId: '.card::/', note: 'Use 16px' } });
+      expect(back.status).toBe(200);
+      expect(back.json().state.components[0].fixRounds).toBe(0);
+      expect(back.json().feedbackRef).toMatch(/^P\d+-A\d+$/);
+
+      // Update rule saves new markdown and flips component to on-spec
+      const upd = await request(bridge, 'POST', '/spec/update-rule', {
+        body: { componentId: '.card::/', ruleFile: 'example-com.component.card.design.md', markdown: golden }
+      });
+      expect(upd.status).toBe(200);
+      expect(upd.json().state.components[0].state).toBe('on-spec');
+
+      // Reviewed endpoint records a reviewed entry
+      const rev = await request(bridge, 'POST', '/spec/reviewed', { body: { ruleFile: 'example-com.component.card.design.md' } });
+      expect(rev.status).toBe(200);
+      expect(rev.json().challenge.challenged).toBe(false);
+      expect(fs.existsSync(path.join(dir, '.luci', 'design', 'rules-meta.json'))).toBe(true);
+    } finally {
+      if (origHome === undefined) delete process.env['LUCI_HOME'];
+      else process.env['LUCI_HOME'] = origHome;
+    }
+  });
 });

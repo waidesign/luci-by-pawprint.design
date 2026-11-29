@@ -259,7 +259,8 @@ For other agents, add a stdio MCP server that runs `npx -y @luci-dev/mcp@latest`
 | :--- | :--- | :--- |
 | `list_captures` | The design captures saved in the project, and the project's own design baseline. | Reads only |
 | `get_capture` | One saved capture, as written: values, tokens, states and your instructions. | Reads only |
-| `get_design_checks` | The latest design checks from the dev toolbar: each built component against its design file, with every difference. | Reads only |
+| `get_design_checks` | The latest design checks and On spec verdicts from the dev toolbar: each built component against its design file, with every difference and the suggested closing line. | Reads only |
+| `get_spec_report` | The current markdown Spec report: totals, per-component states (On spec, Drift, No rule, Excused), drift details, Excused reasons, and No-rule list. | Reads only |
 | `compare_captures` | Compare two component captures part by part. | Reads only |
 | `get_layout_tree` | The flex and grid layout tree of a component or section capture. | Reads only |
 | `propose_capture_rule` | Propose a rule from a component capture ("Build every primary button like …"). | `.luci/memory/proposed/` |

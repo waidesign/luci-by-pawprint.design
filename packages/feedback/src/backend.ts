@@ -21,7 +21,21 @@ import {
   type Wireframe
 } from '@luci-dev/format/feedback';
 import type { ServerResolver } from './react.js';
-import type { CheckRun } from '@luci-dev/format/capture';
+import type {
+  CheckRun,
+  OnSpecConfig,
+  RuleChallengeStatus,
+  RuleMeta,
+  SpecComponent,
+  SpecTaskState
+} from '@luci-dev/format/capture';
+
+export interface SpecSnapshot {
+  state: SpecTaskState;
+  rulesMeta: Record<string, RuleMeta>;
+  report: string;
+  settings: Required<OnSpecConfig>;
+}
 
 export interface NewItem {
   page: { url: string; route?: string; title?: string; source?: string };
@@ -84,6 +98,26 @@ export interface FeedbackBackend {
   projectTokens?(): Promise<{ token: string; value: string }[]>;
   /** Keep a design check's latest run for the agent (v0.4, automatic design check) and reconcile open feedback notes. */
   saveCheck?(run: CheckRun): Promise<{ saved: boolean; resolved?: string[]; updated?: string[] }>;
+  /** On spec (v0.7): read current task verdicts, rule provenance, Spec report, and settings. */
+  getSpec?(): Promise<SpecSnapshot>;
+  /** On spec (v0.7): persist verdicts for checked/changed components. */
+  saveSpecVerdicts?(input: { components: SpecComponent[]; widths?: number[]; replace?: boolean }): Promise<SpecSnapshot>;
+  /** On spec (v0.7): excuse drift on a component with a required reason. */
+  excuseSpec?(input: { componentId: string; reason: string; role?: ReviewerRole; property?: string }): Promise<SpecSnapshot & { meta: RuleMeta | null; challenge: RuleChallengeStatus }>;
+  /** On spec (v0.7): overwrite a saved rule file from the current build. */
+  updateSpecRule?(input: { componentId?: string; ruleFile: string; markdown: string; role?: ReviewerRole; note?: string }): Promise<SpecSnapshot & { saved: { path: string; replaced: boolean }; meta: RuleMeta }>;
+  /** On spec (v0.7): mark a challenged rule as reviewed without editing the rule file. */
+  markRuleReviewed?(input: { ruleFile: string; role?: ReviewerRole; note?: string }): Promise<{ meta: RuleMeta; challenge: RuleChallengeStatus; rulesMeta: Record<string, RuleMeta>; report: string }>;
+  /** On spec (v0.7): reset fix rounds and send drift back to the agent with an optional note. */
+  sendBackSpec?(input: { componentId: string; note?: string; role?: ReviewerRole }): Promise<SpecSnapshot & { feedbackRef: string | null }>;
+  /** User-local role from ~/.luci/profile.json (roles only, never personal names). */
+  getUserProfile?(): Promise<{ role: ReviewerRole; saved: boolean }>;
+  /** Save user-local role to ~/.luci/profile.json. */
+  setUserRole?(role: ReviewerRole): Promise<{ role: ReviewerRole; saved: boolean }>;
+  /** Read On spec settings from .luci/brain.json. */
+  getSpecSettings?(): Promise<Required<OnSpecConfig> & { hooks?: string[] }>;
+  /** Update On spec settings in .luci/brain.json. */
+  setSpecSettings?(patch: Partial<OnSpecConfig>): Promise<Required<OnSpecConfig> & { hooks?: string[] }>;
 }
 
 export class BridgeError extends Error {}
@@ -119,7 +153,17 @@ export function bridgeBackend(url: string, fetchImpl: typeof fetch = (...a) => f
     readCapture: async (file) => (await call<{ markdown: string }>('GET', `/design/${encodeURIComponent(file)}`)).markdown,
     resolveFrames: async (frames) => (await call<{ locations: (SourceLocation | null)[] }>('POST', '/resolve', { frames })).locations,
     projectTokens: async () => (await call<{ tokens: { token: string; value: string }[] }>('GET', '/tokens')).tokens,
-    saveCheck: (run) => call<{ saved: boolean; resolved: string[]; updated: string[] }>('POST', '/checks', run)
+    saveCheck: (run) => call<{ saved: boolean; resolved: string[]; updated: string[] }>('POST', '/checks', run),
+    getSpec: () => call<SpecSnapshot>('GET', '/spec'),
+    saveSpecVerdicts: (input) => call<SpecSnapshot>('POST', '/spec/verdicts', input),
+    excuseSpec: (input) => call<SpecSnapshot & { meta: RuleMeta | null; challenge: RuleChallengeStatus }>('POST', '/spec/excuse', input),
+    updateSpecRule: (input) => call<SpecSnapshot & { saved: { path: string; replaced: boolean }; meta: RuleMeta }>('POST', '/spec/update-rule', input),
+    markRuleReviewed: (input) => call<{ meta: RuleMeta; challenge: RuleChallengeStatus; rulesMeta: Record<string, RuleMeta>; report: string }>('POST', '/spec/reviewed', input),
+    sendBackSpec: (input) => call<SpecSnapshot & { feedbackRef: string | null }>('POST', '/spec/send-back', input),
+    getUserProfile: () => call<{ role: ReviewerRole; saved: boolean }>('GET', '/profile'),
+    setUserRole: (role) => call<{ role: ReviewerRole; saved: boolean }>('PUT', '/profile', { role }),
+    getSpecSettings: () => call<Required<OnSpecConfig> & { hooks?: string[] }>('GET', '/spec/settings'),
+    setSpecSettings: (patch) => call<Required<OnSpecConfig> & { hooks?: string[] }>('PATCH', '/spec/settings', patch)
   };
 }
 

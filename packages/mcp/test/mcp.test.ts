@@ -99,7 +99,7 @@ describe('luci-mcp tools (B11)', () => {
     expect(names).toEqual([
       'add_skill_packs', 'analyze_project', 'compare_captures', 'crawl_site_design',
       'get_active_task', 'get_capture', 'get_design_checks', 'get_feedback_prompt', 'get_global_brain', 'get_layout_tree', 'get_project_context', 'get_project_graph',
-      'get_project_skills', 'get_project_status', 'get_skill', 'initialize_project', 'intake_docs', 'list_captures', 'list_feedback',
+      'get_project_skills', 'get_project_status', 'get_skill', 'get_spec_report', 'initialize_project', 'intake_docs', 'list_captures', 'list_feedback',
       'list_skill_packs', 'list_skills', 'load_project_skills', 'load_skills', 'propose_capture_rule', 'propose_memory', 'recommend_skills',
       'remove_skill_packs', 'search_skills', 'select_project_skills', 'update_project_memory', 'watch_feedback'
     ]);
@@ -613,5 +613,65 @@ describe('B-88: a projectPath that is not a folder', () => {
 describe('B-91: tool safety metadata', () => {
   it('crawl_site_design says it reaches the network', () => {
     expect(TOOLS.find(t => t.name === 'crawl_site_design')?.annotations.openWorldHint).toBe(true);
+  });
+});
+
+describe('On spec MCP tools (v0.7)', () => {
+  it('get_design_checks includes On spec verdicts and get_spec_report returns full markdown Spec report', async () => {
+    const dir = await initialized();
+    const { SpecStore } = await import('@luci-dev/brain');
+    new SpecStore(dir).saveVerdicts({
+      components: [
+        {
+          id: '.btn::/',
+          name: 'Primary Button',
+          selector: '.btn',
+          page: 'http://127.0.0.1:3000/',
+          ruleFile: '.luci/design/btn.design.md',
+          state: 'on-spec',
+          checkedAt: '2026-11-29T12:00:00.000Z',
+          widthsChecked: [375, 1440],
+          matches: 10,
+          differences: [],
+          fixRounds: 0,
+          needsHuman: false
+        },
+        {
+          id: '.card::/',
+          name: 'Pricing Card',
+          selector: '.card',
+          page: 'http://127.0.0.1:3000/',
+          ruleFile: '.luci/design/card.design.md',
+          state: 'drift',
+          checkedAt: '2026-11-29T12:00:00.000Z',
+          widthsChecked: [375, 1440],
+          matches: 6,
+          differences: [{
+            kind: 'style',
+            part: 'container',
+            property: 'padding',
+            expected: '16px',
+            actual: '12px',
+            comment: 'padding 12px, rule says 16px',
+            priority: 'medium'
+          }],
+          fixRounds: 2,
+          needsHuman: true
+        }
+      ]
+    });
+
+    const checks = await call(dir, 'get_design_checks');
+    expect(checks.isError).toBeUndefined();
+    expect(checks.text).toContain('## On spec verdicts');
+    expect(checks.text).toContain('Pricing Card');
+    expect(checks.text).toContain('Done · 1/2 on spec · 1 need you');
+
+    const report = await call(dir, 'get_spec_report');
+    expect(report.isError).toBeUndefined();
+    expect(TOOLS.find(t => t.name === 'get_spec_report')?.annotations.readOnlyHint).toBe(true);
+    expect(report.text).toContain('# Spec report');
+    expect(report.text).toContain('Matches your rules');
+    expect(report.text).toContain('Done · 1/2 on spec · 1 need you');
   });
 });
