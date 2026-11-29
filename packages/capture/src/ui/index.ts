@@ -11,3 +11,13 @@ export { CHECK_HINT, CheckResultPanel, DEFAULT_DIFF_OVERLAY, DiffOverlay, Design
 export * from './theme.js';
 export { DevSettingsPanel, MARKER_COLORS, DEFAULT_FEEDBACK_SETTINGS, FEEDBACK_SETTINGS_KEY, CAPTURE_SETTINGS_KEY, type FeedbackSettings, type DevSettingsPanelProps, type DevToolTab, type StorageLike } from './devSettings.js';
 export { RemapSection, pageTokenStore, remapOutput, type MyTokensSource } from './remap.js';
+export {
+  SPEC_BASELINES_KEY,
+  captureElementRuleMarkdown,
+  extractProjectWidths,
+  matchRuleForElement,
+  startSpecWatcher,
+  type SpecRuleFile,
+  type SpecWatcherHandle,
+  type SpecWatcherOptions
+} from './specWatcher.js';

@@ -1,0 +1,119 @@
+/// <reference lib="dom" />
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Browser } from 'playwright';
+import { extractProjectWidths } from '../src/ui/specWatcher.js';
+import { captureBundle, launch, serveSites } from './browser.js';
+
+let browser: Browser;
+let server: Awaited<ReturnType<typeof serveSites>>;
+let bundle: string;
+
+beforeAll(async () => {
+  [browser, server, bundle] = await Promise.all([launch(), serveSites(), captureBundle()]);
+}, 60_000);
+
+afterAll(async () => {
+  await browser?.close();
+  await server?.close();
+});
+
+describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => {
+  it('extractProjectWidths reads Responsive breakpoints or defaults to [375, 1440]', () => {
+    expect(extractProjectWidths([])).toEqual([375, 1440]);
+    expect(extractProjectWidths([
+      {
+        file: 'app.component.card.design.md',
+        name: 'card',
+        type: 'card',
+        markdown: '---\nname: card\n---\n\n## Responsive\n| Part | Property | 480px | 1280px |\n'
+      }
+    ])).toEqual([480, 1280]);
+  });
+
+  it('detects drift, re-checks changed components on DOM edit under 2s, and never guesses on ambiguous rules', async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+    page.setDefaultTimeout(10_000);
+    await page.goto(`${server.origin}/check/`);
+    await page.addScriptTag({ content: bundle });
+
+    const result = await page.evaluate(async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const api = (window as any).LuciCapture;
+      const designEl = document.querySelector('#design') as HTMLElement;
+      const builtEl = document.querySelector('#built') as HTMLElement;
+      const ruleMd = await api.captureElementRuleMarkdown(designEl, document);
+
+      const events: { count: number; state: string; elapsedMs: number }[] = [];
+      let t0 = performance.now();
+      const watcher = api.startSpecWatcher({
+        doc: document,
+        debounceMs: 80,
+        loadRules: async () => [{
+          file: 'check.component.primary-button.design.md',
+          name: 'primary-button',
+          type: 'button',
+          selector: '#built',
+          markdown: ruleMd
+        }],
+        onVerdicts: () => {
+          const builtV = watcher.verdictForElement(builtEl);
+          if (builtV) events.push({ count: events.length + 1, state: builtV.state, elapsedMs: Math.round(performance.now() - t0) });
+        }
+      });
+
+      await watcher.run({ forceAll: true });
+      const initialBuilt = watcher.verdictForElement(builtEl);
+
+      // Now simulate a real CSS edit fixing the 3 differences using the page's tokens
+      t0 = performance.now();
+      const fixStyle = document.createElement('style');
+      fixStyle.textContent = `
+        #built {
+          border-radius: var(--radius) !important;
+          background-color: var(--brand) !important;
+        }
+        #built:hover {
+          background-color: #0353e9 !important;
+        }
+      `;
+      document.head.appendChild(fixStyle);
+
+      const deadline = Date.now() + 2000;
+      while (Date.now() < deadline && events.length < 2) {
+        await new Promise(r => setTimeout(r, 40));
+      }
+      const afterEdit = watcher.verdictForElement(builtEl);
+      watcher.stop();
+
+      // Ambiguous test: two rules of type "button" with no matching selector -> No rule
+      const ambWatcher = api.startSpecWatcher({
+        doc: document,
+        debounceMs: 50,
+        loadRules: async () => [
+          { file: 'a.component.btn-a.design.md', name: 'btn-a', type: 'button', markdown: ruleMd.replace(/^selector:.*$/m, 'selector: .nonexistent-a') },
+          { file: 'b.component.btn-b.design.md', name: 'btn-b', type: 'button', markdown: ruleMd.replace(/^selector:.*$/m, 'selector: .nonexistent-b') }
+        ],
+        onVerdicts: () => {}
+      });
+      const amb = await ambWatcher.run({ forceAll: true });
+      ambWatcher.stop();
+
+      return {
+        initialState: initialBuilt?.state,
+        initialDiffs: initialBuilt?.differences.length ?? 0,
+        afterEditState: afterEdit?.state,
+        secondEventMs: events[1]?.elapsedMs ?? 9999,
+        ambiguousStates: amb.map((v: { state: string }) => v.state)
+      };
+    });
+
+    await context.close();
+
+    expect(result.initialState).toBe('drift');
+    expect(result.initialDiffs).toBeGreaterThan(0);
+    expect(result.afterEditState).toBe('on-spec');
+    expect(result.secondEventMs).toBeLessThan(2000);
+    expect(result.ambiguousStates.every((s: string) => s === 'no-rule')).toBe(true);
+  });
+});

@@ -1,0 +1,664 @@
+/**
+ * Changed-component watcher & 2-width On spec runner (v0.7, Brief 01 req. 5, 6, 7, 8).
+ *
+ * - Watches DOM and stylesheet mutations (debounced 250ms) and reload baselines in sessionStorage.
+ * - Re-checks ONLY changed components (plus components currently in drift) using one shared
+ *   liveSnapshot(doc) per batch so typical checks stay well under 2 seconds.
+ * - Checks at 2 widths (project breakpoints from .luci/design/ when present, else 375px and 1440px),
+ *   skipping the second width when no media queries style the component and reusing a warm hidden
+ *   same-origin iframe when media queries do apply (with graceful fallback if framing is blocked).
+ * - Enforces "prefer No rule over a wrong verdict": ambiguous matches never guess.
+ */
+import {
+  DEFAULT_SPEC_WIDTHS,
+  evaluateSpecVerdict,
+  readComponentFile,
+  type ComponentSpec,
+  type SpecComponent,
+  type SpecDifference
+} from '@luci-dev/format/capture';
+import { componentType } from '../component.js';
+import { LUCI_UI_ATTRIBUTE } from '../dom.js';
+import type { ElementSnapshot } from '../model.js';
+import { pageComponents } from '../page.js';
+import { LUCI_FRAME_NAME, mediaQueriesFor } from '../responsive.js';
+import {
+  captureComponent,
+  checkAgainst,
+  liveSnapshot,
+  readComponentStates,
+  type DesignChoice,
+  type LiveSnapshot
+} from './tools.js';
+
+export interface SpecRuleFile {
+  /** Flat file name inside .luci/design/ (e.g. 'example-com.component.card.design.md'). */
+  file: string;
+  name: string;
+  type: string;
+  selector?: string;
+  markdown: string;
+}
+
+export interface SpecWatcherOptions {
+  doc?: Document;
+  /** Load saved component rule files (.luci/design/*.design.md). */
+  loadRules: () => Promise<SpecRuleFile[]>;
+  /** Current known verdicts / bindings from `.luci/local/on-spec.json`. */
+  existingVerdicts?: () => SpecComponent[];
+  /** Invoked whenever changed components are evaluated. */
+  onVerdicts: (verdicts: SpecComponent[], widths: number[]) => void;
+  /** Quiet window after last DOM/CSS mutation (default 250ms). */
+  debounceMs?: number;
+  /** Hard timeout for secondary width iframe (default 1500ms). */
+  frameTimeoutMs?: number;
+  /** Session storage key for reload-resilient baselines. */
+  storageKey?: string;
+}
+
+export interface SpecWatcherHandle {
+  /** Run an immediate check (forceAll checks every candidate even if unchanged). */
+  run(options?: { forceAll?: boolean }): Promise<SpecComponent[]>;
+  /** Remember an explicit selector -> ruleFile binding on this route. */
+  bindRule(selector: string, ruleFile: string): void;
+  /** Look up the latest evaluated verdict for a live element (used by optional hover badge). */
+  verdictForElement(el: Element): SpecComponent | null;
+  /** Stop observers and remove any warm hidden iframe. */
+  stop(): void;
+}
+
+const WATCH_PROPS = [
+  'color', 'background-color', 'opacity', 'box-shadow',
+  'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color',
+  'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width',
+  'border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius',
+  'font-family', 'font-size', 'font-weight', 'line-height', 'letter-spacing',
+  'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+  'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+  'gap', 'display', 'flex-direction', 'align-items', 'justify-content'
+] as const;
+
+export const SPEC_BASELINES_KEY = 'luci.onSpec.baselines';
+
+/** Extract project breakpoint pair [narrow, wide] from saved design files, else [375, 1440]. */
+export function extractProjectWidths(rules: readonly SpecRuleFile[]): [number, number] {
+  const widths = new Set<number>();
+  for (const r of rules) {
+    // Match "## Responsive" widths lines or table headers like "375px", "768px", "1280px", "1440px"
+    const resp = /##\s+Responsive\b([\s\S]*?)(?:\n##\s|$)/i.exec(r.markdown)?.[1];
+    if (!resp) continue;
+    for (const m of resp.matchAll(/\b(\d{3,4})px\b/g)) {
+      const n = Number(m[1]);
+      if (n >= 320 && n <= 2560) widths.add(n);
+    }
+  }
+  const sorted = [...widths].sort((a, b) => a - b);
+  if (sorted.length >= 2) {
+    return [sorted[0]!, sorted[sorted.length - 1]!];
+  }
+  return [DEFAULT_SPEC_WIDTHS[0], DEFAULT_SPEC_WIDTHS[1]];
+}
+
+const normalizeName = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+function parseRuleSelector(markdown: string): string | undefined {
+  const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(markdown)?.[1];
+  if (!fm) return undefined;
+  const m = /^selector:\s*(.+)$/m.exec(fm);
+  return m?.[1]?.trim().replace(/^["']|["']$/g, '') || undefined;
+}
+
+function componentIdFor(selector: string, pageUrl: string): string {
+  try {
+    const u = new URL(pageUrl);
+    return `${selector}::${u.pathname}`;
+  } catch {
+    return `${selector}::/`;
+  }
+}
+
+function elementFingerprint(win: Window, el: Element): string {
+  const cs = win.getComputedStyle(el);
+  const parts: string[] = [];
+  for (const prop of WATCH_PROPS) parts.push(cs.getPropertyValue(prop).trim());
+  const r = el.getBoundingClientRect();
+  parts.push(`${Math.round(r.width * 2) / 2}x${Math.round(r.height * 2) / 2}`);
+  parts.push((el.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 120));
+  return parts.join('|');
+}
+
+function isLuciNode(node: Node | null): boolean {
+  for (let n: Node | null = node; n; n = n.parentNode) {
+    if (n instanceof Element) {
+      if (n.hasAttribute(LUCI_UI_ATTRIBUTE) || n.tagName.toLowerCase() === 'luci-toolbar') return true;
+      if (n.tagName === 'IFRAME' && (n as HTMLIFrameElement).name === LUCI_FRAME_NAME) return true;
+    }
+  }
+  return false;
+}
+
+interface MatchedRule {
+  rule: SpecRuleFile | null;
+  ambiguous: boolean;
+}
+
+/**
+ * Unambiguously match a live DOM element to a saved component rule (Approved Question 4).
+ * 1. Explicit binding from a previous check/verdict on this route.
+ * 2. Unique frontmatter selector match.
+ * 3. Unique component-name / type match (if multiple rules share the type -> ambiguous -> No rule).
+ */
+export function matchRuleForElement(
+  el: Element,
+  entry: ElementSnapshot,
+  rules: readonly SpecRuleFile[],
+  explicitBindings: ReadonlyMap<string, string>
+): MatchedRule {
+  const componentRules = rules.filter(r => !r.file.includes('.collection.') && !r.file.includes('.system.'));
+  if (componentRules.length === 0) return { rule: null, ambiguous: false };
+
+  // 1. Explicit selector binding
+  const boundFile = explicitBindings.get(entry.selector);
+  if (boundFile) {
+    const clean = boundFile.replace(/^\.luci\/design\//, '');
+    const found = componentRules.find(r => r.file === clean);
+    if (found) return { rule: found, ambiguous: false };
+  }
+
+  // 2. Frontmatter selector match
+  const selectorMatches = componentRules.filter(r => {
+    const sel = r.selector || parseRuleSelector(r.markdown);
+    if (!sel) return false;
+    if (sel === entry.selector) return true;
+    try { return el.matches(sel); } catch { return false; }
+  });
+  if (selectorMatches.length === 1) return { rule: selectorMatches[0]!, ambiguous: false };
+  if (selectorMatches.length > 1) return { rule: null, ambiguous: true };
+
+  // 3. Unambiguous component name or type match
+  const elHint = normalizeName(
+    el.getAttribute('data-component') ||
+    el.getAttribute('aria-label') ||
+    (el.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 60)
+  );
+  if (elHint) {
+    const nameMatches = componentRules.filter(r => normalizeName(r.name) === elHint);
+    if (nameMatches.length === 1) return { rule: nameMatches[0]!, ambiguous: false };
+    if (nameMatches.length > 1) return { rule: null, ambiguous: true };
+  }
+
+  const kind = componentType(entry);
+  const typeMatches = componentRules.filter(r => r.type.toLowerCase() === kind.toLowerCase());
+  if (typeMatches.length === 1) return { rule: typeMatches[0]!, ambiguous: false };
+  if (typeMatches.length > 1) return { rule: null, ambiguous: true };
+
+  return { rule: null, ambiguous: false };
+}
+
+function findBySelector(doc: Document, selector: string): Element | null {
+  if (!selector.includes(' >> ')) {
+    try { return doc.querySelector(selector); } catch { return null; }
+  }
+  const parts = selector.split(' >> ');
+  let cur: Document | Element | ShadowRoot = doc;
+  for (const part of parts) {
+    try {
+      const next: Element | null = (cur as Document | Element).querySelector(part);
+      if (!next) return null;
+      cur = next.shadowRoot ?? next;
+    } catch {
+      return null;
+    }
+  }
+  return cur instanceof Element ? cur : null;
+}
+
+/** Capture a live DOM element as a fresh .design.md string (used by "Update rule"). */
+export async function captureElementRuleMarkdown(el: Element, doc: Document = el.ownerDocument): Promise<string | null> {
+  const live = liveSnapshot(doc);
+  let entry: ElementSnapshot | null = null;
+  for (let n: Element | null = el; n && !entry; n = n.parentElement) entry = live.entryFor(n);
+  if (!entry) return null;
+  const { states } = await readComponentStates(live, entry);
+  const res = captureComponent(live, entry, {}, { states });
+  return res.ok ? res.output.markdown : null;
+}
+
+function loadBaselines(win: Window, key: string): Record<string, string> {
+  try {
+    const raw = win.sessionStorage.getItem(key);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveBaselines(win: Window, key: string, map: Record<string, string>): void {
+  try {
+    win.sessionStorage.setItem(key, JSON.stringify(map));
+  } catch {
+    // sessionStorage unavailable (e.g., private mode / sandbox)
+  }
+}
+
+function readBuiltSpec(live: LiveSnapshot, entry: ElementSnapshot): ComponentSpec | null {
+  const cap = captureComponent(live, entry, {}, { states: [] });
+  if (!cap.ok) return null;
+  const parsed = readComponentFile(cap.output.markdown);
+  return parsed.ok ? parsed.value : null;
+}
+
+const waitFrames = (win: Window, n = 2) => new Promise<void>(resolve => {
+  const step = (left: number) => (left ? win.requestAnimationFrame(() => step(left - 1)) : resolve());
+  step(n);
+});
+
+/**
+ * Start watching the page for component changes and running On spec checks (~2s target).
+ */
+export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle {
+  const doc = options.doc ?? document;
+  const win = doc.defaultView ?? window;
+  const debounceMs = options.debounceMs ?? 250;
+  const frameTimeoutMs = options.frameTimeoutMs ?? 1500;
+  const storageKey = options.storageKey ?? SPEC_BASELINES_KEY;
+
+  const explicitBindings = new Map<string, string>();
+  const latestById = new Map<string, SpecComponent>();
+  const selectorById = new Map<string, string>();
+  let baselines = loadBaselines(win, `${storageKey}:${win.location.pathname}`);
+
+  let warmFrame: HTMLIFrameElement | null = null;
+  let warmFrameUrl = '';
+  let warmFrameReady = false;
+  let warmFrameBlocked = false;
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let running = false;
+  let rerunRequested = false;
+
+  const destroyWarmFrame = () => {
+    if (warmFrame) {
+      warmFrame.remove();
+      warmFrame = null;
+      warmFrameUrl = '';
+      warmFrameReady = false;
+    }
+  };
+
+  /** Lazily create or resize one hidden same-origin iframe to avoid full page reloads per HMR. */
+  async function getWarmFrameDoc(width: number): Promise<Document | null> {
+    if (warmFrameBlocked || stopped) return null;
+    const url = win.location.href;
+    if (!warmFrame || warmFrameUrl !== url) {
+      destroyWarmFrame();
+      warmFrameUrl = url;
+      warmFrameReady = false;
+      const iframe = doc.createElement('iframe');
+      iframe.name = LUCI_FRAME_NAME;
+      iframe.setAttribute(LUCI_UI_ATTRIBUTE, '1');
+      iframe.setAttribute('aria-hidden', 'true');
+      iframe.tabIndex = -1;
+      iframe.style.cssText = `position:fixed;left:-10000px;top:0;width:${width}px;height:900px;border:0;visibility:hidden;pointer-events:none;`;
+      warmFrame = iframe;
+
+      const loaded = await new Promise<boolean>(resolve => {
+        const timeout = setTimeout(() => resolve(false), frameTimeoutMs);
+        iframe.onload = () => { clearTimeout(timeout); resolve(true); };
+        iframe.onerror = () => { clearTimeout(timeout); resolve(false); };
+        iframe.src = url;
+        doc.body.appendChild(iframe);
+      });
+      if (!loaded) {
+        warmFrameBlocked = true;
+        destroyWarmFrame();
+        return null;
+      }
+      try {
+        const fdoc = iframe.contentDocument;
+        if (!fdoc || !fdoc.body) {
+          warmFrameBlocked = true;
+          destroyWarmFrame();
+          return null;
+        }
+        warmFrameReady = true;
+      } catch {
+        warmFrameBlocked = true;
+        destroyWarmFrame();
+        return null;
+      }
+    }
+
+    if (!warmFrame || !warmFrameReady) return null;
+    warmFrame.style.width = `${width}px`;
+    const fwin = warmFrame.contentWindow;
+    if (fwin) await waitFrames(fwin, 2);
+    try {
+      return warmFrame.contentDocument;
+    } catch {
+      warmFrameBlocked = true;
+      destroyWarmFrame();
+      return null;
+    }
+  }
+
+  async function evaluateBatch(runOpts: { forceAll?: boolean } = {}): Promise<SpecComponent[]> {
+    if (stopped) return [];
+    if (running) {
+      rerunRequested = true;
+      return [...latestById.values()];
+    }
+    running = true;
+    try {
+      const rules = await options.loadRules();
+      const widths = extractProjectWidths(rules);
+      const existing = options.existingVerdicts?.() ?? [];
+      for (const prev of existing) {
+        if (prev.ruleFile && !explicitBindings.has(prev.selector)) {
+          explicitBindings.set(prev.selector, prev.ruleFile);
+        }
+        if (!latestById.has(prev.id)) {
+          latestById.set(prev.id, prev);
+          selectorById.set(prev.id, prev.selector);
+        }
+      }
+
+      const live = liveSnapshot(doc);
+      const pageUrl = win.location.href;
+      const liveWidth = Math.round(win.innerWidth || widths[1]);
+      const otherWidth = Math.abs(liveWidth - widths[0]) < Math.abs(liveWidth - widths[1]) ? widths[1] : widths[0];
+
+      // Discover candidate elements: explicitly bound selectors + saved rule selectors + pageComponents()
+      const seenEls = new Set<Element>();
+      const candidates: { el: Element; entry: ElementSnapshot }[] = [];
+
+      const addCandidate = (el: Element | null) => {
+        if (!el || isLuciNode(el) || seenEls.has(el)) return;
+        const entry = live.entryFor(el);
+        if (entry) {
+          seenEls.add(el);
+          candidates.push({ el, entry });
+        }
+      };
+
+      for (const sel of explicitBindings.keys()) {
+        addCandidate(findBySelector(doc, sel));
+      }
+      for (const rule of rules) {
+        if (rule.file.includes('.collection.') || rule.file.includes('.system.')) continue;
+        const sel = rule.selector || parseRuleSelector(rule.markdown);
+        if (!sel) continue;
+        if (sel.includes(' >> ')) {
+          addCandidate(findBySelector(doc, sel));
+        } else {
+          try {
+            const matched = Array.from(doc.querySelectorAll(sel)).slice(0, 10);
+            for (const el of matched) addCandidate(el);
+          } catch {
+            // ignore invalid CSS selector in a rule file
+          }
+        }
+      }
+      for (const entry of pageComponents(live.snapshot)) {
+        addCandidate(live.nodes[entry.id] ?? null);
+      }
+
+      const nextBaselines: Record<string, string> = { ...baselines };
+      const dirty: { el: Element; entry: ElementSnapshot; id: string; match: MatchedRule }[] = [];
+      const hasPriorBaselines = Object.keys(baselines).length > 0;
+
+      for (const { el, entry } of candidates) {
+        const id = componentIdFor(entry.selector, pageUrl);
+        const fp = elementFingerprint(win, el);
+        const prevFp = baselines[id];
+        nextBaselines[id] = fp;
+        const prevVerdict = latestById.get(id);
+        const match = matchRuleForElement(el, entry, rules, explicitBindings);
+        const changed = prevFp !== undefined && prevFp !== fp;
+        const isFirstRun = !hasPriorBaselines || prevVerdict === undefined;
+        const shouldCheck =
+          Boolean(runOpts.forceAll) ||
+          changed ||
+          prevVerdict?.state === 'drift' ||
+          (isFirstRun && match.rule !== null);
+
+        if (shouldCheck) {
+          dirty.push({ el, entry, id, match });
+        }
+      }
+
+      baselines = nextBaselines;
+      saveBaselines(win, `${storageKey}:${win.location.pathname}`, baselines);
+
+      if (dirty.length === 0) return [...latestById.values()];
+
+      // Check which dirty ruled elements actually have media queries targeting them
+      const needsSecondWidth = dirty.filter(d => d.match.rule !== null && mediaQueriesFor(d.el).length > 0);
+      let frameDoc: Document | null = null;
+      let frameLive: LiveSnapshot | null = null;
+      let frameBlockedNote: string | undefined;
+
+      if (needsSecondWidth.length > 0) {
+        frameDoc = await getWarmFrameDoc(otherWidth);
+        if (frameDoc) {
+          frameLive = liveSnapshot(frameDoc);
+        } else {
+          frameBlockedNote = `Checked at ${liveWidth}px only — frame blocked`;
+        }
+      }
+
+      const checkedAt = new Date().toISOString();
+      const updated: SpecComponent[] = [];
+
+      for (const item of dirty) {
+        const { el, entry, id, match } = item;
+        const prev = latestById.get(id);
+        const textLabel = (el.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 40);
+        const displayName = match.rule?.name || el.getAttribute('data-component') || el.getAttribute('aria-label') || textLabel || componentType(entry);
+
+        if (!match.rule) {
+          const verdict: SpecComponent = {
+            id,
+            name: displayName,
+            selector: entry.selector,
+            page: pageUrl,
+            ruleFile: null,
+            state: 'no-rule',
+            checkedAt,
+            widthsChecked: [liveWidth],
+            matches: 0,
+            differences: [],
+            fixRounds: 0,
+            needsHuman: false
+          };
+          latestById.set(id, verdict);
+          selectorById.set(id, entry.selector);
+          updated.push(verdict);
+          continue;
+        }
+
+        const ruleFile = `.luci/design/${match.rule.file}`;
+        const choice: DesignChoice = {
+          label: `${match.rule.name} (${match.rule.type})`,
+          file: ruleFile,
+          markdown: match.rule.markdown
+        };
+        const liveCheck = await checkAgainst(live, entry, choice);
+        if (!liveCheck.ok) {
+          const verdict: SpecComponent = {
+            id,
+            name: displayName,
+            selector: entry.selector,
+            page: pageUrl,
+            ruleFile: null,
+            state: 'no-rule',
+            checkedAt,
+            widthsChecked: [liveWidth],
+            matches: 0,
+            differences: [],
+            fixRounds: 0,
+            needsHuman: false,
+            note: liveCheck.message
+          };
+          latestById.set(id, verdict);
+          selectorById.set(id, entry.selector);
+          updated.push(verdict);
+          continue;
+        }
+
+        const builtSpec = readBuiltSpec(live, entry);
+        const primary = evaluateSpecVerdict({
+          ruleFile,
+          ambiguousRule: match.ambiguous,
+          design: liveCheck.design,
+          built: builtSpec,
+          result: liveCheck.result,
+          stylesReadable: live.snapshot.stylesReadable,
+          excuse: prev?.excuse ?? null,
+          width: liveWidth
+        });
+
+        let combinedDiffs: SpecDifference[] = [...primary.differences];
+        let totalMatches = primary.matches;
+        let finalState = primary.state;
+        const widthsChecked: number[] = [liveWidth];
+        let note: string | undefined;
+
+        const hasMq = mediaQueriesFor(el).length > 0;
+        if (!hasMq) {
+          // No media queries apply to this element -> styles are identical across both widths (0ms fast path).
+          if (!widthsChecked.includes(otherWidth)) widthsChecked.push(otherWidth);
+        } else if (frameDoc && frameLive && finalState !== 'no-rule') {
+          const otherEl = findBySelector(frameDoc, entry.selector);
+          const otherEntry = otherEl ? frameLive.entryFor(otherEl) : null;
+          if (otherEl && otherEntry) {
+            const otherCheck = await checkAgainst(frameLive, otherEntry, choice);
+            if (otherCheck.ok) {
+              const otherBuilt = readBuiltSpec(frameLive, otherEntry);
+              const secondary = evaluateSpecVerdict({
+                ruleFile,
+                design: otherCheck.design,
+                built: otherBuilt,
+                result: otherCheck.result,
+                stylesReadable: frameLive.snapshot.stylesReadable,
+                excuse: prev?.excuse ?? null,
+                width: otherWidth
+              });
+              widthsChecked.push(otherWidth);
+              totalMatches = Math.max(totalMatches, secondary.matches);
+              const seenDiffKey = new Set(combinedDiffs.map(d => `${d.part}|${d.state ?? ''}|${d.property}|${d.expected}|${d.actual}`));
+              for (const d of secondary.differences) {
+                const k = `${d.part}|${d.state ?? ''}|${d.property}|${d.expected}|${d.actual}`;
+                if (!seenDiffKey.has(k)) {
+                  seenDiffKey.add(k);
+                  combinedDiffs.push(d);
+                }
+              }
+              if (combinedDiffs.length > 0 && finalState === 'on-spec') {
+                finalState = prev?.excuse ? 'excused' : 'drift';
+              }
+            }
+          }
+        } else if (hasMq && frameBlockedNote) {
+          note = frameBlockedNote;
+        }
+
+        widthsChecked.sort((a, b) => a - b);
+
+        const verdict: SpecComponent = {
+          id,
+          name: displayName,
+          selector: entry.selector,
+          page: pageUrl,
+          ruleFile: finalState === 'no-rule' ? null : ruleFile,
+          state: finalState,
+          checkedAt,
+          widthsChecked,
+          matches: totalMatches,
+          differences: combinedDiffs,
+          fixRounds: finalState === 'on-spec' ? 0 : (prev?.fixRounds ?? 0),
+          needsHuman: finalState === 'drift' ? Boolean(prev?.needsHuman) : false,
+          lastBlockedAt: finalState === 'drift' ? (prev?.lastBlockedAt ?? null) : null,
+          ...(note ? { note } : {}),
+          ...(finalState === 'excused' && prev?.excuse ? { excuse: prev.excuse } : {})
+        };
+        latestById.set(id, verdict);
+        selectorById.set(id, entry.selector);
+        updated.push(verdict);
+      }
+
+      if (updated.length > 0) {
+        options.onVerdicts([...latestById.values()], widths);
+      }
+      return [...latestById.values()];
+    } finally {
+      running = false;
+      if (rerunRequested && !stopped) {
+        rerunRequested = false;
+        scheduleCheck();
+      }
+    }
+  }
+
+  function scheduleCheck(): void {
+    if (stopped) return;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      void evaluateBatch();
+    }, debounceMs);
+  }
+
+  const observer = new MutationObserver(mutations => {
+    if (stopped) return;
+    const meaningful = mutations.some(m => !isLuciNode(m.target));
+    if (meaningful) scheduleCheck();
+  });
+
+  if (doc.body) {
+    observer.observe(doc.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['class', 'style', 'disabled', 'aria-disabled', 'data-state'],
+      characterData: true
+    });
+  }
+  if (doc.head) {
+    observer.observe(doc.head, { subtree: true, childList: true, characterData: true, attributes: true });
+  }
+
+  const onSheetLoad = (e: Event) => {
+    const t = e.target as Element | null;
+    if (t && t.tagName === 'LINK') scheduleCheck();
+  };
+  doc.addEventListener('load', onSheetLoad, true);
+
+  return {
+    run: (runOpts) => evaluateBatch(runOpts),
+    bindRule(selector: string, ruleFile: string) {
+      explicitBindings.set(selector, ruleFile);
+    },
+    verdictForElement(el: Element): SpecComponent | null {
+      for (const [id, sel] of selectorById.entries()) {
+        try {
+          if (el.matches(sel) || el.closest(sel) === el) {
+            return latestById.get(id) ?? null;
+          }
+        } catch {
+          // ignore invalid selectors
+        }
+      }
+      return null;
+    },
+    stop() {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      observer.disconnect();
+      doc.removeEventListener('load', onSheetLoad, true);
+      destroyWarmFrame();
+    }
+  };
+}
