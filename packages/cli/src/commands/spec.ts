@@ -24,7 +24,7 @@ import {
 } from '@luci-dev/brain';
 import { isHelp, type Command } from '../context.js';
 
-export const SPEC_HELP = `spec [status | report [--out <file>] | gate [--agent <name> | --on | --off | --install | --remove] | role [role]]
+export const SPEC_HELP = `spec [status | report [--out <file>] | on | off | gate [--agent <name> | --on | --off | --install | --remove] | role [role]]
                         On spec status, markdown Spec report, agent gate hook, or your local role.`;
 
 async function readStdin(stdinText?: string): Promise<string> {
@@ -40,6 +40,8 @@ async function readStdin(stdinText?: string): Promise<string> {
       process.stdin.removeListener('data', onData);
       process.stdin.removeListener('end', done);
       process.stdin.removeListener('error', done);
+      process.stdin.pause();
+      (process.stdin as { unref?: () => void }).unref?.();
       resolve(Buffer.concat(chunks).toString('utf8'));
     };
     const onData = (chunk: Buffer | string) => {
@@ -121,15 +123,16 @@ export const specCommand: Command = async (args, ctx) => {
     return 0;
   }
 
-  if (sub === 'gate') {
+  if (sub === 'gate' || sub === 'on' || sub === 'off') {
     let agent: GateAgent | null = null;
-    let mode: 'eval' | 'on' | 'off' | 'install' | 'remove' = 'eval';
+    let mode: 'eval' | 'on' | 'off' | 'install' | 'remove' = sub === 'on' ? 'on' : sub === 'off' ? 'off' : 'eval';
     for (let i = 0; i < rest.length; i++) {
       const a = rest[i]!;
-      if (a === '--on') mode = 'on';
-      else if (a === '--off') mode = 'off';
-      else if (a === '--install') mode = 'install';
-      else if (a === '--remove') mode = 'remove';
+      if (a === '--on' || a === 'on') mode = 'on';
+      else if (a === '--off' || a === 'off') mode = 'off';
+      else if (a === '--install' || a === 'install') mode = 'install';
+      else if (a === '--remove' || a === 'remove') mode = 'remove';
+      else if (a === '--status' || a === 'status') mode = 'eval';
       else if (a === '--agent' || a.startsWith('--agent=')) {
         const val = a === '--agent' ? (rest[++i] ?? '') : a.slice('--agent='.length);
         if (!isGateAgent(val)) {
@@ -138,7 +141,7 @@ export const specCommand: Command = async (args, ctx) => {
         }
         agent = val;
       } else {
-        ctx.err(`Unknown option for spec gate: ${a}`);
+        ctx.err(`Unknown option for spec ${sub}: ${a}`);
         return 1;
       }
     }
@@ -184,10 +187,33 @@ export const specCommand: Command = async (args, ctx) => {
       return 0;
     }
 
-    const stdinText = await readStdin(ctx.stdinText);
+    const stdinText = (agent || ctx.stdinText !== undefined) ? await readStdin(ctx.stdinText) : '';
     const outcome = evaluateAgentGate(root, { agent: agent ?? 'claude', stdinText });
-    if (outcome.stdout) ctx.out(outcome.stdout.trimEnd());
-    if (outcome.stderr) ctx.err(outcome.stderr.trimEnd());
+    if (agent) {
+      // Machine hook protocol: keep stdout/stderr exact for Claude Code, Cursor, and Codex hooks
+      if (outcome.stdout) ctx.out(outcome.stdout.trimEnd());
+      if (outcome.stderr) ctx.err(outcome.stderr.trimEnd());
+      return outcome.exitCode;
+    }
+
+    // Direct CLI invocation (`luci spec gate`): always print clear human-readable gate state
+    const config = readOnSpecConfig(root);
+    const hooks = installedAgentHooks(root);
+    const state = new SpecStore(root).readState();
+    ctx.out(`On spec gate: ${config.blockDone ? 'on' : 'off'} (hooks: ${hooks.length ? hooks.join(', ') : 'none'}). ${SPEC_GATE_CLAIM}`);
+    if (outcome.blocked) {
+      if (outcome.stderr) ctx.err(outcome.stderr.trimEnd());
+      return outcome.exitCode;
+    }
+    if (outcome.reason === 'disabled') {
+      ctx.out('Allowed — agent gate is off.');
+    } else if (outcome.reason === 'limit-reached') {
+      ctx.out(`Allowed (needs you) — ${outcome.needsHumanCount} component${outcome.needsHumanCount === 1 ? '' : 's'} reached the 2-round auto-fix cap.`);
+    } else if (outcome.reason === 'no-state' || state.components.length === 0) {
+      ctx.out('Allowed — no checked components yet.');
+    } else {
+      ctx.out(`Allowed — ${formatSpecSummary(state.components)}.`);
+    }
     return outcome.exitCode;
   }
 

@@ -95,15 +95,21 @@ describe('luci spec', () => {
     expect(await run(['spec', 'gate', '--agent', 'claude'], gate.ctx)).toBe(2);
     expect(gate.errors()).toContain('Pricing Card');
 
-    // Turning gate off makes it exit 0
-    expect(await run(['spec', 'gate', '--off'], fakeContext(dir).ctx)).toBe(0);
+    // Turning gate off makes it exit 0 (supports both `spec off` shorthand and `spec gate --off`)
+    expect(await run(['spec', 'off'], fakeContext(dir).ctx)).toBe(0);
     expect(readOnSpecConfig(dir).blockDone).toBe(false);
     const gateOff = fakeContext(dir);
     gateOff.ctx.stdinText = '';
     expect(await run(['spec', 'gate', '--agent', 'claude'], gateOff.ctx)).toBe(0);
+    // Running `luci spec gate` directly without --agent prints human-readable status instead of silence
+    const gateCliOff = fakeContext(dir);
+    gateCliOff.ctx.stdinText = '';
+    expect(await run(['spec', 'gate'], gateCliOff.ctx)).toBe(0);
+    expect(gateCliOff.text()).toContain('On spec gate: off');
+    expect(gateCliOff.text()).toContain('Allowed');
 
-    // Turning back on + removing hooks
-    expect(await run(['spec', 'gate', '--on'], fakeContext(dir).ctx)).toBe(0);
+    // Turning back on with `spec on` shorthand + removing hooks
+    expect(await run(['spec', 'on'], fakeContext(dir).ctx)).toBe(0);
     expect(readOnSpecConfig(dir).blockDone).toBe(true);
     expect(await run(['spec', 'gate', '--remove'], fakeContext(dir).ctx)).toBe(0);
     expect(installedAgentHooks(dir)).toEqual([]);

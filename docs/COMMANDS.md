@@ -95,8 +95,8 @@ Check whether changed components match your saved rules, print the Spec report, 
 | `luci spec` | Print the markdown Spec report for the current task (same as `luci spec report`). |
 | `luci spec status` | Print the one-line On spec summary and agent gate status. |
 | `luci spec report [--out <file>]` | Print the markdown Spec report, or write it to `<file>` with `--out`. |
-| `luci spec gate [--agent <name>]` | Run the On spec stop-hook gate for `--agent` (`claude`, `cursor`, or `codex`). |
-| `luci spec gate --on\|--off` | Turn the On spec agent gate on (`--on`) or off (`--off`) in `.luci/brain.json`. |
+| `luci spec gate [--agent <name>]` | Check the On spec gate (prints clear status in CLI mode; runs the exact stop-hook protocol when `--agent` is `claude`, `cursor`, or `codex`). |
+| `luci spec on\|off` (or `luci spec gate --on\|--off`) | Turn the On spec agent gate on or off in `.luci/brain.json`. |
 | `luci spec gate --install\|--remove` | Install (`--install`) or remove (`--remove`) Luci's On spec stop hooks in `.claude/settings.json`, `.cursor/hooks.json`, and `.codex/hooks.json`. |
 | `luci spec role [role]` | Show or save your local role (`Designer`, `Developer`, `PM`, `Client`, or `Stakeholder`) in `~/.luci/profile.json`. Roles only, never personal names. |
 
