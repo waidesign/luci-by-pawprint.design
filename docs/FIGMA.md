@@ -1,25 +1,68 @@
-# Importing Designs from Figma
+# Use Luci with Figma MCP
 
-Luci works with Figma's MCP server (`use_figma`) to turn frames and variables from your Figma files into local design rules in `.luci/design/`. Luci is an independent local developer tool and is not affiliated with Figma.
+Import a Figma frame once. Luci then checks your build against it on every reload, on your computer, with no more Figma calls. **Your Figma, enforced.**
 
-## How it works
+Luci works with Figma's MCP server (`use_figma`) and never connects to Figma itself. Your agent reads Figma through Figma's own MCP server, and Luci stores the result in `.luci/`. Luci is an independent local developer tool and is not affiliated with Figma.
 
-Luci itself makes zero network calls to Figma and does not store Figma credentials. Instead, your AI coding agent uses two local Luci MCP tools alongside Figma's remote MCP server:
+## What you need
 
-1. Your agent calls Luci's `get_figma_import_script` (read-only) to get Luci's static read-only Figma Plugin API script.
-2. Your agent runs that script through Figma's `use_figma` MCP tool.
-3. Your agent passes the returned JSON payload to Luci's `import_design` tool, which normalises and validates it strictly against local schemas (`@luci-dev/format/figma`) and writes local rules into `.luci/design/` and identity tracking into `.luci/figma/`.
+- Figma's **remote** MCP server connected to your agent, with its `use_figma` tool. Luci reads Figma IDs through it. Without `use_figma`, Luci tells you so and imports nothing.
+- A Full or Dev seat for regular use. View and Collab seats get very few MCP calls a month. One import uses about 2 or 3 read calls plus one `use_figma` call (Figma decides how that one is counted).
+- Luci's MCP server (`luci-mcp`).
 
-If your Figma MCP server does not expose `use_figma`, Luci stops without importing (`"Luci needs Figma's use_figma tool to import with Figma IDs. It's on Figma's remote MCP server. Nothing was imported."`).
+## The prompt
 
-## Human-in-the-loop matching and diffs
+Copy this, put your frame link in, and paste it to your agent:
 
-- **Questions belong to the human:** When a component or token needs matching (for example **Needs a match** or **Waiting for a build**), Luci queues the question in `.luci/local/figma-questions.json`. Agents are instructed never to answer Luci's Figma questions for you. Answer them in the dev toolbar's **Figma** tab (including **Point at it** on the live page) or in your terminal with `luci figma questions` and `luci figma answer`.
-- **Re-imports never overwrite rules silently:** Subsequent imports hold every change (updated properties, token updates, renamed layers, new components, code moves, and conflicts with local overrides) in `.luci/local/figma-pending.json` until you review and **Accept** or **Reject**. Rejecting a change requires a reason and records it as a labelled **Local override**.
-- **On spec checks:** Imported rules carry `origin: figma` in frontmatter and history. Fixed frame `width` and `height` from Figma are treated as reference info only so responsive builds do not cause false Drift, and `## Variants` are left unchecked in 0.8. Clicking **Update rule** on a drifting Figma rule offers **Copy Figma link** or **Keep local override** rather than overwriting the imported rule from code.
+```text
+Import this Figma frame into Luci: <frame link>
+1. Call Luci's get_figma_import_script and run that script on the frame with Figma's use_figma. It only reads.
+   If you don't have use_figma, stop and tell me. Don't import any other way.
+2. Pass the result to Luci's import_design exactly as returned. Don't change values and don't add layer text.
+3. Luci may have questions about tokens or layers. Don't answer them yourself.
+   Tell me how many are waiting, and I'll answer them in Luci's toolbar.
+```
 
-## Privacy and local storage
+Run the same prompt again after you change the frame in Figma. Luci shows what changed, and you choose what to accept, reject, rematch, keep as a manual rule, or remove.
 
-- Luci reads only layout geometry, box model metrics, typography metrics, colours, local variable metadata, and node/file IDs (`frameUrl`). Node text copy (`characters`) and screenshots are never read or saved by the script.
-- Only you and the AI coding agent you choose see the JSON returned by Figma's MCP server and the local files written under `.luci/design/`, `.luci/figma/`, and `.luci/local/`.
-- Exporting a combined `DESIGN.md` with Stitch works seamlessly across browser captures and imported Figma rules.
+## Name your layers like your components
+
+Luci tracks each layer by its Figma ID, not its name, but the first import matches layer names against exported component names in your project (using your code map or source scan). Calling a layer "Pricing Card" matches `PricingCard` automatically and lists it under **Matched by name** with a **Change** button if you want to pick another component or selector. Unclear matches wait in one quick question for you.
+
+## What happens when a layer is renamed
+
+Luci remembers each layer by its Figma ID: the library component key for remote components, the node ID for local frames and components, and the variable ID (or remote key) for tokens. The name is only a label.
+
+- **You rename a layer or variable in Figma.** The ID stays the same. On the next import Luci updates the label, keeps its name history, and lists it under **Renamed**. No question, and checks keep working.
+- **You move a layer into another frame.** The ID stays the same, so nothing changes for Luci.
+- **The layer is gone.** You deleted it, replaced it, copied it (a copy has a new ID), or detached an instance (the detached layer gets a new ID too). Luci marks the rule as **Needs a match**, suggests the closest layer (putting detached sources first), and offers **Use this one**, **Keep as a manual rule**, or **Remove the rule** (with confirmation). Until you decide, components show **No rule**, never Drift, so Luci never blames your build for a rule it cannot place.
+- **A variable is gone.** You deleted and re-created it, or re-created it in another collection (Figma cannot move a variable between collections, so this is always a new variable). Luci suggests the closest variable and asks you once. Until then, checks use the raw value without naming the old token.
+- **You duplicate the whole Figma file.** The copy keeps the same layer IDs under a new file key, so when you import from it, Luci asks once whether to reuse the matches from the original.
+- **You rename or move a component in your code.** Luci checks for moved component files and renamed exports at import, re-import, and `luci serve` startup. When a match moves or is renamed, that rule shows **No rule** until you confirm the new file or name once.
+
+Luci never drops a rule without telling you.
+
+## Changing a rule that came from Figma
+
+Change it in Figma, then import again. If your build needs to differ, click **Keep local override** (or run `luci figma reject` / `luci figma override`) and give a reason. Every later re-import lists active **Local overrides** (token rejections appear once per token), so Figma and your build never drift apart silently.
+
+## Variable modes
+
+When a frame resolves a variable collection mode (for example `Dark`), Luci imports values from that resolved mode and notes any other modes in that collection as **not imported**.
+
+## Answering needs a person at the keyboard
+
+Agents are instructed not to answer Luci's Figma questions or approve diffs (`import_design` rejects answer fields, `luci figma questions` prints no copy-paste answer commands, CLI mutating commands require an interactive terminal plus typed confirmation, and dev-toolbar bridge writes require the toolbar's per-session token).
+
+Answer waiting questions and review diffs in the dev toolbar's **Figma** tab (including **Point at it** directly on the live page), or interactively in your terminal (`luci figma answer`, `luci figma diff`, `luci figma accept`, `luci figma reject`, `luci figma rematch`, `luci figma manual`, `luci figma remove-rule`, `luci figma override`).
+
+## What Luci stores and shares
+
+Luci stores only design structure and matching metadata under `.luci/`:
+
+- **Committed and shared with the team:** `.luci/design/*.design.md` (`origin: figma`), `.luci/design/rules-meta.json`, `.luci/figma/layers.json`, `.luci/figma/tokens.json`, and `.luci/figma/imports/*.json`.
+- **Names and values kept in those files:** Figma file labels, frame labels, frame URLs (`frameUrl`), layer names (`label` and `labelHistory`), variable names, collection and resolved mode names, style/layout/token values, matched code component names, source file paths, CSS selectors, and reviewer roles + timestamps + reasons on local overrides.
+- **Never read or stored:** layer text copy (`characters`), screenshots, or Figma API credentials.
+- **Local only (git-ignored):** `.luci/local/figma-questions.json` and `.luci/local/figma-pending.json`.
+
+Exporting a combined `DESIGN.md` with Stitch includes imported Figma rules cleanly alongside browser captures.
