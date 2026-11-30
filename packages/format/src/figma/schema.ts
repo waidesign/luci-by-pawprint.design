@@ -266,19 +266,19 @@ export function validateFigmaPayload(raw: unknown): ParseResult<FigmaImportPaylo
     return fail(`${FIGMA_MISSING_USE_FIGMA_MESSAGE} Nothing was written.`);
   }
 
-  const nodeIds = new Set<string>();
+  const nodeById = new Map<string, FigmaNode>();
   for (const n of data.nodes) {
-    if (nodeIds.has(n.id)) {
+    if (nodeById.has(n.id)) {
       return fail(`Duplicate node ID "${n.id}" in Figma payload. Nothing was written.`);
     }
-    nodeIds.add(n.id);
+    nodeById.set(n.id, n);
   }
 
   const roots = data.nodes.filter(n => n.id === data.figma.frameNodeId);
   if (roots.length !== 1) {
     return fail(`Expected exactly one root node matching frameNodeId "${data.figma.frameNodeId}". Nothing was written.`);
   }
-  if (roots[0]!.parentId && nodeIds.has(roots[0]!.parentId)) {
+  if (roots[0]!.parentId && nodeById.has(roots[0]!.parentId)) {
     return fail(`Root frame node "${data.figma.frameNodeId}" must not have a parent inside the frame. Nothing was written.`);
   }
 
@@ -291,7 +291,7 @@ export function validateFigmaPayload(raw: unknown): ParseResult<FigmaImportPaylo
   }
 
   for (const n of data.nodes) {
-    if (n.id !== data.figma.frameNodeId && (!n.parentId || !nodeIds.has(n.parentId))) {
+    if (n.id !== data.figma.frameNodeId && (!n.parentId || !nodeById.has(n.parentId))) {
       return fail(`Node "${n.id}" references missing parentId "${n.parentId ?? '(none)'}". Nothing was written.`);
     }
     if (n.bound) {
@@ -305,18 +305,20 @@ export function validateFigmaPayload(raw: unknown): ParseResult<FigmaImportPaylo
     }
   }
 
-  // Check parent cycles
+  // Check parent cycles in O(n) using Map lookup + memoized acyclic nodes
+  const safeNodes = new Set<string>();
   for (const n of data.nodes) {
     const seen = new Set<string>();
     let curr: string | undefined = n.id;
-    while (curr) {
+    while (curr && !safeNodes.has(curr)) {
       if (seen.has(curr)) {
         return fail(`Node parent cycle detected at "${curr}". Nothing was written.`);
       }
       seen.add(curr);
-      const node = data.nodes.find(x => x.id === curr);
+      const node = nodeById.get(curr);
       curr = node && node.id !== data.figma.frameNodeId ? node.parentId : undefined;
     }
+    for (const id of seen) safeNodes.add(id);
   }
 
   // Check variable alias targets, cycles, and depth <= 16

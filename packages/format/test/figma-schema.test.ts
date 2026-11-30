@@ -275,4 +275,22 @@ describe('figma schema & normalizer', () => {
     };
     expect(() => formatCapture(nonFigma as never)).toThrow(/selector is required/);
   });
+
+  it('validates a 2,000-node parent chain cleanly under 200 ms using Map lookup (Fix 8)', () => {
+    const nodes: FigmaNode[] = [{ id: '30:0', name: 'Root', type: 'FRAME' }];
+    for (let i = 1; i < 2000; i++) {
+      nodes.push({ id: `30:${i}`, parentId: `30:${i - 1}`, name: `N${i}`, type: 'FRAME' });
+    }
+    const payload: FigmaImportPayload = {
+      figma: { fileKey: FILE_KEY, frameNodeId: '30:0' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes,
+      variables: []
+    };
+    const t0 = performance.now();
+    const res = validateFigmaPayload(payload);
+    const elapsedMs = performance.now() - t0;
+    expect(res.ok).toBe(true);
+    expect(elapsedMs).toBeLessThan(200);
+  });
 });
