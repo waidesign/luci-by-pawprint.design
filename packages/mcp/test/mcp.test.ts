@@ -687,77 +687,81 @@ describe('Figma import MCP tools (v0.8)', () => {
     expect(parsed.requiredTool).toBe('use_figma');
     expect(parsed.script).toContain('30:544');
 
-    // Wider static checks: no mutating/destructive Plugin API calls, no network/eval, no pluginData, no .characters
+    // Wider static checks: no mutating/destructive Plugin API calls, no network/eval, no pluginData, no .characters, no plain property writes on Figma objects
     expect(parsed.script).not.toMatch(
-      /\.(set|create|delete|remove|resize|move|append|insert|clone|ungroup|flatten|booleanOperation|import\w*|loadFont\w*|notify|closePlugin|commit\w*|triggerUndo|saveVersion\w*)\w*\s*\(/
+      /\.(set|create|delete|remove|resize|move|append|insert|clone|ungroup|group|detach|swap|flatten|booleanOperation|import\w*|loadFont\w*|notify|closePlugin|commit\w*|triggerUndo|saveVersion\w*)\w*\s*\(/
     );
     expect(parsed.script).not.toMatch(
       /\b(setPluginData|setSharedPluginData|getPluginData|getSharedPluginData|fetch|XMLHttpRequest|WebSocket|eval|Function|importScripts)\b|\.(characters|pluginData|sharedPluginData)\b/
     );
     expect(parsed.script).not.toMatch(
-      /(?:figma|node|rootNode|main|ts|v|coll|style)\s*\[[^\]]+\]\s*=/
+      /\b(?:figma|node|child|rootNode|main|ts|v|coll)\b(?:\s*\.\s*[\w$]+|\s*\[[^\]]+\])\s*=(?!=)/
     );
 
     // Runtime Proxy check: execute the actual script against a recursive read-only Proxy
-    const violations: string[] = [];
-    const FORBIDDEN_WRITE_KEYS = new Set([
-      'remove', 'resize', 'appendChild', 'insertChild', 'clone', 'ungroup',
-      'flatten', 'booleanOperation', 'notify', 'closePlugin', 'loadFontAsync'
+    const ASYNC_READ_ALLOWLIST = new Set([
+      'getNodeByIdAsync',
+      'getMainComponentAsync',
+      'getStyleByIdAsync',
+      'getLocalVariableCollectionsAsync',
+      'getLocalVariablesAsync',
+      'getVariableByIdAsync'
     ]);
     const FORBIDDEN_READ_KEYS = new Set(['characters', 'pluginData', 'sharedPluginData']);
 
-    const wrapReadOnly = <T>(value: T, trail: string): T => {
-      if (!value || (typeof value !== 'object' && typeof value !== 'function')) return value;
-      if (typeof value === 'function') {
-        return new Proxy(value as unknown as (...args: unknown[]) => unknown, {
-          apply(fn, thisArg, argArray) {
-            const rawTarget = (thisArg && typeof thisArg === 'object' && '__raw' in (thisArg as Record<string, unknown>))
-              ? (thisArg as Record<string, unknown>)['__raw']
-              : thisArg;
-            const out = Reflect.apply(fn, rawTarget, argArray);
-            if (out && typeof (out as Promise<unknown>).then === 'function') {
-              return (out as Promise<unknown>).then(resolved => wrapReadOnly(resolved, `${trail}()`));
+    const ARRAY_ITER_PROTO = Object.getPrototypeOf([].values());
+    const makeReadOnlyProxy = (violations: string[], allowedMethods: ReadonlySet<string>) => {
+      const wrapReadOnly = <T>(value: T, trail: string): T => {
+        if (!value || (typeof value !== 'object' && typeof value !== 'function')) return value;
+        if (typeof value === 'function') {
+          return new Proxy(value as unknown as (...args: unknown[]) => unknown, {
+            apply(fn, thisArg, argArray) {
+              const rawTarget = (thisArg && typeof thisArg === 'object' && '__raw' in (thisArg as Record<string, unknown>))
+                ? (thisArg as Record<string, unknown>)['__raw']
+                : thisArg;
+              const out = Reflect.apply(fn, rawTarget, argArray);
+              if (out && typeof (out as Promise<unknown>).then === 'function') {
+                return (out as Promise<unknown>).then(resolved => wrapReadOnly(resolved, `${trail}()`));
+              }
+              return wrapReadOnly(out, `${trail}()`);
             }
-            return wrapReadOnly(out, `${trail}()`);
-          }
-        }) as unknown as T;
-      }
-
-      return new Proxy(value as object, {
-        get(target, prop) {
-          if (prop === '__raw') return target;
-          const key = String(prop);
-          if (
-            FORBIDDEN_READ_KEYS.has(key)
-            || FORBIDDEN_WRITE_KEYS.has(key)
-            || /^(set|create|delete|import)[A-Z]/.test(key)
-            || key === 'setPluginData'
-            || key === 'getPluginData'
-            || key === 'setSharedPluginData'
-            || key === 'getSharedPluginData'
-          ) {
-            violations.push(`forbidden access: ${trail}.${key}`);
-            throw new Error(`Forbidden Proxy access: ${trail}.${key}`);
-          }
-          const got = Reflect.get(target, prop, target);
-          if (typeof got === 'function') {
-            return wrapReadOnly(got.bind(target), `${trail}.${key}`);
-          }
-          return wrapReadOnly(got, `${trail}.${key}`);
-        },
-        set(_target, prop) {
-          violations.push(`forbidden set: ${trail}.${String(prop)}`);
-          throw new Error(`Forbidden Proxy set: ${trail}.${String(prop)}`);
-        },
-        defineProperty(_target, prop) {
-          violations.push(`forbidden defineProperty: ${trail}.${String(prop)}`);
-          throw new Error(`Forbidden Proxy defineProperty: ${trail}.${String(prop)}`);
-        },
-        deleteProperty(_target, prop) {
-          violations.push(`forbidden deleteProperty: ${trail}.${String(prop)}`);
-          throw new Error(`Forbidden Proxy deleteProperty: ${trail}.${String(prop)}`);
+          }) as unknown as T;
         }
-      }) as T;
+
+        return new Proxy(value as object, {
+          get(target, prop) {
+            if (prop === '__raw') return target;
+            const key = String(prop);
+            if (FORBIDDEN_READ_KEYS.has(key)) {
+              violations.push(`forbidden access: ${trail}.${key}`);
+              throw new Error(`Forbidden Proxy access: ${trail}.${key}`);
+            }
+            const got = Reflect.get(target, prop, target);
+            if (typeof got === 'function') {
+              const isCollectionBuiltin = Array.isArray(target) || Object.getPrototypeOf(target) === ARRAY_ITER_PROTO;
+              if (!isCollectionBuiltin && typeof prop !== 'symbol' && !allowedMethods.has(key)) {
+                violations.push(`disallowed method: ${trail}.${key}`);
+                throw new Error(`Disallowed Proxy method: ${trail}.${key}`);
+              }
+              return wrapReadOnly(got.bind(target), `${trail}.${key}`);
+            }
+            return wrapReadOnly(got, `${trail}.${key}`);
+          },
+          set(_target, prop) {
+            violations.push(`forbidden set: ${trail}.${String(prop)}`);
+            throw new Error(`Forbidden Proxy set: ${trail}.${String(prop)}`);
+          },
+          defineProperty(_target, prop) {
+            violations.push(`forbidden defineProperty: ${trail}.${String(prop)}`);
+            throw new Error(`Forbidden Proxy defineProperty: ${trail}.${String(prop)}`);
+          },
+          deleteProperty(_target, prop) {
+            violations.push(`forbidden deleteProperty: ${trail}.${String(prop)}`);
+            throw new Error(`Forbidden Proxy deleteProperty: ${trail}.${String(prop)}`);
+          }
+        }) as T;
+      };
+      return wrapReadOnly;
     };
 
     const mockTextNode = {
@@ -794,6 +798,38 @@ describe('Figma import MCP tools (v0.8)', () => {
       getMainComponentAsync: async () => mockMainComponent,
       children: []
     };
+    const mockComponentNode = {
+      id: '30:12',
+      name: 'Primary Button',
+      type: 'COMPONENT',
+      key: 'f'.repeat(40),
+      remote: false,
+      visible: true,
+      width: 140,
+      height: 40,
+      strokes: [{ type: 'SOLID', visible: true, opacity: 1, color: { r: 0.2, g: 0.2, b: 0.2 } }],
+      strokeWeight: 2,
+      effects: [{
+        type: 'DROP_SHADOW',
+        visible: true,
+        color: { r: 0, g: 0, b: 0, a: 0.25 },
+        offset: { x: 0, y: 4 },
+        radius: 12,
+        spread: 0
+      }],
+      children: []
+    };
+    const mockComponentSetNode = {
+      id: '30:13',
+      name: 'Button Variants',
+      type: 'COMPONENT_SET',
+      key: 'a'.repeat(39) + 'b',
+      remote: false,
+      visible: true,
+      width: 300,
+      height: 120,
+      children: []
+    };
     const mockRoot = {
       id: '30:544',
       name: 'Metrics Frame',
@@ -812,7 +848,7 @@ describe('Figma import MCP tools (v0.8)', () => {
         paddingTop: { id: 'VariableID:6:138' },
         fills: [{ id: 'VariableID:7:200' }]
       },
-      children: [mockInstance, mockTextNode]
+      children: [mockInstance, mockTextNode, mockComponentNode, mockComponentSetNode]
     };
     const mockVars = [
       {
@@ -861,8 +897,10 @@ describe('Figma import MCP tools (v0.8)', () => {
       }
     };
 
+    const violations: string[] = [];
+    const wrapAsync = makeReadOnlyProxy(violations, ASYNC_READ_ALLOWLIST);
     const runner = new Function('figma', `return (${parsed.script})`);
-    const runtimePayload = await runner(wrapReadOnly(mockFigma, 'figma'));
+    const runtimePayload = await runner(wrapAsync(mockFigma, 'figma'));
     expect(violations).toEqual([]);
 
     const serialized = JSON.stringify(runtimePayload);
@@ -872,13 +910,44 @@ describe('Figma import MCP tools (v0.8)', () => {
     const validated = validateFigmaPayload(runtimePayload);
     expect(validated.ok).toBe(true);
     if (validated.ok) {
-      expect(validated.value.nodes.map(n => n.id)).toEqual(['30:544', '30:10', '30:11']);
+      expect(validated.value.nodes.map(n => n.id)).toEqual(['30:544', '30:10', '30:11', '30:12', '30:13']);
+      const compNode = validated.value.nodes.find(n => n.id === '30:12');
+      expect(compNode?.type).toBe('COMPONENT');
+      expect(compNode?.style?.strokes?.length).toBe(1);
+      expect(compNode?.style?.strokeWeight).toBe(2);
+      expect(compNode?.style?.effects?.[0]?.type).toBe('DROP_SHADOW');
+      expect(validated.value.nodes.find(n => n.id === '30:13')?.type).toBe('COMPONENT_SET');
       expect(validated.value.variables.map(v => v.id)).toEqual(['VariableID:6:138', 'VariableID:6:142', 'VariableID:7:200']);
     }
 
     // Payload produced by the Proxy-run script imports cleanly via import_design
     const importRes = await call(dir, 'import_design', { payload: runtimePayload });
     expect(importRes.isError).toBeUndefined();
+
+    // Sync getNodeById fallback against strict Proxy
+    const syncViolations: string[] = [];
+    const wrapSync = makeReadOnlyProxy(syncViolations, new Set([...ASYNC_READ_ALLOWLIST, 'getNodeById']));
+    const syncPayload = await runner(wrapSync({
+      fileKey: 'AbCdEfGhIjKlMnOpQrStUv12',
+      root: { name: 'Product Design System' },
+      getNodeById: (id: string) => (id === '30:544' ? { id: '30:544', name: 'Sync Root', type: 'FRAME', visible: true, children: [] } : null)
+    }, 'figma'));
+    expect(syncViolations).toEqual([]);
+    expect(validateFigmaPayload(syncPayload).ok).toBe(true);
+
+    // Current page selection fallback when frameNodeId is omitted
+    const selRes = await call(dir, 'get_figma_import_script', { fileKey: 'AbCdEfGhIjKlMnOpQrStUv12' });
+    const selParsed = JSON.parse(selRes.text);
+    const selViolations: string[] = [];
+    const wrapSel = makeReadOnlyProxy(selViolations, ASYNC_READ_ALLOWLIST);
+    const selPayload = await new Function('figma', `return (${selParsed.script})`)(wrapSel({
+      fileKey: 'AbCdEfGhIjKlMnOpQrStUv12',
+      root: { name: 'Product Design System' },
+      currentPage: { selection: [{ id: '44:1', name: 'Selected Frame', type: 'FRAME', visible: true, children: [] }] }
+    }, 'figma'));
+    expect(selViolations).toEqual([]);
+    expect(validateFigmaPayload(selPayload).ok).toBe(true);
+    expect(selPayload.figma.frameNodeId).toBe('44:1');
   });
 
   it('import_design rejects missing use_figma, forbids agent answers, and feeds list_captures, get_design_checks, and get_spec_report', async () => {
