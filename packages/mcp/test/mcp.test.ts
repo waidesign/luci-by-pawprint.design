@@ -98,8 +98,8 @@ describe('luci-mcp tools (B11)', () => {
     const names = TOOLS.map(t => t.name).sort();
     expect(names).toEqual([
       'add_skill_packs', 'analyze_project', 'compare_captures', 'crawl_site_design',
-      'get_active_task', 'get_capture', 'get_design_checks', 'get_feedback_prompt', 'get_global_brain', 'get_layout_tree', 'get_project_context', 'get_project_graph',
-      'get_project_skills', 'get_project_status', 'get_skill', 'get_spec_report', 'initialize_project', 'intake_docs', 'list_captures', 'list_feedback',
+      'get_active_task', 'get_capture', 'get_design_checks', 'get_feedback_prompt', 'get_figma_import_script', 'get_global_brain', 'get_layout_tree', 'get_project_context', 'get_project_graph',
+      'get_project_skills', 'get_project_status', 'get_skill', 'get_spec_report', 'import_design', 'initialize_project', 'intake_docs', 'list_captures', 'list_feedback',
       'list_skill_packs', 'list_skills', 'load_project_skills', 'load_skills', 'propose_capture_rule', 'propose_memory', 'recommend_skills',
       'remove_skill_packs', 'search_skills', 'select_project_skills', 'update_project_memory', 'watch_feedback'
     ]);
@@ -548,7 +548,7 @@ describe('no paths outside the project in tool results', () => {
       intake_docs: { files: ['missing.md'], dryRun: true }, add_skill_packs: { names: ['ui'] }, remove_skill_packs: { names: ['ui'] }
     };
     // Tools that need a saved capture, write records, run Graphify or open a browser are covered by their own tests
-    const skip = new Set(['update_project_memory', 'propose_memory', 'crawl_site_design', 'get_project_graph', 'propose_capture_rule', 'get_capture', 'get_layout_tree', 'compare_captures']);
+    const skip = new Set(['update_project_memory', 'propose_memory', 'crawl_site_design', 'get_project_graph', 'propose_capture_rule', 'get_capture', 'get_layout_tree', 'compare_captures', 'import_design']);
     const leaks: Record<string, string[]> = {};
     for (const t of TOOLS) {
       if (skip.has(t.name)) continue;
@@ -673,5 +673,88 @@ describe('On spec MCP tools (v0.7)', () => {
     expect(report.text).toContain('# Spec report');
     expect(report.text).toContain('Matches your rules');
     expect(report.text).toContain('Done · 1/2 on spec · 1 need you');
+  });
+});
+
+describe('Figma import MCP tools (v0.8)', () => {
+  it('get_figma_import_script returns a static read-only script with zero write APIs', async () => {
+    const dir = await initialized();
+    expect(TOOLS.find(t => t.name === 'get_figma_import_script')?.annotations.readOnlyHint).toBe(true);
+    const res = await call(dir, 'get_figma_import_script', { frameNodeId: '30-544', fileKey: 'AbCdEfGhIjKlMnOpQrStUv12' });
+    expect(res.isError).toBeUndefined();
+    const parsed = JSON.parse(res.text);
+    expect(parsed.scriptVersion).toBe('1');
+    expect(parsed.requiredTool).toBe('use_figma');
+    expect(parsed.script).toContain('30:544');
+    expect(parsed.script).not.toMatch(/\.(set|create)\w*\s*\(/);
+    expect(parsed.script).not.toMatch(/\.remove\s*\(|setPluginData|getPluginData|\.characters\b/);
+  });
+
+  it('import_design rejects missing use_figma, forbids agent answers, and feeds list_captures, get_design_checks, and get_spec_report', async () => {
+    const dir = await initialized();
+    const fileKey = 'AbCdEfGhIjKlMnOpQrStUv12';
+
+    const missingUseFigma = await call(dir, 'import_design', {
+      payload: {
+        figma: { fileKey, frameNodeId: '30:544', fileLabel: 'Demo' },
+        read: { script: '1', tools: ['get_screenshot'] },
+        nodes: [{ id: '30:544', name: 'Card', type: 'FRAME' }],
+        variables: []
+      }
+    });
+    expect(missingUseFigma.isError).toBe(true);
+    expect(missingUseFigma.text).toContain('use_figma');
+
+    // Agents cannot answer Figma questions via import_design
+    const withAnswers = await call(dir, 'import_design', {
+      payload: { figma: { fileKey, frameNodeId: '30:544' }, read: { script: '1', tools: ['use_figma'] }, nodes: [], variables: [] },
+      answers: {}
+    });
+    expect(withAnswers.isError).toBe(true);
+
+    // Valid import with local override & orphaned rule feeds read tools cleanly
+    const payload = {
+      figma: { fileKey, frameNodeId: '30:544', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '30:544', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } },
+        { id: '30:10', parentId: '30:544', name: 'Stat Card', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 8, padding: [24, 24, 24, 24] } },
+        { id: '30:11', parentId: '30:10', name: 'Value Text', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } }
+      ],
+      variables: []
+    };
+    const imported = await call(dir, 'import_design', { payload });
+    expect(imported.isError).toBeUndefined();
+    expect(imported.text).toContain('origin: figma');
+    expect(imported.text).toContain('Do not answer these questions yourself');
+
+    const { FigmaStore, agentBlock } = await import('@luci-dev/brain');
+    const figmaStore = new FigmaStore(dir);
+    figmaStore.applyLocalOverride({
+      ruleFile: 'figma-com.component.stat-card.design.md',
+      part: 'container',
+      property: 'padding',
+      localValue: '16px',
+      reason: 'Tighter mobile fit',
+      role: 'Designer'
+    });
+
+    const captures = JSON.parse((await call(dir, 'list_captures')).text);
+    const statCard = captures.find((c: { file: string }) => c.file === 'figma-com.component.stat-card.design.md');
+    expect(statCard?.origin).toBe('figma');
+    expect(statCard?.localOverrides).toHaveLength(1);
+    expect(statCard?.figmaStatus).toBe('Needs a match');
+
+    const checks = await call(dir, 'get_design_checks');
+    expect(checks.isError).toBeUndefined();
+    expect(checks.text).toContain('Needs a match');
+    expect(checks.text).toContain('Local override on container padding -> 16px');
+
+    const report = await call(dir, 'get_spec_report');
+    expect(report.isError).toBeUndefined();
+    expect(report.text).toContain('Needs a match');
+    expect(report.text).toContain('Local override on container padding -> 16px');
+
+    expect(agentBlock({ agentLabel: 'TEST', heading: 'Test' })).toContain("don't answer Luci's Figma questions yourself");
   });
 });

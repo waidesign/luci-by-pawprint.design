@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { MEMORY_FILES, PROPOSAL_TARGETS, PRODUCT, formatProposal, hideHomePaths } from '@luci-dev/format';
-import { DETAIL_LEVELS, FEEDBACK_STATUSES, formatFeedbackPrompt, layoutChangeText, sourceText as feedbackSourceText, type FeedbackItem } from '@luci-dev/format/feedback';
+import { DETAIL_LEVELS, FEEDBACK_STATUSES, REVIEWER_ROLES, formatFeedbackPrompt, layoutChangeText, sourceText as feedbackSourceText, type FeedbackItem } from '@luci-dev/format/feedback';
 import {
   SPEC_STATE_LABELS,
   buildLayoutTree,
@@ -23,6 +23,7 @@ import {
   parseCapture,
   readComponentFile
 } from '@luci-dev/format/capture';
+import { FIGMA_MISSING_USE_FIGMA_MESSAGE } from '@luci-dev/format/figma';
 import {
   CODE_MAP_SETUP_HINT,
   CodeMap,
@@ -30,6 +31,8 @@ import {
   crawlSite,
   DesignStore,
   FeedbackStore,
+  FigmaError,
+  FigmaStore,
   MemoryEngine,
   SpecStore,
   detectProject,
@@ -47,6 +50,7 @@ import {
   readActiveTask,
   startProject
 } from '@luci-dev/brain';
+import { FIGMA_IMPORT_SCRIPT_VERSION, buildFigmaImportScript } from './figmaScript.js';
 import {
   SkillDiscovery,
   SkillOrchestrator,
@@ -549,15 +553,45 @@ export const TOOLS: readonly LuciTool[] = [
       }
     }),
 
-  // Design captures saved from the toolbar into the project
+  // Design captures saved from the toolbar or imported from Figma into the project
   tool('list_captures',
-    `Design captures saved into this project (${PRODUCT.projectDir}/${MEMORY_FILES.design}/): components, text, colors, spacing, systems, whole pages and basket exports, measured from live pages, and the project's own design baseline (project.system.typography/color/spacing.design.md, method authored: the values and tokens its stylesheets already have; reuse them). Read one with get_capture before building or restyling UI it describes. Reads only.`,
+    `Design captures saved into this project (${PRODUCT.projectDir}/${MEMORY_FILES.design}/): components, text, colors, spacing, systems, whole pages and basket exports (from live pages or imported from Figma), plus the project's own design baseline (project.system.typography/color/spacing.design.md, method authored: the values and tokens its stylesheets already have; reuse them). Each entry includes rule origin and any Figma local overrides or match state. Read one with get_capture before building or restyling UI it describes. Reads only.`,
     { projectPath }, READ,
     (args, deps) => {
-      const store = new DesignStore(targetRoot(args, deps));
+      const root = targetRoot(args, deps);
+      const store = new DesignStore(root);
       if (!store.available) return notInitialized(store.projectDir);
       const files = store.list();
-      return files.length ? json(files) : text('No design captures saved in this project yet.');
+      if (!files.length) return text('No design captures saved in this project yet.');
+      const rulesMeta = new SpecStore(root).listRulesMeta();
+      const figmaStore = new FigmaStore(root);
+      const figmaByRule = new Map(figmaStore.listMatchedRules().map(m => [normalizeRuleKey(m.ruleFile), m]));
+      return json(files.map(f => {
+        const meta = rulesMeta[f.file];
+        const matched = figmaByRule.get(f.file);
+        const origin = meta?.origin ?? (matched ? 'figma' : 'capture');
+        const overrides = matched?.overrides ?? [];
+        const statusLabel = matched?.status === 'orphaned' || matched?.status === 'unmatched'
+          ? 'Needs a match'
+          : matched?.status === 'waiting-for-build'
+            ? 'Waiting for a build'
+            : undefined;
+        return {
+          ...f,
+          origin,
+          ...(meta?.originDetail ? { originDetail: meta.originDetail } : {}),
+          ...(overrides.length ? {
+            localOverrides: overrides.map(o => ({
+              part: o.part,
+              property: o.property,
+              figmaValue: o.figmaValue,
+              localValue: o.localValue,
+              reason: o.reason
+            }))
+          } : {}),
+          ...(statusLabel ? { figmaStatus: statusLabel } : {})
+        };
+      }));
     }),
 
   tool('get_capture',
@@ -571,7 +605,7 @@ export const TOOLS: readonly LuciTool[] = [
     }),
 
   tool('get_design_checks',
-    `The latest design checks and On spec verdicts from the dev toolbar: each built component checked against its design file, re-checked whenever the page changes, with every difference left, rule origin, and the suggested closing line ("Done · X/Y on spec · N need you"). Use it after changing a component to see whether it now matches your rules. Reads only.`,
+    `The latest design checks and On spec verdicts from the dev toolbar: each built component checked against its design file, re-checked whenever the page changes, with every difference left, rule origin, Figma local overrides, items that Need a match, and the suggested closing line ("Done · X/Y on spec · N need you"). Use it after changing a component to see whether it now matches your rules. Reads only.`,
     { projectPath }, READ,
     (args, deps) => {
       const root = targetRoot(args, deps);
@@ -581,9 +615,12 @@ export const TOOLS: readonly LuciTool[] = [
       const specStore = new SpecStore(root);
       const specState = specStore.readState();
       const rulesMeta = specStore.listRulesMeta();
-      if (!runs.length && !specState.components.length) {
+      const figmaStore = new FigmaStore(root);
+      const figmaSection = formatFigmaStatusSection(figmaStore);
+      if (!runs.length && !specState.components.length && !figmaSection) {
         return text('No design checks yet. The person runs one with the dev toolbar (Capture, Check) or edits a ruled component, and the toolbar sends each run here.');
       }
+      const figmaByRule = new Map(figmaStore.listMatchedRules().map(m => [normalizeRuleKey(m.ruleFile), m]));
       const feedback = new FeedbackStore(root);
       const openNotes = feedback.available ? feedback.open().filter(i => i.check) : [];
       const sections: string[] = [];
@@ -595,7 +632,15 @@ export const TOOLS: readonly LuciTool[] = [
         for (const c of specState.components) {
           const ruleKey = c.ruleFile ? normalizeRuleKey(c.ruleFile) : '';
           const meta = ruleKey ? rulesMeta[ruleKey] : undefined;
+          const figmaRule = ruleKey ? figmaByRule.get(ruleKey) : undefined;
           const origin = meta ? ` · ${formatRuleOrigin(meta)} (${meta.confirmedByRole})` : '';
+          const ovCount = figmaRule?.overrides.length ?? 0;
+          const ovTag = ovCount > 0 ? ` · ${ovCount} local override${ovCount === 1 ? '' : 's'}` : '';
+          const matchTag = figmaRule && (figmaRule.status === 'orphaned' || figmaRule.status === 'unmatched')
+            ? ' · Needs a match'
+            : figmaRule?.status === 'waiting-for-build'
+              ? ' · Waiting for a build'
+              : '';
           const rounds = c.state === 'drift'
             ? (c.needsHuman ? ' · needs you (2 fix rounds reached)' : ` · fix round ${c.fixRounds}/2`)
             : '';
@@ -606,22 +651,89 @@ export const TOOLS: readonly LuciTool[] = [
               : c.state === 'no-rule'
                 ? ' — Add a rule?'
                 : ' — Matches your rules';
-          lines.push(`- **${c.name}** (\`${c.selector}\`): ${SPEC_STATE_LABELS[c.state]}${rounds}${origin}${detail}`);
+          lines.push(`- **${c.name}** (\`${c.selector}\`): ${SPEC_STATE_LABELS[c.state]}${rounds}${origin}${ovTag}${matchTag}${detail}`);
         }
         lines.push('', `Suggested final line: ${formatAgentSummaryLine(specState)}`);
         sections.push(lines.join('\n'));
       }
+      if (figmaSection) sections.push(figmaSection);
       return text(`${sections.join('\n\n')}\n`);
     }),
 
   tool('get_spec_report',
-    `The current markdown Spec report: totals, per-component On spec states (On spec, Drift, No rule, Excused), exact drift differences, Excused reasons, No-rule list, and the suggested final line ("Done · X/Y on spec · N need you"). Reads only.`,
+    `The current markdown Spec report: totals, per-component On spec states (On spec, Drift, No rule, Excused), rule origin, Figma local overrides, items needing a match, exact drift differences, Excused reasons, No-rule list, and the suggested final line ("Done · X/Y on spec · N need you"). Reads only.`,
     { projectPath }, READ,
     (args, deps) => {
       const root = targetRoot(args, deps);
       const store = new SpecStore(root);
       if (!store.available) return notInitialized(store.projectDir);
-      return text(store.formatReport());
+      const report = store.formatReport();
+      const figmaSection = formatFigmaStatusSection(new FigmaStore(root));
+      return text(figmaSection ? `${report.trimEnd()}\n\n${figmaSection}\n` : report);
+    }),
+
+  tool('get_figma_import_script',
+    `Static read-only Figma Plugin API script (works with Figma's MCP server \`use_figma\` tool, not affiliated with Figma). Pass this script verbatim to \`use_figma\`, then pass the returned JSON payload to \`import_design\`. If \`use_figma\` is unavailable, stop and tell the user: "${FIGMA_MISSING_USE_FIGMA_MESSAGE}". Never answer Luci's Figma questions yourself. Reads only.`,
+    {
+      frameNodeId: z.string().min(1).optional().describe('Target Figma frame node ID (e.g. "30:544" or "30-544"). Omit to inspect the current selection.'),
+      fileKey: z.string().min(1).optional().describe('Optional Figma file key fallback when figma.fileKey is unavailable.'),
+      projectPath
+    }, READ,
+    args => json({
+      scriptVersion: FIGMA_IMPORT_SCRIPT_VERSION,
+      requiredTool: 'use_figma',
+      missingToolMessage: FIGMA_MISSING_USE_FIGMA_MESSAGE,
+      nextTool: 'import_design',
+      note: "Execute `script` through Figma's MCP `use_figma` tool, then pass its JSON result directly to Luci's `import_design` tool. Never answer Luci's Figma questions yourself.",
+      script: buildFigmaImportScript({ frameNodeId: args.frameNodeId, fileKey: args.fileKey })
+    })),
+
+  tool('import_design',
+    `Import a JSON payload produced by Luci's read-only script inside Figma's \`use_figma\` MCP tool into ${PRODUCT.projectDir}/design/ and ${PRODUCT.projectDir}/figma/ (works with Figma's MCP server; Luci makes zero network calls). Rejects payloads without \`use_figma\`. First import saves matched rules with origin "figma"; re-imports hold diffs for the human to review. Never answer Luci's Figma questions yourself; tell the user to answer in the Luci toolbar or with \`${PRODUCT.command} figma\`.`,
+    {
+      payload: z.record(z.string(), z.unknown()).describe('Exact JSON object returned by running get_figma_import_script inside Figma use_figma'),
+      role: z.enum(REVIEWER_ROLES).optional().describe('Role importing or confirming the rules (default: Designer)'),
+      projectPath
+    }, WRITE,
+    (args, deps) => {
+      const root = targetRoot(args, deps);
+      const figmaStore = new FigmaStore(root);
+      if (!figmaStore.available) return notInitialized(root);
+      try {
+        const report = figmaStore.importFrame(args.payload, { ...(args.role ? { role: args.role } : {}) });
+        const lines: string[] = [
+          `# Figma import: ${report.frameLabel} (${report.fileLabel})`,
+          `Status: ${report.isReimport ? 're-import' : 'first import'} · origin: figma`
+        ];
+        if (report.writtenFiles.length) {
+          lines.push('', 'Saved rule files:', ...report.writtenFiles.map(f => `- ${f}`));
+        }
+        if (report.matchedByCodeConnect.length) {
+          lines.push('', 'Matched via Code Connect:', ...report.matchedByCodeConnect.map(m => `- ${m.label} -> ${m.component}`));
+        }
+        if (report.matchedByName.length) {
+          lines.push('', 'Matched by name:', ...report.matchedByName.map(m => `- ${m.label} -> ${m.component}`));
+        }
+        if (report.isReimport) {
+          lines.push('', `Pending re-import diff (${report.diffItems.length} item${report.diffItems.length === 1 ? '' : 's'}):`);
+          lines.push(report.diffSummary);
+          lines.push(`Ask the user to review and accept or reject changes in the Luci toolbar or with \`${PRODUCT.command} figma diff\`.`);
+        }
+        if (report.questionsCount > 0) {
+          lines.push('', `Questions waiting for the user (${report.questionsCount}):`);
+          for (const q of report.questions) {
+            lines.push(`- [${q.id}] (${q.kind}) ${q.prompt}`);
+          }
+          lines.push(`Do not answer these questions yourself. Ask the user to answer in the Luci toolbar or with \`${PRODUCT.command} figma answer\`.`);
+        }
+        if (report.notes.length) {
+          lines.push('', ...report.notes.map(n => `- ${n}`));
+        }
+        return text(lines.join('\n'));
+      } catch (err) {
+        if (err instanceof FigmaError) return error(err.message);
+        return error(err instanceof Error ? err.message : String(err));
+      }
     }),
 
   tool('compare_captures',
@@ -751,6 +863,43 @@ function feedbackBrief(i: FeedbackItem) {
     ...(i.thread.length ? { thread: i.thread.map(m => `${m.from}: ${m.text}`) } : {}),
     ...(i.resolution ? { resolution: i.resolution } : {})
   };
+}
+
+/** Concise Figma status summary shared by get_design_checks and get_spec_report. */
+function formatFigmaStatusSection(store: FigmaStore): string | null {
+  if (!store.available) return null;
+  const status = store.getStatus();
+  if (!status.layersCount && !status.tokensCount && !status.questionsCount && !status.pendingDiffCount) {
+    return null;
+  }
+  const lines: string[] = [
+    '## Figma design rules',
+    `Imported frames: ${status.framesCount} · layers: ${status.layersCount} · tokens: ${status.tokensCount} · local overrides: ${status.overridesCount}`
+  ];
+  const needsMatch = status.matchedRules.filter(m => m.status === 'orphaned' || m.status === 'unmatched');
+  if (needsMatch.length) {
+    lines.push('', `Needs a match (${needsMatch.length}):`, ...needsMatch.map(m => `- **${m.label}** (\`${m.ruleFile}\`): Needs a match`));
+  }
+  const waiting = status.matchedRules.filter(m => m.status === 'waiting-for-build');
+  if (waiting.length) {
+    lines.push('', `Waiting for a build (${waiting.length}):`, ...waiting.map(m => `- **${m.label}** (\`${m.ruleFile}\`): Waiting for a build`));
+  }
+  const withOverrides = status.matchedRules.filter(m => m.overrides.length > 0);
+  if (withOverrides.length) {
+    lines.push('', 'Local overrides:');
+    for (const m of withOverrides) {
+      for (const ov of m.overrides) {
+        lines.push(`- **${m.label}** (\`${m.ruleFile}\`): Local override on ${ov.part} ${ov.property} -> ${ov.localValue} (Figma: ${ov.figmaValue}) - ${ov.reason} (${ov.role})`);
+      }
+    }
+  }
+  if (status.questionsCount > 0) {
+    lines.push('', `Questions waiting for you: ${status.questionsCount} (answer in the Luci toolbar or \`${PRODUCT.command} figma answer\`; do not answer as an agent).`);
+  }
+  if (status.pendingDiffCount > 0) {
+    lines.push('', `Pending re-import diff: ${status.pendingDiffCount} item(s) waiting for review in the Luci toolbar or \`${PRODUCT.command} figma diff\`.`);
+  }
+  return lines.join('\n');
 }
 
 const BY_NAME = new Map(TOOLS.map(t => [t.name, t]));
