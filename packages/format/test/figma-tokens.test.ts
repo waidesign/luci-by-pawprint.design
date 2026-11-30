@@ -1,0 +1,208 @@
+import { describe, expect, it } from 'vitest';
+import {
+  collectUsedVariables,
+  matchFigmaTokens,
+  tokenIdentityKey,
+  type FigmaImportPayload
+} from '../src/figma/index.js';
+
+const FILE_KEY = 'AbCdEfGhIjKlMnOpQrStUv12';
+
+function makeTokenTestPayload(): FigmaImportPayload {
+  return {
+    figma: { fileKey: FILE_KEY, frameNodeId: '30:544', fileLabel: 'Design System Sample' },
+    read: { script: '1', tools: ['use_figma'] },
+    nodes: [
+      {
+        id: '30:544',
+        name: 'Stats Overview',
+        type: 'FRAME',
+        layout: { mode: 'HORIZONTAL', gap: 32, padding: [32, 32, 32, 32] }
+      },
+      {
+        id: '30:10',
+        parentId: '30:544',
+        name: 'Stat Card',
+        type: 'FRAME',
+        style: {
+          fills: [{ type: 'SOLID', color: { r: 0.973, g: 0.98, b: 0.988, a: 1 } }],
+          radius: [12, 12, 12, 12]
+        },
+        bound: {
+          paddingTop: ['VariableID:6:138'],
+          fills: ['VariableID:7:200', 'VariableID:6:150'],
+          topLeftRadius: ['VariableID:6:160']
+        }
+      },
+      {
+        id: '30:11',
+        parentId: '30:10',
+        name: 'Heading',
+        type: 'TEXT',
+        text: {
+          fontFamily: 'Inter',
+          fontStyle: 'Regular',
+          fontSize: 48
+        },
+        bound: {
+          fontStyle: ['VariableID:6:143'],
+          fontSize: ['VariableID:6:141']
+        }
+      }
+    ],
+    variables: [
+      {
+        id: 'VariableID:6:138',
+        key: 'a'.repeat(40),
+        name: 'spacing/4',
+        collection: 'Dimensions',
+        mode: 'Default',
+        type: 'FLOAT',
+        remote: false,
+        value: 32
+      },
+      {
+        id: 'VariableID:6:142',
+        key: 'b'.repeat(40),
+        name: 'color/brand/800',
+        collection: 'Primitives',
+        mode: 'Default',
+        type: 'COLOR',
+        remote: false,
+        value: { r: 0.149, g: 0.216, b: 0.173, a: 1 }
+      },
+      {
+        id: 'VariableID:7:200',
+        key: 'c'.repeat(40),
+        name: 'color/text/primary',
+        collection: 'Semantic',
+        mode: 'Default',
+        type: 'COLOR',
+        remote: false,
+        value: { aliasOf: 'VariableID:6:142' }
+      },
+      {
+        id: 'VariableID:6:150',
+        key: 'd'.repeat(40),
+        name: 'color/slate/50',
+        collection: 'Primitives',
+        mode: 'Default',
+        type: 'COLOR',
+        remote: false,
+        value: { r: 0.973, g: 0.98, b: 0.988, a: 1 }
+      },
+      {
+        id: 'VariableID:6:143',
+        key: 'e'.repeat(40),
+        name: 'font-weight/regular',
+        collection: 'Typography',
+        mode: 'Default',
+        type: 'STRING',
+        remote: false,
+        value: 'regular'
+      },
+      {
+        id: 'VariableID:6:141',
+        key: 'f'.repeat(40),
+        name: 'line-height/4xl',
+        collection: 'Dimensions',
+        mode: 'Default',
+        type: 'FLOAT',
+        remote: false,
+        value: 48
+      },
+      {
+        id: 'VariableID:6:160',
+        key: '1'.repeat(40),
+        name: 'radius/card',
+        collection: 'Dimensions',
+        mode: 'Default',
+        type: 'FLOAT',
+        remote: false,
+        value: 12,
+        codeSyntax: { WEB: 'var(--radius-card)' }
+      },
+      {
+        id: 'VariableID:99:999',
+        key: '9'.repeat(40),
+        name: 'unused/palette/900',
+        collection: 'Primitives',
+        mode: 'Default',
+        type: 'COLOR',
+        remote: false,
+        value: { r: 0, g: 0, b: 0, a: 1 }
+      }
+    ]
+  };
+}
+
+describe('figma token matcher', () => {
+  it('collects only used variables plus alias targets and keeps semantic alias name', () => {
+    const payload = makeTokenTestPayload();
+    const used = collectUsedVariables(payload);
+    expect(used.map(v => v.id)).not.toContain('VariableID:99:999');
+    expect(used.map(v => v.id)).toContain('VariableID:6:142'); // alias target kept
+
+    const res = matchFigmaTokens(payload, [
+      { token: '--spacing-4', value: '32px' },
+      { token: '--color-brand-800', value: '#26372c' }, // primitive matches code, semantic does NOT quietly map through alias
+      { token: '--color-slate-50', value: '#f8fafc' } // value-only match against color/slate/50? Wait: color/slate/50 normalized differs slightly -> still tested
+    ]);
+
+    // 1) codeSyntax.WEB maps immediately without asking
+    const radKey = tokenIdentityKey(FILE_KEY, payload.variables.find(v => v.id === 'VariableID:6:160')!);
+    expect(res.tokensFile.tokens[radKey]?.status).toBe('mapped');
+    expect(res.tokensFile.tokens[radKey]?.code?.token).toBe('--radius-card');
+    expect(res.tokensFile.tokens[radKey]?.code?.how).toBe('code-syntax');
+
+    // 2) spacing/4 == --spacing-4 at 32px -> auto-mapped
+    const spKey = tokenIdentityKey(FILE_KEY, payload.variables.find(v => v.id === 'VariableID:6:138')!);
+    expect(res.tokensFile.tokens[spKey]?.status).toBe('mapped');
+    expect(res.tokensFile.tokens[spKey]?.code?.token).toBe('--spacing-4');
+
+    // 3) Alias keeps semantic name & records primitive, never quietly maps via primitive
+    const semKey = tokenIdentityKey(FILE_KEY, payload.variables.find(v => v.id === 'VariableID:7:200')!);
+    expect(res.tokensFile.tokens[semKey]?.label).toBe('color/text/primary');
+    expect(res.tokensFile.tokens[semKey]?.aliasOf?.label).toBe('color/brand/800');
+    expect(res.tokensFile.tokens[semKey]?.status).toBe('unclear');
+    expect(res.notes.some(n => n.includes('color/text/primary') && n.includes('alias of color/brand/800'))).toBe(true);
+
+    // 4) Questions: font-weight-table, field-mismatch (fontSize -> line-height/4xl), value-only / new-token
+    expect(res.questions.some(q => q.kind === 'font-weight-table')).toBe(true);
+    expect(res.questions.some(q => q.kind === 'field-mismatch' && q.prompt.includes('line-height/4xl'))).toBe(true);
+    expect(res.questions.some(q => q.kind === 'token-map' || q.kind === 'new-token')).toBe(true);
+  });
+
+  it('asks on value-only matches without guessing', () => {
+    const payload: FigmaImportPayload = {
+      figma: { fileKey: FILE_KEY, frameNodeId: '30:544' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        {
+          id: '30:544',
+          name: 'Frame',
+          type: 'FRAME',
+          bound: { fills: ['VariableID:6:150'] }
+        }
+      ],
+      variables: [
+        {
+          id: 'VariableID:6:150',
+          name: 'color/tailwind/slate/50',
+          collection: 'Primitives',
+          mode: 'Default',
+          type: 'COLOR',
+          remote: false,
+          value: { r: 248 / 255, g: 250 / 255, b: 252 / 255, a: 1 }
+        }
+      ]
+    };
+
+    const res = matchFigmaTokens(payload, [{ token: '--surface-page', value: '#f8fafc' }]);
+    const k = tokenIdentityKey(FILE_KEY, payload.variables[0]!);
+    expect(res.tokensFile.tokens[k]?.status).toBe('unclear');
+    expect(res.questions).toHaveLength(1);
+    expect(res.questions[0]?.kind).toBe('token-map');
+    expect(res.questions[0]?.prompt).toContain('--surface-page');
+  });
+});
