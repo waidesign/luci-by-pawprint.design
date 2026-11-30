@@ -53,9 +53,11 @@ afterAll(async () => {
   for (const dir of projects.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-async function openWithBridge(bridgeUrl: string): Promise<{ ctx: BrowserContext; page: Page }> {
+async function openWithBridge(bridgeUrl: string, figmaToken?: string): Promise<{ ctx: BrowserContext; page: Page }> {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-  await ctx.addInitScript({ content: `window.__LUCI_BRIDGE__ = ${JSON.stringify(bridgeUrl)};\n${bundle}` });
+  await ctx.addInitScript({
+    content: `window.__LUCI_BRIDGE__ = ${JSON.stringify(bridgeUrl)};\nwindow.__LUCI_FIGMA_TOKEN__ = ${JSON.stringify(figmaToken ?? '')};\n${bundle}`
+  });
   const page = await ctx.newPage();
   page.setDefaultTimeout(8000);
   await page.goto(`${app.origin}/`);
@@ -74,7 +76,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
     const bridge = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => bundle });
     bridges.push(bridge);
 
-    const { ctx, page } = await openWithBridge(bridge.url);
+    const { ctx, page } = await openWithBridge(bridge.url, bridge.figmaToken);
     try {
       // Pill opens directly to Figma tab when questions exist
       const pill = page.locator('[data-part="on-spec-pill"]');

@@ -147,6 +147,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
   const win = doc.defaultView ?? window;
   const storage = options.storage ?? defaultStorage(win);
   const bridge = (options.bridge ?? (win as unknown as { __LUCI_BRIDGE__?: string }).__LUCI_BRIDGE__ ?? DEFAULT_BRIDGE).replace(/\/+$/, '');
+  const figmaToken = (win as unknown as { __LUCI_FIGMA_TOKEN__?: string }).__LUCI_FIGMA_TOKEN__;
 
   const noteFor = (h: BridgeHealth) => (h.ok
     ? `luci serve is running, but ${h.project ?? 'its folder'} has no .luci/ yet: run \`luci init\` there. Until then, notes stay in this browser.`
@@ -169,7 +170,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
     connecting.remove();
   }
   let connected = health.ok && health.initialized;
-  let backend: FeedbackBackend = connected ? bridgeBackend(bridge) : browserBackend(storage, KEYS.items);
+  let backend: FeedbackBackend = connected ? bridgeBackend(bridge, undefined, figmaToken) : browserBackend(storage, KEYS.items);
   let connectNote = noteFor(health);
   if (!connected) console.info(`Luci: ${connectNote}`);
 
@@ -181,7 +182,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
     const offlineItems = await backend.list();
     connected = true;
     health = h;
-    const bridgeB = bridgeBackend(bridge);
+    const bridgeB = bridgeBackend(bridge, undefined, figmaToken);
     if (offlineItems.length > 0) {
       try {
         const existingBridge = await bridgeB.list();

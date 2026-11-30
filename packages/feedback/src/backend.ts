@@ -217,13 +217,21 @@ export interface FeedbackBackend {
 export class BridgeError extends Error {}
 
 /** The project, through `luci serve` at `url` ("http://127.0.0.1:4545"). */
-export function bridgeBackend(url: string, fetchImpl: typeof fetch = (...a) => fetch(...a)): FeedbackBackend {
-  const call = async <T>(method: string, path: string, body?: unknown): Promise<T> => {
+export function bridgeBackend(
+  url: string,
+  fetchImpl: typeof fetch = (...a) => fetch(...a),
+  figmaToken?: string
+): FeedbackBackend {
+  const call = async <T>(method: string, path: string, body?: unknown, extraHeaders?: Record<string, string>): Promise<T> => {
     let res: Response;
     try {
       res = await fetchImpl(`${url}${path}`, {
         method,
-        headers: { 'x-luci': '1', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+        headers: {
+          'x-luci': '1',
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+          ...(extraHeaders ?? {})
+        },
         ...(body === undefined ? {} : { body: JSON.stringify(body) })
       });
     } catch {
@@ -233,6 +241,7 @@ export function bridgeBackend(url: string, fetchImpl: typeof fetch = (...a) => f
     if (!res.ok) throw new BridgeError(data.error ?? `Luci answered ${res.status}.`);
     return data as T;
   };
+  const figmaWriteHeaders = () => (figmaToken ? { 'x-luci-figma-token': figmaToken } : undefined);
   return {
     kind: 'project',
     list: async () => (await call<{ items: FeedbackItem[] }>('GET', '/feedback')).items,
@@ -265,11 +274,11 @@ export function bridgeBackend(url: string, fetchImpl: typeof fetch = (...a) => f
     applyUpdate: () => call<UpgradeApplyResult>('POST', '/updates/apply', {}),
     getFigma: () => call<FigmaBridgeSnapshot>('GET', '/figma'),
     getFigmaQuestions: () => call<FigmaQuestionsFile>('GET', '/figma/questions'),
-    answerFigmaQuestion: (input) => call('POST', '/figma/answer', input),
+    answerFigmaQuestion: (input) => call('POST', '/figma/answer', input, figmaWriteHeaders()),
     getFigmaDiff: () => call<{ pendingDiff: FigmaPendingDiff | null }>('GET', '/figma/diff'),
-    decideFigmaDiff: (input) => call('POST', '/figma/decide', input),
-    overrideFigmaRule: (input) => call('POST', '/figma/override', input),
-    changeFigmaMatch: (input) => call('POST', '/figma/change-match', input)
+    decideFigmaDiff: (input) => call('POST', '/figma/decide', input, figmaWriteHeaders()),
+    overrideFigmaRule: (input) => call('POST', '/figma/override', input, figmaWriteHeaders()),
+    changeFigmaMatch: (input) => call('POST', '/figma/change-match', input, figmaWriteHeaders())
   };
 }
 

@@ -275,7 +275,9 @@ describe('luci serve: the bridge (M6.3)', () => {
     const { bridge } = await project(false);
     const script = await request(bridge, 'GET', '/toolbar.js', { headers: { origin: '' } });
     expect(script.headers['content-type']).toMatch(/javascript/);
-    expect(script.text).toBe(`window.__LUCI_BRIDGE__ = "http://127.0.0.1:${bridge.port}";\nwindow.luciToolbarLoaded = true;`);
+    expect(script.text).toBe(
+      `window.__LUCI_BRIDGE__ = "http://127.0.0.1:${bridge.port}";\nwindow.__LUCI_FIGMA_TOKEN__ = ${JSON.stringify(bridge.figmaToken)};\nwindow.luciToolbarLoaded = true;`
+    );
     expect((await request(bridge, 'GET', '/health')).json()).toMatchObject({ ok: true, initialized: false });
     const r = await request(bridge, 'GET', '/feedback');
     expect(r.status).toBe(409);
@@ -504,22 +506,46 @@ describe('luci serve: the bridge (M6.3)', () => {
     const store = new FigmaStore(dir);
     store.importFrame(make(24), { codeCandidates: [{ name: 'MetricTile', file: 'src/MetricTile.tsx' }] });
 
-    // Non-loopback Origin and missing x-luci are refused cleanly
-    expect((await request(bridge, 'POST', '/figma/override', {
-      headers: { origin: 'https://evil.example' },
-      body: { ruleFile: 'figma-com.component.stat-card.design.md', part: 'container', property: 'gap', localValue: '8px', reason: 'test' }
-    })).status).toBe(403);
-    expect((await request(bridge, 'POST', '/figma/override', {
-      headers: { 'x-luci': '' },
-      body: { ruleFile: 'figma-com.component.stat-card.design.md', part: 'container', property: 'gap', localValue: '8px', reason: 'test' }
-    })).status).toBe(403);
-
+    // Extract toolbar-only Figma token from /toolbar.js and confirm /health and /figma never leak it
+    const tbText = (await request(bridge, 'GET', '/toolbar.js')).text;
+    const tokenMatch = /__LUCI_FIGMA_TOKEN__\s*=\s*("[^"]+")/.exec(tbText);
+    expect(tokenMatch).not.toBeNull();
+    const toolbarToken = JSON.parse(tokenMatch![1]!) as string;
+    const healthRes = await request(bridge, 'GET', '/health');
+    expect(healthRes.text).not.toContain(toolbarToken);
     const getRes = await request(bridge, 'GET', '/figma');
     expect(getRes.status).toBe(200);
+    expect(getRes.text).not.toContain(toolbarToken);
     expect(getRes.json().questions.length).toBeGreaterThan(0);
 
     const q = getRes.json().questions[0];
+
+    // Non-loopback Origin, missing x-luci, and missing/wrong toolbar token (even with x-luci: 1) are all refused cleanly
+    expect((await request(bridge, 'POST', '/figma/override', {
+      headers: { origin: 'https://evil.example', 'x-luci-figma-token': toolbarToken },
+      body: { ruleFile: 'figma-com.component.stat-card.design.md', part: 'container', property: 'gap', localValue: '8px', reason: 'test' }
+    })).status).toBe(403);
+    expect((await request(bridge, 'POST', '/figma/override', {
+      headers: { 'x-luci': '', 'x-luci-figma-token': toolbarToken },
+      body: { ruleFile: 'figma-com.component.stat-card.design.md', part: 'container', property: 'gap', localValue: '8px', reason: 'test' }
+    })).status).toBe(403);
+    expect((await request(bridge, 'POST', '/figma/answer', {
+      body: { questionId: q.id, optionId: q.options[0].id }
+    })).status).toBe(403);
+    expect((await request(bridge, 'POST', '/figma/answer', {
+      headers: { 'x-luci-figma-token': 'wrong-token' },
+      body: { questionId: q.id, optionId: q.options[0].id }
+    })).status).toBe(403);
+    expect((await request(bridge, 'POST', '/figma/decide', {
+      body: { itemId: 'diff:any', action: 'accept' }
+    })).status).toBe(403);
+    expect((await request(bridge, 'POST', '/figma/override', {
+      body: { ruleFile: 'figma-com.component.stat-card.design.md', part: 'container', property: 'gap', localValue: '8px', reason: 'test' }
+    })).status).toBe(403);
+
+    const tokHdr = { 'x-luci-figma-token': toolbarToken };
     const ansRes = await request(bridge, 'POST', '/figma/answer', {
+      headers: tokHdr,
       body: { questionId: q.id, optionId: q.options[0].id }
     });
     expect(ansRes.status).toBe(200);
@@ -532,16 +558,19 @@ describe('luci serve: the bridge (M6.3)', () => {
     const padItem = diffRes.json().pendingDiff.items.find((i: { group: string; property?: string }) => i.group === 'components-changed' && i.property === 'padding');
 
     expect((await request(bridge, 'POST', '/figma/decide', {
+      headers: tokHdr,
       body: { itemId: padItem.id, action: 'reject', reason: '   ' }
     })).status).toBe(400);
 
     const decideOk = await request(bridge, 'POST', '/figma/decide', {
+      headers: tokHdr,
       body: { itemId: padItem.id, action: 'reject', reason: 'Keep tighter mobile fit' }
     });
     expect(decideOk.status).toBe(200);
     expect(decideOk.json().status.overridesCount).toBe(1);
 
     const ovRes = await request(bridge, 'POST', '/figma/override', {
+      headers: tokHdr,
       body: { ruleFile: 'figma-com.component.stat-card.design.md', part: 'container', property: 'border-radius', localValue: '8px', reason: 'DS match' }
     });
     expect(ovRes.status).toBe(200);

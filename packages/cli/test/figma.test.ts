@@ -53,34 +53,119 @@ describe('luci figma CLI (v0.8)', () => {
 
     const firstQ = store.readQuestions().questions[0]!;
     const waitingOpt = firstQ.options.find(o => o.id === 'waiting') ?? firstQ.options[0]!;
-    const fAnswer = fakeContext(dir);
+    // Questions output must NOT include copy-paste `luci figma answer <questionId>` command
+    expect(fQuestions.text()).not.toContain(`figma answer ${firstQ.id}`);
+
+    // Non-TTY answer fails cleanly without writing
+    const fAnswerNonTty = fakeContext(dir, { isTTY: false, answers: ['yes'] });
+    expect(await run(['figma', 'answer', firstQ.id, waitingOpt.id, '--role', 'Designer'], fAnswerNonTty.ctx)).toBe(1);
+    expect(store.readQuestions().questions).toHaveLength(1);
+
+    // TTY with missing/wrong typed confirmation cancels cleanly without writing
+    const fAnswerCancelled = fakeContext(dir, { isTTY: true, answers: ['no'] });
+    expect(await run(['figma', 'answer', firstQ.id, waitingOpt.id, '--role', 'Designer'], fAnswerCancelled.ctx)).toBe(1);
+    expect(store.readQuestions().questions).toHaveLength(1);
+
+    // Interactive TTY + typed "yes" succeeds
+    const fAnswer = fakeContext(dir, { isTTY: true, answers: ['yes'] });
     expect(await run(['figma', 'answer', firstQ.id, waitingOpt.id, '--role', 'Designer'], fAnswer.ctx)).toBe(0);
     expect(fAnswer.text()).toContain(`Answered ${firstQ.id}`);
 
-    // Re-import with padding change -> diff -> reject (missing reason fails) -> reject with reason -> override
+    // Re-import with padding change -> diff -> reject (missing reason / non-TTY fail) -> reject with reason -> override
     store.importFrame(makePayload(32), { now: '2026-12-01T11:00:00.000Z' });
     const fDiff = fakeContext(dir);
     expect(await run(['figma', 'diff'], fDiff.ctx)).toBe(0);
     expect(fDiff.text()).toContain('Pending Figma re-import diff');
 
     const padDiff = store.readPendingDiff()!.items.find(i => i.group === 'components-changed' && i.property === 'padding')!;
-    const fRejectBad = fakeContext(dir);
+    const fRejectBad = fakeContext(dir, { isTTY: true, answers: ['yes'] });
     expect(await run(['figma', 'reject', padDiff.id], fRejectBad.ctx)).toBe(1);
 
-    const fRejectOk = fakeContext(dir);
+    const fRejectNonTty = fakeContext(dir, { isTTY: false, answers: ['yes'] });
+    expect(await run(['figma', 'reject', padDiff.id, '--reason', 'Keep tighter mobile card padding'], fRejectNonTty.ctx)).toBe(1);
+
+    const fRejectOk = fakeContext(dir, { isTTY: true, answers: ['yes'] });
     expect(await run(['figma', 'reject', padDiff.id, '--reason', 'Keep tighter mobile card padding'], fRejectOk.ctx)).toBe(0);
     expect(fRejectOk.text()).toContain('recorded local override');
 
-    // Accept any remaining diff items
-    const fAcceptAll = fakeContext(dir);
+    // Accept requires TTY + typed confirmation
+    const fAcceptNonTty = fakeContext(dir, { isTTY: false, answers: ['yes'] });
+    expect(await run(['figma', 'accept', '--all'], fAcceptNonTty.ctx)).toBe(1);
+
+    const fAcceptAll = fakeContext(dir, { isTTY: true, answers: ['yes'] });
     expect(await run(['figma', 'accept', '--all'], fAcceptAll.ctx)).toBe(0);
 
-    const fOverride = fakeContext(dir);
+    // Override requires TTY + typed confirmation
+    const fOverrideNonTty = fakeContext(dir, { isTTY: false, answers: ['yes'] });
+    expect(await run([
+      'figma', 'override', 'figma-com.component.stat-card.design.md',
+      '--part', 'container', '--property', 'border-radius', '--value', '8px', '--reason', 'Match button radius'
+    ], fOverrideNonTty.ctx)).toBe(1);
+
+    const fOverride = fakeContext(dir, { isTTY: true, answers: ['yes'] });
     expect(await run([
       'figma', 'override', 'figma-com.component.stat-card.design.md',
       '--part', 'container', '--property', 'border-radius', '--value', '8px', '--reason', 'Match button radius'
     ], fOverride.ctx)).toBe(0);
     expect(fOverride.text()).toContain('Saved local override');
     expect(fs.readFileSync(path.join(dir, '.luci', 'design', 'figma-com.component.stat-card.design.md'), 'utf8')).toContain('border-radius 8px');
+  });
+
+  it('supports Needs a match choices (rematch, manual, remove-rule with typed confirmation) and refuses accept on orphans (Fix 5)', async () => {
+    const dir = tempProject({ 'package.json': JSON.stringify({ name: 'shop' }) });
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+
+    const store = new FigmaStore(dir);
+    store.importFrame(makePayload(24), {
+      codeCandidates: [{ name: 'StatCard', file: 'src/StatCard.tsx' }],
+      now: '2026-12-01T10:00:00.000Z'
+    });
+
+    const orphanPayload: FigmaImportPayload = {
+      figma: { fileKey: FILE_KEY, frameNodeId: '30:544', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '30:544', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } },
+        { id: '30:99', parentId: '30:544', name: 'Stat Card Replacement', detachedFrom: { type: 'local', componentId: '30:10' }, type: 'FRAME', layout: { mode: 'VERTICAL', gap: 8 } },
+        { id: '30:100', parentId: '30:99', name: 'Value Text', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } }
+      ],
+      variables: []
+    };
+
+    store.importFrame(orphanPayload, { now: '2026-12-01T11:00:00.000Z' });
+    const orphanItem = store.readPendingDiff()!.items.find(i => i.group === 'needs-match')!;
+
+    // Diff shows choices, not accept
+    const fDiff = fakeContext(dir);
+    expect(await run(['figma', 'diff'], fDiff.ctx)).toBe(0);
+    expect(fDiff.text()).toContain('Keep as a manual rule');
+
+    // Accept rejects needs-match
+    const fAcceptOrphan = fakeContext(dir, { isTTY: true, answers: ['yes'] });
+    expect(await run(['figma', 'accept', orphanItem.id], fAcceptOrphan.ctx)).toBe(1);
+
+    // Keep as manual rule clears orphan status
+    const fManual = fakeContext(dir, { isTTY: true, answers: ['yes'] });
+    expect(await run(['figma', 'manual', orphanItem.id], fManual.ctx)).toBe(0);
+    expect(store.getStatus().orphanedCount).toBe(0);
+
+    // Also test remove-rule confirmation ("yes" cancels; "remove" confirms)
+    const dir2 = tempProject({ 'package.json': JSON.stringify({ name: 'shop' }) });
+    await initProject(dir2, { registry: new SkillRegistry({ user: false }) });
+    const store2 = new FigmaStore(dir2);
+    store2.importFrame(makePayload(24), {
+      codeCandidates: [{ name: 'StatCard', file: 'src/StatCard.tsx' }],
+      now: '2026-12-01T10:00:00.000Z'
+    });
+    store2.importFrame(orphanPayload, { now: '2026-12-01T11:00:00.000Z' });
+    const orphan2 = store2.readPendingDiff()!.items.find(i => i.group === 'needs-match')!;
+
+    const fCancelRemove = fakeContext(dir2, { isTTY: true, answers: ['yes'] });
+    expect(await run(['figma', 'remove-rule', orphan2.id], fCancelRemove.ctx)).toBe(1);
+    expect(fs.existsSync(path.join(dir2, '.luci', 'design', 'figma-com.component.stat-card.design.md'))).toBe(true);
+
+    const fConfirmRemove = fakeContext(dir2, { isTTY: true, answers: ['remove'] });
+    expect(await run(['figma', 'remove-rule', orphan2.id], fConfirmRemove.ctx)).toBe(0);
+    expect(fs.existsSync(path.join(dir2, '.luci', 'design', 'figma-com.component.stat-card.design.md'))).toBe(false);
   });
 });

@@ -2,9 +2,10 @@ import { PRODUCT } from '@luci-dev/format';
 import { REVIEWER_ROLES, type ReviewerRole } from '@luci-dev/format/feedback';
 import { FIGMA_DIFF_GROUPS, formatFigmaDiffSummary, type FigmaDiffGroup } from '@luci-dev/format/figma';
 import { FigmaError, FigmaStore, SpecError, findProjectRoot, readUserRole } from '@luci-dev/brain';
-import { isHelp, type Command } from '../context.js';
+import { isHelp, type CliContext, type Command } from '../context.js';
+import { createLineAsker } from '../onboarding.js';
 
-export const FIGMA_HELP = `figma [status | questions | answer | diff | accept | reject | override]
+export const FIGMA_HELP = `figma [status | questions | answer | diff | accept | reject | rematch | manual | remove-rule | override]
                         Review Figma imports, answer questions, decide diffs, or keep local overrides.`;
 
 function matchRole(raw: string): ReviewerRole | null {
@@ -29,6 +30,24 @@ function formatStatusLabel(status: string): string {
   if (status === 'orphaned' || status === 'unmatched') return 'Needs a match';
   if (status === 'waiting-for-build') return 'Waiting for a build';
   return status;
+}
+
+async function requireHumanConfirmation(ctx: CliContext, summary: string, word = 'yes'): Promise<boolean> {
+  if (!ctx.isTTY) {
+    ctx.err(`This action requires a person at an interactive terminal (never non-interactive or scripted). Open Luci's dev toolbar or run \`${PRODUCT.command} figma\` directly in your terminal.`);
+    return false;
+  }
+  const asker = ctx.ask ? null : createLineAsker();
+  try {
+    const reply = String((await (ctx.ask ?? asker!.ask)(`${summary} Type "${word}" to confirm: `)) ?? '').trim().toLowerCase();
+    if (reply !== word.toLowerCase()) {
+      ctx.out('Cancelled.');
+      return false;
+    }
+    return true;
+  } finally {
+    asker?.close();
+  }
 }
 
 export const figmaCommand: Command = async (args, ctx) => {
@@ -84,9 +103,16 @@ export const figmaCommand: Command = async (args, ctx) => {
         for (const opt of q.options) {
           ctx.out(`  - ${opt.id}: ${opt.label}${opt.detail ? ` (${opt.detail})` : ''}`);
         }
-        ctx.out(`  Answer with: ${PRODUCT.command} figma answer ${q.id} <optionId>`);
       }
+      ctx.out(`\nTo answer, use the Figma tab in Luci's dev toolbar or run \`${PRODUCT.command} figma answer\` in your terminal.`);
       return 0;
+    }
+
+    if (sub === 'answer' || sub === 'accept' || sub === 'reject' || sub === 'rematch' || sub === 'manual' || sub === 'remove-rule' || sub === 'override') {
+      if (!ctx.isTTY) {
+        ctx.err(`\`${PRODUCT.command} figma ${sub}\` requires a person at an interactive terminal (never non-interactive or scripted). Open Luci's dev toolbar or run it in your terminal.`);
+        return 1;
+      }
     }
 
     if (sub === 'answer') {
@@ -138,6 +164,9 @@ export const figmaCommand: Command = async (args, ctx) => {
         return 1;
       }
       if (!customValue && extraValue.length) customValue = extraValue.join(' ');
+      if (!await requireHumanConfirmation(ctx, `Answer Figma question "${questionId}" with "${optionId}".`)) {
+        return 1;
+      }
       const res = store.answerQuestion({
         questionId,
         optionId,
@@ -169,6 +198,9 @@ export const figmaCommand: Command = async (args, ctx) => {
           ? `: ${item.before} -> ${item.after}`
           : '';
         ctx.out(`  - [${item.id}] (${item.group}) ${item.title}${change} [${item.decision}]`);
+        if (item.group === 'needs-match' && item.decision === 'pending') {
+          ctx.out('    Choices: Use this one (rematch) · Keep as a manual rule (manual) · Remove the rule (remove-rule)');
+        }
       }
       return 0;
     }
@@ -211,27 +243,107 @@ export const figmaCommand: Command = async (args, ctx) => {
         }
       }
 
-      if (group) {
-        const res = store.decideDiff({ group, action: 'accept', role });
-        ctx.out(`Accepted group "${group}". Remaining items: ${res.remaining}.`);
-        return 0;
+      if (group === 'needs-match') {
+        ctx.err('Needs a match items cannot be accepted. Use `rematch` ("Use this one"), `manual` ("Keep as a manual rule"), or `remove-rule` ("Remove the rule").');
+        return 1;
       }
+      const pending = store.readPendingDiff();
       if (itemId && !all) {
+        const target = pending?.items.find(i => i.id === itemId);
+        if (target?.group === 'needs-match') {
+          ctx.err('Needs a match items cannot be accepted. Use `rematch`, `manual`, or `remove-rule`.');
+          return 1;
+        }
+        if (!await requireHumanConfirmation(ctx, `Accept Figma diff item "${itemId}".`)) {
+          return 1;
+        }
         const res = store.decideDiff({ itemId, action: 'accept', role });
         ctx.out(`Accepted diff item "${itemId}". Remaining items: ${res.remaining}.`);
         return 0;
       }
-      const pending = store.readPendingDiff();
+      if (group) {
+        if (!await requireHumanConfirmation(ctx, `Accept Figma diff group "${group}".`)) {
+          return 1;
+        }
+        const res = store.decideDiff({ group, action: 'accept', role });
+        ctx.out(`Accepted group "${group}". Remaining items: ${res.remaining}.`);
+        return 0;
+      }
       if (!pending || !pending.items.length) {
         ctx.out('No pending Figma diff items to accept.');
         return 0;
       }
+      const acceptable = pending.items.filter(i => i.decision === 'pending' && i.group !== 'needs-match' && i.group !== 'local-overrides');
+      const skippedNeedsMatch = pending.items.filter(i => i.decision === 'pending' && i.group === 'needs-match').length;
+      if (acceptable.length === 0) {
+        if (skippedNeedsMatch > 0) {
+          ctx.err(`${skippedNeedsMatch} Needs a match item(s) cannot be accepted. Use \`rematch\`, \`manual\`, or \`remove-rule\`.`);
+          return 1;
+        }
+        ctx.out('No acceptable pending Figma diff items.');
+        return 0;
+      }
+      if (!await requireHumanConfirmation(ctx, `Accept ${acceptable.length} pending Figma diff item(s).`)) {
+        return 1;
+      }
       let remaining = pending.items.length;
-      for (const item of pending.items) {
+      for (const item of acceptable) {
         const res = store.decideDiff({ itemId: item.id, action: 'accept', role });
         remaining = res.remaining;
       }
-      ctx.out(`Accepted ${pending.items.length} diff item(s). Remaining items: ${remaining}.`);
+      ctx.out(`Accepted ${acceptable.length} diff item(s). Remaining items: ${remaining}.`);
+      if (skippedNeedsMatch > 0) {
+        ctx.out(`Skipped ${skippedNeedsMatch} Needs a match item(s); resolve them with \`rematch\`, \`manual\`, or \`remove-rule\`.`);
+      }
+      return 0;
+    }
+
+    if (sub === 'rematch' || sub === 'manual' || sub === 'remove-rule') {
+      const positional: string[] = [];
+      let role: ReviewerRole = readUserRole();
+      for (let i = 0; i < rest.length; i++) {
+        const a = rest[i]!;
+        if (a === '--role' || a.startsWith('--role=')) {
+          const parsed = readFlagValue(rest, i, '--role');
+          const matched = matchRole(parsed.value);
+          if (!matched) {
+            ctx.err(`Unknown role: ${parsed.value}.`);
+            return 1;
+          }
+          role = matched;
+          i = parsed.nextIndex;
+        } else if (a.startsWith('-')) {
+          ctx.err(`Unknown option for figma ${sub}: ${a}`);
+          return 1;
+        } else {
+          positional.push(a);
+        }
+      }
+      const [itemId, targetKey] = positional;
+      if (!itemId) {
+        ctx.err(`Usage: ${PRODUCT.command} figma ${sub} <itemId>${sub === 'rematch' ? ' [targetKey]' : ''}`);
+        return 1;
+      }
+      if (sub === 'rematch') {
+        if (!await requireHumanConfirmation(ctx, `Use replacement match for "${itemId}".`)) return 1;
+        const res = store.decideDiff({
+          itemId,
+          action: 'rematch',
+          ...(targetKey ? { rematchTargetKey: targetKey } : {}),
+          role
+        });
+        ctx.out(`Used replacement match for "${itemId}". Remaining items: ${res.remaining}.`);
+        return 0;
+      }
+      if (sub === 'manual') {
+        if (!await requireHumanConfirmation(ctx, `Keep "${itemId}" as a manual rule.`)) return 1;
+        const res = store.decideDiff({ itemId, action: 'manual', role });
+        ctx.out(`Kept "${itemId}" as a manual rule. Remaining items: ${res.remaining}.`);
+        return 0;
+      }
+      if (!await requireHumanConfirmation(ctx, `Remove the rule for "${itemId}" from disk.`, 'remove')) return 1;
+      const res = store.decideDiff({ itemId, action: 'remove-rule', role });
+      ctx.out(`Removed rule for "${itemId}". Remaining items: ${res.remaining}.`);
       return 0;
     }
 
@@ -269,6 +381,9 @@ export const figmaCommand: Command = async (args, ctx) => {
       const finalReason = (reason || extraReason.join(' ')).trim();
       if (!itemId || !finalReason) {
         ctx.err(`Usage: ${PRODUCT.command} figma reject <itemId> --reason <text>`);
+        return 1;
+      }
+      if (!await requireHumanConfirmation(ctx, `Reject Figma change "${itemId}" and keep local override (${finalReason}).`)) {
         return 1;
       }
       const res = store.decideDiff({ itemId, action: 'reject', reason: finalReason, role });
@@ -324,6 +439,9 @@ export const figmaCommand: Command = async (args, ctx) => {
 
       if (!ruleFile || !part.trim() || !property.trim() || !localValue.trim() || !reason.trim()) {
         ctx.err(`Usage: ${PRODUCT.command} figma override <ruleFile> --part <part> --property <prop> --value <val> --reason <text>`);
+        return 1;
+      }
+      if (!await requireHumanConfirmation(ctx, `Save local override on ${ruleFile} (${part} ${property}: ${localValue}).`)) {
         return 1;
       }
       const ov = store.applyLocalOverride({ ruleFile, part, property, localValue, reason, role });
