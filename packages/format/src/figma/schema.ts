@@ -364,8 +364,8 @@ export type FigmaMatchHow = (typeof FIGMA_MATCH_HOW)[number];
 export const figmaLayerOverrideSchema = z.object({
   part: z.string().min(1).max(120),
   property: z.string().min(1).max(120),
-  figmaValue: z.string().max(400),
-  localValue: z.string().max(400),
+  figmaValue: z.string().max(500),
+  localValue: z.string().max(500),
   reason: z.string().trim().min(1).max(1000),
   role: z.enum(REVIEWER_ROLES),
   at: z.iso.datetime()
@@ -420,8 +420,8 @@ export const FIGMA_TOKEN_HOW = ['code-syntax', 'name-and-value', 'asked', 'new-t
 export type FigmaTokenHow = (typeof FIGMA_TOKEN_HOW)[number];
 
 export const figmaTokenOverrideSchema = z.object({
-  figmaValue: z.string().max(400),
-  localValue: z.string().max(400),
+  figmaValue: z.string().max(500),
+  localValue: z.string().max(500),
   reason: z.string().trim().min(1).max(1000),
   role: z.enum(REVIEWER_ROLES),
   at: z.iso.datetime()
@@ -438,11 +438,11 @@ export const figmaTokenEntrySchema = z.object({
   collection: z.string().min(1).max(200),
   mode: z.string().min(1).max(120),
   type: z.enum(FIGMA_VARIABLE_TYPES),
-  value: z.string().min(1).max(500),
+  value: z.string().max(500),
   aliasOf: z.object({
     id: z.string().regex(figmaVariableIdRe),
     label: z.string().min(1).max(200),
-    value: z.string().min(1).max(500)
+    value: z.string().max(500)
   }).strict().nullable(),
   code: z.object({
     token: z.string().regex(/^--[\w-]+$/).nullable(),
@@ -536,8 +536,8 @@ export const figmaDiffItemSchema = z.object({
   ruleFile: z.string().max(260).optional(),
   property: z.string().max(120).optional(),
   part: z.string().max(120).optional(),
-  before: z.string().max(400).optional(),
-  after: z.string().max(400).optional(),
+  before: z.string().max(500).optional(),
+  after: z.string().max(500).optional(),
   affectedComponents: z.array(z.string().max(260)).max(200).optional(),
   suggestions: z.array(figmaQuestionOptionSchema).max(5).optional(),
   decision: z.enum(['pending', 'accepted', 'rejected', 'kept-override', 'used-figma', 'rematched', 'removed', 'manual']).default('pending'),

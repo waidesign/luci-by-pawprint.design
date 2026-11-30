@@ -278,7 +278,8 @@ describe('FigmaStore', () => {
           parentId: '30:544',
           name: 'Status Pill',
           type: 'FRAME',
-          layout: { mode: 'HORIZONTAL', gap: opts.badgeGap, padding: [4, 8, 4, 8] }
+          layout: { mode: 'HORIZONTAL', gap: opts.badgeGap, padding: [4, 8, 4, 8] },
+          bound: { paddingTop: ['VariableID:6:138'] }
         },
         { id: '30:21', parentId: '30:20', name: 'Pill Text', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 12 } }
       ],
@@ -351,7 +352,11 @@ describe('FigmaStore', () => {
       now: '2026-12-01T12:00:00.000Z',
       role: 'Designer'
     });
-    expect(thirdImport.diffItems.some(i => i.group === 'local-overrides' && i.id.startsWith('diff:tok-ov:'))).toBe(true);
+    const tokOverrideDiffs = thirdImport.diffItems.filter(
+      i => i.group === 'local-overrides' && i.id.startsWith('diff:tok-ov:')
+    );
+    expect(tokOverrideDiffs).toHaveLength(1);
+    expect(thirdImport.diffItems.some(i => i.group === 'local-overrides' && i.property === '--spacing-4')).toBe(false);
   });
 
   it('importFrame is all-or-nothing on validation failure and mid-write failure ("Nothing was written")', () => {

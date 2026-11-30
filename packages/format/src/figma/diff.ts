@@ -76,6 +76,11 @@ export function computeFigmaReimportDiff(
   }
 
   const mappedTokenKeys = new Set(Object.keys(tokensFile.tokens));
+  const overriddenTokenNames = new Set(
+    Object.values(tokensFile.tokens)
+      .filter(t => t.override && t.code?.token)
+      .map(t => t.code!.token!)
+  );
   // 1. Tokens: changed, renamed, orphaned (needs match), new
   for (const [tk, prevEntry] of Object.entries(tokensFile.tokens)) {
     if (prevEntry.fileKey !== fileKey || prevEntry.status === 'skipped') continue;
@@ -233,17 +238,18 @@ export function computeFigmaReimportDiff(
       }
     }
 
-    // Always list every active local override on every re-import diff
+    // Always list every active local override on every re-import diff (token overrides are listed once above)
     for (const ov of layer.overrides) {
+      if (ov.property.startsWith('--') && overriddenTokenNames.has(ov.property)) continue;
       const currentVal = nextComp?.capture.anatomy.find(p => p.part === ov.part)?.styles.find(s => s.property === ov.property)?.value.computed;
       const nowMatches = currentVal === ov.localValue;
       items.push({
         id: `diff:ov:${lk}:${ov.part}:${ov.property}`,
         group: 'local-overrides',
         title: nowMatches
-          ? `${layer.label} ${ov.property}: Figma now matches your override (${ov.localValue}). Remove the label?`
-          : `Local override on ${layer.label}: ${ov.property} = ${ov.localValue} (Figma: ${currentVal ?? ov.figmaValue})`,
-        detail: `${ov.reason} (${ov.role}, ${ov.at.slice(0, 10)})`,
+          ? `${quoteFigmaText(layer.label)} ${ov.property}: Figma now matches your override (${quoteFigmaText(ov.localValue, 120)}). Remove the label?`
+          : `Local override on ${quoteFigmaText(layer.label)}: ${ov.property} = ${quoteFigmaText(ov.localValue, 120)} (Figma: ${quoteFigmaText(currentVal ?? ov.figmaValue, 120)})`,
+        detail: `${sanitizeFigmaLabel(ov.reason, 400)} (${ov.role}, ${ov.at.slice(0, 10)})`,
         targetKey: lk,
         ...(layer.match?.rule ? { ruleFile: layer.match.rule } : {}),
         part: ov.part,

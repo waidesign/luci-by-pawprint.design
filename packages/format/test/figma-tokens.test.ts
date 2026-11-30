@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   collectUsedVariables,
+  figmaTokensFileSchema,
+  formatVariableValue,
   matchFigmaTokens,
   tokenIdentityKey,
   type FigmaImportPayload
@@ -208,5 +210,46 @@ describe('figma token matcher', () => {
     expect(res.questions).toHaveLength(1);
     expect(res.questions[0]?.kind).toBe('token-map');
     expect(res.questions[0]?.prompt).toContain('--surface-page');
+  });
+
+  it('keeps empty STRING variable values empty without sanitising into "item" or truncating values past 160 chars (N1, N2)', () => {
+    const emptyVar = {
+      id: 'VariableID:9:1',
+      name: 'label/empty',
+      collection: 'Copy',
+      mode: 'Default',
+      type: 'STRING' as const,
+      remote: false,
+      value: ''
+    };
+    const longSuffix = 'y'.repeat(180) + '-suffix';
+    const payload: FigmaImportPayload = {
+      figma: { fileKey: FILE_KEY, frameNodeId: '30:544' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '30:544', name: 'Frame', type: 'FRAME', bound: { fontFamily: ['VariableID:9:1', 'VariableID:9:2'] } }
+      ],
+      variables: [
+        emptyVar,
+        {
+          id: 'VariableID:9:2',
+          name: 'font/stack/long',
+          collection: 'Type',
+          mode: 'Default',
+          type: 'STRING',
+          remote: false,
+          value: longSuffix
+        }
+      ]
+    };
+
+    expect(formatVariableValue(emptyVar, payload.variables)).toBe('');
+    const res = matchFigmaTokens(payload, []);
+    const valid = figmaTokensFileSchema.parse(res.tokensFile);
+    const emptyKey = tokenIdentityKey(FILE_KEY, emptyVar);
+    const longKey = tokenIdentityKey(FILE_KEY, payload.variables[1]!);
+    expect(valid.tokens[emptyKey]?.value).toBe('');
+    expect(valid.tokens[longKey]?.value).toBe(longSuffix);
+    expect(valid.tokens[longKey]?.value.length).toBe(longSuffix.length);
   });
 });

@@ -170,7 +170,7 @@ export function formatVariableValue(v: FigmaVariable, all: readonly FigmaVariabl
   if (typeof val === 'number') {
     return v.type === 'FLOAT' && !/weight|opacity|ratio/i.test(v.name) ? `${round(val)}px` : round(val);
   }
-  return sanitizeFigmaLabel(String(val), 160);
+  return typeof val === 'string' ? val : String(val);
 }
 
 function nodeElementLabel(node: FigmaNode): string {

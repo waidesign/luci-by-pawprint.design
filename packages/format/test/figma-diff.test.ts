@@ -222,4 +222,72 @@ describe('figma grouping, matching & re-import diff', () => {
     const tokenOrphan = diffB.items.find(i => i.group === 'needs-match' && i.targetKey === tokKey);
     expect(tokenOrphan?.suggestions?.[0]?.label).toContain('spacing/4 in Semantic');
   });
+
+  it('produces a tokens-changed diff item when a STRING variable changes only after character 160 (N2)', () => {
+    const prefix = 'x'.repeat(170);
+    const prevVal = `${prefix}-alpha`;
+    const nextVal = `${prefix}-beta`;
+    const makeStrPayload = (val: string): FigmaImportPayload => ({
+      figma: { fileKey: FILE_KEY, frameNodeId: '30:544', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '30:544', name: 'Metrics Frame', type: 'FRAME' },
+        { id: '30:10', parentId: '30:544', name: 'Stat Card', type: 'FRAME', bound: { fontFamily: ['VariableID:8:1'] } }
+      ],
+      variables: [
+        {
+          id: 'VariableID:8:1',
+          name: 'font/stack/body',
+          collection: 'Type',
+          mode: 'Default',
+          type: 'STRING',
+          remote: false,
+          value: val,
+          codeSyntax: { WEB: 'var(--font-body)' }
+        }
+      ]
+    });
+
+    const prevPayload = makeStrPayload(prevVal);
+    const prevSnap: FigmaImportSnapshot = {
+      version: 1,
+      fileKey: FILE_KEY,
+      frameNodeId: '30:544',
+      fileLabel: 'Product UI',
+      frameLabel: 'Metrics Frame',
+      importedAt: '2026-12-01T00:00:00.000Z',
+      payload: prevPayload
+    };
+    const tokKey = tokenIdentityKey(FILE_KEY, prevPayload.variables[0]!);
+    const layersFile: FigmaLayersFile = {
+      version: 1,
+      files: { [FILE_KEY]: { label: 'Product UI', frames: { '30:544': { label: 'Metrics Frame', importedAt: '2026-12-01T00:00:00.000Z' } } } },
+      layers: {}
+    };
+    const tokensFile: FigmaTokensFile = {
+      version: 1,
+      tokens: {
+        [tokKey]: {
+          id: 'VariableID:8:1',
+          fileKey: FILE_KEY,
+          remote: false,
+          label: 'font/stack/body',
+          labelHistory: [],
+          collection: 'Type',
+          mode: 'Default',
+          type: 'STRING',
+          value: prevVal,
+          aliasOf: null,
+          status: 'mapped',
+          code: { token: '--font-body', how: 'code-syntax' }
+        }
+      }
+    };
+
+    const diff = computeFigmaReimportDiff(prevSnap, makeStrPayload(nextVal), layersFile, tokensFile);
+    const changed = diff.items.find(i => i.group === 'tokens-changed' && i.targetKey === tokKey);
+    expect(changed).toBeDefined();
+    expect(changed?.before).toBe(prevVal);
+    expect(changed?.after).toBe(nextVal);
+  });
 });

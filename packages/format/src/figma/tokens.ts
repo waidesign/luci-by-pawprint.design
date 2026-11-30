@@ -235,7 +235,7 @@ export function matchFigmaTokens(
       status: 'unclear'
     };
 
-    // 1. Figma codeSyntax.WEB (automatic match — not stamped as human-confirmed)
+    // 1. Figma codeSyntax.WEB (automatic match, not stamped as human-confirmed)
     const syntaxToken = extractCssVarName(v.codeSyntax?.WEB);
     if (syntaxToken) {
       tokens[key] = {
@@ -289,7 +289,7 @@ export function matchFigmaTokens(
             targetId: key,
             prompt: `Figma sets font weight with ${quoteFigmaText(resolvedVal, 80)} (${quoteFigmaText(label, 120)}). Use the standard font-weight scale (Thin 100 to Black 900; ${quoteFigmaText(resolvedVal, 80)} -> ${mappedWeight})?`,
             options: [
-              { id: 'confirm-table', label: `Use standard weight table (${resolvedVal} -> ${mappedWeight})`, value: String(mappedWeight) },
+              { id: 'confirm-table', label: `Use standard weight table (${sanitizeFigmaLabel(resolvedVal, 80)} -> ${mappedWeight})`, value: String(mappedWeight) },
               { id: 'keep-value', label: 'Keep without a token' }
             ],
             createdAt: now
@@ -305,7 +305,7 @@ export function matchFigmaTokens(
           fileKey: payload.figma.fileKey,
           frameNodeId: payload.figma.frameNodeId,
           targetId: key,
-          prompt: `Figma sets font weight with "${resolvedVal}" (${label}), which isn't a standard CSS weight name. What numeric weight should Luci check?`,
+          prompt: `Figma sets font weight with ${quoteFigmaText(resolvedVal, 80)} (${quoteFigmaText(label, 120)}), which isn't a standard CSS weight name. What numeric weight should Luci check?`,
           options: [
             { id: '400', label: '400 (Regular)', value: '400' },
             { id: '500', label: '500 (Medium)', value: '500' },
