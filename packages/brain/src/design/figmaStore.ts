@@ -56,6 +56,7 @@ import { writeAtomic } from '../feedback/feedbackStore.js';
 import { ensureLocalDir, memoryDir } from '../layout/brainLayout.js';
 import { readUserRole } from '../memory/userProfile.js';
 import { findStylesheets } from './baseline.js';
+import { scanCodeComponents } from './codeComponents.js';
 import { DesignStore } from './designStore.js';
 import { SpecStore } from './specStore.js';
 
@@ -487,7 +488,7 @@ export class FigmaStore {
     const groupProposals = proposeSameNameGroups(payload, layersFile, now);
     for (const gp of groupProposals) questions.push(gp.question);
 
-    const codeCandidates = options.codeCandidates ?? [];
+    const codeCandidates = options.codeCandidates ?? scanCodeComponents(this.projectDir);
     const layerRes = matchLayersFirstPass(payload, codeCandidates, layersFile, now);
 
     // Ensure file & frame record exists

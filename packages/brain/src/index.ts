@@ -114,6 +114,11 @@ export { type CaptureRule, captureRule, proposeCaptureRule } from './design/capt
 export { type BaselineReport, MAX_STYLESHEETS, canWriteBaseline, findStylesheets, writeBaseline } from './design/baseline.js';
 export { CHECKS_FILE, CheckStore, MAX_CHECK_RUNS } from './design/checkStore.js';
 export {
+  extractExportedComponents,
+  scanCodeComponents,
+  detectCodeComponentChanges
+} from './design/codeComponents.js';
+export {
   FIGMA_DIR,
   FIGMA_IMPORTS_DIR,
   FIGMA_LAYERS_FILE,
