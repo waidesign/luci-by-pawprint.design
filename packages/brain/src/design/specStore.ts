@@ -249,14 +249,14 @@ export class SpecStore {
     return out;
   }
 
-  /** Record rule provenance when a new rule is created or imported. */
-  recordRuleCreated(
+  /** Mutate an in-memory rules-meta map cleanly and validate without writing to disk. */
+  prepareRuleCreated(
+    fileData: RulesMetaFile,
     ruleFile: string,
     input: { origin: RuleOrigin; originDetail?: string; role: ReviewerRole; note?: string; at?: string }
   ): RuleMeta {
     const key = normalizeRuleKey(ruleFile);
     const at = input.at ?? nowIso();
-    const fileData = this.readRulesMetaFile();
     const existing = fileData.rules[key];
     const meta: RuleMeta = ruleMetaSchema.parse({
       origin: input.origin,
@@ -275,6 +275,16 @@ export class SpecStore {
       ]
     });
     fileData.rules[key] = meta;
+    return meta;
+  }
+
+  /** Record rule provenance when a new rule is created or imported. */
+  recordRuleCreated(
+    ruleFile: string,
+    input: { origin: RuleOrigin; originDetail?: string; role: ReviewerRole; note?: string; at?: string }
+  ): RuleMeta {
+    const fileData = this.readRulesMetaFile();
+    const meta = this.prepareRuleCreated(fileData, ruleFile, input);
     this.writeRulesMetaFile(fileData);
     return meta;
   }

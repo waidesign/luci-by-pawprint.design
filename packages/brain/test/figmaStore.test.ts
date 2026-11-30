@@ -353,4 +353,72 @@ describe('FigmaStore', () => {
     });
     expect(thirdImport.diffItems.some(i => i.group === 'local-overrides' && i.id.startsWith('diff:tok-ov:'))).toBe(true);
   });
+
+  it('importFrame is all-or-nothing on validation failure and mid-write failure ("Nothing was written")', () => {
+    const dir = makeProject();
+    const store = new FigmaStore(dir);
+
+    // 1. Validation failure before any writes: nothing is created on disk and message says "Nothing was written"
+    const brokenPayload = {
+      figma: { fileKey: FILE_KEY, frameNodeId: '30:544' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '30:544', name: 'Metrics Frame', type: 'FRAME' },
+        { id: '30:10', parentId: '30:544', name: 'Bad Node', type: 'TEXT', characters: 'forbidden layer text' }
+      ],
+      variables: []
+    };
+    expect(() => store.importFrame(brokenPayload)).toThrow(/Nothing was written/);
+    expect(fs.existsSync(path.join(dir, '.luci', 'design'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, '.luci', 'figma'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, '.luci', 'local', 'figma-questions.json'))).toBe(false);
+
+    // 2. Import Frame A cleanly so existing state is present on disk
+    store.importFrame(makePayload(24), {
+      now: '2026-12-01T10:00:00.000Z',
+      role: 'Designer'
+    });
+    const layersBefore = fs.readFileSync(store.layersFile, 'utf8');
+    const tokensBefore = fs.readFileSync(store.tokensFile, 'utf8');
+    const rulesMetaBefore = fs.readFileSync(new SpecStore(dir).metaFile, 'utf8');
+    const designFilesBefore = fs.readdirSync(path.join(dir, '.luci', 'design')).sort();
+    const systemColorBefore = fs.readFileSync(path.join(dir, '.luci', 'design', 'figma-com.system.spacing.design.md'), 'utf8');
+
+    // 3. Inject an I/O failure partway through writing Frame B (which also merges figma-com.system.spacing)
+    const origWrite = fs.writeFileSync.bind(fs);
+    let writeCount = 0;
+    const writeSpy = vi.spyOn(fs, 'writeFileSync').mockImplementation((...args: Parameters<typeof fs.writeFileSync>) => {
+      writeCount += 1;
+      if (writeCount >= 3) {
+        throw new Error('ENOSPC: simulated disk full');
+      }
+      return origWrite(...args);
+    });
+
+    const frameBPayload: FigmaImportPayload = {
+      figma: { fileKey: FILE_KEY, frameNodeId: '40:100', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '40:100', name: 'Pricing Frame', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 20 } },
+        { id: '40:11', parentId: '40:100', name: 'Pricing Card', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 16, padding: [20, 20, 20, 20] } },
+        { id: '40:12', parentId: '40:11', name: 'Price', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 18 } }
+      ],
+      variables: []
+    };
+
+    try {
+      expect(() => store.importFrame(frameBPayload, { now: '2026-12-01T11:00:00.000Z', role: 'Designer' }))
+        .toThrow(/Nothing was written/);
+    } finally {
+      writeSpy.mockRestore();
+    }
+
+    // Verify zero partial writes remain and Frame A files are byte-for-byte unchanged
+    expect(fs.readdirSync(path.join(dir, '.luci', 'design')).sort()).toEqual(designFilesBefore);
+    expect(fs.readFileSync(store.layersFile, 'utf8')).toBe(layersBefore);
+    expect(fs.readFileSync(store.tokensFile, 'utf8')).toBe(tokensBefore);
+    expect(fs.readFileSync(new SpecStore(dir).metaFile, 'utf8')).toBe(rulesMetaBefore);
+    expect(fs.readFileSync(path.join(dir, '.luci', 'design', 'figma-com.system.spacing.design.md'), 'utf8')).toBe(systemColorBefore);
+    expect(fs.existsSync(store.snapshotPath(FILE_KEY, '40:100'))).toBe(false);
+  });
 });

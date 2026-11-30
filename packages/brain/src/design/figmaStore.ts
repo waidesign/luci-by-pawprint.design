@@ -12,10 +12,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { MEMORY_FILES, PRODUCT } from '@luci-dev/format';
 import {
+  CAPTURE_EXTENSION,
   formatCapture,
   mergeFigmaSystemCaptures,
+  parseCapture,
+  parseCollection,
   parseTokens,
   readComponentFile,
+  rulesMetaFileSchema,
   toCaptureName,
   type ColorSystem,
   type SpacingSystem,
@@ -62,7 +66,7 @@ import { ensureLocalDir, memoryDir } from '../layout/brainLayout.js';
 import { readUserRole } from '../memory/userProfile.js';
 import { findStylesheets } from './baseline.js';
 import { scanCodeComponents } from './codeComponents.js';
-import { DesignStore } from './designStore.js';
+import { DESIGN_FILE_NAME, DesignStore, MAX_DESIGN_BYTES } from './designStore.js';
 import { SpecStore } from './specStore.js';
 
 export const FIGMA_DIR = 'figma';
@@ -341,12 +345,64 @@ export class FigmaStore {
     return next;
   }
 
-  private writeNormalizedToDesignStore(
+  private commitAtomicWrites(writes: readonly { filePath: string; content: string }[]): void {
+    if (writes.length === 0) return;
+    // Deduplicate writes keeping the final content per target path
+    const finalMap = new Map<string, string>();
+    for (const w of writes) finalMap.set(w.filePath, w.content);
+
+    const priorFiles: { filePath: string; prev: Buffer | null }[] = [];
+    const createdDirs: string[] = [];
+    const rootBoundary = path.resolve(memoryDir(this.projectDir));
+
+    const recordMissingDirs = (dirPath: string) => {
+      const abs = path.resolve(dirPath);
+      if (abs.length < rootBoundary.length) return;
+      if (fs.existsSync(abs)) return;
+      recordMissingDirs(path.dirname(abs));
+      if (!createdDirs.includes(abs)) createdDirs.push(abs);
+    };
+
+    for (const filePath of finalMap.keys()) {
+      const existed = fs.existsSync(filePath);
+      priorFiles.push({ filePath, prev: existed ? fs.readFileSync(filePath) : null });
+      recordMissingDirs(path.dirname(filePath));
+    }
+
+    try {
+      for (const [filePath, content] of finalMap.entries()) {
+        fs.mkdirSync(path.dirname(filePath), { recursive: true });
+        writeAtomic(filePath, content);
+      }
+    } catch (err) {
+      for (const entry of [...priorFiles].reverse()) {
+        try {
+          if (entry.prev !== null) {
+            fs.mkdirSync(path.dirname(entry.filePath), { recursive: true });
+            fs.writeFileSync(entry.filePath, entry.prev);
+          } else {
+            fs.rmSync(entry.filePath, { force: true });
+          }
+        } catch { /* best-effort rollback */ }
+      }
+      for (const dirPath of [...createdDirs].reverse()) {
+        try {
+          if (fs.existsSync(dirPath) && fs.readdirSync(dirPath).length === 0) {
+            fs.rmdirSync(dirPath);
+          }
+        } catch { /* best-effort cleanup */ }
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new FigmaError(msg.includes('Nothing was written') ? msg : `${msg} Nothing was written.`);
+    }
+  }
+
+  private prepareNormalizedDesignWrites(
     payload: FigmaImportPayload,
     layersFile: FigmaLayersFile,
     tokensFile: FigmaTokensFile,
     options: { now: string; role: ReviewerRole; dryRun: boolean }
-  ): string[] {
+  ): { writes: { filePath: string; content: string }[]; writtenPaths: string[] } {
     const fileLabel = sanitizeFigmaLabel(payload.figma.fileLabel ?? payload.figma.fileKey);
     const root = payload.nodes.find(n => n.id === payload.figma.frameNodeId);
     const frameLabel = sanitizeFigmaLabel(root?.name ?? payload.figma.frameNodeId);
@@ -378,24 +434,41 @@ export class FigmaStore {
         : {})
     });
 
-    const written: string[] = [];
+    const writes: { filePath: string; content: string }[] = [];
+    const writtenPaths: string[] = [];
     const designStore = new DesignStore(this.projectDir);
     const specStore = new SpecStore(this.projectDir);
+    const rulesMetaFile = structuredClone(specStore.readRulesMetaFile());
+    const pendingLayerMatches: { layerKey: string; rule: string }[] = [];
 
-    const saveCapture = (fileName: string, md: string) => {
+    const stageCapture = (fileName: string, md: string) => {
       if (options.dryRun) {
-        written.push(`${PRODUCT.projectDir}/${MEMORY_FILES.design}/${fileName}`);
+        writtenPaths.push(`${PRODUCT.projectDir}/${MEMORY_FILES.design}/${fileName}`);
         return;
       }
-      const res = designStore.save(fileName, md);
-      specStore.recordRuleCreated(fileName, {
+      if (!DESIGN_FILE_NAME.test(fileName) || !fileName.endsWith(CAPTURE_EXTENSION)) {
+        throw new FigmaError(`Not a capture file name: ${fileName}`);
+      }
+      const normalizedMd = md.endsWith('\n') ? md : `${md}\n`;
+      if (Buffer.byteLength(normalizedMd, 'utf8') > MAX_DESIGN_BYTES) {
+        throw new FigmaError(`${fileName} is larger than ${MAX_DESIGN_BYTES / 1024 / 1024} MB.`);
+      }
+      const parsed = fileName.includes('.collection.') ? parseCollection(normalizedMd) : parseCapture(normalizedMd);
+      if (!parsed.ok) {
+        throw new FigmaError(`${fileName} is not a capture file Luci can read: ${parsed.error}`);
+      }
+      if (!designStore.available) {
+        throw new FigmaError(`No ${PRODUCT.projectDir}/ in ${this.projectDir}. Run \`${PRODUCT.command} init\` there first.`);
+      }
+      specStore.prepareRuleCreated(rulesMetaFile, fileName, {
         origin: 'figma',
         originDetail,
         role: options.role,
         note: `Imported from Figma frame ${frameLabel}`,
         at: options.now
       });
-      written.push(res.path);
+      writes.push({ filePath: path.join(designStore.dir, fileName), content: normalizedMd });
+      writtenPaths.push(`${PRODUCT.projectDir}/${MEMORY_FILES.design}/${fileName}`);
     };
 
     for (const comp of normalized.components) {
@@ -407,20 +480,14 @@ export class FigmaStore {
           md = replacePropertyInMarkdown(md, ov.part, ov.property, ov.localValue);
         }
       }
-      saveCapture(comp.fileName, md);
+      stageCapture(comp.fileName, md);
       if (layerEntry) {
-        layerEntry.match = {
-          how: layerEntry.match?.how ?? 'asked',
-          ...(layerEntry.match?.code ? { code: layerEntry.match.code } : {}),
-          rule: comp.fileName,
-          confirmedByRole: layerEntry.match?.confirmedByRole ?? options.role,
-          confirmedAt: layerEntry.match?.confirmedAt ?? options.now
-        };
+        pendingLayerMatches.push({ layerKey: comp.layerKey, rule: comp.fileName });
       }
     }
 
     if (normalized.section) {
-      saveCapture(normalized.section.fileName, formatCapture(normalized.section.capture, { units: 'px', colors: 'hex' }));
+      stageCapture(normalized.section.fileName, formatCapture(normalized.section.capture, { units: 'px', colors: 'hex' }));
     }
 
     // Merge figma-com.system.* files across all imported snapshots instead of replacing earlier imports
@@ -437,7 +504,7 @@ export class FigmaStore {
     ] as TypographySystem[];
     if (allTypo.length > 0) {
       const mergedTypo = mergeFigmaSystemCaptures(allTypo, { captured: options.now.slice(0, 10) });
-      saveCapture(figmaCaptureFileName('system', 'typography'), formatCapture(mergedTypo, { units: 'px', colors: 'hex' }));
+      stageCapture(figmaCaptureFileName('system', 'typography'), formatCapture(mergedTypo, { units: 'px', colors: 'hex' }));
     }
 
     const allColor = [
@@ -446,7 +513,7 @@ export class FigmaStore {
     ] as ColorSystem[];
     if (allColor.length > 0) {
       const mergedColor = mergeFigmaSystemCaptures(allColor, { captured: options.now.slice(0, 10) });
-      saveCapture(figmaCaptureFileName('system', 'color'), formatCapture(mergedColor, { units: 'px', colors: 'hex' }));
+      stageCapture(figmaCaptureFileName('system', 'color'), formatCapture(mergedColor, { units: 'px', colors: 'hex' }));
     }
 
     const allSpacing = [
@@ -455,16 +522,46 @@ export class FigmaStore {
     ] as SpacingSystem[];
     if (allSpacing.length > 0) {
       const mergedSpacing = mergeFigmaSystemCaptures(allSpacing, { captured: options.now.slice(0, 10) });
-      saveCapture(figmaCaptureFileName('system', 'spacing'), formatCapture(mergedSpacing, { units: 'px', colors: 'hex' }));
+      stageCapture(figmaCaptureFileName('system', 'spacing'), formatCapture(mergedSpacing, { units: 'px', colors: 'hex' }));
     }
 
-    return written;
+    if (!options.dryRun && writes.length > 0) {
+      const validMeta = rulesMetaFileSchema.parse(rulesMetaFile);
+      writes.push({ filePath: specStore.metaFile, content: `${JSON.stringify(validMeta, null, 2)}\n` });
+    }
+
+    for (const pm of pendingLayerMatches) {
+      const layerEntry = layersFile.layers[pm.layerKey];
+      if (!layerEntry) continue;
+      layerEntry.match = {
+        how: layerEntry.match?.how ?? 'asked',
+        ...(layerEntry.match?.code ? { code: layerEntry.match.code } : {}),
+        rule: pm.rule,
+        confirmedByRole: layerEntry.match?.confirmedByRole ?? options.role,
+        confirmedAt: layerEntry.match?.confirmedAt ?? options.now
+      };
+    }
+
+    return { writes, writtenPaths };
+  }
+
+  private writeNormalizedToDesignStore(
+    payload: FigmaImportPayload,
+    layersFile: FigmaLayersFile,
+    tokensFile: FigmaTokensFile,
+    options: { now: string; role: ReviewerRole; dryRun: boolean }
+  ): string[] {
+    const prepared = this.prepareNormalizedDesignWrites(payload, layersFile, tokensFile, options);
+    if (!options.dryRun) {
+      this.commitAtomicWrites(prepared.writes);
+    }
+    return prepared.writtenPaths;
   }
 
   /**
    * Import (first run) or re-import (subsequent run) a validated Figma payload into `.luci/`.
-   * Never calls Figma or any remote host; on re-import, holds changes in `figma-pending.json`
-   * until the person accepts or rejects each item.
+   * All-or-nothing: validates and builds every output in memory before writing anything, and rolls
+   * back partial writes on error ("Nothing was written").
    */
   importFrame(
     rawPayload: unknown,
@@ -476,189 +573,199 @@ export class FigmaStore {
       role?: ReviewerRole;
     } = {}
   ): FigmaImportReport {
-    this.assertAvailable();
-    const validated = validateFigmaPayload(rawPayload);
-    if (!validated.ok) {
-      throw new FigmaError(validated.error);
-    }
-    const payload = validated.value;
-    const now = options.now ?? new Date().toISOString();
-    const dryRun = Boolean(options.dryRun);
-    const role = options.role ?? readUserRole();
-    const fileKey = payload.figma.fileKey;
-    const frameId = normalizeFrameNodeId(payload.figma.frameNodeId);
-    const fileLabel = sanitizeFigmaLabel(payload.figma.fileLabel ?? fileKey);
-    const root = payload.nodes.find(n => n.id === frameId);
-    const frameLabel = sanitizeFigmaLabel(root?.name ?? frameId);
+    try {
+      this.assertAvailable();
+      const validated = validateFigmaPayload(rawPayload);
+      if (!validated.ok) {
+        throw new FigmaError(validated.error);
+      }
+      const payload = validated.value;
+      const now = options.now ?? new Date().toISOString();
+      const dryRun = Boolean(options.dryRun);
+      const role = options.role ?? readUserRole();
+      const fileKey = payload.figma.fileKey;
+      const frameId = normalizeFrameNodeId(payload.figma.frameNodeId);
+      const fileLabel = sanitizeFigmaLabel(payload.figma.fileLabel ?? fileKey);
+      const root = payload.nodes.find(n => n.id === frameId);
+      const frameLabel = sanitizeFigmaLabel(root?.name ?? frameId);
 
-    const prevSnapshot = this.readSnapshot(fileKey, frameId);
-    const layersFile = this.readLayers();
-    const prevTokens = this.readTokens();
+      const prevSnapshot = this.readSnapshot(fileKey, frameId);
+      const layersFile = structuredClone(this.readLayers());
+      const prevTokens = structuredClone(this.readTokens());
 
-    // Re-import path: frame already imported previously -> compute diff, never silently overwrite values
-    if (prevSnapshot) {
-      const diff = computeFigmaReimportDiff(prevSnapshot, payload, layersFile, prevTokens, { now });
+      // Re-import path: frame already imported previously -> compute diff, never silently overwrite values
+      if (prevSnapshot) {
+        const diff = computeFigmaReimportDiff(prevSnapshot, payload, layersFile, prevTokens, { now });
 
-      // Apply automatic silent updates ONLY for Renamed (same ID, new label) and mark Orphaned -> No rule
-      let layersDirty = false;
-      let tokensDirty = false;
-      for (const item of diff.items) {
-        if (item.group === 'renamed' && item.after) {
-          if (layersFile.layers[item.targetKey]) {
-            const le = layersFile.layers[item.targetKey]!;
-            if (le.label !== item.after) {
-              le.labelHistory.push(le.label);
-              le.label = item.after;
-              layersDirty = true;
+        // Apply automatic silent updates ONLY for Renamed (same ID, new label) and mark Orphaned -> No rule
+        let layersDirty = false;
+        let tokensDirty = false;
+        for (const item of diff.items) {
+          if (item.group === 'renamed' && item.after) {
+            if (layersFile.layers[item.targetKey]) {
+              const le = layersFile.layers[item.targetKey]!;
+              if (le.label !== item.after) {
+                le.labelHistory.push(le.label);
+                le.label = item.after;
+                layersDirty = true;
+              }
+            } else if (prevTokens.tokens[item.targetKey]) {
+              const te = prevTokens.tokens[item.targetKey]!;
+              if (te.label !== item.after) {
+                te.labelHistory.push(te.label);
+                te.label = item.after;
+                tokensDirty = true;
+              }
             }
-          } else if (prevTokens.tokens[item.targetKey]) {
-            const te = prevTokens.tokens[item.targetKey]!;
-            if (te.label !== item.after) {
-              te.labelHistory.push(te.label);
-              te.label = item.after;
+          } else if (item.group === 'needs-match') {
+            if (layersFile.layers[item.targetKey]) {
+              layersFile.layers[item.targetKey]!.status = 'orphaned';
+              layersDirty = true;
+            } else if (prevTokens.tokens[item.targetKey]) {
+              prevTokens.tokens[item.targetKey]!.status = 'orphaned';
               tokensDirty = true;
             }
           }
-        } else if (item.group === 'needs-match') {
-          if (layersFile.layers[item.targetKey]) {
-            layersFile.layers[item.targetKey]!.status = 'orphaned';
-            layersDirty = true;
-          } else if (prevTokens.tokens[item.targetKey]) {
-            prevTokens.tokens[item.targetKey]!.status = 'orphaned';
-            tokensDirty = true;
+        }
+
+        const pendingWrites: { filePath: string; content: string }[] = [];
+        if (layersDirty) {
+          const validLayers = figmaLayersFileSchema.parse(layersFile);
+          pendingWrites.push({ filePath: this.layersFile, content: `${JSON.stringify(validLayers, null, 2)}\n` });
+        }
+        if (tokensDirty) {
+          const validTokens = figmaTokensFileSchema.parse(prevTokens);
+          pendingWrites.push({ filePath: this.tokensFile, content: `${JSON.stringify(validTokens, null, 2)}\n` });
+        }
+        const validDiff = figmaPendingDiffSchema.parse(diff);
+        pendingWrites.push({ filePath: this.pendingFile, content: `${JSON.stringify(validDiff, null, 2)}\n` });
+
+        if (!dryRun) {
+          this.commitAtomicWrites(pendingWrites);
+        }
+
+        return {
+          ok: true,
+          dryRun,
+          isReimport: true,
+          fileKey,
+          frameNodeId: frameId,
+          fileLabel,
+          frameLabel,
+          writtenFiles: [],
+          questionsCount: this.readQuestions().questions.length,
+          questions: [],
+          matchedByName: [],
+          matchedByCodeConnect: [],
+          diffSummary: formatFigmaDiffSummary(diff.items),
+          diffItems: diff.items,
+          notes: []
+        };
+      }
+
+      // First import path
+      const questions: FigmaQuestion[] = [];
+      const dupOffer = detectDuplicateFileOffer(layersFile, payload);
+      if (dupOffer) questions.push(dupOffer.question);
+
+      const projectTokens = options.projectTokens ?? this.collectProjectTokens();
+      const tokenRes = matchFigmaTokens(payload, projectTokens, { existing: prevTokens, now });
+      questions.push(...tokenRes.questions);
+
+      const groupProposals = proposeSameNameGroups(payload, layersFile, now);
+      for (const gp of groupProposals) questions.push(gp.question);
+
+      const codeCandidates = options.codeCandidates ?? scanCodeComponents(this.projectDir);
+      const layerRes = matchLayersFirstPass(payload, codeCandidates, layersFile, now);
+
+      const takenRuleFiles = this.collectTakenRuleFiles(layersFile);
+      const existingSectionRule = layersFile.files[fileKey]?.frames[frameId]?.sectionRule;
+      const sectionRule = existingSectionRule ?? this.allocateUniqueRuleFile('section', frameLabel, takenRuleFiles);
+      takenRuleFiles.add(sectionRule);
+
+      // Ensure file & frame record exists with unique section rule filename
+      layersFile.files[fileKey] = {
+        label: fileLabel,
+        frames: {
+          ...(layersFile.files[fileKey]?.frames ?? {}),
+          [frameId]: {
+            label: frameLabel,
+            importedAt: now,
+            sectionRule
           }
         }
-      }
-
-      if (!dryRun) {
-        if (layersDirty) this.writeLayers(layersFile);
-        if (tokensDirty) this.writeTokens(prevTokens);
-        this.writePendingDiff(diff);
-      }
-
-      return {
-        ok: true,
-        dryRun,
-        isReimport: true,
-        fileKey,
-        frameNodeId: frameId,
-        fileLabel,
-        frameLabel,
-        writtenFiles: [],
-        questionsCount: this.readQuestions().questions.length,
-        questions: [],
-        matchedByName: [],
-        matchedByCodeConnect: [],
-        diffSummary: formatFigmaDiffSummary(diff.items),
-        diffItems: diff.items,
-        notes: []
       };
-    }
 
-    // First import path
-    const questions: FigmaQuestion[] = [];
-    const dupOffer = detectDuplicateFileOffer(layersFile, payload);
-    if (dupOffer) questions.push(dupOffer.question);
+      const matchedByName: FigmaImportReport['matchedByName'] = [];
+      const matchedByCodeConnect: FigmaImportReport['matchedByCodeConnect'] = [];
+      const nextRuleFile = (label: string) => this.allocateUniqueRuleFile('component', label, takenRuleFiles);
 
-    const projectTokens = options.projectTokens ?? this.collectProjectTokens();
-    const tokenRes = matchFigmaTokens(payload, projectTokens, { existing: prevTokens, now });
-    questions.push(...tokenRes.questions);
-
-    const groupProposals = proposeSameNameGroups(payload, layersFile, now);
-    for (const gp of groupProposals) questions.push(gp.question);
-
-    const codeCandidates = options.codeCandidates ?? scanCodeComponents(this.projectDir);
-    const layerRes = matchLayersFirstPass(payload, codeCandidates, layersFile, now);
-
-    const takenRuleFiles = this.collectTakenRuleFiles(layersFile);
-    const existingSectionRule = layersFile.files[fileKey]?.frames[frameId]?.sectionRule;
-    const sectionRule = existingSectionRule ?? this.allocateUniqueRuleFile('section', frameLabel, takenRuleFiles);
-    takenRuleFiles.add(sectionRule);
-
-    // Ensure file & frame record exists with unique section rule filename
-    layersFile.files[fileKey] = {
-      label: fileLabel,
-      frames: {
-        ...(layersFile.files[fileKey]?.frames ?? {}),
-        [frameId]: {
-          label: frameLabel,
-          importedAt: now,
-          sectionRule
-        }
-      }
-    };
-
-    const matchedByName: FigmaImportReport['matchedByName'] = [];
-    const matchedByCodeConnect: FigmaImportReport['matchedByCodeConnect'] = [];
-    const nextRuleFile = (label: string) => this.allocateUniqueRuleFile('component', label, takenRuleFiles);
-
-    for (const m of layerRes.matched) {
-      const label = sanitizeFigmaLabel(m.node.component?.name ?? m.node.name);
-      const existingLayer = layersFile.layers[m.layerKey];
-      const ruleFile = existingLayer?.match?.rule ?? nextRuleFile(label);
-      const entry: FigmaLayerEntry = {
-        kind: m.node.component?.remote ? 'component' : 'node',
-        fileKey,
-        nodeId: m.node.id,
-        ...(m.node.component?.key ? { componentKey: m.node.component.key } : {}),
-        frame: frameId,
-        label,
-        labelHistory: [],
-        signature: computeStructureSignature(payload.nodes, m.node.id),
-        status: 'matched',
-        match: {
-          how: m.how,
-          code: {
-            component: m.component,
-            ...(m.file ? { file: m.file } : {}),
-            ...(m.selector ? { selector: m.selector } : {})
+      for (const m of layerRes.matched) {
+        const label = sanitizeFigmaLabel(m.node.component?.name ?? m.node.name);
+        const existingLayer = layersFile.layers[m.layerKey];
+        const ruleFile = existingLayer?.match?.rule ?? nextRuleFile(label);
+        const entry: FigmaLayerEntry = {
+          kind: m.node.component?.remote ? 'component' : 'node',
+          fileKey,
+          nodeId: m.node.id,
+          ...(m.node.component?.key ? { componentKey: m.node.component.key } : {}),
+          frame: frameId,
+          label,
+          labelHistory: [],
+          signature: computeStructureSignature(payload.nodes, m.node.id),
+          status: 'matched',
+          match: {
+            how: m.how,
+            code: {
+              component: m.component,
+              ...(m.file ? { file: m.file } : {}),
+              ...(m.selector ? { selector: m.selector } : {})
+            },
+            rule: ruleFile,
+            confirmedByRole: role,
+            confirmedAt: now
           },
-          rule: ruleFile,
-          confirmedByRole: role,
-          confirmedAt: now
-        },
-        overrides: []
-      };
-      layersFile.layers[m.layerKey] = entry;
-      if (m.how === 'code-connect') matchedByCodeConnect.push({ layerKey: m.layerKey, label, component: m.component });
-      else matchedByName.push({ layerKey: m.layerKey, label, component: m.component });
-    }
+          overrides: []
+        };
+        layersFile.layers[m.layerKey] = entry;
+        if (m.how === 'code-connect') matchedByCodeConnect.push({ layerKey: m.layerKey, label, component: m.component });
+        else matchedByName.push({ layerKey: m.layerKey, label, component: m.component });
+      }
 
-    for (const u of layerRes.unmatched) {
-      const label = sanitizeFigmaLabel(u.node.component?.name ?? u.node.name);
-      const existing = layersFile.layers[u.layerKey];
-      const ruleFile = existing?.match?.rule ?? nextRuleFile(label);
-      layersFile.layers[u.layerKey] = existing ?? {
-        kind: u.node.component?.remote ? 'component' : 'node',
-        fileKey,
-        nodeId: u.node.id,
-        ...(u.node.component?.key ? { componentKey: u.node.component.key } : {}),
-        frame: frameId,
-        label,
-        labelHistory: [],
-        signature: computeStructureSignature(payload.nodes, u.node.id),
-        status: 'unmatched',
-        match: {
-          how: 'asked',
-          rule: ruleFile,
-          confirmedByRole: role,
-          confirmedAt: now
-        },
-        overrides: []
-      };
-      questions.push(u.question);
-    }
+      for (const u of layerRes.unmatched) {
+        const label = sanitizeFigmaLabel(u.node.component?.name ?? u.node.name);
+        const existing = layersFile.layers[u.layerKey];
+        const ruleFile = existing?.match?.rule ?? nextRuleFile(label);
+        layersFile.layers[u.layerKey] = existing ?? {
+          kind: u.node.component?.remote ? 'component' : 'node',
+          fileKey,
+          nodeId: u.node.id,
+          ...(u.node.component?.key ? { componentKey: u.node.component.key } : {}),
+          frame: frameId,
+          label,
+          labelHistory: [],
+          signature: computeStructureSignature(payload.nodes, u.node.id),
+          status: 'unmatched',
+          match: {
+            how: 'asked',
+            rule: ruleFile,
+            confirmedByRole: role,
+            confirmedAt: now
+          },
+          overrides: []
+        };
+        questions.push(u.question);
+      }
 
-    const writtenFiles = this.writeNormalizedToDesignStore(payload, layersFile, tokenRes.tokensFile, {
-      now,
-      role,
-      dryRun
-    });
+      const prepared = this.prepareNormalizedDesignWrites(payload, layersFile, tokenRes.tokensFile, {
+        now,
+        role,
+        dryRun
+      });
 
-    if (!dryRun) {
-      this.writeLayers(layersFile);
-      this.writeTokens(tokenRes.tokensFile);
-      this.writeSnapshot({
+      const validLayers = figmaLayersFileSchema.parse(layersFile);
+      const validTokens = figmaTokensFileSchema.parse(tokenRes.tokensFile);
+      const validSnapshot = figmaImportSnapshotSchema.parse({
         version: 1,
         fileKey,
         frameNodeId: frameId,
@@ -667,26 +774,43 @@ export class FigmaStore {
         importedAt: now,
         payload
       });
-      this.writeQuestions(this.mergeQuestions(questions));
-    }
+      const validQuestions = figmaQuestionsFileSchema.parse(this.mergeQuestions(questions));
 
-    return {
-      ok: true,
-      dryRun,
-      isReimport: false,
-      fileKey,
-      frameNodeId: frameId,
-      fileLabel,
-      frameLabel,
-      writtenFiles,
-      questionsCount: questions.length,
-      questions,
-      matchedByName,
-      matchedByCodeConnect,
-      diffSummary: `Imported ${writtenFiles.length} design file${writtenFiles.length === 1 ? '' : 's'} from ${frameLabel}.`,
-      diffItems: [],
-      notes: tokenRes.notes
-    };
+      if (!dryRun) {
+        const allWrites: { filePath: string; content: string }[] = [
+          ...prepared.writes,
+          { filePath: this.layersFile, content: `${JSON.stringify(validLayers, null, 2)}\n` },
+          { filePath: this.tokensFile, content: `${JSON.stringify(validTokens, null, 2)}\n` },
+          {
+            filePath: this.snapshotPath(validSnapshot.fileKey, validSnapshot.frameNodeId),
+            content: `${JSON.stringify(validSnapshot, null, 2)}\n`
+          },
+          { filePath: this.questionsFile, content: `${JSON.stringify(validQuestions, null, 2)}\n` }
+        ];
+        this.commitAtomicWrites(allWrites);
+      }
+
+      return {
+        ok: true,
+        dryRun,
+        isReimport: false,
+        fileKey,
+        frameNodeId: frameId,
+        fileLabel,
+        frameLabel,
+        writtenFiles: prepared.writtenPaths,
+        questionsCount: questions.length,
+        questions,
+        matchedByName,
+        matchedByCodeConnect,
+        diffSummary: `Imported ${prepared.writtenPaths.length} design file${prepared.writtenPaths.length === 1 ? '' : 's'} from ${frameLabel}.`,
+        diffItems: [],
+        notes: tokenRes.notes
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new FigmaError(msg.includes('Nothing was written') ? msg : `${msg} Nothing was written.`);
+    }
   }
 
   /** Answer one waiting question (from devtool UI or `luci figma answer` CLI; never called by agents over MCP). */
