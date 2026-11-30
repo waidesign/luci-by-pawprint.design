@@ -318,6 +318,43 @@ export interface RunUpgradeOptions {
   runner?: CommandRunner;
 }
 
+const LUCI_CLI_BIN_SHIMS = new Set([
+  'luci',
+  'luci.cmd',
+  'luci.ps1',
+  'luci-dev',
+  'luci-dev.cmd',
+  'luci-dev.ps1'
+]);
+
+/**
+ * Return true ONLY when npm's EEXIST error explicitly names Luci's own CLI
+ * command shims (`luci`, `luci-dev`, with optional `.cmd`/`.ps1` extension).
+ * Any collision on another package's file — or an unparseable EEXIST output —
+ * returns false so `--force` never overwrites unrelated binaries.
+ */
+export function isLuciBinEexist(output: string): boolean {
+  if (!/\bEEXIST\b|file already exists/i.test(output)) return false;
+
+  const paths: string[] = [];
+  for (const rawLine of output.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    const match =
+      line.match(/^(?:npm\s+(?:error|ERR!)\s+)?path\s+(.+)$/i) ??
+      line.match(/^(?:npm\s+(?:error|ERR!)\s+)?File exists:\s*(.+)$/i);
+    if (match?.[1]) {
+      const cleaned = match[1].trim().replace(/^['"`]|['"`]$/g, '');
+      if (cleaned) paths.push(cleaned);
+    }
+  }
+  if (paths.length === 0) return false;
+
+  return paths.every((p) => {
+    const base = p.split(/[\\/]/).filter(Boolean).pop()?.toLowerCase() ?? '';
+    return LUCI_CLI_BIN_SHIMS.has(base);
+  });
+}
+
 /**
  * Upgrade the globally installed `@luci-dev/cli` package via npm/pnpm.
  * Refuses to overwrite a local monorepo dev checkout and returns the manual command cleanly.
@@ -340,14 +377,17 @@ export function runCliUpgrade(options: RunUpgradeOptions = {}): UpgradeResult {
 
   let res = runner(cmd, args);
   if ((res.error || res.status !== 0) && install.kind === 'npm') {
+    let retryArgs = args;
     const firstErr = `${res.error?.message ?? ''}\n${res.stderr}\n${res.stdout}`;
     if (/\bETARGET\b|No matching version found/i.test(firstErr)) {
-      res = runner(cmd, [...args, '--prefer-online']);
+      retryArgs = [...retryArgs, '--prefer-online'];
+      res = runner(cmd, retryArgs);
     }
     if (res.error || res.status !== 0) {
       const nextErr = `${res.error?.message ?? ''}\n${res.stderr}\n${res.stdout}`;
-      if (/\bEEXIST\b|file already exists/i.test(nextErr)) {
-        res = runner(cmd, [...args, '--force']);
+      if (isLuciBinEexist(nextErr)) {
+        retryArgs = [...retryArgs, '--force'];
+        res = runner(cmd, retryArgs);
       }
     }
   }

@@ -160,6 +160,7 @@ export {
   detectInstallMethod,
   formatReleaseNotesExcerpt,
   isUpdateCheckEnvDisabled,
+  isLuciBinEexist,
   getUpdateStatus,
   runCliUpgrade
 } from './updates/updateChecker.js';

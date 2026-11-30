@@ -7,6 +7,7 @@ import {
   compareSemver,
   detectInstallMethod,
   getUpdateStatus,
+  isLuciBinEexist,
   readUpdateCache,
   readUpdatePreferences,
   readUserRole,
@@ -186,5 +187,75 @@ describe('updateChecker & user update preferences', () => {
       'npm install -g @luci-dev/cli@0.7.0',
       'npm install -g @luci-dev/cli@0.7.0 --prefer-online'
     ]);
+
+    // Preserves --prefer-online when ETARGET is followed by a Luci-shim EEXIST
+    const comboCalls: string[] = [];
+    const comboRes = runCliUpgrade({
+      homeDir: home,
+      entryFile: globalEntry,
+      targetVersion: '0.7.0',
+      runner: (cmd, args) => {
+        comboCalls.push(`${cmd} ${args.join(' ')}`);
+        if (!args.includes('--prefer-online')) {
+          return { status: 1, stdout: '', stderr: 'npm error code ETARGET\nnpm error No matching version found' };
+        }
+        if (!args.includes('--force')) {
+          return {
+            status: 1,
+            stdout: '',
+            stderr: 'npm error code EEXIST\nnpm error path C:\\Users\\dev\\bin\\luci.ps1\nnpm error File exists: C:\\Users\\dev\\bin\\luci.ps1'
+          };
+        }
+        return { status: 0, stdout: 'added 1 package', stderr: '' };
+      }
+    });
+    expect(comboRes.ok).toBe(true);
+    expect(comboCalls).toEqual([
+      'npm install -g @luci-dev/cli@0.7.0',
+      'npm install -g @luci-dev/cli@0.7.0 --prefer-online',
+      'npm install -g @luci-dev/cli@0.7.0 --prefer-online --force'
+    ]);
+
+    // Refuses --force when EEXIST names another package's command file
+    const otherCalls: string[] = [];
+    const otherRes = runCliUpgrade({
+      homeDir: home,
+      entryFile: globalEntry,
+      targetVersion: '0.7.0',
+      runner: (cmd, args) => {
+        otherCalls.push(`${cmd} ${args.join(' ')}`);
+        return {
+          status: 1,
+          stdout: '',
+          stderr: 'npm error code EEXIST\nnpm error path /usr/local/bin/other-tool\nnpm error File exists: /usr/local/bin/other-tool'
+        };
+      }
+    });
+    expect(otherRes.ok).toBe(false);
+    expect(otherCalls).toEqual(['npm install -g @luci-dev/cli@0.7.0']);
+
+    // Refuses --force when EEXIST does not report a conflicting path
+    const bareCalls: string[] = [];
+    const bareRes = runCliUpgrade({
+      homeDir: home,
+      entryFile: globalEntry,
+      targetVersion: '0.7.0',
+      runner: (cmd, args) => {
+        bareCalls.push(`${cmd} ${args.join(' ')}`);
+        return { status: 1, stdout: '', stderr: 'npm error code EEXIST\nnpm error EEXIST: file already exists' };
+      }
+    });
+    expect(bareRes.ok).toBe(false);
+    expect(bareCalls).toEqual(['npm install -g @luci-dev/cli@0.7.0']);
+  });
+
+  it('isLuciBinEexist only matches Luci CLI command shims', () => {
+    expect(isLuciBinEexist('npm error code EEXIST\nnpm error path C:\\bin\\luci.ps1\nnpm error File exists: C:\\bin\\luci.ps1')).toBe(true);
+    expect(isLuciBinEexist('npm error code EEXIST\nnpm error path C:\\bin\\luci.cmd')).toBe(true);
+    expect(isLuciBinEexist('npm ERR! code EEXIST\nnpm ERR! path /usr/local/bin/luci')).toBe(true);
+    expect(isLuciBinEexist('npm ERR! code EEXIST\nnpm ERR! File exists: /usr/local/bin/luci-dev')).toBe(true);
+    expect(isLuciBinEexist('npm error code EEXIST\nnpm error path C:\\Users\\me\\luci\\other-tool.ps1')).toBe(false);
+    expect(isLuciBinEexist('npm error code EEXIST\nnpm error path /usr/local/bin/luci\nnpm error File exists: /usr/local/bin/other-tool')).toBe(false);
+    expect(isLuciBinEexist('npm error code EEXIST\nnpm error EEXIST: file already exists')).toBe(false);
   });
 });
