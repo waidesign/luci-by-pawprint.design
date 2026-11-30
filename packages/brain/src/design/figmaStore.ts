@@ -681,17 +681,31 @@ export class FigmaStore {
         const srcKey = q.targetId;
         for (const [key, srcLayer] of Object.entries(layersFile.layers)) {
           if (srcLayer.fileKey !== srcKey) continue;
+          if (key.startsWith('component:')) {
+            // Remote library component entries are shared across files; keep their original fileKey intact
+            continue;
+          }
           const dstKey = key.startsWith('node:')
             ? `node:${q.fileKey}:${srcLayer.nodeId}`
             : key;
-          layersFile.layers[dstKey] = { ...srcLayer, fileKey: q.fileKey };
+          if (dstKey === key) continue;
+          const existingDst = layersFile.layers[dstKey];
+          const ruleFile = existingDst?.match?.rule ?? srcLayer.match?.rule;
+          layersFile.layers[dstKey] = {
+            ...srcLayer,
+            fileKey: q.fileKey,
+            ...(srcLayer.match && ruleFile ? {
+              match: { ...srcLayer.match, rule: ruleFile }
+            } : {})
+          };
+          if (srcLayer.match?.code?.selector && ruleFile) {
+            this.patchRuleFrontmatterSelector(ruleFile, srcLayer.match.code.selector);
+          }
         }
         for (const [tk, srcTok] of Object.entries(tokensFile.tokens)) {
-          if (srcTok.fileKey !== srcKey || !srcTok.remote && !tk.startsWith('var:')) continue;
-          if (srcTok.fileKey === srcKey && !srcTok.remote) {
-            const dstTk = `var:${q.fileKey}:${srcTok.id}`;
-            tokensFile.tokens[dstTk] = { ...srcTok, fileKey: q.fileKey };
-          }
+          if (srcTok.fileKey !== srcKey || srcTok.remote || !tk.startsWith('var:')) continue;
+          const dstTk = `var:${q.fileKey}:${srcTok.id}`;
+          tokensFile.tokens[dstTk] = { ...srcTok, fileKey: q.fileKey };
         }
         this.writeLayers(layersFile);
         this.writeTokens(tokensFile);

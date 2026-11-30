@@ -138,4 +138,52 @@ describe('FigmaStore', () => {
 
     expect(fetchSpy).not.toHaveBeenCalled();
   });
+
+  it('does not rewrite fileKey on component:<key> entries when reusing matches on a duplicate file (Fix 12)', () => {
+    const dir = makeProject();
+    const store = new FigmaStore(dir);
+    const dupKey = 'ZzYyXxWwVvUuTtSsRrQqPp12';
+    const remoteCompKey = 'b'.repeat(40);
+
+    const makeRemotePayload = (fk: string): FigmaImportPayload => ({
+      figma: { fileKey: fk, frameNodeId: '30:544', fileLabel: 'Design System' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '30:544', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } },
+        {
+          id: '30:10',
+          parentId: '30:544',
+          name: 'Stat Card',
+          type: 'FRAME',
+          layout: { mode: 'VERTICAL', gap: 8 }
+        },
+        {
+          id: '30:20',
+          parentId: '30:544',
+          name: 'Remote Badge',
+          type: 'INSTANCE',
+          component: { key: remoteCompKey, name: 'RemoteBadge', remote: true },
+          codeConnect: { componentName: 'RemoteBadge', source: 'src/RemoteBadge.tsx' }
+        },
+        { id: '30:11', parentId: '30:10', name: 'Stat Label', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } }
+      ],
+      variables: []
+    });
+
+    store.importFrame(makeRemotePayload(FILE_KEY), { codeCandidates: [], now: '2026-12-01T10:00:00.000Z' });
+    const compKey = `component:${remoteCompKey}`;
+    expect(store.readLayers().layers[compKey]?.fileKey).toBe(FILE_KEY);
+
+    // Import duplicate file -> offers reuse question -> answer reuse
+    const dupReport = store.importFrame(makeRemotePayload(dupKey), { codeCandidates: [], now: '2026-12-01T10:05:00.000Z' });
+    const dupQ = dupReport.questions.find(q => q.kind === 'duplicate-file')!;
+    expect(dupQ).toBeDefined();
+    store.answerQuestion({ questionId: dupQ.id, optionId: 'reuse', role: 'Designer' });
+
+    const layersAfter = store.readLayers();
+    // component:<key> MUST preserve original fileKey
+    expect(layersAfter.layers[compKey]?.fileKey).toBe(FILE_KEY);
+    // File-scoped node:<dupKey>:30:10 gets dupKey
+    expect(layersAfter.layers[`node:${dupKey}:30:10`]?.fileKey).toBe(dupKey);
+  });
 });
