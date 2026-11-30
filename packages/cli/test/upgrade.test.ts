@@ -1,6 +1,8 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readUpdatePreferences, writeUpdatePreferences, type FetchLike } from '@luci-dev/brain';
 import { run } from '../src/index.js';
@@ -165,5 +167,52 @@ describe('luci upgrade & update prompts', () => {
     fOff.ctx.entryFile = GLOBAL_NPM_ENTRY;
     await maybePromptForUpdate(fOff.ctx);
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('extracts CHANGELOG.md version sections and displays all excerpted lines in luci upgrade', async () => {
+    const scriptPath = fileURLToPath(new URL('../../../scripts/release-notes.mjs', import.meta.url));
+    const changelogPath = fileURLToPath(new URL('../../../CHANGELOG.md', import.meta.url));
+    const r071 = spawnSync(process.execPath, [scriptPath, '0.7.1', '--changelog', changelogPath], { encoding: 'utf8' });
+    expect(r071.status).toBe(0);
+    expect(r071.stdout).toContain('Safer Windows & stale-cache CLI upgrades');
+    expect(r071.stdout).not.toContain('## 0.7.0');
+    const rMissing = spawnSync(process.execPath, [scriptPath, '9.9.9', '--changelog', changelogPath], { encoding: 'utf8' });
+    expect(rMissing.status).toBe(0);
+    expect(rMissing.stdout.trim()).toBe('');
+
+    const dir = tempProject();
+    // Multi-line release (> 8 lines) shows every excerpted line under What's new
+    const longNotes = [
+      '### Fixes',
+      '- **Line 1:** First change',
+      '- **Line 2:** Second change',
+      '- **Line 3:** Third change',
+      '- **Line 4:** Fourth change',
+      '- **Line 5:** Fifth change',
+      '- **Line 6:** Sixth change',
+      '- **Line 7:** Seventh change',
+      '- **Line 8:** Eighth change',
+      '- **Line 9:** Ninth change',
+      '- **Line 10:** Tenth change'
+    ].join('\n');
+
+    const fLong = fakeContext(dir);
+    fLong.ctx.fetchImpl = fakeFetch('9.9.0', longNotes);
+    fLong.ctx.entryFile = GLOBAL_NPM_ENTRY;
+    expect(await run(['upgrade', '--notes'], fLong.ctx)).toBe(0);
+    expect(fLong.text()).toContain("What's new:");
+    expect(fLong.text()).toContain('Tenth change');
+    expect(fLong.text()).not.toContain('**Line 1:**');
+
+    // Releases that only contain GitHub's Full Changelog link don't print a redundant What's new block
+    const fBoilerplate = fakeContext(dir);
+    fBoilerplate.ctx.fetchImpl = fakeFetch(
+      '9.9.1',
+      '**Full Changelog**: https://github.com/waidesign/luci-by-pawprint.design/commits/v9.9.1'
+    );
+    fBoilerplate.ctx.entryFile = GLOBAL_NPM_ENTRY;
+    expect(await run(['upgrade', '--notes'], fBoilerplate.ctx)).toBe(0);
+    expect(fBoilerplate.text()).not.toContain("What's new:");
+    expect(fBoilerplate.text()).toContain('Release notes: https://github.com/waidesign/luci-by-pawprint.design/releases/tag/v9.9.1');
   });
 });

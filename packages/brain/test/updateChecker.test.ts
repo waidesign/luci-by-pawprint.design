@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -5,7 +6,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   DEFAULT_UPDATE_PREFERENCES,
   compareSemver,
+  defaultUpgradeRunner,
   detectInstallMethod,
+  formatReleaseNotesExcerpt,
+  formatWindowsShellArg,
   getUpdateStatus,
   isLuciBinEexist,
   readUpdateCache,
@@ -257,5 +261,61 @@ describe('updateChecker & user update preferences', () => {
     expect(isLuciBinEexist('npm error code EEXIST\nnpm error path C:\\Users\\me\\luci\\other-tool.ps1')).toBe(false);
     expect(isLuciBinEexist('npm error code EEXIST\nnpm error path /usr/local/bin/luci\nnpm error File exists: /usr/local/bin/other-tool')).toBe(false);
     expect(isLuciBinEexist('npm error code EEXIST\nnpm error EEXIST: file already exists')).toBe(false);
+  });
+
+  it('formats Windows command args cleanly and runs without Node DEP0190 warnings', () => {
+    expect(formatWindowsShellArg('npm.cmd')).toBe('npm.cmd');
+    expect(formatWindowsShellArg('@luci-dev/cli@0.7.1')).toBe('@luci-dev/cli@0.7.1');
+    expect(formatWindowsShellArg('C:\\Program Files\\nodejs\\npm.cmd')).toBe('"C:\\Program Files\\nodejs\\npm.cmd"');
+    expect(() => formatWindowsShellArg('bad\narg')).toThrow();
+
+    const warnings: string[] = [];
+    const onWarning = (w: Error & { code?: string }) => {
+      warnings.push(`${w.code ?? ''}:${w.message}`);
+    };
+    process.on('warning', onWarning);
+    try {
+      const binDir = tempHome();
+      if (process.platform === 'win32') {
+        fs.writeFileSync(path.join(binDir, 'npm.cmd'), '@echo off\r\necho ARGS=%*\r\n', 'utf8');
+        const shimPath = path.join(binDir, 'npm.cmd');
+        const res = defaultUpgradeRunner(shimPath, ['install', '-g', '@luci-dev/cli@0.7.1']);
+        expect(res.error).toBeUndefined();
+        expect(res.status).toBe(0);
+        expect(res.stdout).toContain('@luci-dev/cli@0.7.1');
+        expect(res.stderr).not.toContain('DEP0190');
+      } else {
+        const res = defaultUpgradeRunner(process.execPath, ['-e', 'console.log(process.argv.slice(1).join(","))', 'install', '@luci-dev/cli@0.7.1']);
+        expect(res.error).toBeUndefined();
+        expect(res.status).toBe(0);
+        expect(res.stdout).toContain('@luci-dev/cli@0.7.1');
+      }
+    } finally {
+      process.off('warning', onWarning);
+    }
+    expect(warnings.filter(w => w.includes('DEP0190'))).toEqual([]);
+  });
+
+  it('strips GitHub Full Changelog boilerplate and formats CHANGELOG headings/bullets cleanly', () => {
+    expect(
+      formatReleaseNotesExcerpt('**Full Changelog**: https://github.com/waidesign/luci-by-pawprint.design/commits/v0.7.0')
+    ).toBe('');
+
+    const formatted = formatReleaseNotesExcerpt(
+      '### Fixes\n- **Safer upgrades:** Uses `--prefer-online`.\n- **Release notes:** Reads from `CHANGELOG.md`.\n\n**Full Changelog**: https://github.com/example/compare'
+    );
+    expect(formatted).toBe(
+      'Fixes:\n- Safer upgrades: Uses `--prefer-online`.\n- Release notes: Reads from `CHANGELOG.md`.'
+    );
+    expect(formatted).not.toContain('Full Changelog');
+    expect(formatted).not.toContain('**');
+
+    // Keep child_process spawn check strictly non-throwing under --throw-deprecation when built
+    const checkChild = spawnSync(
+      process.execPath,
+      ['--throw-deprecation', '-e', 'process.exit(0)'],
+      { encoding: 'utf8' }
+    );
+    expect(checkChild.status).toBe(0);
   });
 });

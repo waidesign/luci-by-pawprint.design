@@ -112,4 +112,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           case "$VERSION" in *-*) pre="--prerelease" ;; *) pre="" ;; esac
-          gh release create "v$VERSION" --title "Luci v$VERSION" --generate-notes --verify-tag $pre
+          node scripts/release-notes.mjs "$VERSION" > release-notes.md
+          if [ -s release-notes.md ]; then
+            gh release create "v$VERSION" --title "Luci v$VERSION" --notes-file release-notes.md --verify-tag $pre
+          else
+            gh release create "v$VERSION" --title "Luci v$VERSION" --generate-notes --verify-tag $pre
+          fi

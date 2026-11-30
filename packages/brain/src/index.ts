@@ -159,6 +159,8 @@ export {
   clearUpdateCache,
   detectInstallMethod,
   formatReleaseNotesExcerpt,
+  formatWindowsShellArg,
+  defaultUpgradeRunner,
   isUpdateCheckEnvDisabled,
   isLuciBinEexist,
   getUpdateStatus,

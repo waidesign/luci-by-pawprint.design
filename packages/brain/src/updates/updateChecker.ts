@@ -146,19 +146,42 @@ export function detectInstallMethod(entryFile: string = fileURLToPath(import.met
   };
 }
 
-/** Trim GitHub Release markdown into a compact, readable plain-text/markdown excerpt. */
-export function formatReleaseNotesExcerpt(rawBody: string, maxLines = 10, maxChars = 900): string {
-  const cleaned = rawBody
+/** Trim GitHub Release / CHANGELOG markdown into readable lines without raw markdown noise. */
+export function formatReleaseNotesExcerpt(rawBody: string, maxLines = 14, maxChars = 1500): string {
+  const lines = rawBody
     .replace(/\r\n/g, '\n')
     .replace(/```[\s\S]*?```/g, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
     .split('\n')
     .map(l => l.trimEnd())
+    .filter(l => !/^\*{0,2}Full Changelog\*{0,2}\s*:/i.test(l.trim()))
+    .map(l => {
+      const trimmed = l.trim();
+      const heading = /^#{1,6}\s+(.+)$/.exec(trimmed);
+      if (heading?.[1]) return `${heading[1].replace(/\*\*([^*]+)\*\*/g, '$1').trim()}:`;
+      return l.replace(/\*\*([^*]+)\*\*/g, '$1');
+    })
     .filter((l, idx, arr) => l.trim().length > 0 || (idx > 0 && arr[idx - 1]!.trim().length > 0))
-    .slice(0, maxLines)
-    .join('\n')
-    .trim();
-  if (cleaned.length <= maxChars) return cleaned;
-  return `${cleaned.slice(0, maxChars - 1).trimEnd()}…`;
+    .slice(0, maxLines);
+
+  while (lines.length && !lines[0]!.trim()) lines.shift();
+  while (lines.length && !lines[lines.length - 1]!.trim()) lines.pop();
+
+  const kept: string[] = [];
+  let len = 0;
+  for (const line of lines) {
+    const nextLen = kept.length === 0 ? line.length : len + 1 + line.length;
+    if (nextLen <= maxChars) {
+      kept.push(line);
+      len = nextLen;
+    } else if (kept.length === 0) {
+      kept.push(`${line.slice(0, maxChars - 1).trimEnd()}…`);
+      break;
+    } else {
+      break;
+    }
+  }
+  return kept.join('\n').trim();
 }
 
 async function fetchJsonWithTimeout(fetchImpl: FetchLike, url: string, timeoutMs: number): Promise<unknown | null> {
@@ -294,12 +317,43 @@ export async function getUpdateStatus(options: CheckUpdateOptions): Promise<Upda
   };
 }
 
-const defaultRunner: CommandRunner = (cmd, args) => {
+/**
+ * Format one argument for a single-string Windows `cmd.exe` shell invocation.
+ * Passing one escaped command string (with no `args` array) avoids Node's DEP0190 warning
+ * while supporting `.cmd` shims like `npm.cmd` and `pnpm.cmd`.
+ */
+export function formatWindowsShellArg(arg: string): string {
+  if (/[\r\n\0]/.test(arg)) {
+    throw new Error('Command argument contains unsupported control characters.');
+  }
+  if (/^[A-Za-z0-9_@.,:/\\=-]+$/.test(arg)) return arg;
+  const escaped = arg
+    .replace(/"/g, '\\"')
+    .replace(/%/g, '%%');
+  return `"${escaped}"`;
+}
+
+export const defaultUpgradeRunner: CommandRunner = (cmd, args) => {
   const isWin = process.platform === 'win32';
-  const bin = isWin && !cmd.endsWith('.cmd') ? `${cmd}.cmd` : cmd;
-  const res = spawnSync(bin, args, {
+  if (isWin) {
+    const bin = !cmd.endsWith('.cmd') && !cmd.endsWith('.exe') ? `${cmd}.cmd` : cmd;
+    const commandLine = [bin, ...args].map(formatWindowsShellArg).join(' ');
+    const res = spawnSync(commandLine, {
+      encoding: 'utf8',
+      shell: true,
+      windowsHide: true,
+      timeout: 120_000
+    });
+    return {
+      status: res.status,
+      stdout: res.stdout ?? '',
+      stderr: res.stderr ?? '',
+      ...(res.error ? { error: res.error } : {})
+    };
+  }
+  const res = spawnSync(cmd, args, {
     encoding: 'utf8',
-    shell: isWin,
+    shell: false,
     windowsHide: true,
     timeout: 120_000
   });
@@ -369,7 +423,7 @@ export function runCliUpgrade(options: RunUpgradeOptions = {}): UpgradeResult {
     };
   }
 
-  const runner = options.runner ?? defaultRunner;
+  const runner = options.runner ?? defaultUpgradeRunner;
   const spec = options.targetVersion ? `@luci-dev/cli@${options.targetVersion}` : '@luci-dev/cli@latest';
   const [cmd, args] = install.kind === 'pnpm'
     ? ['pnpm', ['add', '-g', spec]]

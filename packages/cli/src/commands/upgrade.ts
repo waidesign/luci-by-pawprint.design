@@ -23,7 +23,7 @@ function parseOnOff(val: string | undefined): boolean | null {
 function printReleaseNotes(ctx: CliContext, status: UpdateStatus): void {
   if (status.releaseNotes) {
     ctx.out('\nWhat\'s new:');
-    for (const line of status.releaseNotes.split('\n').slice(0, 8)) {
+    for (const line of status.releaseNotes.split('\n')) {
       ctx.out(`  ${line}`);
     }
   }
