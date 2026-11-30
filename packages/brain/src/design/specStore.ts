@@ -279,6 +279,52 @@ export class SpecStore {
     return meta;
   }
 
+  /** Record a labelled local override on an imported Figma rule (Brief 02 §5 / On spec req. 24). */
+  recordFigmaOverride(
+    ruleFile: string,
+    input: { part: string; property: string; reason: string; role: ReviewerRole; note?: string; at?: string }
+  ): RuleMeta {
+    if (!REVIEWER_ROLES.includes(input.role)) {
+      throw new SpecError(`Unknown role: ${input.role}`);
+    }
+    const reason = input.reason.trim();
+    if (!reason) throw new SpecError('A reason is required for a Figma local override.');
+    const key = normalizeRuleKey(ruleFile);
+    const at = input.at ?? nowIso();
+    const fileData = this.readRulesMetaFile();
+    const base = fileData.rules[key] ?? this.backfillMeta(key) ?? {
+      origin: 'figma' as const,
+      confirmedByRole: input.role,
+      confirmedAt: at,
+      history: []
+    };
+    const meta = ruleMetaSchema.parse({
+      ...base,
+      origin: 'figma',
+      confirmedByRole: input.role,
+      confirmedAt: at,
+      history: [
+        ...base.history,
+        {
+          kind: 'figma-override',
+          origin: 'figma',
+          role: input.role,
+          at,
+          reason,
+          component: key,
+          property: `${input.part} ${input.property}`,
+          ...(input.note ? { note: input.note } : {})
+        }
+      ]
+    });
+    fileData.rules[key] = meta;
+    this.writeRulesMetaFile(fileData);
+    if (fs.existsSync(this.stateFile)) {
+      writeAtomic(this.reportFile, formatSpecReport(this.readState(), this.listRulesMeta()));
+    }
+    return meta;
+  }
+
   /** Excuse drift on a component with a required non-empty reason (Brief 01 req. 4, 15, 22, 23). */
   excuse(input: {
     componentId: string;

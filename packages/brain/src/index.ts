@@ -114,6 +114,19 @@ export { type CaptureRule, captureRule, proposeCaptureRule } from './design/capt
 export { type BaselineReport, MAX_STYLESHEETS, canWriteBaseline, findStylesheets, writeBaseline } from './design/baseline.js';
 export { CHECKS_FILE, CheckStore, MAX_CHECK_RUNS } from './design/checkStore.js';
 export {
+  FIGMA_DIR,
+  FIGMA_IMPORTS_DIR,
+  FIGMA_LAYERS_FILE,
+  FIGMA_TOKENS_FILE,
+  FIGMA_QUESTIONS_FILE,
+  FIGMA_PENDING_FILE,
+  FigmaError,
+  FigmaStore,
+  type FigmaImportReport,
+  type FigmaMatchedRuleSummary,
+  type FigmaStatusSummary
+} from './design/figmaStore.js';
+export {
   ON_SPEC_FILE,
   SPEC_REPORT_FILE,
   RULES_META_FILE,

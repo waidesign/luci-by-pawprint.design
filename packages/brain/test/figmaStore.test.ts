@@ -1,0 +1,141 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { LAYOUT_VERSION } from '@luci-dev/format';
+import { parseCapture } from '@luci-dev/format/capture';
+import { layerIdentityKey, type FigmaImportPayload } from '@luci-dev/format/figma';
+import { FigmaStore, SpecStore } from '../src/index.js';
+
+const FILE_KEY = 'AbCdEfGhIjKlMnOpQrStUv12';
+const temps: string[] = [];
+
+function makeProject(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'luci-figma-store-'));
+  temps.push(dir);
+  fs.mkdirSync(path.join(dir, '.luci', 'local'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.luci', 'brain.json'), JSON.stringify({
+    layout: LAYOUT_VERSION,
+    generatedBy: 'luci',
+    project: {
+      name: 'demo',
+      framework: 'react',
+      languages: ['ts'],
+      packageManager: 'pnpm',
+      hasUi: true,
+      uiLibraries: [],
+      testing: ['vitest'],
+      commands: { dev: null, build: null, test: null, lint: null, typecheck: null }
+    },
+    precedence: ['safety'],
+    files: {}
+  }, null, 2));
+  return dir;
+}
+
+function makePayload(padding = 24): FigmaImportPayload {
+  return {
+    figma: { fileKey: FILE_KEY, frameNodeId: '30:544', fileLabel: 'Product UI' },
+    read: { script: '1', tools: ['use_figma'] },
+    nodes: [
+      { id: '30:544', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } },
+      {
+        id: '30:10',
+        parentId: '30:544',
+        name: 'Stat Card',
+        type: 'FRAME',
+        layout: { mode: 'VERTICAL', gap: 8, padding: [padding, padding, padding, padding] },
+        style: { radius: [12, 12, 12, 12] },
+        bound: { paddingTop: ['VariableID:6:138'] }
+      },
+      { id: '30:11', parentId: '30:10', name: 'Stat Label', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } }
+    ],
+    variables: [
+      {
+        id: 'VariableID:6:138',
+        key: 'a'.repeat(40),
+        name: 'spacing/4',
+        collection: 'Dimensions',
+        mode: 'Default',
+        type: 'FLOAT',
+        remote: false,
+        value: padding
+      }
+    ]
+  };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  while (temps.length) fs.rmSync(temps.pop()!, { recursive: true, force: true });
+});
+
+describe('FigmaStore', () => {
+  it('imports design files, persists answers on ID, holds re-import diffs, enforces reject reasons & local overrides, and makes zero network calls', () => {
+    const fetchSpy = vi.fn(() => { throw new Error('Network call forbidden in FigmaStore'); });
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const dir = makeProject();
+    const store = new FigmaStore(dir);
+
+    // 1. First import writes .luci/design/*.design.md, rules-meta.json, layers.json, tokens.json, snapshot
+    const report = store.importFrame(makePayload(24), {
+      codeCandidates: [{ name: 'StatCard', file: 'src/StatCard.tsx' }],
+      projectTokens: [{ token: '--spacing-4', value: '24px' }],
+      now: '2026-12-01T10:00:00.000Z',
+      role: 'Designer'
+    });
+    expect(report.isReimport).toBe(false);
+    expect(report.matchedByName).toHaveLength(1);
+    expect(report.writtenFiles.some(f => f.endsWith('figma-com.component.stat-card.design.md'))).toBe(true);
+
+    const ruleText = fs.readFileSync(path.join(dir, '.luci', 'design', 'figma-com.component.stat-card.design.md'), 'utf8');
+    expect(parseCapture(ruleText).ok).toBe(true);
+    expect(ruleText).toContain('padding 24px');
+
+    const rulesMeta = new SpecStore(dir).listRulesMeta();
+    expect(rulesMeta['figma-com.component.stat-card.design.md']?.origin).toBe('figma');
+
+    // 2. Re-import holds diff in figma-pending.json and does NOT alter .luci/design/ until accepted/rejected
+    const reimport = store.importFrame(makePayload(32), { now: '2026-12-01T11:00:00.000Z', role: 'Designer' });
+    expect(reimport.isReimport).toBe(true);
+    expect(reimport.diffItems.some(i => i.property === 'padding' && i.after === '32px')).toBe(true);
+    const untouchedRule = fs.readFileSync(path.join(dir, '.luci', 'design', 'figma-com.component.stat-card.design.md'), 'utf8');
+    expect(untouchedRule).toContain('padding 24px');
+
+    // 3. Reject requires a non-empty reason and creates a labelled local override
+    const compDiff = reimport.diffItems.find(i => i.group === 'components-changed' && i.property === 'padding')!;
+    expect(() => store.decideDiff({ itemId: compDiff.id, action: 'reject', reason: '   ' })).toThrow(/reason is required/i);
+
+    store.decideDiff({
+      itemId: compDiff.id,
+      action: 'reject',
+      reason: 'Card spacing needs tighter mobile fit',
+      role: 'Designer',
+      at: '2026-12-01T11:05:00.000Z'
+    });
+
+    const cardKey = layerIdentityKey(FILE_KEY, makePayload(24).nodes[1]!);
+    const updatedLayers = store.readLayers();
+    expect(updatedLayers.layers[cardKey]?.overrides).toHaveLength(1);
+    expect(updatedLayers.layers[cardKey]?.overrides[0]?.reason).toBe('Card spacing needs tighter mobile fit');
+
+    const metaAfter = new SpecStore(dir).listRulesMeta()['figma-com.component.stat-card.design.md'];
+    expect(metaAfter?.history.some(h => h.kind === 'figma-override')).toBe(true);
+
+    // 4. Local override also works directly via applyLocalOverride (On spec req. 24)
+    const ov = store.applyLocalOverride({
+      ruleFile: 'figma-com.component.stat-card.design.md',
+      part: 'container',
+      property: 'border-radius',
+      localValue: '8px',
+      reason: 'Aligned to DS radius',
+      role: 'Developer'
+    });
+    expect(ov.localValue).toBe('8px');
+    const ruleWithOverride = fs.readFileSync(path.join(dir, '.luci', 'design', 'figma-com.component.stat-card.design.md'), 'utf8');
+    expect(ruleWithOverride).toContain('border-radius 8px');
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
