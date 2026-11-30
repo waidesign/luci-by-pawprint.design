@@ -265,3 +265,29 @@ export function mergeSiteSystems(
 
   return { site, pages, typography, color, spacing, conflicts };
 }
+
+/**
+ * Merge multiple imported Figma system captures of the same type (`typography`, `color`, or `spacing`)
+ * into a single unified capture without overwriting earlier frames' entries or forcing `site-` naming.
+ */
+export function mergeFigmaSystemCaptures<T extends SystemCapture>(
+  captures: readonly T[],
+  options: { captured?: string } = {}
+): T {
+  const first = captures[0];
+  if (!first) throw new Error('Nothing to merge.');
+  if (captures.length === 1) return first;
+  const type = first.meta.type;
+  const body = type === 'typography'
+    ? mergeTypography(captures as readonly TypographySystem[])
+    : type === 'color'
+      ? mergeColor(captures as readonly ColorSystem[])
+      : mergeSpacing(captures as readonly SpacingSystem[]);
+  return {
+    meta: {
+      ...first.meta,
+      captured: options.captured ?? first.meta.captured
+    },
+    ...body
+  } as T;
+}

@@ -186,4 +186,71 @@ describe('FigmaStore', () => {
     // File-scoped node:<dupKey>:30:10 gets dupKey
     expect(layersAfter.layers[`node:${dupKey}:30:10`]?.fileKey).toBe(dupKey);
   });
+
+  it('allocates unique component and section file names across imports and merges figma-com.system.* files (Fix 4)', () => {
+    const dir = makeProject();
+    const store = new FigmaStore(dir);
+
+    const frameA: FigmaImportPayload = {
+      figma: { fileKey: FILE_KEY, frameNodeId: '30:100', fileLabel: 'Marketing' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '30:100', name: 'Hero Frame', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 16 } },
+        {
+          id: '30:101',
+          parentId: '30:100',
+          name: 'Stat Card',
+          type: 'FRAME',
+          layout: { mode: 'VERTICAL', gap: 8, padding: [16, 16, 16, 16] },
+          style: { fills: [{ type: 'SOLID', color: { r: 0.067, g: 0.133, b: 0.2, a: 1 } }] }
+        },
+        { id: '30:102', parentId: '30:101', name: 'Heading', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 18 } }
+      ],
+      variables: []
+    };
+
+    const frameB: FigmaImportPayload = {
+      figma: { fileKey: FILE_KEY, frameNodeId: '40:200', fileLabel: 'Marketing' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '40:200', name: 'Hero Frame', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 32 } },
+        {
+          id: '40:201',
+          parentId: '40:200',
+          name: 'Stat Card',
+          type: 'FRAME',
+          layout: { mode: 'VERTICAL', gap: 12, padding: [24, 24, 24, 24] },
+          style: { fills: [{ type: 'SOLID', color: { r: 0.867, g: 0.2, b: 0.133, a: 1 } }] }
+        },
+        { id: '40:202', parentId: '40:201', name: 'Subtitle', type: 'TEXT', text: { fontFamily: 'Fraunces', fontSize: 22 } }
+      ],
+      variables: []
+    };
+
+    const repA = store.importFrame(frameA, { now: '2026-12-01T10:00:00.000Z' });
+    const repB = store.importFrame(frameB, { now: '2026-12-01T10:05:00.000Z' });
+
+    expect(repA.writtenFiles).toContain('.luci/design/figma-com.component.stat-card.design.md');
+    expect(repA.writtenFiles).toContain('.luci/design/figma-com.section.hero-frame.design.md');
+    expect(repB.writtenFiles).toContain('.luci/design/figma-com.component.stat-card-2.design.md');
+    expect(repB.writtenFiles).toContain('.luci/design/figma-com.section.hero-frame-2.design.md');
+
+    // Original Frame A files remain untouched
+    expect(fs.readFileSync(path.join(dir, '.luci', 'design', 'figma-com.component.stat-card.design.md'), 'utf8')).toContain('padding 16px');
+    expect(fs.readFileSync(path.join(dir, '.luci', 'design', 'figma-com.component.stat-card-2.design.md'), 'utf8')).toContain('padding 24px');
+
+    // System files merge values from both frames instead of overwriting Frame A
+    const colorMd = fs.readFileSync(path.join(dir, '.luci', 'design', 'figma-com.system.color.design.md'), 'utf8');
+    expect(colorMd).toContain('#112233');
+    expect(colorMd).toContain('#dd3322');
+
+    const typoMd = fs.readFileSync(path.join(dir, '.luci', 'design', 'figma-com.system.typography.design.md'), 'utf8');
+    expect(typoMd).toContain('Inter');
+    expect(typoMd).toContain('Fraunces');
+
+    const spaceMd = fs.readFileSync(path.join(dir, '.luci', 'design', 'figma-com.system.spacing.design.md'), 'utf8');
+    expect(spaceMd).toContain('16px');
+    expect(spaceMd).toContain('24px');
+    expect(spaceMd).toContain('32px');
+  });
 });

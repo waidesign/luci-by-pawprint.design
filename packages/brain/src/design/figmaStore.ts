@@ -13,8 +13,13 @@ import path from 'node:path';
 import { MEMORY_FILES, PRODUCT } from '@luci-dev/format';
 import {
   formatCapture,
+  mergeFigmaSystemCaptures,
   parseTokens,
-  readComponentFile
+  readComponentFile,
+  toCaptureName,
+  type ColorSystem,
+  type SpacingSystem,
+  type TypographySystem
 } from '@luci-dev/format/capture';
 import { REVIEWER_ROLES, type ReviewerRole } from '@luci-dev/format/feedback';
 import {
@@ -206,6 +211,50 @@ export class FigmaStore {
     }
   }
 
+  private listAllSnapshots(): FigmaImportSnapshot[] {
+    try {
+      if (!fs.existsSync(this.importsDir)) return [];
+      const out: FigmaImportSnapshot[] = [];
+      for (const file of fs.readdirSync(this.importsDir).sort()) {
+        if (!file.endsWith('.json')) continue;
+        try {
+          const parsed = figmaImportSnapshotSchema.safeParse(
+            JSON.parse(fs.readFileSync(path.join(this.importsDir, file), 'utf8'))
+          );
+          if (parsed.success) out.push(parsed.data);
+        } catch { /* ignore unreadable snapshot */ }
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  private collectTakenRuleFiles(layersFile: FigmaLayersFile): Set<string> {
+    const taken = new Set<string>(new DesignStore(this.projectDir).list().map(d => d.file));
+    for (const fileInfo of Object.values(layersFile.files)) {
+      for (const frameInfo of Object.values(fileInfo.frames)) {
+        if (frameInfo.sectionRule) taken.add(frameInfo.sectionRule);
+      }
+    }
+    for (const layer of Object.values(layersFile.layers)) {
+      if (layer.match?.rule) taken.add(layer.match.rule);
+    }
+    return taken;
+  }
+
+  private allocateUniqueRuleFile(scope: 'component' | 'section', label: string, taken: Set<string>): string {
+    const base = toCaptureName(sanitizeFigmaLabel(label));
+    let slug = base;
+    let i = 2;
+    while (taken.has(figmaCaptureFileName(scope, slug))) {
+      slug = `${base}-${i++}`;
+    }
+    const fileName = figmaCaptureFileName(scope, slug);
+    taken.add(fileName);
+    return fileName;
+  }
+
   writeSnapshot(snapshot: FigmaImportSnapshot): void {
     this.ensureFigmaDir();
     const valid = figmaImportSnapshotSchema.parse(snapshot);
@@ -322,7 +371,10 @@ export class FigmaStore {
       date: options.now.slice(0, 10),
       layersFile,
       tokensFile,
-      ...(groups.size ? { groups } : {})
+      ...(groups.size ? { groups } : {}),
+      ...(layersFile.files[payload.figma.fileKey]?.frames[payload.figma.frameNodeId]?.sectionRule
+        ? { sectionFileName: layersFile.files[payload.figma.fileKey]!.frames[payload.figma.frameNodeId]!.sectionRule }
+        : {})
     });
 
     const written: string[] = [];
@@ -369,14 +421,40 @@ export class FigmaStore {
     if (normalized.section) {
       saveCapture(normalized.section.fileName, formatCapture(normalized.section.capture, { units: 'px', colors: 'hex' }));
     }
-    if (normalized.typography) {
-      saveCapture(normalized.typography.fileName, formatCapture(normalized.typography.capture, { units: 'px', colors: 'hex' }));
+
+    // Merge figma-com.system.* files across all imported snapshots instead of replacing earlier imports
+    const otherSnapshots = this.listAllSnapshots().filter(
+      s => !(s.fileKey === payload.figma.fileKey && normalizeFrameNodeId(s.frameNodeId) === payload.figma.frameNodeId)
+    );
+    const otherNormalized = otherSnapshots.map(s =>
+      normalizeFigmaPayload(s.payload, { date: options.now.slice(0, 10), tokensFile })
+    );
+
+    const allTypo = [
+      ...otherNormalized.flatMap(n => (n.typography ? [n.typography.capture] : [])),
+      ...(normalized.typography ? [normalized.typography.capture] : [])
+    ] as TypographySystem[];
+    if (allTypo.length > 0) {
+      const mergedTypo = mergeFigmaSystemCaptures(allTypo, { captured: options.now.slice(0, 10) });
+      saveCapture(figmaCaptureFileName('system', 'typography'), formatCapture(mergedTypo, { units: 'px', colors: 'hex' }));
     }
-    if (normalized.color) {
-      saveCapture(normalized.color.fileName, formatCapture(normalized.color.capture, { units: 'px', colors: 'hex' }));
+
+    const allColor = [
+      ...otherNormalized.flatMap(n => (n.color ? [n.color.capture] : [])),
+      ...(normalized.color ? [normalized.color.capture] : [])
+    ] as ColorSystem[];
+    if (allColor.length > 0) {
+      const mergedColor = mergeFigmaSystemCaptures(allColor, { captured: options.now.slice(0, 10) });
+      saveCapture(figmaCaptureFileName('system', 'color'), formatCapture(mergedColor, { units: 'px', colors: 'hex' }));
     }
-    if (normalized.spacing) {
-      saveCapture(normalized.spacing.fileName, formatCapture(normalized.spacing.capture, { units: 'px', colors: 'hex' }));
+
+    const allSpacing = [
+      ...otherNormalized.flatMap(n => (n.spacing ? [n.spacing.capture] : [])),
+      ...(normalized.spacing ? [normalized.spacing.capture] : [])
+    ] as SpacingSystem[];
+    if (allSpacing.length > 0) {
+      const mergedSpacing = mergeFigmaSystemCaptures(allSpacing, { captured: options.now.slice(0, 10) });
+      saveCapture(figmaCaptureFileName('system', 'spacing'), formatCapture(mergedSpacing, { units: 'px', colors: 'hex' }));
     }
 
     return written;
@@ -491,7 +569,12 @@ export class FigmaStore {
     const codeCandidates = options.codeCandidates ?? scanCodeComponents(this.projectDir);
     const layerRes = matchLayersFirstPass(payload, codeCandidates, layersFile, now);
 
-    // Ensure file & frame record exists
+    const takenRuleFiles = this.collectTakenRuleFiles(layersFile);
+    const existingSectionRule = layersFile.files[fileKey]?.frames[frameId]?.sectionRule;
+    const sectionRule = existingSectionRule ?? this.allocateUniqueRuleFile('section', frameLabel, takenRuleFiles);
+    takenRuleFiles.add(sectionRule);
+
+    // Ensure file & frame record exists with unique section rule filename
     layersFile.files[fileKey] = {
       label: fileLabel,
       frames: {
@@ -499,26 +582,19 @@ export class FigmaStore {
         [frameId]: {
           label: frameLabel,
           importedAt: now,
-          sectionRule: figmaCaptureFileName('section', sanitizeFigmaLabel(frameLabel).toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'frame')
+          sectionRule
         }
       }
     };
 
     const matchedByName: FigmaImportReport['matchedByName'] = [];
     const matchedByCodeConnect: FigmaImportReport['matchedByCodeConnect'] = [];
-    const slugTaken = new Set<string>();
-    const nextRuleSlug = (label: string) => {
-      const base = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'component';
-      let s = base;
-      let i = 2;
-      while (slugTaken.has(s)) s = `${base}-${i++}`;
-      slugTaken.add(s);
-      return figmaCaptureFileName('component', s);
-    };
+    const nextRuleFile = (label: string) => this.allocateUniqueRuleFile('component', label, takenRuleFiles);
 
     for (const m of layerRes.matched) {
       const label = sanitizeFigmaLabel(m.node.component?.name ?? m.node.name);
-      const ruleFile = nextRuleSlug(label);
+      const existingLayer = layersFile.layers[m.layerKey];
+      const ruleFile = existingLayer?.match?.rule ?? nextRuleFile(label);
       const entry: FigmaLayerEntry = {
         kind: m.node.component?.remote ? 'component' : 'node',
         fileKey,
@@ -549,8 +625,8 @@ export class FigmaStore {
 
     for (const u of layerRes.unmatched) {
       const label = sanitizeFigmaLabel(u.node.component?.name ?? u.node.name);
-      const ruleFile = nextRuleSlug(label);
       const existing = layersFile.layers[u.layerKey];
+      const ruleFile = existing?.match?.rule ?? nextRuleFile(label);
       layersFile.layers[u.layerKey] = existing ?? {
         kind: u.node.component?.remote ? 'component' : 'node',
         fileKey,

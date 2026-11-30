@@ -39,6 +39,10 @@ export interface FigmaNormalizeOptions {
   tokensFile?: FigmaTokensFile;
   /** Optional confirmed component groups (`groupSlug -> nodes[]`). */
   groups?: ReadonlyMap<string, readonly FigmaNode[]>;
+  /** Explicit section rule filename to use for this frame (avoids cross-frame collisions). */
+  sectionFileName?: string;
+  /** Existing filenames already taken by other imports (avoids cross-import collisions). */
+  takenFileNames?: ReadonlySet<string>;
 }
 
 export interface NormalizedFigmaOutput {
@@ -640,13 +644,13 @@ export function normalizeFigmaPayload(
   };
 
   const candidates = selectComponentNodes(payload);
-  const usedSlugs = new Set<string>();
-  const allocSlug = (label: string) => {
+  const usedFiles = new Set<string>(options.takenFileNames ?? []);
+  const allocSlug = (label: string, scope: 'component' | 'section' = 'component') => {
     const base = toCaptureName(sanitizeFigmaLabel(label));
     let next = base;
     let n = 2;
-    while (usedSlugs.has(next)) next = `${base}-${n++}`;
-    usedSlugs.add(next);
+    while (usedFiles.has(figmaCaptureFileName(scope, next))) next = `${base}-${n++}`;
+    usedFiles.add(figmaCaptureFileName(scope, next));
     return next;
   };
 
@@ -692,8 +696,10 @@ export function normalizeFigmaPayload(
   const root = payload.nodes.find(n => n.id === rootId);
   let section: NormalizedFigmaOutput['section'] = null;
   if (root) {
-    const frameSlug = toCaptureName(sanitizeFigmaLabel(root.name));
-    const sectionFile = figmaCaptureFileName('section', frameSlug);
+    const existingSectionFile = options.sectionFileName
+      ?? options.layersFile?.files[payload.figma.fileKey]?.frames[rootId]?.sectionRule;
+    const sectionFile = existingSectionFile || figmaCaptureFileName('section', allocSlug(root.name, 'section'));
+    const frameSlug = sectionFile.replace(/^figma-com\.section\./, '').replace(/\.design\.md$/, '');
     const compFileByLayerKey = new Map(components.map(c => [c.layerKey, c]));
     const structure: SectionCapture['structure'] = [
       {
