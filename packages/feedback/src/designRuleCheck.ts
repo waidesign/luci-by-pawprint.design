@@ -223,6 +223,10 @@ function checkAgainstBaseline(el: Element, win: Window, topics: readonly NoteTop
   if (!topics.length) return null;
   const cs = win.getComputedStyle(el);
   let conflict: RuleAssessment | null = null;
+  const originFor = (file?: string): RuleAssessment['origin'] | undefined =>
+    file && /^figma-com\./i.test(file) ? 'figma' : file ? 'authored' : undefined;
+  const prefixFor = (file?: string): string =>
+    originFor(file) === 'figma' ? 'Imported from Figma: ' : '';
 
   for (const topic of topics) {
     if (topic === 'typography' && baseline.fontSizes.length) {
@@ -232,15 +236,17 @@ function checkAgainstBaseline(el: Element, win: Window, topics: readonly NoteTop
         return {
           status: 'supports-rule',
           label: 'Supports the rule',
-          detail: `font-size is ${actualSize}, which is outside ${baseline.typographyFile ?? BASELINE_FILES.typography} (${baseline.fontSizes.slice(0, 5).join(', ')}).`,
-          designFile: baseline.typographyFile
+          detail: `${prefixFor(baseline.typographyFile)}font-size is ${actualSize}, which is outside ${baseline.typographyFile ?? BASELINE_FILES.typography} (${baseline.fontSizes.slice(0, 5).join(', ')}).`,
+          designFile: baseline.typographyFile,
+          origin: originFor(baseline.typographyFile)
         };
       }
       conflict ??= {
         status: 'conflicts-rule',
         label: 'Conflicts with the rule',
-        detail: `font-size is ${actualSize}, which already matches ${baseline.typographyFile ?? BASELINE_FILES.typography}.`,
-        designFile: baseline.typographyFile
+        detail: `${prefixFor(baseline.typographyFile)}font-size is ${actualSize}, which already matches ${baseline.typographyFile ?? BASELINE_FILES.typography}.`,
+        designFile: baseline.typographyFile,
+        origin: originFor(baseline.typographyFile)
       };
     }
 
@@ -253,24 +259,27 @@ function checkAgainstBaseline(el: Element, win: Window, topics: readonly NoteTop
         return {
           status: 'supports-rule',
           label: 'Supports the rule',
-          detail: `color (${cs.color}) is not in ${baseline.colorFile ?? BASELINE_FILES.color}.`,
-          designFile: baseline.colorFile
+          detail: `${prefixFor(baseline.colorFile)}color (${cs.color}) is not in ${baseline.colorFile ?? BASELINE_FILES.color}.`,
+          designFile: baseline.colorFile,
+          origin: originFor(baseline.colorFile)
         };
       }
       if (hasBg && bgKey && !allowed.has(bgKey)) {
         return {
           status: 'supports-rule',
           label: 'Supports the rule',
-          detail: `background-color (${cs.backgroundColor}) is not in ${baseline.colorFile ?? BASELINE_FILES.color}.`,
-          designFile: baseline.colorFile
+          detail: `${prefixFor(baseline.colorFile)}background-color (${cs.backgroundColor}) is not in ${baseline.colorFile ?? BASELINE_FILES.color}.`,
+          designFile: baseline.colorFile,
+          origin: originFor(baseline.colorFile)
         };
       }
       if (fgKey && allowed.has(fgKey)) {
         conflict ??= {
           status: 'conflicts-rule',
           label: 'Conflicts with the rule',
-          detail: `Element colors already match ${baseline.colorFile ?? BASELINE_FILES.color}.`,
-          designFile: baseline.colorFile
+          detail: `${prefixFor(baseline.colorFile)}Element colors already match ${baseline.colorFile ?? BASELINE_FILES.color}.`,
+          designFile: baseline.colorFile,
+          origin: originFor(baseline.colorFile)
         };
       }
     }
@@ -285,15 +294,17 @@ function checkAgainstBaseline(el: Element, win: Window, topics: readonly NoteTop
           return {
             status: 'supports-rule',
             label: 'Supports the rule',
-            detail: `Spacing value ${off} is not on the scale in ${baseline.spacingFile ?? BASELINE_FILES.spacing} (${baseline.spacings.slice(0, 6).join(', ')}).`,
-            designFile: baseline.spacingFile
+            detail: `${prefixFor(baseline.spacingFile)}Spacing value ${off} is not on the scale in ${baseline.spacingFile ?? BASELINE_FILES.spacing} (${baseline.spacings.slice(0, 6).join(', ')}).`,
+            designFile: baseline.spacingFile,
+            origin: originFor(baseline.spacingFile)
           };
         }
         conflict ??= {
           status: 'conflicts-rule',
           label: 'Conflicts with the rule',
-          detail: `Element spacing (${vals[0]}) already matches ${baseline.spacingFile ?? BASELINE_FILES.spacing}.`,
-          designFile: baseline.spacingFile
+          detail: `${prefixFor(baseline.spacingFile)}Element spacing (${vals[0]}) already matches ${baseline.spacingFile ?? BASELINE_FILES.spacing}.`,
+          designFile: baseline.spacingFile,
+          origin: originFor(baseline.spacingFile)
         };
       }
     }
@@ -329,14 +340,17 @@ export async function assessNoteAgainstDesignRules(
       if (entry) {
         const outcome = await checkAgainst(snap, entry, { label: best.label, file: best.file, markdown: best.markdown });
         if (outcome.ok) {
+          const origin = best.spec.meta.origin ?? (/^figma-com\./i.test(best.file) ? 'figma' : 'capture');
+          const prefix = origin === 'figma' ? 'Imported from Figma · ' : '';
           const relevantDiffs = outcome.result.differences.filter(d => propMatchesTopics(d.property, topics));
           if (relevantDiffs.length) {
             const first = relevantDiffs[0]!;
             return {
               status: 'supports-rule',
               label: 'Supports the rule',
-              detail: `${best.file}: ${first.property} is ${first.actual}; design says ${first.expected}.`,
-              designFile: best.file
+              detail: `${prefix}${best.file}: ${first.property} is ${first.actual}; design says ${first.expected}.`,
+              designFile: best.file,
+              origin
             };
           }
           if (topics.length) {
@@ -348,8 +362,9 @@ export async function assessNoteAgainstDesignRules(
               return {
                 status: 'conflicts-rule',
                 label: 'Conflicts with the rule',
-                detail: `${best.file}: ${matchedProp} already matches the design rule.`,
-                designFile: best.file
+                detail: `${prefix}${best.file}: ${matchedProp} already matches the design rule.`,
+                designFile: best.file,
+                origin
               };
             }
           }

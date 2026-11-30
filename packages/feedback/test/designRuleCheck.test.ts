@@ -156,4 +156,49 @@ describe('Team Feedback design-rule check (component captures + baseline tokens)
     expect(res.noRule.status).toBe('no-rule');
     await page.close();
   });
+
+  it('loads figma-com.component.* and figma-com.system.* files and attaches Figma origin labels', async () => {
+    const page = await browser.newPage();
+    await page.setContent(`
+      <main>
+        <button id="fig-cta" data-component="PrimaryButton" style="background-color: #ec862b; color: #2b2b2b; font-size: 12px; border-radius: 12px; padding: 12px 24px;">Buy</button>
+        <p id="fig-sub" style="color: #999999; font-size: 16px;">Body</p>
+      </main>
+    `);
+    await page.addScriptTag({ content: bundle });
+
+    const figmaCompMd = BUTTON_CAPTURE
+      .replace('source: https://example.com', 'source: https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv12\norigin: figma')
+      .replace('method: measured', 'method: imported');
+    const figmaColorMd = COLOR_BASELINE
+      .replace('name: color', 'name: figma-colors')
+      .replace('source: file:///project', 'source: https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv12\norigin: figma')
+      .replace('method: authored', 'method: imported');
+
+    const res = await page.evaluate(async ([btnMd, colMd]) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const L = (window as any).LuciFeedback;
+      const backend = {
+        kind: 'project',
+        listCaptures: async () => [
+          { file: 'figma-com.component.primary-button.design.md', name: 'primary-button', scope: 'component', type: 'button', source: 'https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv12' },
+          { file: 'figma-com.system.color.design.md', name: 'figma-colors', scope: 'system', type: 'color', source: 'https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv12' }
+        ],
+        readCapture: async (file: string) => (file.includes('primary-button') ? btnMd : colMd)
+      };
+      const rules = await L.loadDesignRules(backend);
+      const compRes = await L.assessNoteAgainstDesignRules(document, document.querySelector('#fig-cta')!, 'Button text feels too small', rules);
+      const sysRes = await L.assessNoteAgainstDesignRules(document, document.querySelector('#fig-sub')!, 'Text contrast is too faint', rules);
+      return { compRes, sysRes };
+    }, [figmaCompMd, figmaColorMd] as const);
+
+    expect(res.compRes.status).toBe('supports-rule');
+    expect(res.compRes.origin).toBe('figma');
+    expect(res.compRes.detail).toContain('Imported from Figma');
+
+    expect(res.sysRes.status).toBe('supports-rule');
+    expect(res.sysRes.origin).toBe('figma');
+    expect(res.sysRes.detail).toContain('Imported from Figma');
+    await page.close();
+  });
 });

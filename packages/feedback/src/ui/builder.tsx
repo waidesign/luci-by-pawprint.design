@@ -7,6 +7,7 @@
  * looks older than recent changes, and prepares selected notes for human-reviewed agent hand-off.
  */
 import { useEffect, useMemo, useState } from 'preact/hooks';
+import { type RuleOrigin } from '@luci-dev/format/capture';
 import { type StorageLike } from '@luci-dev/capture';
 import {
   formatAgentNoteComment,
@@ -29,6 +30,7 @@ export interface RuleAssessment {
   label: string;
   detail: string;
   designFile?: string;
+  origin?: RuleOrigin | 'authored';
 }
 
 export interface BuilderSelectedItem {

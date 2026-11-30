@@ -38,6 +38,11 @@ export interface SpecRuleFile {
   type: string;
   selector?: string;
   markdown: string;
+  origin?: 'capture' | 'figma' | 'authored';
+  figmaStatus?: 'matched' | 'unmatched' | 'waiting-for-build' | 'skipped' | 'orphaned';
+  figmaSelector?: string;
+  figmaComponent?: string;
+  unconfirmedTokens?: readonly string[];
 }
 
 export interface SpecWatcherOptions {
@@ -198,11 +203,43 @@ interface MatchedRule {
   ambiguous: boolean;
 }
 
+const isFigmaRule = (r: SpecRuleFile): boolean =>
+  r.origin === 'figma' || /^figma-com\./.test(r.file) || /^origin:\s*figma\b/m.test(r.markdown);
+
+const isUnboundFigmaRule = (r: SpecRuleFile): boolean =>
+  isFigmaRule(r) && (r.figmaStatus === 'orphaned' || r.figmaStatus === 'unmatched' || r.figmaStatus === 'waiting-for-build' || r.figmaStatus === 'skipped');
+
+function polishFigmaDifferences(diffs: SpecDifference[], rule: SpecRuleFile): SpecDifference[] {
+  if (!isFigmaRule(rule)) return diffs;
+  const blocked = new Set((rule.unconfirmedTokens ?? []).map(t => t.trim()).filter(Boolean));
+  return diffs.map(d => {
+    let expected = d.expected;
+    let comment = d.comment;
+    for (const tok of blocked) {
+      const esc = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const parensRx = new RegExp(`\\s*\\(\`?${esc}\`?\\)`, 'g');
+      expected = expected.replace(parensRx, '').trim();
+      comment = comment.replace(parensRx, '').trim();
+      const bareRx = new RegExp(`\\s*${esc}`, 'g');
+      expected = expected.replace(bareRx, '').trim();
+      comment = comment.replace(bareRx, '').trim();
+    }
+    const tokenMatch = /\((--[A-Za-z0-9_-]+)\)/.exec(expected);
+    const tokenHint = tokenMatch && !blocked.has(tokenMatch[1]!) ? `, token ${tokenMatch[1]}` : '';
+    if (!comment.includes(rule.file)) {
+      comment = `${comment} (Figma rule ${rule.file}${tokenHint})`;
+    }
+    return { ...d, expected, comment };
+  });
+}
+
 /**
- * Unambiguously match a live DOM element to a saved component rule (Approved Question 4).
+ * Unambiguously match a live DOM element to a saved component rule (Approved Question 4 + Brief 02):
  * 1. Explicit binding from a previous check/verdict on this route.
- * 2. Unique frontmatter selector match.
- * 3. Unique component-name / type match (if multiple rules share the type -> ambiguous -> No rule).
+ * 2. Unique frontmatter or confirmed Figma selector match.
+ * 3. Figma component binding (confirmed component name on data-component / aria-label).
+ * 4. Unique component-name match (if multiple rules share the name -> ambiguous -> No rule).
+ * Rules whose Figma layer is orphaned, unmatched, waiting-for-build, or skipped stay "No rule".
  */
 export function matchRuleForElement(
   el: Element,
@@ -218,12 +255,18 @@ export function matchRuleForElement(
   if (boundFile) {
     const clean = boundFile.replace(/^\.luci\/design\//, '');
     const found = componentRules.find(r => r.file === clean);
-    if (found) return { rule: found, ambiguous: false };
+    if (found) {
+      if (isUnboundFigmaRule(found)) return { rule: null, ambiguous: false };
+      return { rule: found, ambiguous: false };
+    }
   }
 
-  // 2. Frontmatter selector match
-  const selectorMatches = componentRules.filter(r => {
-    const sel = r.selector || parseRuleSelector(r.markdown);
+  const eligibleRules = componentRules.filter(r => !isUnboundFigmaRule(r));
+  if (eligibleRules.length === 0) return { rule: null, ambiguous: false };
+
+  // 2. Frontmatter or confirmed Figma selector match
+  const selectorMatches = eligibleRules.filter(r => {
+    const sel = r.selector || parseRuleSelector(r.markdown) || r.figmaSelector;
     if (!sel) return false;
     if (sel === entry.selector) return true;
     try { return el.matches(sel); } catch { return false; }
@@ -231,16 +274,22 @@ export function matchRuleForElement(
   if (selectorMatches.length === 1) return { rule: selectorMatches[0]!, ambiguous: false };
   if (selectorMatches.length > 1) return { rule: null, ambiguous: true };
 
-  // 3. Unambiguous explicit component-name match (data-component or aria-label matching rule.name).
-  // Never guess by generic HTML component type alone (e.g. matching every secondary <button>
-  // against a primary-button rule): Brief 01 req. 8 "prefer No rule over a wrong verdict".
+  // 3. Explicit component hint (data-component / aria-label): Figma component binding step + capture name match
   const elHint = normalizeName(
     el.getAttribute('data-component') ||
     el.getAttribute('aria-label') ||
     ''
   );
   if (elHint) {
-    const nameMatches = componentRules.filter(r => normalizeName(r.name) === elHint);
+    const compactHint = elHint.replace(/\s+/g, '');
+    const figmaMatches = eligibleRules.filter(r => {
+      if (!isFigmaRule(r) || !r.figmaComponent) return false;
+      return normalizeName(r.figmaComponent).replace(/\s+/g, '') === compactHint;
+    });
+    if (figmaMatches.length === 1) return { rule: figmaMatches[0]!, ambiguous: false };
+    if (figmaMatches.length > 1) return { rule: null, ambiguous: true };
+
+    const nameMatches = eligibleRules.filter(r => normalizeName(r.name) === elHint);
     if (nameMatches.length === 1) return { rule: nameMatches[0]!, ambiguous: false };
     if (nameMatches.length > 1) return { rule: null, ambiguous: true };
   }
@@ -456,7 +505,8 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
       }
       for (const rule of rules) {
         if (rule.file.includes('.collection.') || rule.file.includes('.system.')) continue;
-        const sel = rule.selector || parseRuleSelector(rule.markdown);
+        if (isUnboundFigmaRule(rule)) continue;
+        const sel = rule.selector || parseRuleSelector(rule.markdown) || rule.figmaSelector;
         if (!sel) continue;
         if (sel.includes(' >> ')) {
           addCandidate(findBySelector(doc, sel));
@@ -657,6 +707,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
           }
 
           widthsChecked.sort((a, b) => a - b);
+          combinedDiffs = polishFigmaDifferences(combinedDiffs, match.rule);
 
           const verdict: SpecComponent = {
             id,

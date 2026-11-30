@@ -312,6 +312,7 @@ function compareAccessibility(design: SpecCheck[], built: SpecCheck[], out: Chec
 /** Compare a built component (its file, read) with its design file (read). */
 export function checkComponent(design: ComponentSpec, built: ComponentSpec, options: CheckOptions = {}): CheckResult {
   const out: CheckResult = { design: { name: design.meta.name, type: design.meta.type, source: design.meta.source }, matches: [], differences: [] };
+  const isFigma = design.meta.origin === 'figma';
   const builtParts = new Map(built.parts.map(p => [p.part, p]));
   const both = new Set<string>();
   for (const want of design.parts) {
@@ -324,7 +325,14 @@ export function checkComponent(design: ComponentSpec, built: ComponentSpec, opti
       continue;
     }
     both.add(want.part);
-    compareStyles(want, have, options, out);
+    // Figma FIXED frame dimensions are reference info only so responsive builds do not produce false Drift (Brief 02).
+    const wantForCompare = isFigma
+      ? { ...want, styles: want.styles.filter(s => s.property !== 'width' && s.property !== 'height') }
+      : want;
+    const haveForCompare = isFigma
+      ? { ...have, styles: have.styles.filter(s => s.property !== 'width' && s.property !== 'height') }
+      : have;
+    compareStyles(wantForCompare, haveForCompare, options, out);
   }
   for (const extra of built.parts.filter(p => !design.parts.some(d => d.part === p.part))) {
     out.differences.push({
@@ -335,6 +343,7 @@ export function checkComponent(design: ComponentSpec, built: ComponentSpec, opti
   for (const want of design.states) compareState(want, built.states.find(s => s.state === want.state), both, options, out);
   compareMotion(design.motion, built.motion, both, options, out);
   compareAccessibility(design.accessibility, built.accessibility, out, options.symmetricAccessibility);
+  // Note: "## Variants" sections on imported Figma rules are intentionally left unchecked in v0.8.
   return out;
 }
 

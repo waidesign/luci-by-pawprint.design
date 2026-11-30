@@ -49,6 +49,7 @@ export const ON_SPEC_TAG = 'luci-on-spec';
 export interface OnSpecCallbacks {
   onExcuse: (input: { componentId: string; reason: string; role: ReviewerRole }) => Promise<void>;
   onUpdateRule: (input: { componentId: string; ruleFile: string; selector: string; role: ReviewerRole }) => Promise<void>;
+  onOverrideFigmaRule?: (input: { ruleFile: string; part: string; property: string; localValue: string; reason: string; role: ReviewerRole }) => Promise<void>;
   onSendBack: (input: { componentId: string; note?: string; role: ReviewerRole }) => Promise<void>;
   onMarkReviewed: (input: { ruleFile: string; role: ReviewerRole }) => Promise<void>;
   onAddRule: (input: { component: SpecComponent }) => Promise<void>;
@@ -179,6 +180,12 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
   const [activeAction, setActiveAction] = useState<{ id: string; kind: 'excuse' | 'update' | 'send-back' } | null>(null);
   const [excuseReason, setExcuseReason] = useState('');
   const [sendBackNote, setSendBackNote] = useState('');
+  const [overrideMode, setOverrideMode] = useState(false);
+  const [overridePart, setOverridePart] = useState('container');
+  const [overrideProp, setOverrideProp] = useState('padding');
+  const [overrideVal, setOverrideVal] = useState('');
+  const [overrideReason, setOverrideReason] = useState('');
+  const [copiedFigmaLink, setCopiedFigmaLink] = useState(false);
   const [pendingRole, setPendingRole] = useState<PendingRoleAction | null>(null);
   const [chosenRole, setChosenRole] = useState<ReviewerRole>(profile.role);
 
@@ -567,7 +574,16 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                   class="btn-secondary btn-sm"
                   data-action="update-rule-open"
                   title="Replace the saved .design.md rule with this component's current live styles"
-                  onClick={() => setActiveAction({ id: comp.id, kind: 'update' })}
+                  onClick={() => {
+                    const firstDiff = comp.differences[0];
+                    setOverrideMode(false);
+                    setCopiedFigmaLink(false);
+                    setOverridePart(firstDiff?.part || 'container');
+                    setOverrideProp(firstDiff?.property || 'padding');
+                    setOverrideVal(firstDiff?.actual || '');
+                    setOverrideReason('');
+                    setActiveAction({ id: comp.id, kind: 'update' });
+                  }}
                 >
                   Update rule
                 </button>
@@ -702,31 +718,112 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
         )}
 
         {isEditingThis && activeAction?.kind === 'update' && comp.ruleFile && (
-          <div class="os-inline-box" data-part="update-rule-confirm-box">
-            <p class="os-sub">Save the current build as the rule for <strong>{comp.name}</strong>? This updates <code>{comp.ruleFile}</code>.</p>
-            <div class="os-actions">
-              <button
-                type="button"
-                class="btn-primary btn-sm"
-                data-action="update-rule-confirm"
-                disabled={busy}
-                onClick={() => void withRoleCheck('Update rule', async (role) => {
-                  await callbacks.onUpdateRule({
-                    componentId: comp.id,
-                    ruleFile: comp.ruleFile!,
-                    selector: comp.selector,
-                    role
-                  });
-                  setActiveAction(null);
-                })}
-              >
-                Confirm update
-              </button>
-              <button type="button" class="btn-ghost btn-sm" onClick={() => setActiveAction(null)}>
-                Cancel
-              </button>
+          meta?.origin === 'figma' ? (
+            <div class="os-inline-box" data-part="figma-update-dialog">
+              <p class="os-sub">This rule comes from Figma. Update it in Figma, then re-import.</p>
+              {!overrideMode ? (
+                <div class="os-actions">
+                  {meta.originDetail && (
+                    <button
+                      type="button"
+                      class="btn-secondary btn-sm"
+                      data-action="copy-figma-link"
+                      onClick={() => {
+                        void win.navigator?.clipboard?.writeText(meta.originDetail!);
+                        setCopiedFigmaLink(true);
+                      }}
+                    >
+                      {copiedFigmaLink ? 'Copied Figma link' : 'Copy Figma link'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    class="btn-primary btn-sm"
+                    data-action="keep-local-override-open"
+                    disabled={!callbacks.onOverrideFigmaRule}
+                    onClick={() => setOverrideMode(true)}
+                  >
+                    Keep local override
+                  </button>
+                  <button type="button" class="btn-ghost btn-sm" onClick={() => setActiveAction(null)}>
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <label class="os-sub" for={`ov-val-${mode}-${comp.id}`}>Local value ({overridePart} {overrideProp})</label>
+                  <input
+                    id={`ov-val-${mode}-${comp.id}`}
+                    type="text"
+                    data-part="local-override-value-input"
+                    placeholder="e.g. 16px"
+                    value={overrideVal}
+                    onInput={(e: Event) => setOverrideVal((e.currentTarget as HTMLInputElement).value)}
+                  />
+                  <label class="os-sub" for={`ov-reason-${mode}-${comp.id}`}>Reason for local override (required)</label>
+                  <input
+                    id={`ov-reason-${mode}-${comp.id}`}
+                    type="text"
+                    data-part="local-override-reason-input"
+                    placeholder="Why keep this local value instead of Figma?"
+                    value={overrideReason}
+                    onInput={(e: Event) => setOverrideReason((e.currentTarget as HTMLInputElement).value)}
+                  />
+                  <div class="os-actions">
+                    <button
+                      type="button"
+                      class="btn-primary btn-sm"
+                      data-action="keep-local-override-confirm"
+                      disabled={busy || !callbacks.onOverrideFigmaRule || !overrideVal.trim() || !overrideReason.trim()}
+                      onClick={() => void withRoleCheck('Keep local override', async (role) => {
+                        await callbacks.onOverrideFigmaRule?.({
+                          ruleFile: comp.ruleFile!,
+                          part: overridePart.trim() || 'container',
+                          property: overrideProp.trim() || 'padding',
+                          localValue: overrideVal.trim(),
+                          reason: overrideReason.trim(),
+                          role
+                        });
+                        setOverrideMode(false);
+                        setActiveAction(null);
+                      })}
+                    >
+                      Keep local override
+                    </button>
+                    <button type="button" class="btn-ghost btn-sm" onClick={() => { setOverrideMode(false); setActiveAction(null); }}>
+                      Cancel
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
-          </div>
+          ) : (
+            <div class="os-inline-box" data-part="update-rule-confirm-box">
+              <p class="os-sub">Save the current build as the rule for <strong>{comp.name}</strong>? This updates <code>{comp.ruleFile}</code>.</p>
+              <div class="os-actions">
+                <button
+                  type="button"
+                  class="btn-primary btn-sm"
+                  data-action="update-rule-confirm"
+                  disabled={busy}
+                  onClick={() => void withRoleCheck('Update rule', async (role) => {
+                    await callbacks.onUpdateRule({
+                      componentId: comp.id,
+                      ruleFile: comp.ruleFile!,
+                      selector: comp.selector,
+                      role
+                    });
+                    setActiveAction(null);
+                  })}
+                >
+                  Confirm update
+                </button>
+                <button type="button" class="btn-ghost btn-sm" onClick={() => setActiveAction(null)}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )
         )}
 
         {isEditingThis && activeAction?.kind === 'send-back' && (

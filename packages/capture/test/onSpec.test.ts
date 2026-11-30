@@ -160,4 +160,107 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
       footer: 'Footer'
     });
   });
+
+  it('handles Figma rules: Figma component binding, No rule when orphaned/unmatched/waiting-for-build, skips width/height & Variants, omits unconfirmed tokens, and cites Figma rule/token on drift', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    await page.setContent(`
+      <article id="card-built" data-component="StatCard" style="width: 640px; height: 220px; padding: 16px; border-radius: 12px;">
+        <span>Metric</span>
+      </article>
+      <article id="orphan-built" style="width: 320px; padding: 24px;">Orphan</article>
+    `);
+    await page.addScriptTag({ content: bundle });
+
+    const figmaRuleMd = `---
+name: stat-card
+scope: component
+type: card
+source: https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv12
+origin: figma
+captured: 2026-12-01
+method: imported
+---
+
+## Tokens
+- --spacing-4: 24px
+
+## Anatomy
+- container — div: width 320px, height 180px, padding 24px (\`--spacing-4\`), border-radius 12px
+
+## Variants
+- variant=compact: padding 12px
+
+## States
+| State | Changes |
+| --- | --- |
+
+## Motion
+- None.
+`;
+    const orphanRuleMd = figmaRuleMd.replace('name: stat-card', 'name: orphan-card');
+
+    const res = await page.evaluate(async ([matchedMd, orphanMd]) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const api = (window as any).LuciCapture;
+      const cardEl = document.querySelector('#card-built')!;
+      const orphanEl = document.querySelector('#orphan-built')!;
+
+      const watcher = api.startSpecWatcher({
+        doc: document,
+        debounceMs: 50,
+        loadRules: async () => [
+          {
+            file: 'figma-com.component.stat-card.design.md',
+            name: 'stat-card',
+            type: 'card',
+            origin: 'figma',
+            figmaStatus: 'matched',
+            figmaSelector: '#card-built',
+            figmaComponent: 'StatCard',
+            unconfirmedTokens: ['--unconfirmed-pad'],
+            markdown: matchedMd.replace('--spacing-4', '--spacing-4 --unconfirmed-pad')
+          },
+          {
+            file: 'figma-com.component.orphan-card.design.md',
+            name: 'orphan-card',
+            type: 'card',
+            origin: 'figma',
+            figmaStatus: 'orphaned',
+            figmaSelector: '#orphan-built',
+            markdown: orphanMd
+          },
+          {
+            file: 'figma-com.component.waiting-card.design.md',
+            name: 'waiting-card',
+            type: 'card',
+            origin: 'figma',
+            figmaStatus: 'waiting-for-build',
+            figmaSelector: '#orphan-built',
+            markdown: orphanMd
+          }
+        ],
+        onVerdicts: () => {}
+      });
+
+      const list = await watcher.run({ forceAll: true });
+      const cardVerdict = watcher.verdictForElement(cardEl);
+      const orphanVerdict = watcher.verdictForElement(orphanEl);
+      watcher.stop();
+      return { list, cardVerdict, orphanVerdict };
+    }, [figmaRuleMd, orphanRuleMd] as const);
+
+    await context.close();
+
+    expect(res.cardVerdict?.state).toBe('drift');
+    expect(res.cardVerdict?.ruleFile).toBe('.luci/design/figma-com.component.stat-card.design.md');
+    // width and height from Figma FIXED dimensions are NOT flagged
+    expect(res.cardVerdict?.differences.some((d: { property: string }) => d.property === 'width' || d.property === 'height')).toBe(false);
+    // padding drift cites the Figma rule file & omits unconfirmed tokens
+    const padDiff = res.cardVerdict?.differences.find((d: { property: string }) => d.property === 'padding');
+    expect(padDiff?.comment).toContain('figma-com.component.stat-card.design.md');
+    expect(padDiff?.comment).not.toContain('--unconfirmed-pad');
+    // orphaned and waiting-for-build never bind -> No rule (not even emitted as drift/on-spec)
+    expect(res.orphanVerdict).toBeNull();
+  });
 });

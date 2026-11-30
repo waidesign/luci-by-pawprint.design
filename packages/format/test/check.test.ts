@@ -148,4 +148,58 @@ describe('feedback items from a design check', () => {
     expect(feedbackItemSchema.safeParse({ ...base, check: { ...check, state: 'pressed' } }).success).toBe(false);
     expect(feedbackItemSchema.safeParse({ ...base, check: { ...check, expected: '' } }).success).toBe(false);
   });
+
+  it('skips fixed width and height differences when origin is figma (Brief 02)', () => {
+    const figmaMd = `---
+name: stat-card
+scope: component
+type: card
+source: https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv12
+origin: figma
+captured: 2026-12-01
+method: imported
+---
+
+## Tokens
+- None.
+
+## Anatomy
+- container — div: width 320px, height 180px, padding 24px, border-radius 12px
+
+## Variants
+- size=compact: padding 16px
+
+## States
+| State | Changes |
+| --- | --- |
+
+## Motion
+- None.
+`;
+    const builtMd = `---
+name: stat-card
+scope: component
+type: card
+selector: .stat-card
+source: http://127.0.0.1:3000/
+captured: 2026-12-01
+method: measured
+---
+
+## Tokens
+- None.
+
+## Anatomy
+- container — div: width 640px, height 220px, padding 24px, border-radius 12px
+
+## States
+| State | Changes |
+| --- | --- |
+
+## Motion
+- None.
+`;
+    const result = checkComponent(spec(figmaMd), spec(builtMd));
+    expect(result.differences).toEqual([]);
+  });
 });
