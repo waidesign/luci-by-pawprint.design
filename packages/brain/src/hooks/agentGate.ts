@@ -124,15 +124,34 @@ for (const bin of localBins) {
 }
 
 const isWin = process.platform === 'win32';
+function quoteWinArg(a) {
+  if (/[\\r\\n\\0]/.test(a)) throw new Error('Invalid gate argument');
+  if (/^[A-Za-z0-9_@.,:/\\\\=-]+$/.test(a)) return a;
+  return '"' + a.replace(/"/g, '\\\\"').replace(/%/g, '%%') + '"';
+}
+function commandOnPath(cmd) {
+  const dirs = (process.env.PATH || '').split(isWin ? ';' : ':').filter(Boolean);
+  for (const dir of dirs) {
+    if (existsSync(join(dir, cmd))) return true;
+  }
+  return false;
+}
+function runCmd(cmd, cmdArgs) {
+  if (!commandOnPath(cmd)) return null;
+  if (!isWin) return spawnSync(cmd, cmdArgs, opts);
+  const commandLine = [cmd, ...cmdArgs].map(quoteWinArg).join(' ');
+  return spawnSync(commandLine, { ...opts, shell: true });
+}
+
 const luciCmd = isWin ? 'luci.cmd' : 'luci';
-const res = spawnSync(luciCmd, gateArgs, { ...opts, shell: isWin });
-if (!res.error && res.status !== null) {
+const res = runCmd(luciCmd, gateArgs);
+if (res && !res.error && res.status !== null) {
   process.exit(res.status);
 }
 
 const npxCmd = isWin ? 'npx.cmd' : 'npx';
-const npxRes = spawnSync(npxCmd, ['--no-install', '@luci-dev/cli', ...gateArgs], { ...opts, shell: isWin });
-if (!npxRes.error && npxRes.status !== null) {
+const npxRes = runCmd(npxCmd, ['--no-install', '@luci-dev/cli', ...gateArgs]);
+if (npxRes && !npxRes.error && npxRes.status !== null) {
   process.exit(npxRes.status);
 }
 

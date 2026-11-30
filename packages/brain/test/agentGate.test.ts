@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,6 +12,7 @@ import {
   installedAgentHooks,
   readOnSpecConfig,
   removeAgentHooks,
+  writeGateShim,
   writeOnSpecConfig
 } from '../src/index.js';
 
@@ -250,5 +252,57 @@ describe('evaluateAgentGate', () => {
     const clean = evaluateAgentGate(dir, { agent: 'claude' });
     expect(clean.exitCode).toBe(0);
     expect(clean.reason).toBe('no-drift');
+  });
+
+  it('gate shim invokes luci and npx fallbacks cleanly without Node DEP0190 warnings', () => {
+    const dir = makeProject();
+    const shimRel = writeGateShim(dir);
+    const shimPath = path.join(dir, shimRel);
+    const shimSource = fs.readFileSync(shimPath, 'utf8');
+    expect(shimSource).not.toMatch(/spawnSync\([^,]+,\s*[^,]+,\s*\{\s*\.\.\.opts,\s*shell:/);
+
+    const isWin = process.platform === 'win32';
+    const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'luci-gate-bin-'));
+    temps.push(binDir);
+    const pathSep = isWin ? ';' : ':';
+    const sys32 = path.join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32');
+    const envWith = () => ({
+      ...process.env,
+      PATH: isWin ? `${binDir}${pathSep}${sys32}` : binDir,
+      PATHEXT: process.env['PATHEXT'] ?? '.CMD;.EXE'
+    });
+
+    // 1) luci / luci.cmd fallback
+    if (isWin) {
+      fs.writeFileSync(path.join(binDir, 'luci.cmd'), '@echo off\r\necho LUCI_CMD=%*\r\n', 'utf8');
+    } else {
+      const p = path.join(binDir, 'luci');
+      fs.writeFileSync(p, '#!/bin/sh\necho "LUCI_CMD=$*"\n', { mode: 0o755 });
+    }
+    const rLuci = spawnSync(process.execPath, ['--throw-deprecation', shimPath, '--agent', 'claude'], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: envWith()
+    });
+    expect(rLuci.status).toBe(0);
+    expect(rLuci.stdout).toContain('LUCI_CMD=spec gate --agent claude');
+    expect(rLuci.stderr).not.toContain('DEP0190');
+
+    // 2) npx / npx.cmd fallback when global luci is absent
+    fs.rmSync(path.join(binDir, isWin ? 'luci.cmd' : 'luci'));
+    if (isWin) {
+      fs.writeFileSync(path.join(binDir, 'npx.cmd'), '@echo off\r\necho NPX_CMD=%*\r\n', 'utf8');
+    } else {
+      const p = path.join(binDir, 'npx');
+      fs.writeFileSync(p, '#!/bin/sh\necho "NPX_CMD=$*"\n', { mode: 0o755 });
+    }
+    const rNpx = spawnSync(process.execPath, ['--throw-deprecation', shimPath, '--agent', 'claude'], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: envWith()
+    });
+    expect(rNpx.status).toBe(0);
+    expect(rNpx.stdout).toContain('NPX_CMD=--no-install @luci-dev/cli spec gate --agent claude');
+    expect(rNpx.stderr).not.toContain('DEP0190');
   });
 });
