@@ -233,11 +233,35 @@ function polishFigmaDifferences(diffs: SpecDifference[], rule: SpecRuleFile): Sp
   });
 }
 
+function readFrameworkComponentNames(el: Element): string[] {
+  const names: string[] = [];
+  const rec = el as unknown as Record<string, unknown>;
+  for (const key of Object.keys(rec)) {
+    if (key.startsWith('__reactFiber$') || key.startsWith('__reactInternalInstance$')) {
+      let fiber = rec[key] as { type?: unknown; return?: unknown } | null | undefined;
+      let steps = 0;
+      while (fiber && steps++ < 12) {
+        const t = fiber.type as { displayName?: string; name?: string } | string | undefined;
+        if (typeof t === 'function' || (typeof t === 'object' && t !== null)) {
+          const n = t.displayName || t.name;
+          if (n && /^[A-Z]/.test(n) && !names.includes(n)) names.push(n);
+        }
+        fiber = fiber.return as typeof fiber;
+      }
+    } else if (key === '__vueParentComponent') {
+      const comp = rec[key] as { type?: { name?: string; __name?: string } } | undefined;
+      const n = comp?.type?.__name || comp?.type?.name;
+      if (n && !names.includes(n)) names.push(n);
+    }
+  }
+  return names;
+}
+
 /**
  * Unambiguously match a live DOM element to a saved component rule (Approved Question 4 + Brief 02):
  * 1. Explicit binding from a previous check/verdict on this route.
  * 2. Unique frontmatter or confirmed Figma selector match.
- * 3. Figma component binding (confirmed component name on data-component / aria-label).
+ * 3. Figma component binding (data-component / aria-label / framework component name) + capture name match.
  * 4. Unique component-name match (if multiple rules share the name -> ambiguous -> No rule).
  * Rules whose Figma layer is orphaned, unmatched, waiting-for-build, or skipped stay "No rule".
  */
@@ -274,24 +298,29 @@ export function matchRuleForElement(
   if (selectorMatches.length === 1) return { rule: selectorMatches[0]!, ambiguous: false };
   if (selectorMatches.length > 1) return { rule: null, ambiguous: true };
 
-  // 3. Explicit component hint (data-component / aria-label): Figma component binding step + capture name match
-  const elHint = normalizeName(
+  // 3. Explicit component hint (data-component / aria-label / React or Vue owner name)
+  const attrHint = normalizeName(
     el.getAttribute('data-component') ||
     el.getAttribute('aria-label') ||
     ''
   );
-  if (elHint) {
-    const compactHint = elHint.replace(/\s+/g, '');
+  const fwHints = readFrameworkComponentNames(el).map(n => normalizeName(n));
+  const hints = [...new Set([attrHint, ...fwHints].filter(Boolean))];
+  if (hints.length > 0) {
+    const compactHints = hints.map(h => h.replace(/\s+/g, ''));
     const figmaMatches = eligibleRules.filter(r => {
       if (!isFigmaRule(r) || !r.figmaComponent) return false;
-      return normalizeName(r.figmaComponent).replace(/\s+/g, '') === compactHint;
+      const target = normalizeName(r.figmaComponent).replace(/\s+/g, '');
+      return compactHints.includes(target);
     });
     if (figmaMatches.length === 1) return { rule: figmaMatches[0]!, ambiguous: false };
     if (figmaMatches.length > 1) return { rule: null, ambiguous: true };
 
-    const nameMatches = eligibleRules.filter(r => normalizeName(r.name) === elHint);
-    if (nameMatches.length === 1) return { rule: nameMatches[0]!, ambiguous: false };
-    if (nameMatches.length > 1) return { rule: null, ambiguous: true };
+    if (attrHint) {
+      const nameMatches = eligibleRules.filter(r => normalizeName(r.name) === attrHint);
+      if (nameMatches.length === 1) return { rule: nameMatches[0]!, ambiguous: false };
+      if (nameMatches.length > 1) return { rule: null, ambiguous: true };
+    }
   }
 
   return { rule: null, ambiguous: false };
@@ -554,10 +583,28 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
       }
 
       // Prune stale entries on the current page whose rule was deleted/no longer matches,
-      // or untouched "no-rule" entries from earlier sessions.
+      // or transition orphaned/unbound Figma rules into visible "No rule" rows instead of Drift.
       let pruned = false;
+      const unboundFigmaFiles = new Set(
+        rules.filter(r => isUnboundFigmaRule(r)).map(r => r.file)
+      );
       for (const [id, prev] of Array.from(latestById.entries())) {
         if (!id.endsWith(`::${pagePath}`)) continue;
+        const prevCleanRule = prev.ruleFile ? prev.ruleFile.replace(/^\.luci\/design\//, '') : null;
+        if (prevCleanRule && unboundFigmaFiles.has(prevCleanRule)) {
+          latestById.set(id, {
+            ...prev,
+            ruleFile: null,
+            state: 'no-rule',
+            matches: 0,
+            differences: [],
+            fixRounds: 0,
+            needsHuman: false,
+            excuse: null
+          });
+          pruned = true;
+          continue;
+        }
         const staleRule = Boolean(prev.ruleFile) && !matchedRuleIds.has(id);
         const staleNoRule = prev.state === 'no-rule' && !changedIds.has(id) && (Boolean(runOpts.forceAll) || !hasPriorBaselines);
         if (staleRule || staleNoRule) {

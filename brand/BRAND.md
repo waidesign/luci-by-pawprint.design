@@ -159,7 +159,7 @@ Rules: clear space equal to the height of the u; horizontal logo at least 96 px 
 
 ## 9. Approved icons
 
-Approved Lucide icons live in `brand/luci-icons.json` and sync to `packages/ui/src/icons.ts` via `pnpm brand:sync`. Icons always appear alongside a word label, never icon alone. Notably:
+Approved Lucide icons live in `brand/luci-icons.json` and sync to `packages/ui/src/icons.ts` via `pnpm brand:sync`. Status icons (On spec and Figma import states) always appear with a word. Toolbar buttons may be icon-only with a tooltip and an accessible name. Notably:
 
 - `paw-print` (`on-spec` / `IconOnSpec`): On spec status ("Matches your rules") in the after-edit pill, On spec list, and optional hover badge.
 - `import` (`import` / `IconImport`): "Imported from Figma" label on imported rules and On spec history.

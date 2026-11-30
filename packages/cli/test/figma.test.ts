@@ -7,15 +7,15 @@ import { SkillRegistry } from '@luci-dev/skills';
 import { run } from '../src/index.js';
 import { fakeContext, tempProject } from './helpers.js';
 
-const FILE_KEY = 'AbCdEfGhIjKlMnOpQrStUv12';
+const FILE_KEY = 'SampleFileKey12345678901';
 
 function makePayload(padding = 24): FigmaImportPayload {
   return {
-    figma: { fileKey: FILE_KEY, frameNodeId: '30:544', fileLabel: 'Product UI' },
+    figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Product UI' },
     read: { script: '1', tools: ['use_figma'] },
     nodes: [
-      { id: '30:544', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } },
-      { id: '30:10', parentId: '30:544', name: 'Stat Card', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 8, padding: [padding, padding, padding, padding] } },
+      { id: '10:1', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } },
+      { id: '30:10', parentId: '10:1', name: 'Stat Card', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 8, padding: [padding, padding, padding, padding] } },
       { id: '30:11', parentId: '30:10', name: 'Value Text', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } }
     ],
     variables: []
@@ -122,11 +122,11 @@ describe('luci figma CLI (v0.8)', () => {
     });
 
     const orphanPayload: FigmaImportPayload = {
-      figma: { fileKey: FILE_KEY, frameNodeId: '30:544', fileLabel: 'Product UI' },
+      figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Product UI' },
       read: { script: '1', tools: ['use_figma'] },
       nodes: [
-        { id: '30:544', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } },
-        { id: '30:99', parentId: '30:544', name: 'Stat Card Replacement', detachedFrom: { type: 'local', componentId: '30:10' }, type: 'FRAME', layout: { mode: 'VERTICAL', gap: 8 } },
+        { id: '10:1', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } },
+        { id: '30:99', parentId: '10:1', name: 'Stat Card Replacement', detachedFrom: { type: 'local', componentId: '30:10' }, type: 'FRAME', layout: { mode: 'VERTICAL', gap: 8 } },
         { id: '30:100', parentId: '30:99', name: 'Value Text', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } }
       ],
       variables: []

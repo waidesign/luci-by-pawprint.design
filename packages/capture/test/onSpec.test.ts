@@ -176,7 +176,7 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
 name: stat-card
 scope: component
 type: card
-source: https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv12
+source: https://www.figma.com/design/SampleFileKey12345678901
 origin: figma
 captured: 2026-12-01
 method: imported

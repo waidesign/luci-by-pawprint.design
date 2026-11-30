@@ -13,36 +13,36 @@ import {
   type FigmaTokensFile
 } from '../src/figma/index.js';
 
-const FILE_KEY = 'AbCdEfGhIjKlMnOpQrStUv12';
-const OTHER_FILE_KEY = 'ZyXwVuTsRqPoNmLkJiHgFe98';
+const FILE_KEY = 'SampleFileKey12345678901';
+const OTHER_FILE_KEY = 'OtherFileKey123456789012';
 
 function makeFramePayload(fileKey = FILE_KEY): FigmaImportPayload {
   return {
-    figma: { fileKey, frameNodeId: '30:544', fileLabel: 'Product UI' },
+    figma: { fileKey, frameNodeId: '10:1', fileLabel: 'Product UI' },
     read: { script: '1', tools: ['use_figma'] },
     nodes: [
-      { id: '30:544', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } },
+      { id: '10:1', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } },
       {
         id: '30:10',
-        parentId: '30:544',
+        parentId: '10:1',
         name: 'Stat Card',
         type: 'FRAME',
         layout: { mode: 'VERTICAL', gap: 8, padding: [24, 24, 24, 24] },
-        bound: { paddingTop: ['VariableID:6:138'] }
+        bound: { paddingTop: ['VariableID:1:10'] }
       },
       { id: '30:11', parentId: '30:10', name: 'Value', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 32 } },
       {
         id: '30:20',
-        parentId: '30:544',
+        parentId: '10:1',
         name: 'Stat Card',
         type: 'FRAME',
         layout: { mode: 'VERTICAL', gap: 8, padding: [24, 24, 24, 24] },
-        bound: { paddingTop: ['VariableID:6:138'] }
+        bound: { paddingTop: ['VariableID:1:10'] }
       },
       { id: '30:21', parentId: '30:20', name: 'Value', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 32 } },
       {
         id: '30:99',
-        parentId: '30:544',
+        parentId: '10:1',
         name: 'Hero Button',
         type: 'INSTANCE',
         component: { key: 'a'.repeat(40), id: '1:2', name: 'PrimaryButton', remote: true },
@@ -51,7 +51,7 @@ function makeFramePayload(fileKey = FILE_KEY): FigmaImportPayload {
     ],
     variables: [
       {
-        id: 'VariableID:6:138',
+        id: 'VariableID:1:10',
         key: '1'.repeat(40),
         name: 'spacing/4',
         collection: 'Dimensions',
@@ -90,7 +90,7 @@ describe('figma grouping, matching & re-import diff', () => {
       files: {
         [FILE_KEY]: {
           label: 'Product UI',
-          frames: { '30:544': { label: 'Metrics Frame', importedAt: '2026-12-01T00:00:00.000Z' } }
+          frames: { '10:1': { label: 'Metrics Frame', importedAt: '2026-12-01T00:00:00.000Z' } }
         }
       },
       layers: {}
@@ -109,7 +109,7 @@ describe('figma grouping, matching & re-import diff', () => {
     const prevSnapshot: FigmaImportSnapshot = {
       version: 1,
       fileKey: FILE_KEY,
-      frameNodeId: '30:544',
+      frameNodeId: '10:1',
       fileLabel: 'Product UI',
       frameLabel: 'Metrics Frame',
       importedAt: '2026-12-01T00:00:00.000Z',
@@ -123,7 +123,7 @@ describe('figma grouping, matching & re-import diff', () => {
       files: {
         [FILE_KEY]: {
           label: 'Product UI',
-          frames: { '30:544': { label: 'Metrics Frame', importedAt: '2026-12-01T00:00:00.000Z' } }
+          frames: { '10:1': { label: 'Metrics Frame', importedAt: '2026-12-01T00:00:00.000Z' } }
         }
       },
       layers: {
@@ -131,7 +131,7 @@ describe('figma grouping, matching & re-import diff', () => {
           kind: 'node',
           fileKey: FILE_KEY,
           nodeId: '30:10',
-          frame: '30:544',
+          frame: '10:1',
           label: 'Stat Card',
           labelHistory: [],
           signature: computeStructureSignature(prevPayload.nodes, '30:10'),
@@ -161,7 +161,7 @@ describe('figma grouping, matching & re-import diff', () => {
       version: 1,
       tokens: {
         [tokKey]: {
-          id: 'VariableID:6:138',
+          id: 'VariableID:1:10',
           key: '1'.repeat(40),
           fileKey: FILE_KEY,
           remote: false,
@@ -189,13 +189,13 @@ describe('figma grouping, matching & re-import diff', () => {
 
     // Case B: card detached -> orphan suggests detached frame; variable recreated in Semantic collection -> top suggestion
     const orphanPayload: FigmaImportPayload = {
-      figma: { fileKey: FILE_KEY, frameNodeId: '30:544', fileLabel: 'Product UI' },
+      figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Product UI' },
       read: { script: '1', tools: ['use_figma'] },
       nodes: [
-        { id: '30:544', name: 'Metrics Frame', type: 'FRAME' },
+        { id: '10:1', name: 'Metrics Frame', type: 'FRAME' },
         {
           id: '45:12',
-          parentId: '30:544',
+          parentId: '10:1',
           name: 'Stat Card Copy',
           type: 'FRAME',
           detachedFrom: { type: 'local', componentId: '30:10' },
@@ -228,11 +228,11 @@ describe('figma grouping, matching & re-import diff', () => {
     const prevVal = `${prefix}-alpha`;
     const nextVal = `${prefix}-beta`;
     const makeStrPayload = (val: string): FigmaImportPayload => ({
-      figma: { fileKey: FILE_KEY, frameNodeId: '30:544', fileLabel: 'Product UI' },
+      figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Product UI' },
       read: { script: '1', tools: ['use_figma'] },
       nodes: [
-        { id: '30:544', name: 'Metrics Frame', type: 'FRAME' },
-        { id: '30:10', parentId: '30:544', name: 'Stat Card', type: 'FRAME', bound: { fontFamily: ['VariableID:8:1'] } }
+        { id: '10:1', name: 'Metrics Frame', type: 'FRAME' },
+        { id: '30:10', parentId: '10:1', name: 'Stat Card', type: 'FRAME', bound: { fontFamily: ['VariableID:8:1'] } }
       ],
       variables: [
         {
@@ -252,7 +252,7 @@ describe('figma grouping, matching & re-import diff', () => {
     const prevSnap: FigmaImportSnapshot = {
       version: 1,
       fileKey: FILE_KEY,
-      frameNodeId: '30:544',
+      frameNodeId: '10:1',
       fileLabel: 'Product UI',
       frameLabel: 'Metrics Frame',
       importedAt: '2026-12-01T00:00:00.000Z',
@@ -261,7 +261,7 @@ describe('figma grouping, matching & re-import diff', () => {
     const tokKey = tokenIdentityKey(FILE_KEY, prevPayload.variables[0]!);
     const layersFile: FigmaLayersFile = {
       version: 1,
-      files: { [FILE_KEY]: { label: 'Product UI', frames: { '30:544': { label: 'Metrics Frame', importedAt: '2026-12-01T00:00:00.000Z' } } } },
+      files: { [FILE_KEY]: { label: 'Product UI', frames: { '10:1': { label: 'Metrics Frame', importedAt: '2026-12-01T00:00:00.000Z' } } } },
       layers: {}
     };
     const tokensFile: FigmaTokensFile = {

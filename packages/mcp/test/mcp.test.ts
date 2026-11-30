@@ -545,10 +545,19 @@ describe('no paths outside the project in tool results', () => {
       search_skills: { query: 'pricing page' }, get_skill: { id: 'team-voice' }, recommend_skills: { taskPrompt: 'build a pricing page' },
       load_skills: { taskPrompt: 'pricing-page team-voice', tokenBudget: 50 }, load_project_skills: { taskPrompt: 'pricing-page team-voice', tokenBudget: 50 },
       select_project_skills: { ids: ['pricing-page'] }, initialize_project: { dryRun: true }, watch_feedback: { seconds: 1 },
-      intake_docs: { files: ['missing.md'], dryRun: true }, add_skill_packs: { names: ['ui'] }, remove_skill_packs: { names: ['ui'] }
+      intake_docs: { files: ['missing.md'], dryRun: true }, add_skill_packs: { names: ['ui'] }, remove_skill_packs: { names: ['ui'] },
+      import_design: {
+        payload: {
+          figma: { fileKey: 'SampleFileKey12345678901', frameNodeId: '10:1', fileLabel: 'Sample UI' },
+          read: { script: '1', tools: ['use_figma'] },
+          nodes: [{ id: '10:1', name: 'Card Frame', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 8 } }],
+          variables: []
+        },
+        dryRun: true
+      }
     };
     // Tools that need a saved capture, write records, run Graphify or open a browser are covered by their own tests
-    const skip = new Set(['update_project_memory', 'propose_memory', 'crawl_site_design', 'get_project_graph', 'propose_capture_rule', 'get_capture', 'get_layout_tree', 'compare_captures', 'import_design']);
+    const skip = new Set(['update_project_memory', 'propose_memory', 'crawl_site_design', 'get_project_graph', 'propose_capture_rule', 'get_capture', 'get_layout_tree', 'compare_captures']);
     const leaks: Record<string, string[]> = {};
     for (const t of TOOLS) {
       if (skip.has(t.name)) continue;

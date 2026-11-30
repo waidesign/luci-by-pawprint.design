@@ -10,6 +10,7 @@ export default defineConfig({
     alias: [
       { find: /^@(luci|luci-dev)\/format\/capture$/, replacement: fileURLToPath(new URL('./packages/format/src/capture/index.ts', import.meta.url)) },
       { find: /^@(luci|luci-dev)\/format\/feedback$/, replacement: fileURLToPath(new URL('./packages/format/src/feedback/index.ts', import.meta.url)) },
+      { find: /^@(luci|luci-dev)\/format\/figma$/, replacement: fileURLToPath(new URL('./packages/format/src/figma/index.ts', import.meta.url)) },
       { find: /^@(luci|luci-dev)\/format$/, replacement: pkg('format') },
       { find: /^@(luci|luci-dev)\/brain$/, replacement: pkg('brain') },
       { find: /^@(luci|luci-dev)\/skills$/, replacement: pkg('skills') },

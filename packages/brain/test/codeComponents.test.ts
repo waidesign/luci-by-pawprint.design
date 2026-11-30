@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { FigmaLayersFile } from '@luci-dev/format/figma';
 import { detectCodeComponentChanges, scanCodeComponents } from '../src/index.js';
 
-const FILE_KEY = 'AbCdEfGhIjKlMnOpQrStUv12';
+const FILE_KEY = 'SampleFileKey12345678901';
 const temps: string[] = [];
 
 function tempDir(): string {
@@ -37,7 +37,7 @@ describe('codeComponents scanner & rename/move detection', () => {
           kind: 'node',
           fileKey: FILE_KEY,
           nodeId: '30:10',
-          frame: '30:544',
+          frame: '10:1',
           label: 'Metric Card',
           labelHistory: [],
           status: 'matched',
@@ -54,7 +54,7 @@ describe('codeComponents scanner & rename/move detection', () => {
           kind: 'node',
           fileKey: FILE_KEY,
           nodeId: '30:20',
-          frame: '30:544',
+          frame: '10:1',
           label: 'Old Widget',
           labelHistory: [],
           status: 'matched',
@@ -71,7 +71,7 @@ describe('codeComponents scanner & rename/move detection', () => {
           kind: 'node',
           fileKey: FILE_KEY,
           nodeId: '30:30',
-          frame: '30:544',
+          frame: '10:1',
           label: 'Missing Comp',
           labelHistory: [],
           status: 'matched',

@@ -70,7 +70,7 @@ export const figmaFileKeyRe = /^[0-9a-zA-Z]{22,128}$/;
 export const figmaVariableIdRe = /^VariableID:[\w:/-]+$/;
 export const figmaHexKeyRe = /^[0-9a-fA-F]{40}$/;
 
-/** Normalize "30-544" from a Figma URL into canonical "30:544". */
+/** Normalize "10-1" from a Figma URL into canonical "10:1". */
 export function normalizeFrameNodeId(raw: string): string {
   const trimmed = raw.trim();
   return /^\d+-\d+$/.test(trimmed) ? trimmed.replace('-', ':') : trimmed;
@@ -186,7 +186,7 @@ export type FigmaVariable = z.infer<typeof figmaVariableSchema>;
 export const figmaImportPayloadSchema = z.object({
   figma: z.object({
     fileKey: z.string().regex(figmaFileKeyRe, 'Expected a Figma file key'),
-    frameNodeId: z.string().regex(figmaFrameIdRe, 'Expected a frame node ID like 30:544'),
+    frameNodeId: z.string().regex(figmaFrameIdRe, 'Expected a frame node ID like 10:1'),
     fileLabel: z.string().min(1).max(120).optional(),
     frameUrl: z.string().min(1).max(500).refine(
       u => u.startsWith('https://www.figma.com/design/'),

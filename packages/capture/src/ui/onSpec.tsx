@@ -949,7 +949,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
     : pendingFigmaQuestionsCount > 0
       ? (components.length > 0 ? `${summaryText} · ${pendingFigmaQuestionsCount} Figma question${pendingFigmaQuestionsCount === 1 ? '' : 's'}` : `${pendingFigmaQuestionsCount} Figma question${pendingFigmaQuestionsCount === 1 ? '' : 's'}`)
       : summaryText;
-  const showPill = components.length > 0 || open || figmaReviewCount > 0;
+  const showPill = components.length > 0 || open || figmaReviewCount > 0 || hasFigmaContent;
   const vw = win.innerWidth || 1280;
   const vh = win.innerHeight || 800;
 

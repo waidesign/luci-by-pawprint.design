@@ -17,15 +17,15 @@ import {
   type FigmaNode
 } from '../src/figma/index.js';
 
-const FILE_KEY = 'AbCdEfGhIjKlMnOpQrStUv12';
+const FILE_KEY = 'SampleFileKey12345678901';
 
 function makeStatCardPayload(): FigmaImportPayload {
   return {
     figma: {
       fileKey: FILE_KEY,
-      frameNodeId: '30-544',
+      frameNodeId: '10-1',
       fileLabel: 'Design System Sample',
-      frameUrl: `https://www.figma.com/design/${FILE_KEY}?node-id=30-544`
+      frameUrl: `https://www.figma.com/design/${FILE_KEY}?node-id=10-1`
     },
     read: {
       script: '1',
@@ -33,7 +33,7 @@ function makeStatCardPayload(): FigmaImportPayload {
     },
     nodes: ([
       {
-        id: '30:544',
+        id: '10:1',
         name: 'Stats Overview',
         type: 'FRAME',
         layout: { mode: 'HORIZONTAL', gap: 24, padding: [32, 32, 32, 32] },
@@ -46,19 +46,19 @@ function makeStatCardPayload(): FigmaImportPayload {
         return [
           {
             id: cardId,
-            parentId: '30:544',
+            parentId: '10:1',
             name: 'Stat Card',
             type: 'FRAME',
             layout: { mode: 'VERTICAL', gap: 8, padding: [24, 24, 24, 24] },
             style: {
-              fills: [{ type: 'SOLID', color: { r: 0.149, g: 0.216, b: 0.173, a: 1 } }],
+              fills: [{ type: 'SOLID', color: { r: 51 / 255, g: 65 / 255, b: 85 / 255, a: 1 } }],
               radius: [12, 12, 12, 12]
             },
             size: { width: 256, height: 248, sizingH: 'FIXED', sizingV: 'FIXED' },
             bound: {
-              fills: ['VariableID:6:142'],
-              paddingTop: ['VariableID:6:138'],
-              topLeftRadius: ['VariableID:6:139']
+              fills: ['VariableID:1:14'],
+              paddingTop: ['VariableID:1:10'],
+              topLeftRadius: ['VariableID:1:11']
             }
           },
           {
@@ -76,9 +76,9 @@ function makeStatCardPayload(): FigmaImportPayload {
               fills: [{ type: 'SOLID', color: { r: 1, g: 1, b: 1, a: 1 } }]
             },
             bound: {
-              fontFamily: ['VariableID:6:140'],
-              fontSize: ['VariableID:6:141'],
-              fontStyle: ['VariableID:6:143']
+              fontFamily: ['VariableID:1:12'],
+              fontSize: ['VariableID:1:13'],
+              fontStyle: ['VariableID:1:15']
             }
           },
           {
@@ -101,7 +101,7 @@ function makeStatCardPayload(): FigmaImportPayload {
     ] satisfies FigmaNode[]),
     variables: [
       {
-        id: 'VariableID:6:138',
+        id: 'VariableID:1:10',
         key: 'a'.repeat(40),
         name: 'spacing/4',
         collection: 'Dimensions',
@@ -111,7 +111,7 @@ function makeStatCardPayload(): FigmaImportPayload {
         value: 24
       },
       {
-        id: 'VariableID:6:139',
+        id: 'VariableID:1:11',
         key: 'b'.repeat(40),
         name: 'radius/md',
         collection: 'Dimensions',
@@ -121,7 +121,7 @@ function makeStatCardPayload(): FigmaImportPayload {
         value: 12
       },
       {
-        id: 'VariableID:6:140',
+        id: 'VariableID:1:12',
         key: 'c'.repeat(40),
         name: 'font/family/sans',
         collection: 'Typography',
@@ -131,7 +131,7 @@ function makeStatCardPayload(): FigmaImportPayload {
         value: 'Inter'
       },
       {
-        id: 'VariableID:6:141',
+        id: 'VariableID:1:13',
         key: 'd'.repeat(40),
         name: 'line-height/4xl',
         collection: 'Dimensions',
@@ -141,17 +141,17 @@ function makeStatCardPayload(): FigmaImportPayload {
         value: 32
       },
       {
-        id: 'VariableID:6:142',
+        id: 'VariableID:1:14',
         key: 'e'.repeat(40),
         name: 'color/brand/800',
         collection: 'Primitives',
         mode: 'Default',
         type: 'COLOR',
         remote: false,
-        value: { r: 0.149, g: 0.216, b: 0.173, a: 1 }
+        value: { r: 51 / 255, g: 65 / 255, b: 85 / 255, a: 1 }
       },
       {
-        id: 'VariableID:6:143',
+        id: 'VariableID:1:15',
         key: 'f'.repeat(40),
         name: 'font-weight/regular',
         collection: 'Typography',
@@ -169,13 +169,13 @@ describe('figma schema & normalizer', () => {
     const res = validateFigmaPayload(makeStatCardPayload());
     expect(res.ok).toBe(true);
     if (!res.ok) return;
-    expect(res.value.figma.frameNodeId).toBe('30:544');
+    expect(res.value.figma.frameNodeId).toBe('10:1');
     expect(layerIdentityKey(FILE_KEY, { id: '30:10' })).toBe(`node:${FILE_KEY}:30:10`);
     expect(layerIdentityKey(FILE_KEY, {
       id: '30:99',
       component: { key: 'a'.repeat(40), name: 'Button', remote: true }
     })).toBe(`component:${'a'.repeat(40)}`);
-    expect(tokenIdentityKey(FILE_KEY, { id: 'VariableID:6:138', key: 'a'.repeat(40), remote: false })).toBe(`var:${FILE_KEY}:VariableID:6:138`);
+    expect(tokenIdentityKey(FILE_KEY, { id: 'VariableID:1:10', key: 'a'.repeat(40), remote: false })).toBe(`var:${FILE_KEY}:VariableID:1:10`);
     expect(tokenIdentityKey(FILE_KEY, { id: 'VariableID:9:1', key: 'b'.repeat(40), remote: true })).toBe(`varkey:${'b'.repeat(40)}`);
     expect(figmaNodeUrl(FILE_KEY, 'I30:10;30:11')).toBe(`https://www.figma.com/design/${FILE_KEY}?node-id=30-10`);
   });
@@ -210,8 +210,8 @@ describe('figma schema & normalizer', () => {
 
     // Alias cycle
     const cycle = makeStatCardPayload();
-    cycle.variables[0]!.value = { aliasOf: 'VariableID:6:139' };
-    cycle.variables[1]!.value = { aliasOf: 'VariableID:6:138' };
+    cycle.variables[0]!.value = { aliasOf: 'VariableID:1:11' };
+    cycle.variables[1]!.value = { aliasOf: 'VariableID:1:10' };
     expect(validateFigmaPayload(cycle).ok).toBe(false);
 
     // Oversize string (> 1 MB)

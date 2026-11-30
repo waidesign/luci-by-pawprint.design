@@ -8,22 +8,22 @@ import {
   type FigmaImportPayload
 } from '../src/figma/index.js';
 
-const FILE_KEY = 'AbCdEfGhIjKlMnOpQrStUv12';
+const FILE_KEY = 'SampleFileKey12345678901';
 
 function makeTokenTestPayload(): FigmaImportPayload {
   return {
-    figma: { fileKey: FILE_KEY, frameNodeId: '30:544', fileLabel: 'Design System Sample' },
+    figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Design System Sample' },
     read: { script: '1', tools: ['use_figma'] },
     nodes: [
       {
-        id: '30:544',
+        id: '10:1',
         name: 'Stats Overview',
         type: 'FRAME',
         layout: { mode: 'HORIZONTAL', gap: 32, padding: [32, 32, 32, 32] }
       },
       {
         id: '30:10',
-        parentId: '30:544',
+        parentId: '10:1',
         name: 'Stat Card',
         type: 'FRAME',
         style: {
@@ -31,9 +31,9 @@ function makeTokenTestPayload(): FigmaImportPayload {
           radius: [12, 12, 12, 12]
         },
         bound: {
-          paddingTop: ['VariableID:6:138'],
-          fills: ['VariableID:7:200', 'VariableID:6:150'],
-          topLeftRadius: ['VariableID:6:160']
+          paddingTop: ['VariableID:1:10'],
+          fills: ['VariableID:2:20', 'VariableID:1:16'],
+          topLeftRadius: ['VariableID:1:17']
         }
       },
       {
@@ -47,14 +47,14 @@ function makeTokenTestPayload(): FigmaImportPayload {
           fontSize: 48
         },
         bound: {
-          fontStyle: ['VariableID:6:143'],
-          fontSize: ['VariableID:6:141']
+          fontStyle: ['VariableID:1:15'],
+          fontSize: ['VariableID:1:13']
         }
       }
     ],
     variables: [
       {
-        id: 'VariableID:6:138',
+        id: 'VariableID:1:10',
         key: 'a'.repeat(40),
         name: 'spacing/4',
         collection: 'Dimensions',
@@ -64,27 +64,27 @@ function makeTokenTestPayload(): FigmaImportPayload {
         value: 32
       },
       {
-        id: 'VariableID:6:142',
+        id: 'VariableID:1:14',
         key: 'b'.repeat(40),
         name: 'color/brand/800',
         collection: 'Primitives',
         mode: 'Default',
         type: 'COLOR',
         remote: false,
-        value: { r: 0.149, g: 0.216, b: 0.173, a: 1 }
+        value: { r: 51 / 255, g: 65 / 255, b: 85 / 255, a: 1 }
       },
       {
-        id: 'VariableID:7:200',
+        id: 'VariableID:2:20',
         key: 'c'.repeat(40),
         name: 'color/text/primary',
         collection: 'Semantic',
         mode: 'Default',
         type: 'COLOR',
         remote: false,
-        value: { aliasOf: 'VariableID:6:142' }
+        value: { aliasOf: 'VariableID:1:14' }
       },
       {
-        id: 'VariableID:6:150',
+        id: 'VariableID:1:16',
         key: 'd'.repeat(40),
         name: 'color/slate/50',
         collection: 'Primitives',
@@ -94,7 +94,7 @@ function makeTokenTestPayload(): FigmaImportPayload {
         value: { r: 0.973, g: 0.98, b: 0.988, a: 1 }
       },
       {
-        id: 'VariableID:6:143',
+        id: 'VariableID:1:15',
         key: 'e'.repeat(40),
         name: 'font-weight/regular',
         collection: 'Typography',
@@ -104,7 +104,7 @@ function makeTokenTestPayload(): FigmaImportPayload {
         value: 'regular'
       },
       {
-        id: 'VariableID:6:141',
+        id: 'VariableID:1:13',
         key: 'f'.repeat(40),
         name: 'line-height/4xl',
         collection: 'Dimensions',
@@ -114,7 +114,7 @@ function makeTokenTestPayload(): FigmaImportPayload {
         value: 48
       },
       {
-        id: 'VariableID:6:160',
+        id: 'VariableID:1:17',
         key: '1'.repeat(40),
         name: 'radius/card',
         collection: 'Dimensions',
@@ -143,16 +143,16 @@ describe('figma token matcher', () => {
     const payload = makeTokenTestPayload();
     const used = collectUsedVariables(payload);
     expect(used.map(v => v.id)).not.toContain('VariableID:99:999');
-    expect(used.map(v => v.id)).toContain('VariableID:6:142'); // alias target kept
+    expect(used.map(v => v.id)).toContain('VariableID:1:14'); // alias target kept
 
     const res = matchFigmaTokens(payload, [
       { token: '--spacing-4', value: '32px' },
-      { token: '--color-brand-800', value: '#26372c' }, // primitive matches code, semantic does NOT quietly map through alias
+      { token: '--color-brand-800', value: '#334155' }, // primitive matches code, semantic does NOT quietly map through alias
       { token: '--color-slate-50', value: '#f8fafc' } // value-only match against color/slate/50? Wait: color/slate/50 normalized differs slightly -> still tested
     ]);
 
     // 1) codeSyntax.WEB maps immediately without asking and is NOT stamped as human-confirmed
-    const radKey = tokenIdentityKey(FILE_KEY, payload.variables.find(v => v.id === 'VariableID:6:160')!);
+    const radKey = tokenIdentityKey(FILE_KEY, payload.variables.find(v => v.id === 'VariableID:1:17')!);
     expect(res.tokensFile.tokens[radKey]?.status).toBe('mapped');
     expect(res.tokensFile.tokens[radKey]?.code?.token).toBe('--radius-card');
     expect(res.tokensFile.tokens[radKey]?.code?.how).toBe('code-syntax');
@@ -160,14 +160,14 @@ describe('figma token matcher', () => {
     expect(res.tokensFile.tokens[radKey]?.code?.confirmedAt).toBeUndefined();
 
     // 2) spacing/4 == --spacing-4 at 32px -> auto-mapped and NOT stamped as human-confirmed
-    const spKey = tokenIdentityKey(FILE_KEY, payload.variables.find(v => v.id === 'VariableID:6:138')!);
+    const spKey = tokenIdentityKey(FILE_KEY, payload.variables.find(v => v.id === 'VariableID:1:10')!);
     expect(res.tokensFile.tokens[spKey]?.status).toBe('mapped');
     expect(res.tokensFile.tokens[spKey]?.code?.token).toBe('--spacing-4');
     expect(res.tokensFile.tokens[spKey]?.code?.confirmedByRole).toBeUndefined();
     expect(res.tokensFile.tokens[spKey]?.code?.confirmedAt).toBeUndefined();
 
     // 3) Alias keeps semantic name & records primitive, never quietly maps via primitive
-    const semKey = tokenIdentityKey(FILE_KEY, payload.variables.find(v => v.id === 'VariableID:7:200')!);
+    const semKey = tokenIdentityKey(FILE_KEY, payload.variables.find(v => v.id === 'VariableID:2:20')!);
     expect(res.tokensFile.tokens[semKey]?.label).toBe('color/text/primary');
     expect(res.tokensFile.tokens[semKey]?.aliasOf?.label).toBe('color/brand/800');
     expect(res.tokensFile.tokens[semKey]?.status).toBe('unclear');
@@ -181,19 +181,19 @@ describe('figma token matcher', () => {
 
   it('asks on value-only matches without guessing', () => {
     const payload: FigmaImportPayload = {
-      figma: { fileKey: FILE_KEY, frameNodeId: '30:544' },
+      figma: { fileKey: FILE_KEY, frameNodeId: '10:1' },
       read: { script: '1', tools: ['use_figma'] },
       nodes: [
         {
-          id: '30:544',
+          id: '10:1',
           name: 'Frame',
           type: 'FRAME',
-          bound: { fills: ['VariableID:6:150'] }
+          bound: { fills: ['VariableID:1:16'] }
         }
       ],
       variables: [
         {
-          id: 'VariableID:6:150',
+          id: 'VariableID:1:16',
           name: 'color/tailwind/slate/50',
           collection: 'Primitives',
           mode: 'Default',
@@ -224,10 +224,10 @@ describe('figma token matcher', () => {
     };
     const longSuffix = 'y'.repeat(180) + '-suffix';
     const payload: FigmaImportPayload = {
-      figma: { fileKey: FILE_KEY, frameNodeId: '30:544' },
+      figma: { fileKey: FILE_KEY, frameNodeId: '10:1' },
       read: { script: '1', tools: ['use_figma'] },
       nodes: [
-        { id: '30:544', name: 'Frame', type: 'FRAME', bound: { fontFamily: ['VariableID:9:1', 'VariableID:9:2'] } }
+        { id: '10:1', name: 'Frame', type: 'FRAME', bound: { fontFamily: ['VariableID:9:1', 'VariableID:9:2'] } }
       ],
       variables: [
         emptyVar,

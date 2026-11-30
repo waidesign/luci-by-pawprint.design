@@ -12,7 +12,7 @@ import { SkillRegistry } from '@luci-dev/skills';
 import { startBridge, type Bridge } from '../../cli/src/serve/bridge.js';
 import { serveApp, type AppServer } from '../../feedback/test/app.js';
 
-const FILE_KEY = 'AbCdEfGhIjKlMnOpQrStUv12';
+const FILE_KEY = 'SampleFileKey12345678901';
 const projects: string[] = [];
 
 function tempProject(): string {
@@ -22,14 +22,14 @@ function tempProject(): string {
   return dir;
 }
 
-function makePayload(padding = 24): FigmaImportPayload {
+function makePayload(padding = 24, buttonName = 'Primary Button'): FigmaImportPayload {
   return {
-    figma: { fileKey: FILE_KEY, frameNodeId: '30:544', fileLabel: 'Product UI' },
+    figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Sample UI' },
     read: { script: '1', tools: ['use_figma'] },
     nodes: [
-      { id: '30:544', name: 'Hero Section', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 16 } },
-      { id: '30:10', parentId: '30:544', name: 'Primary Button', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 8, padding: [padding, padding, padding, padding] }, style: { radius: [8, 8, 8, 8] } },
-      { id: '30:11', parentId: '30:10', name: 'Label', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } }
+      { id: '10:1', name: 'Hero Section', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 16 } },
+      { id: '10:10', parentId: '10:1', name: buttonName, type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 8, padding: [padding, padding, padding, padding] }, style: { radius: [8, 8, 8, 8] } },
+      { id: '10:11', parentId: '10:10', name: 'Label', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } }
     ],
     variables: []
   };
@@ -53,20 +53,27 @@ afterAll(async () => {
   for (const dir of projects.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-async function openWithBridge(bridgeUrl: string, figmaToken?: string): Promise<{ ctx: BrowserContext; page: Page }> {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+async function openWithBridge(
+  bridgeUrl: string,
+  figmaToken?: string,
+  options: { reducedMotion?: 'reduce' | 'no-preference' } = {}
+): Promise<{ ctx: BrowserContext; page: Page }> {
+  const ctx = await browser.newContext({
+    viewport: { width: 1280, height: 900 },
+    ...(options.reducedMotion ? { reducedMotion: options.reducedMotion } : {})
+  });
   await ctx.addInitScript({
     content: `window.__LUCI_BRIDGE__ = ${JSON.stringify(bridgeUrl)};\nwindow.__LUCI_FIGMA_TOKEN__ = ${JSON.stringify(figmaToken ?? '')};\n${bundle}`
   });
   const page = await ctx.newPage();
   page.setDefaultTimeout(8000);
-  await page.goto(`${app.origin}/`);
+  await page.goto(`${app.origin}/pricing`);
   await page.locator('[data-part="on-spec-pill"]').waitFor();
   return { ctx, page };
 }
 
 describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () => {
-  it('answers questions with Point at it picker, reviews re-import diff with required reject reason, and shows Figma dialog on Update rule', async () => {
+  it('answers questions with Point at it picker, reviews re-import diff, shows Update rule Figma dialog unconditionally, tests Renamed and Needs a match (No rule)', async () => {
     const dir = tempProject();
     await initProject(dir, { registry: new SkillRegistry({ user: false }) });
 
@@ -86,14 +93,26 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       await page.locator('[data-part="figma-question-card"]').waitFor();
       expect(await page.locator('[data-part="figma-questions-section"]').textContent()).toContain('Question waiting for you');
 
-      // Use "Point at it" picker on the real page element
+      // Use "Point at it" picker on the real .plan card element (built padding is 16px vs Figma 24px -> Drift)
       await page.click('[data-action="figma-point-element"]');
       await page.locator('[data-part="figma-pointing-banner"]').waitFor();
-      await page.click('main button, button, main h1, h1 >> nth=0', { force: true });
+      await page.locator('main .plan').first().click({ force: true });
       await page.locator('[data-part="figma-question-card"]').waitFor({ state: 'detached' });
 
-      // Re-import with padding change -> pill shows "Figma re-import: N to review"
-      store.importFrame(makePayload(32), { now: '2026-12-01T11:00:00.000Z', role: 'Designer' });
+      // 1. Update rule on Drift opens Figma dialog cleanly (unconditional, no conditional skip)
+      await page.locator('[data-tab="on-spec"]').click();
+      await page.locator('[data-part="on-spec-row"]').first().waitFor();
+      expect(await page.locator('[data-part="on-spec-row"]').first().textContent()).toContain('Imported from Figma');
+      const driftBtn = page.locator('[data-action="update-rule-open"]').first();
+      await driftBtn.waitFor();
+      await driftBtn.click();
+      const modalText = await page.locator('[data-part="figma-update-dialog"]').textContent();
+      expect(modalText).toContain('This rule comes from Figma. Update it in Figma, then re-import.');
+      expect(modalText).toContain('Copy Figma link');
+      expect(modalText).toContain('Keep local override');
+
+      // 2. Re-import with renamed layer label + padding change -> Renamed group + Reject with required reason
+      store.importFrame(makePayload(32, 'Primary Action'), { now: '2026-12-01T11:00:00.000Z', role: 'Designer' });
       await page.reload();
       await page.locator('[data-part="on-spec-pill"]').waitFor();
       expect(await page.locator('[data-part="on-spec-pill"]').textContent()).toContain('Figma re-import:');
@@ -101,11 +120,14 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       await page.locator('[data-tab="figma"]').click();
 
       await page.locator('[data-part="figma-diff-section"]').waitFor();
-      const firstReject = page.locator('[data-action="figma-reject-open"]').first();
+      const renamedGroup = page.locator('[data-group="renamed"]');
+      await renamedGroup.waitFor();
+      expect(await renamedGroup.textContent()).toContain('Renamed');
+      expect(await renamedGroup.textContent()).toContain('Primary Action');
+
+      const firstReject = page.locator('[data-group="components-changed"] [data-action="figma-reject-open"]').first();
       await firstReject.click();
       await page.locator('[data-part="figma-reject-reason"]').waitFor();
-
-      // Empty reason disables confirm button
       expect(await page.locator('[data-action="figma-reject-confirm"]').isDisabled()).toBe(true);
       await page.fill('[data-part="figma-reject-reason"]', 'Keep existing button spacing');
       await page.click('[data-action="figma-reject-confirm"]');
@@ -114,32 +136,90 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       const rulesText = await page.locator('[data-part="figma-rules-section"]').textContent();
       expect(rulesText).toContain('Local override');
 
-      // Switch back to On spec tab where real Drift from the imported Figma rule is visible -> test "Update rule" Figma modal
+      // 3. Orphan re-import -> Needs a match shows choices without Accept, On spec shows "No rule", and Remove confirms before deleting
+      const orphanPayload: FigmaImportPayload = {
+        figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Sample UI' },
+        read: { script: '1', tools: ['use_figma'] },
+        nodes: [
+          { id: '10:1', name: 'Hero Section', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 16 } },
+          { id: '10:99', parentId: '10:1', name: 'Action Detached', detachedFrom: { type: 'local', componentId: '10:10' }, type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 8 } },
+          { id: '10:100', parentId: '10:99', name: 'Label', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } }
+        ],
+        variables: []
+      };
+      store.importFrame(orphanPayload, { now: '2026-12-01T12:00:00.000Z', role: 'Designer' });
+      await page.reload();
+      await page.locator('[data-part="on-spec-pill"]').waitFor();
+      await page.locator('[data-part="on-spec-pill"]').click();
+
+      // Verify On spec tab shows "No rule" for the orphaned rule
       await page.locator('[data-tab="on-spec"]').click();
       await page.locator('[data-part="on-spec-row"]').first().waitFor();
-      expect(await page.locator('[data-part="on-spec-row"]').first().textContent()).toContain('Imported from Figma');
-      const driftBtn = page.locator('[data-action="update-rule-open"]').first();
-      if ((await driftBtn.count()) > 0) {
-        await driftBtn.click();
-        const modalText = await page.locator('[data-part="figma-update-dialog"]').textContent();
-        expect(modalText).toContain('This rule comes from Figma. Update it in Figma, then re-import.');
-        expect(modalText).toContain('Copy Figma link');
-        expect(modalText).toContain('Keep local override');
-      } else {
-        // If matched element wasn't in drift yet, verify direct override API + On spec badge work
-        store.applyLocalOverride({
-          ruleFile: store.listMatchedRules()[0]!.ruleFile,
-          part: 'container',
-          property: 'padding',
-          localValue: '16px',
-          reason: 'Keep tighter fit',
-          role: 'Designer'
-        });
-      }
+      expect(await page.locator('[data-part="on-spec-row"]').first().textContent()).toContain('No rule');
+
+      // Switch to Figma tab -> Needs a match group has no Accept, has Use this one / Keep as a manual rule / Remove the rule
+      await page.locator('[data-tab="figma"]').click();
+      const nmGroup = page.locator('[data-group="needs-match"]');
+      await nmGroup.waitFor();
+      expect(await nmGroup.locator('[data-action="figma-accept-item"]').count()).toBe(0);
+      expect(await nmGroup.textContent()).toContain('Use this one');
+      expect(await nmGroup.textContent()).toContain('Keep as a manual rule');
+      expect(await nmGroup.textContent()).toContain('Remove the rule');
+
+      // Clicking "Remove the rule" opens confirmation dialog before any delete happens
+      await nmGroup.locator('[data-action="figma-remove-rule-open"]').click();
+      await page.locator('[data-part="figma-remove-confirm-box"]').waitFor();
+      await page.locator('[data-part="figma-remove-confirm-box"] button:has-text("Cancel")').click();
+      expect(store.getStatus().orphanedCount).toBe(1);
+
+      // Resolving via "Keep as a manual rule" clears orphan status completely
+      await nmGroup.locator('[data-action="figma-keep-manual"]').click();
+      await page.locator('[data-part="figma-needs-match-actions"]').waitFor({ state: 'detached' });
+      expect(store.getStatus().orphanedCount).toBe(0);
 
       // Prohibited wording check across whole rendered surface
       const panelText = await page.locator('[data-part="on-spec-panel"]').textContent();
       expect(panelText).not.toMatch(/\b(Pawprint|GAW|Agentation|extractor)\b/i);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it('shows Change button on Matched by name rules and respects prefers-reduced-motion (Fix 14)', async () => {
+    const dir = tempProject();
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+
+    const store = new FigmaStore(dir);
+    store.importFrame(makePayload(24, 'Plan Card'), {
+      codeCandidates: [{ name: 'PlanCard', file: 'src/components/PlanCard.jsx' }],
+      now: '2026-12-01T10:00:00.000Z',
+      role: 'Designer'
+    });
+
+    const bridge = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => bundle });
+    bridges.push(bridge);
+
+    const { ctx, page } = await openWithBridge(bridge.url, bridge.figmaToken, { reducedMotion: 'reduce' });
+    try {
+      const pill = page.locator('[data-part="on-spec-pill"]');
+      // Under prefers-reduced-motion: reduce, transitions are disabled (0s)
+      const pillDur = await pill.evaluate(el => getComputedStyle(el).transitionDuration);
+      expect(pillDur === '0s' || pillDur === '0ms' || pillDur === '').toBe(true);
+
+      await pill.click();
+      await page.locator('[data-tab="figma"]').click();
+
+      const matchedBox = page.locator('[data-part="figma-matched-by-name"]').first();
+      await matchedBox.waitFor();
+      expect(await matchedBox.textContent()).toContain('Matched by name');
+
+      await matchedBox.locator('[data-action="figma-change-match"]').click();
+      await page.locator('[data-part="figma-change-match-input"]').fill('main .plan');
+      await page.locator('[data-action="figma-change-save"]').click();
+      await page.locator('[data-part="figma-change-match-box"]').waitFor({ state: 'detached' });
+
+      const updated = Object.values(store.readLayers().layers)[0];
+      expect(updated?.match?.code?.selector).toBe('main .plan');
     } finally {
       await ctx.close();
     }

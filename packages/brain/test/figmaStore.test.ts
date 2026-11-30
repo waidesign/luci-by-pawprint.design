@@ -7,7 +7,7 @@ import { parseCapture } from '@luci-dev/format/capture';
 import { layerIdentityKey, type FigmaImportPayload } from '@luci-dev/format/figma';
 import { FigmaStore, SpecStore } from '../src/index.js';
 
-const FILE_KEY = 'AbCdEfGhIjKlMnOpQrStUv12';
+const FILE_KEY = 'SampleFileKey12345678901';
 const temps: string[] = [];
 
 function makeProject(): string {
@@ -35,24 +35,24 @@ function makeProject(): string {
 
 function makePayload(padding = 24): FigmaImportPayload {
   return {
-    figma: { fileKey: FILE_KEY, frameNodeId: '30:544', fileLabel: 'Product UI' },
+    figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Product UI' },
     read: { script: '1', tools: ['use_figma'] },
     nodes: [
-      { id: '30:544', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } },
+      { id: '10:1', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } },
       {
         id: '30:10',
-        parentId: '30:544',
+        parentId: '10:1',
         name: 'Stat Card',
         type: 'FRAME',
         layout: { mode: 'VERTICAL', gap: 8, padding: [padding, padding, padding, padding] },
         style: { radius: [12, 12, 12, 12] },
-        bound: { paddingTop: ['VariableID:6:138'] }
+        bound: { paddingTop: ['VariableID:1:10'] }
       },
       { id: '30:11', parentId: '30:10', name: 'Stat Label', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } }
     ],
     variables: [
       {
-        id: 'VariableID:6:138',
+        id: 'VariableID:1:10',
         key: 'a'.repeat(40),
         name: 'spacing/4',
         collection: 'Dimensions',
@@ -146,20 +146,20 @@ describe('FigmaStore', () => {
     const remoteCompKey = 'b'.repeat(40);
 
     const makeRemotePayload = (fk: string): FigmaImportPayload => ({
-      figma: { fileKey: fk, frameNodeId: '30:544', fileLabel: 'Design System' },
+      figma: { fileKey: fk, frameNodeId: '10:1', fileLabel: 'Design System' },
       read: { script: '1', tools: ['use_figma'] },
       nodes: [
-        { id: '30:544', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } },
+        { id: '10:1', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } },
         {
           id: '30:10',
-          parentId: '30:544',
+          parentId: '10:1',
           name: 'Stat Card',
           type: 'FRAME',
           layout: { mode: 'VERTICAL', gap: 8 }
         },
         {
           id: '30:20',
-          parentId: '30:544',
+          parentId: '10:1',
           name: 'Remote Badge',
           type: 'INSTANCE',
           component: { key: remoteCompKey, name: 'RemoteBadge', remote: true },
@@ -259,33 +259,33 @@ describe('FigmaStore', () => {
     const store = new FigmaStore(dir);
 
     const makeTwoCardPayload = (opts: { cardPad: number; badgeGap: number; tokenVal: number }): FigmaImportPayload => ({
-      figma: { fileKey: FILE_KEY, frameNodeId: '30:544', fileLabel: 'Product UI' },
+      figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Product UI' },
       read: { script: '1', tools: ['use_figma'] },
       nodes: [
-        { id: '30:544', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } },
+        { id: '10:1', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } },
         {
           id: '30:10',
-          parentId: '30:544',
+          parentId: '10:1',
           name: 'Stat Card',
           type: 'FRAME',
           layout: { mode: 'VERTICAL', gap: 8, padding: [opts.cardPad, opts.cardPad, opts.cardPad, opts.cardPad] },
           style: { radius: [12, 12, 12, 12] },
-          bound: { paddingTop: ['VariableID:6:138'] }
+          bound: { paddingTop: ['VariableID:1:10'] }
         },
         { id: '30:11', parentId: '30:10', name: 'Stat Label', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } },
         {
           id: '30:20',
-          parentId: '30:544',
+          parentId: '10:1',
           name: 'Status Pill',
           type: 'FRAME',
           layout: { mode: 'HORIZONTAL', gap: opts.badgeGap, padding: [4, 8, 4, 8] },
-          bound: { paddingTop: ['VariableID:6:138'] }
+          bound: { paddingTop: ['VariableID:1:10'] }
         },
         { id: '30:21', parentId: '30:20', name: 'Pill Text', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 12 } }
       ],
       variables: [
         {
-          id: 'VariableID:6:138',
+          id: 'VariableID:1:10',
           name: 'spacing/4',
           collection: 'Dimensions',
           mode: 'Default',
@@ -365,11 +365,11 @@ describe('FigmaStore', () => {
 
     // 1. Validation failure before any writes: nothing is created on disk and message says "Nothing was written"
     const brokenPayload = {
-      figma: { fileKey: FILE_KEY, frameNodeId: '30:544' },
+      figma: { fileKey: FILE_KEY, frameNodeId: '10:1' },
       read: { script: '1', tools: ['use_figma'] },
       nodes: [
-        { id: '30:544', name: 'Metrics Frame', type: 'FRAME' },
-        { id: '30:10', parentId: '30:544', name: 'Bad Node', type: 'TEXT', characters: 'forbidden layer text' }
+        { id: '10:1', name: 'Metrics Frame', type: 'FRAME' },
+        { id: '30:10', parentId: '10:1', name: 'Bad Node', type: 'TEXT', characters: 'forbidden layer text' }
       ],
       variables: []
     };
@@ -438,13 +438,13 @@ describe('FigmaStore', () => {
     });
 
     const detachedPayload: FigmaImportPayload = {
-      figma: { fileKey: FILE_KEY, frameNodeId: '30:544', fileLabel: 'Product UI' },
+      figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Product UI' },
       read: { script: '1', tools: ['use_figma'] },
       nodes: [
-        { id: '30:544', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } },
+        { id: '10:1', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } },
         {
           id: '30:99',
-          parentId: '30:544',
+          parentId: '10:1',
           name: 'Stat Card Replacement',
           detachedFrom: { type: 'local', componentId: '30:10' },
           type: 'FRAME',
