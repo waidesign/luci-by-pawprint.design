@@ -11,6 +11,7 @@ import type {
   FigmaDiffItem,
   FigmaLayerOverride,
   FigmaLayerStatus,
+  FigmaMatchHow,
   FigmaPendingDiff,
   FigmaQuestion
 } from '@luci-dev/format/figma';
@@ -39,6 +40,7 @@ export interface FigmaMatchedRuleView {
   fileKey: string;
   nodeId: string;
   status: FigmaLayerStatus;
+  how?: FigmaMatchHow;
   component?: string;
   file?: string;
   selector?: string;
@@ -90,6 +92,12 @@ export interface FigmaPanelCallbacks {
     action: FigmaDiffDecisionAction;
     rematchTargetKey?: string;
     reason?: string;
+    role: ReviewerRole;
+  }) => Promise<void>;
+  onChangeLayerMatch?: (input: {
+    layerKey: string;
+    component?: string;
+    selector?: string;
     role: ReviewerRole;
   }) => Promise<void>;
 }
@@ -150,20 +158,25 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const [customInputs, setCustomInputs] = useState<Record<string, string>>({});
   const [pointingQuestionId, setPointingQuestionId] = useState<string | null>(null);
+  const [pointingLayerKey, setPointingLayerKey] = useState<string | null>(null);
   const [rejectTargetId, setRejectTargetId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
+  const [removeConfirmId, setRemoveConfirmId] = useState<string | null>(null);
+  const [changeLayerKey, setChangeLayerKey] = useState<string | null>(null);
+  const [changeValue, setChangeValue] = useState('');
 
   useEffect(() => {
-    onPointingChange?.(pointingQuestionId !== null);
-  }, [pointingQuestionId, onPointingChange]);
+    onPointingChange?.(pointingQuestionId !== null || pointingLayerKey !== null);
+  }, [pointingQuestionId, pointingLayerKey, onPointingChange]);
 
   useEffect(() => {
-    if (!pointingQuestionId) return;
+    if (!pointingQuestionId && !pointingLayerKey) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
         setPointingQuestionId(null);
+        setPointingLayerKey(null);
       }
     };
     const onClick = (e: MouseEvent) => {
@@ -173,16 +186,30 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
       e.stopPropagation();
       const selector = liveSnapshot(doc).entryFor(target)?.selector || target.tagName.toLowerCase();
       const qId = pointingQuestionId;
+      const lKey = pointingLayerKey;
       setPointingQuestionId(null);
+      setPointingLayerKey(null);
       setBusy(true);
       setErrMsg(null);
-      void callbacks.onAnswerQuestion?.({
-        questionId: qId,
-        optionId: 'point',
-        selector,
-        customValue: selector,
-        role
-      }).catch((err: unknown) => {
+      const run = qId
+        ? callbacks.onAnswerQuestion?.({
+            questionId: qId,
+            optionId: 'point',
+            selector,
+            customValue: selector,
+            role
+          })
+        : lKey
+          ? callbacks.onChangeLayerMatch?.({
+              layerKey: lKey,
+              selector,
+              role
+            }).then(() => {
+              setChangeLayerKey(null);
+              setChangeValue('');
+            })
+          : undefined;
+      void Promise.resolve(run).catch((err: unknown) => {
         setErrMsg(err instanceof Error ? err.message : String(err));
       }).finally(() => {
         setBusy(false);
@@ -194,7 +221,7 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
       doc.removeEventListener('keydown', onKey, true);
       doc.removeEventListener('click', onClick, true);
     };
-  }, [pointingQuestionId, doc, data.questions, callbacks, role]);
+  }, [pointingQuestionId, pointingLayerKey, doc, data.questions, callbacks, role]);
 
   const answer = async (q: FigmaQuestion, optionId: string, customValue?: string) => {
     if (!callbacks.onAnswerQuestion) return;
@@ -214,7 +241,12 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
     }
   };
 
-  const decide = async (item: FigmaDiffItem, action: FigmaDiffDecisionAction, reason?: string) => {
+  const decide = async (
+    item: FigmaDiffItem,
+    action: FigmaDiffDecisionAction,
+    reason?: string,
+    rematchTargetKey?: string
+  ) => {
     if (!callbacks.onDecideDiff) return;
     setBusy(true);
     setErrMsg(null);
@@ -222,11 +254,13 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
       await callbacks.onDecideDiff({
         itemId: item.id,
         action,
+        ...(rematchTargetKey ? { rematchTargetKey } : {}),
         ...(reason ? { reason } : {}),
         role
       });
       setRejectTargetId(null);
       setRejectReason('');
+      setRemoveConfirmId(null);
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -235,6 +269,7 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
   };
 
   const pendingItems = data.pendingDiff?.items.filter(i => i.decision === 'pending') ?? [];
+  const acceptEligibleItems = pendingItems.filter(i => i.group !== 'needs-match' && i.group !== 'local-overrides');
   const grouped = new Map<FigmaDiffGroup, FigmaDiffItem[]>();
   for (const item of data.pendingDiff?.items ?? []) {
     const arr = grouped.get(item.group) ?? [];
@@ -256,13 +291,20 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
 
       {errMsg && <p class="os-sub" role="alert">{errMsg}</p>}
 
-      {pointingQuestionId && (
+      {(pointingQuestionId || pointingLayerKey) && (
         <div class="os-role-prompt" data-part="figma-pointing-banner">
           <div class="fg-chip-row">
             <Icon icon={IconSelect} size="compact" />
             <strong>Click the matching element on this page (Esc to cancel)</strong>
           </div>
-          <button type="button" class="btn-ghost btn-sm" onClick={() => setPointingQuestionId(null)}>
+          <button
+            type="button"
+            class="btn-ghost btn-sm"
+            onClick={() => {
+              setPointingQuestionId(null);
+              setPointingLayerKey(null);
+            }}
+          >
             Cancel picker
           </button>
         </div>
@@ -349,7 +391,7 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
               <Icon icon={IconFigmaDiff} size="compact" />
               <span>Re-import diff ({pendingItems.length} to review)</span>
             </h3>
-            {pendingItems.length > 1 && callbacks.onDecideDiff && (
+            {acceptEligibleItems.length > 1 && callbacks.onDecideDiff && (
               <button
                 type="button"
                 class="btn-secondary btn-sm btn-with-ico"
@@ -359,7 +401,7 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
                   setBusy(true);
                   setErrMsg(null);
                   try {
-                    for (const item of pendingItems) {
+                    for (const item of acceptEligibleItems) {
                       await callbacks.onDecideDiff?.({ itemId: item.id, action: 'accept', role });
                     }
                   } catch (err) {
@@ -396,7 +438,68 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
                         <code>{item.before}</code> -&gt; <code>{item.after}</code>
                       </p>
                     )}
-                    {item.decision === 'pending' && (
+                    {item.decision === 'pending' && item.group === 'needs-match' && (
+                      <div class="os-actions" data-part="figma-needs-match-actions">
+                        {(item.suggestions ?? []).map(s => (
+                          <button
+                            key={s.id}
+                            type="button"
+                            class="btn-secondary btn-sm btn-with-ico"
+                            data-action="figma-use-this-one"
+                            data-item-id={item.id}
+                            data-target-key={s.value ?? ''}
+                            disabled={busy || !s.value}
+                            onClick={() => void decide(item, 'rematch', undefined, s.value)}
+                          >
+                            <Icon icon={IconSuccess} size="compact" />
+                            <span>Use this one: {s.label}</span>
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          class="btn-secondary btn-sm btn-with-ico"
+                          data-action="figma-keep-manual"
+                          data-item-id={item.id}
+                          disabled={busy}
+                          onClick={() => void decide(item, 'manual')}
+                        >
+                          <Icon icon={IconImport} size="compact" />
+                          <span>Keep as a manual rule</span>
+                        </button>
+                        <button
+                          type="button"
+                          class="btn-secondary btn-sm btn-with-ico"
+                          data-action="figma-remove-rule-open"
+                          data-item-id={item.id}
+                          disabled={busy}
+                          onClick={() => setRemoveConfirmId(item.id)}
+                        >
+                          <Icon icon={IconUndo} size="compact" />
+                          <span>Remove the rule</span>
+                        </button>
+                      </div>
+                    )}
+                    {removeConfirmId === item.id && (
+                      <div class="os-inline-box" data-part="figma-remove-confirm-box">
+                        <p class="os-sub">Remove this rule file and forget this Figma layer?</p>
+                        <div class="os-actions">
+                          <button
+                            type="button"
+                            class="btn-primary btn-sm"
+                            data-action="figma-remove-rule-confirm"
+                            data-item-id={item.id}
+                            disabled={busy}
+                            onClick={() => void decide(item, 'remove-rule')}
+                          >
+                            Confirm remove
+                          </button>
+                          <button type="button" class="btn-ghost btn-sm" onClick={() => setRemoveConfirmId(null)}>
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    {item.decision === 'pending' && item.group !== 'needs-match' && (
                       <div class="os-actions">
                         <button
                           type="button"
@@ -479,6 +582,80 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
                   <StatusLabel status={rule.status} />
                 </div>
                 <span class="os-comp-sel">{rule.ruleFile}</span>
+                {rule.how === 'name' && rule.status === 'matched' && (
+                  <div class="os-actions" data-part="figma-matched-by-name">
+                    <span class="os-sub">Matched by name ({rule.component || rule.selector || 'matched'})</span>
+                    <button
+                      type="button"
+                      class="btn-ghost btn-sm"
+                      data-action="figma-change-match"
+                      data-layer-key={rule.layerKey}
+                      disabled={busy}
+                      onClick={() => {
+                        setChangeLayerKey(rule.layerKey);
+                        setChangeValue(rule.component || rule.selector || '');
+                      }}
+                    >
+                      Change
+                    </button>
+                  </div>
+                )}
+                {changeLayerKey === rule.layerKey && (
+                  <div class="os-inline-box" data-part="figma-change-match-box">
+                    <label class="os-sub" for={`fg-chg-${rule.layerKey}`}>Component name or CSS selector</label>
+                    <input
+                      id={`fg-chg-${rule.layerKey}`}
+                      type="text"
+                      data-part="figma-change-match-input"
+                      placeholder="Component name or CSS selector"
+                      value={changeValue}
+                      onInput={(e: Event) => setChangeValue((e.currentTarget as HTMLInputElement).value)}
+                    />
+                    <div class="os-actions">
+                      <button
+                        type="button"
+                        class="btn-secondary btn-sm btn-with-ico"
+                        data-action="figma-change-point"
+                        disabled={busy}
+                        onClick={() => setPointingLayerKey(rule.layerKey)}
+                      >
+                        <Icon icon={IconSelect} size="compact" />
+                        <span>Point at it</span>
+                      </button>
+                      <button
+                        type="button"
+                        class="btn-primary btn-sm"
+                        data-action="figma-change-save"
+                        disabled={busy || !changeValue.trim()}
+                        onClick={async () => {
+                          const raw = changeValue.trim();
+                          if (!raw || !callbacks.onChangeLayerMatch) return;
+                          setBusy(true);
+                          setErrMsg(null);
+                          try {
+                            const isSelector = /^[.#\[]|[\s>+~:]/.test(raw);
+                            await callbacks.onChangeLayerMatch({
+                              layerKey: rule.layerKey,
+                              ...(isSelector ? { selector: raw } : { component: raw }),
+                              role
+                            });
+                            setChangeLayerKey(null);
+                            setChangeValue('');
+                          } catch (err) {
+                            setErrMsg(err instanceof Error ? err.message : String(err));
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                      >
+                        Save match
+                      </button>
+                      <button type="button" class="btn-ghost btn-sm" onClick={() => setChangeLayerKey(null)}>
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
                 {rule.overrides.length > 0 && (
                   <div class="fg-overrides-list">
                     {rule.overrides.map((ov, idx) => (

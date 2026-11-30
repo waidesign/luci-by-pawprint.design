@@ -547,4 +547,37 @@ describe('luci serve: the bridge (M6.3)', () => {
     expect(ovRes.status).toBe(200);
     expect(ovRes.json().override.localValue).toBe('8px');
   });
+
+  it('detects moved code components on luci serve / startBridge startup (Fix 6)', async () => {
+    const { dir } = await project();
+    const compPath = path.join(dir, 'src', 'MetricPanel.tsx');
+    fs.mkdirSync(path.dirname(compPath), { recursive: true });
+    fs.writeFileSync(compPath, 'export function MetricPanel() { return null; }\n', 'utf8');
+
+    const { FigmaStore } = await import('@luci-dev/brain');
+    const store = new FigmaStore(dir);
+    store.importFrame({
+      figma: { fileKey: 'AbCdEfGhIjKlMnOpQrStUv12', frameNodeId: '30:544', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '30:544', name: 'Metrics Frame', type: 'FRAME' },
+        { id: '30:10', parentId: '30:544', name: 'Metric Panel', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 8, padding: [16, 16, 16, 16] } },
+        { id: '30:11', parentId: '30:10', name: 'Panel Title', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } }
+      ],
+      variables: []
+    });
+    expect(store.readLayers().layers['node:AbCdEfGhIjKlMnOpQrStUv12:30:10']?.status).toBe('matched');
+
+    // Move component on disk before starting luci serve bridge
+    const movedPath = path.join(dir, 'src', 'components', 'MetricPanel.tsx');
+    fs.mkdirSync(path.dirname(movedPath), { recursive: true });
+    fs.renameSync(compPath, movedPath);
+
+    const b2 = await startBridge({ projectDir: dir, port: 0 });
+    bridges.push(b2);
+    const figmaState = await request(b2, 'GET', '/figma');
+    expect(figmaState.status).toBe(200);
+    expect(figmaState.json().questions.some((q: { kind: string }) => q.kind === 'code-moved')).toBe(true);
+    expect(store.readLayers().layers['node:AbCdEfGhIjKlMnOpQrStUv12:30:10']?.status).toBe('unmatched');
+  });
 });

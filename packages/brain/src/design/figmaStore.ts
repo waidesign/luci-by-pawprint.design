@@ -37,6 +37,7 @@ import {
   figmaPendingDiffSchema,
   figmaQuestionsFileSchema,
   figmaTokensFileSchema,
+  formatVariableValue,
   layerIdentityKey,
   matchFigmaTokens,
   matchLayersFirstPass,
@@ -55,6 +56,7 @@ import {
   type FigmaLayerOverride,
   type FigmaLayerStatus,
   type FigmaLayersFile,
+  type FigmaMatchHow,
   type FigmaPendingDiff,
   type FigmaQuestion,
   type FigmaQuestionsFile,
@@ -65,7 +67,7 @@ import { writeAtomic } from '../feedback/feedbackStore.js';
 import { ensureLocalDir, memoryDir } from '../layout/brainLayout.js';
 import { readUserRole } from '../memory/userProfile.js';
 import { findStylesheets } from './baseline.js';
-import { scanCodeComponents } from './codeComponents.js';
+import { detectCodeComponentChanges, scanCodeComponents } from './codeComponents.js';
 import { DESIGN_FILE_NAME, DesignStore, MAX_DESIGN_BYTES } from './designStore.js';
 import { SpecStore } from './specStore.js';
 
@@ -103,6 +105,7 @@ export interface FigmaMatchedRuleSummary {
   fileKey: string;
   nodeId: string;
   status: FigmaLayerStatus;
+  how?: FigmaMatchHow;
   component?: string;
   file?: string;
   selector?: string;
@@ -285,6 +288,25 @@ export class FigmaStore {
     try { fs.unlinkSync(this.pendingFile); } catch { /* ignore */ }
   }
 
+  /** Remove one pending diff item? Helper for merging questions & marking affected layers No rule until confirmed. */
+  refreshCodeComponentChanges(now = new Date().toISOString()): FigmaQuestion[] {
+    if (!this.available) return [];
+    const layersFile = this.readLayers();
+    const detected = detectCodeComponentChanges(this.projectDir, layersFile, now);
+    if (detected.length === 0) return [];
+    let dirty = false;
+    for (const q of detected) {
+      const layer = layersFile.layers[q.targetId];
+      if (layer && layer.status === 'matched') {
+        layer.status = 'unmatched';
+        dirty = true;
+      }
+    }
+    if (dirty) this.writeLayers(layersFile);
+    this.writeQuestions(this.mergeQuestions(detected));
+    return detected;
+  }
+
   /** Project CSS tokens read directly from stylesheets (zero network calls). */
   collectProjectTokens(): ProjectTokenCandidate[] {
     const css = findStylesheets(this.projectDir).map(s => s.text).join('\n');
@@ -304,6 +326,7 @@ export class FigmaStore {
         fileKey: entry.fileKey,
         nodeId: entry.nodeId,
         status: entry.status,
+        ...(entry.match?.how ? { how: entry.match.how } : {}),
         component: entry.match?.code?.component,
         file: entry.match?.code?.file,
         selector: entry.match?.code?.selector,
@@ -628,6 +651,15 @@ export class FigmaStore {
           }
         }
 
+        const codeChanges = detectCodeComponentChanges(this.projectDir, layersFile, now);
+        for (const q of codeChanges) {
+          const layer = layersFile.layers[q.targetId];
+          if (layer && layer.status === 'matched') {
+            layer.status = 'unmatched';
+            layersDirty = true;
+          }
+        }
+
         const pendingWrites: { filePath: string; content: string }[] = [];
         if (layersDirty) {
           const validLayers = figmaLayersFileSchema.parse(layersFile);
@@ -636,6 +668,11 @@ export class FigmaStore {
         if (tokensDirty) {
           const validTokens = figmaTokensFileSchema.parse(prevTokens);
           pendingWrites.push({ filePath: this.tokensFile, content: `${JSON.stringify(validTokens, null, 2)}\n` });
+        }
+        const mergedReimportQuestions = codeChanges.length > 0 ? this.mergeQuestions(codeChanges) : this.readQuestions();
+        if (codeChanges.length > 0) {
+          const validQuestions = figmaQuestionsFileSchema.parse(mergedReimportQuestions);
+          pendingWrites.push({ filePath: this.questionsFile, content: `${JSON.stringify(validQuestions, null, 2)}\n` });
         }
         const validDiff = figmaPendingDiffSchema.parse(diff);
         pendingWrites.push({ filePath: this.pendingFile, content: `${JSON.stringify(validDiff, null, 2)}\n` });
@@ -653,8 +690,8 @@ export class FigmaStore {
           fileLabel,
           frameLabel,
           writtenFiles: [],
-          questionsCount: this.readQuestions().questions.length,
-          questions: [],
+          questionsCount: mergedReimportQuestions.questions.length,
+          questions: codeChanges,
           matchedByName: [],
           matchedByCodeConnect: [],
           diffSummary: formatFigmaDiffSummary(diff.items),
@@ -755,6 +792,15 @@ export class FigmaStore {
           overrides: []
         };
         questions.push(u.question);
+      }
+
+      const codeChanges = detectCodeComponentChanges(this.projectDir, layersFile, now);
+      for (const q of codeChanges) {
+        const layer = layersFile.layers[q.targetId];
+        if (layer && layer.status === 'matched') {
+          layer.status = 'unmatched';
+        }
+        questions.push(q);
       }
 
       const prepared = this.prepareNormalizedDesignWrites(payload, layersFile, tokenRes.tokensFile, {
@@ -941,8 +987,24 @@ export class FigmaStore {
     } else if (q.kind === 'code-moved' || q.kind === 'code-renamed') {
       const layer = layersFile.layers[q.targetId];
       if (layer?.match?.code) {
-        if (input.optionId === 'confirm' && input.file) layer.match.code.file = input.file;
-        if (input.optionId === 'confirm' && input.component) layer.match.code.component = input.component;
+        if (input.optionId === 'confirm') {
+          const opt = q.options.find(o => o.id === input.optionId);
+          const chosenVal = (input.customValue ?? opt?.value ?? '').trim();
+          if (q.kind === 'code-moved') {
+            const nextFile = (input.file ?? chosenVal).trim();
+            if (!nextFile) throw new FigmaError('Provide the moved component file path.');
+            layer.match.code.file = nextFile;
+          } else {
+            const nextComp = (input.component ?? chosenVal).trim();
+            if (!nextComp) throw new FigmaError('Provide the renamed component name.');
+            layer.match.code.component = nextComp;
+          }
+          layer.status = 'matched';
+          layer.match.confirmedByRole = role;
+          layer.match.confirmedAt = at;
+        } else {
+          layer.status = 'unmatched';
+        }
         this.writeLayers(layersFile);
       }
     }
@@ -950,6 +1012,47 @@ export class FigmaStore {
     const remainingQuestions = qFile.questions.filter(x => x.id !== q.id);
     this.writeQuestions({ version: 1, questions: remainingQuestions });
     return { remaining: remainingQuestions.length, question: q };
+  }
+
+  /** Change an already-matched Figma layer's code component or CSS selector (e.g. from "Matched by name" Change button). */
+  changeLayerMatch(input: {
+    layerKey: string;
+    component?: string;
+    file?: string;
+    selector?: string;
+    role?: ReviewerRole;
+    at?: string;
+  }): FigmaLayerEntry {
+    this.assertAvailable();
+    const role = input.role ?? readUserRole();
+    const at = input.at ?? new Date().toISOString();
+    const layersFile = this.readLayers();
+    const layer = layersFile.layers[input.layerKey];
+    if (!layer) throw new FigmaError(`Unknown Figma layer: ${input.layerKey}`);
+    const component = (input.component ?? layer.match?.code?.component ?? layer.label).trim();
+    const selector = input.selector?.trim();
+    const file = input.file?.trim();
+    if (!component && !selector) {
+      throw new FigmaError('Provide a component name or CSS selector.');
+    }
+    const ruleFile = layer.match?.rule ?? figmaCaptureFileName('component', toCaptureName(layer.label));
+    layer.status = 'matched';
+    layer.match = {
+      how: 'asked',
+      code: {
+        component: component || selector!,
+        ...(file ? { file } : (layer.match?.code?.file ? { file: layer.match.code.file } : {})),
+        ...(selector ? { selector } : {})
+      },
+      rule: ruleFile,
+      confirmedByRole: role,
+      confirmedAt: at
+    };
+    this.writeLayers(layersFile);
+    if (selector) {
+      this.patchRuleFrontmatterSelector(ruleFile, selector);
+    }
+    return layer;
   }
 
   private patchRuleFrontmatterSelector(ruleFile: string, selector: string): void {
@@ -1034,6 +1137,9 @@ export class FigmaStore {
     const takenFiles = this.collectTakenRuleFiles(layersFile);
 
     for (const item of targets) {
+      if (item.group === 'needs-match' && (input.action === 'accept' || input.action === 'reject')) {
+        throw new FigmaError('Needs a match items cannot be accepted or rejected. Choose "Use this one", "Keep as a manual rule", or "Remove the rule".');
+      }
       if (input.action === 'reject') {
         const reason = (input.reason ?? '').trim();
         if (!reason) throw new FigmaError('A reason is required when rejecting a Figma change (it creates a local override).');
@@ -1210,16 +1316,23 @@ export class FigmaStore {
         item.decision = 'rematched';
         const oldLayer = layersFile.layers[item.targetKey];
         if (oldLayer) {
-          const parsedNodeId = newKey.startsWith('node:') ? newKey.split(':').slice(2).join(':') : oldLayer.nodeId;
+          const matchedNode = pending.snapshot.payload.nodes.find(n => layerIdentityKey(pending.fileKey, n) === newKey);
+          const parsedNodeId = matchedNode?.id ?? (newKey.startsWith('node:') ? newKey.split(':').slice(2).join(':') : oldLayer.nodeId);
+          const nextLabel = matchedNode ? sanitizeFigmaLabel(matchedNode.component?.name ?? matchedNode.name) : oldLayer.label;
           layersFile.layers[newKey] = {
             ...oldLayer,
+            kind: matchedNode?.component?.remote ? 'component' : oldLayer.kind,
             nodeId: parsedNodeId,
+            ...(matchedNode?.component?.key ? { componentKey: matchedNode.component.key } : {}),
+            label: nextLabel,
+            labelHistory: nextLabel !== oldLayer.label ? [...oldLayer.labelHistory, oldLayer.label] : [...oldLayer.labelHistory],
+            ...(matchedNode ? { signature: computeStructureSignature(pending.snapshot.payload.nodes, matchedNode.id) } : {}),
             status: 'matched',
             match: oldLayer.match
               ? { ...oldLayer.match, how: 'rematched', confirmedByRole: role, confirmedAt: at }
               : undefined
           };
-          delete layersFile.layers[item.targetKey];
+          if (newKey !== item.targetKey) delete layersFile.layers[item.targetKey];
           const compOut = nextNormalized.components.find(c => c.layerKey === newKey);
           const ruleFile = oldLayer.match?.rule;
           if (ruleFile && compOut) {
@@ -1237,18 +1350,49 @@ export class FigmaStore {
               at
             });
           }
+        } else if (tokensFile.tokens[item.targetKey]) {
+          const oldTok = tokensFile.tokens[item.targetKey]!;
+          const nextVar = pending.snapshot.payload.variables.find(v => tokenIdentityKey(pending.fileKey, v) === newKey);
+          if (!nextVar) throw new FigmaError(`Replacement Figma variable not found: ${newKey}`);
+          const nextLabel = sanitizeFigmaLabel(nextVar.name, 160);
+          tokensFile.tokens[newKey] = {
+            ...oldTok,
+            id: nextVar.id,
+            ...(nextVar.key ? { key: nextVar.key } : {}),
+            remote: nextVar.remote,
+            label: nextLabel,
+            labelHistory: nextLabel !== oldTok.label ? [...oldTok.labelHistory, oldTok.label] : [...oldTok.labelHistory],
+            collection: sanitizeFigmaLabel(nextVar.collection, 160),
+            mode: sanitizeFigmaLabel(nextVar.mode, 100),
+            value: formatVariableValue(nextVar, pending.snapshot.payload.variables),
+            status: oldTok.code ? 'mapped' : 'unclear'
+          };
+          if (newKey !== item.targetKey) delete tokensFile.tokens[item.targetKey];
+          acceptedTokenKeys.add(newKey);
         }
       } else if (input.action === 'manual') {
         item.decision = 'manual';
         const oldLayer = layersFile.layers[item.targetKey];
         if (oldLayer) {
-          oldLayer.status = 'matched';
+          if (oldLayer.match?.rule) {
+            specStore.recordRuleCreated(oldLayer.match.rule, {
+              origin: 'manual',
+              originDetail: `Kept as manual rule (was Figma ${oldLayer.label})`,
+              role,
+              note: 'Kept as a manual rule after Figma layer disappeared',
+              at
+            });
+          }
+          delete layersFile.layers[item.targetKey];
+        } else if (tokensFile.tokens[item.targetKey]) {
+          delete tokensFile.tokens[item.targetKey];
         }
       } else if (input.action === 'remove-rule') {
         item.decision = 'removed';
         const oldLayer = layersFile.layers[item.targetKey];
         if (oldLayer?.match?.rule) designStore.remove(oldLayer.match.rule);
         delete layersFile.layers[item.targetKey];
+        delete tokensFile.tokens[item.targetKey];
       }
     }
 

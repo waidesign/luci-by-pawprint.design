@@ -441,6 +441,17 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
           });
           await watcher.run({ forceAll: true });
         },
+        onChangeFigmaMatch: async (input) => {
+          if (!backend.changeFigmaMatch) return;
+          const res = await backend.changeFigmaMatch(input);
+          const figmaSnap = await backend.getFigma?.().catch(() => null);
+          ui.update({
+            rulesMeta: res.rulesMeta,
+            report: res.report,
+            ...(figmaSnap ? { figma: { status: figmaSnap.status, questions: figmaSnap.questions, pendingDiff: figmaSnap.pendingDiff } } : {})
+          });
+          await watcher.run({ forceAll: true });
+        },
         verdictForElement: (el) => watcher.verdictForElement(el)
       }
     });

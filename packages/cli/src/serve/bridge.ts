@@ -218,6 +218,13 @@ const figmaOverrideBodySchema = z.object({
   reason: z.string().trim().min(1).max(2000),
   role: z.enum(REVIEWER_ROLES).optional()
 });
+const figmaChangeMatchBodySchema = z.object({
+  layerKey: z.string().min(1).max(300),
+  component: z.string().max(200).optional(),
+  file: z.string().max(500).optional(),
+  selector: z.string().max(500).optional(),
+  role: z.enum(REVIEWER_ROLES).optional()
+});
 
 class HttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -314,6 +321,9 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
   const checks = new CheckStore(options.projectDir);
   const spec = new SpecStore(options.projectDir);
   const figma = new FigmaStore(options.projectDir);
+  if (figma.available) {
+    try { figma.refreshCodeComponentChanges(); } catch { /* ignore unreadable layers */ }
+  }
   const resolveServer = serverResolver(options.projectDir);
   const extensionIds = [...LUCI_EXTENSION_IDS, ...(options.extensionIds ?? [])];
   const allowed = (o: string) => isAllowedOrigin(o, extensionIds);
@@ -674,6 +684,24 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
         });
         send(200, {
           override,
+          status: figma.getStatus(),
+          rulesMeta: spec.listRulesMeta(),
+          report: spec.formatReport()
+        });
+        return;
+      }
+      if (route === '/figma/change-match' && req.method === 'POST') {
+        const body = parse(figmaChangeMatchBodySchema, await readBody(req, res));
+        const role = body.role ?? readUserRole();
+        const layer = figma.changeLayerMatch({
+          layerKey: body.layerKey,
+          ...(body.component !== undefined ? { component: body.component } : {}),
+          ...(body.file !== undefined ? { file: body.file } : {}),
+          ...(body.selector !== undefined ? { selector: body.selector } : {}),
+          role
+        });
+        send(200, {
+          layer,
           status: figma.getStatus(),
           rulesMeta: spec.listRulesMeta(),
           report: spec.formatReport()

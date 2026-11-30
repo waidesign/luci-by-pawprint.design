@@ -27,6 +27,7 @@ import type {
   FigmaLayerEntry,
   FigmaLayerOverride,
   FigmaLayerStatus,
+  FigmaMatchHow,
   FigmaPendingDiff,
   FigmaQuestion,
   FigmaQuestionsFile,
@@ -55,6 +56,7 @@ export interface FigmaMatchedRuleInfo {
   fileKey: string;
   nodeId: string;
   status: FigmaLayerStatus;
+  how?: FigmaMatchHow;
   component?: string;
   file?: string;
   selector?: string;
@@ -208,6 +210,8 @@ export interface FeedbackBackend {
   decideFigmaDiff?(input: { itemId?: string; group?: FigmaDiffGroup; action: FigmaDiffAction; rematchTargetKey?: string; reason?: string; role?: ReviewerRole }): Promise<{ remaining: number; pending: FigmaPendingDiff | null; status: FigmaStatusInfo; rulesMeta: Record<string, RuleMeta>; report: string }>;
   /** Record a labelled local override directly on a Figma-sourced rule. */
   overrideFigmaRule?(input: { ruleFile: string; part: string; property: string; localValue: string; reason: string; role?: ReviewerRole }): Promise<{ override: FigmaLayerOverride; status: FigmaStatusInfo; rulesMeta: Record<string, RuleMeta>; report: string }>;
+  /** Change the code component or selector matched to a Figma layer rule. */
+  changeFigmaMatch?(input: { layerKey: string; component?: string; file?: string; selector?: string; role?: ReviewerRole }): Promise<{ layer: FigmaLayerEntry; status: FigmaStatusInfo; rulesMeta: Record<string, RuleMeta>; report: string }>;
 }
 
 export class BridgeError extends Error {}
@@ -264,7 +268,8 @@ export function bridgeBackend(url: string, fetchImpl: typeof fetch = (...a) => f
     answerFigmaQuestion: (input) => call('POST', '/figma/answer', input),
     getFigmaDiff: () => call<{ pendingDiff: FigmaPendingDiff | null }>('GET', '/figma/diff'),
     decideFigmaDiff: (input) => call('POST', '/figma/decide', input),
-    overrideFigmaRule: (input) => call('POST', '/figma/override', input)
+    overrideFigmaRule: (input) => call('POST', '/figma/override', input),
+    changeFigmaMatch: (input) => call('POST', '/figma/change-match', input)
   };
 }
 

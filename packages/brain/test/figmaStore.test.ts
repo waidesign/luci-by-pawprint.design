@@ -426,4 +426,127 @@ describe('FigmaStore', () => {
     expect(fs.readFileSync(path.join(dir, '.luci', 'design', 'figma-com.system.spacing.design.md'), 'utf8')).toBe(systemColorBefore);
     expect(fs.existsSync(store.snapshotPath(FILE_KEY, '40:100'))).toBe(false);
   });
+
+  it('Fix 5: resolves needs-match orphan choices (rematch, manual, remove-rule) without accept and never leaves the layer orphaned', () => {
+    const dir = makeProject();
+    const store = new FigmaStore(dir);
+
+    store.importFrame(makePayload(24), {
+      codeCandidates: [{ name: 'StatCard', file: 'src/StatCard.tsx' }],
+      now: '2026-12-01T10:00:00.000Z',
+      role: 'Designer'
+    });
+
+    const detachedPayload: FigmaImportPayload = {
+      figma: { fileKey: FILE_KEY, frameNodeId: '30:544', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '30:544', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } },
+        {
+          id: '30:99',
+          parentId: '30:544',
+          name: 'Stat Card Replacement',
+          detachedFrom: { type: 'local', componentId: '30:10' },
+          type: 'FRAME',
+          layout: { mode: 'VERTICAL', gap: 12, padding: [20, 20, 20, 20] }
+        },
+        { id: '30:100', parentId: '30:99', name: 'Stat Label', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } }
+      ],
+      variables: []
+    };
+
+    // Case A: Keep as a manual rule -> never stays orphaned, converts meta to manual
+    const reimportA = store.importFrame(detachedPayload, { now: '2026-12-01T11:00:00.000Z', role: 'Designer' });
+    const orphanItemA = reimportA.diffItems.find(i => i.group === 'needs-match' && i.id.startsWith('diff:layer-orphan:'))!;
+    expect(orphanItemA).toBeDefined();
+    expect(store.getStatus().orphanedCount).toBe(1);
+
+    expect(() => store.decideDiff({ itemId: orphanItemA.id, action: 'accept', role: 'Designer' }))
+      .toThrow(/Needs a match/);
+    expect(() => store.decideDiff({ group: 'needs-match', action: 'accept', role: 'Designer' }))
+      .toThrow(/Needs a match/);
+
+    store.decideDiff({ itemId: orphanItemA.id, action: 'manual', role: 'Designer' });
+    expect(store.getStatus().orphanedCount).toBe(0);
+    expect(fs.existsSync(path.join(dir, '.luci', 'design', 'figma-com.component.stat-card.design.md'))).toBe(true);
+    expect(new SpecStore(dir).listRulesMeta()['figma-com.component.stat-card.design.md']?.origin).toBe('manual');
+
+    // Case B: Use this one (rematch) on an orphan -> rematches cleanly & clears orphan status
+    const dirB = makeProject();
+    const storeB = new FigmaStore(dirB);
+    storeB.importFrame(makePayload(24), {
+      codeCandidates: [{ name: 'StatCard', file: 'src/StatCard.tsx' }],
+      now: '2026-12-01T10:00:00.000Z',
+      role: 'Designer'
+    });
+    const reimportB = storeB.importFrame(detachedPayload, { now: '2026-12-01T11:00:00.000Z', role: 'Designer' });
+    const orphanB = reimportB.diffItems.find(i => i.group === 'needs-match' && i.id.startsWith('diff:layer-orphan:'))!;
+    const newTargetKey = layerIdentityKey(FILE_KEY, detachedPayload.nodes[1]!);
+    storeB.decideDiff({ itemId: orphanB.id, action: 'rematch', rematchTargetKey: newTargetKey, role: 'Designer' });
+    expect(storeB.getStatus().orphanedCount).toBe(0);
+    const rematchedLayer = storeB.readLayers().layers[newTargetKey];
+    expect(rematchedLayer?.status).toBe('matched');
+    expect(rematchedLayer?.match?.how).toBe('rematched');
+
+    // Case C: Remove the rule -> deletes .design.md and clears layer cleanly
+    const dirC = makeProject();
+    const storeC = new FigmaStore(dirC);
+    storeC.importFrame(makePayload(24), {
+      codeCandidates: [{ name: 'StatCard', file: 'src/StatCard.tsx' }],
+      now: '2026-12-01T10:00:00.000Z',
+      role: 'Designer'
+    });
+    const reimportC = storeC.importFrame(detachedPayload, { now: '2026-12-01T11:00:00.000Z', role: 'Designer' });
+    const orphanC = reimportC.diffItems.find(i => i.group === 'needs-match' && i.id.startsWith('diff:layer-orphan:'))!;
+    storeC.decideDiff({ itemId: orphanC.id, action: 'remove-rule', role: 'Designer' });
+    expect(storeC.getStatus().orphanedCount).toBe(0);
+    expect(fs.existsSync(path.join(dirC, '.luci', 'design', 'figma-com.component.stat-card.design.md'))).toBe(false);
+  });
+
+  it('Fix 6: runs detectCodeComponentChanges at import/re-import and marks affected rules No rule (unmatched) until confirmed', () => {
+    const dir = makeProject();
+    const srcFile = path.join(dir, 'src', 'StatCard.tsx');
+    fs.mkdirSync(path.dirname(srcFile), { recursive: true });
+    fs.writeFileSync(srcFile, 'export function StatCard() { return null; }\n', 'utf8');
+
+    const store = new FigmaStore(dir);
+    store.importFrame(makePayload(24), {
+      now: '2026-12-01T10:00:00.000Z',
+      role: 'Designer'
+    });
+    expect(store.readLayers().layers[`node:${FILE_KEY}:30:10`]?.status).toBe('matched');
+
+    // Move component file in code without changing Figma
+    const movedFile = path.join(dir, 'src', 'components', 'StatCard.tsx');
+    fs.mkdirSync(path.dirname(movedFile), { recursive: true });
+    fs.renameSync(srcFile, movedFile);
+
+    // Re-import triggers detectCodeComponentChanges and puts the layer in unmatched (No rule) until confirmed
+    const reimport = store.importFrame(makePayload(24), { now: '2026-12-01T11:00:00.000Z', role: 'Designer' });
+    const movedQ = reimport.questions.find(q => q.kind === 'code-moved');
+    expect(movedQ).toBeDefined();
+    expect(store.readLayers().layers[`node:${FILE_KEY}:30:10`]?.status).toBe('unmatched');
+
+    // Confirming restores matched status and updates the file path
+    store.answerQuestion({ questionId: movedQ!.id, optionId: 'confirm', customValue: 'src/components/StatCard.tsx', role: 'Designer' });
+    const afterConfirm = store.readLayers().layers[`node:${FILE_KEY}:30:10`];
+    expect(afterConfirm?.status).toBe('matched');
+    expect(afterConfirm?.match?.code?.file).toBe('src/components/StatCard.tsx');
+
+    // Export rename in code + first-import of a second frame also detects code changes on existing matched layers
+    fs.writeFileSync(movedFile, 'export function MetricCard() { return null; }\n', 'utf8');
+    const frame2Payload: FigmaImportPayload = {
+      figma: { fileKey: FILE_KEY, frameNodeId: '99:1', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [{ id: '99:1', name: 'Empty Header', type: 'FRAME' }],
+      variables: []
+    };
+    const import2 = store.importFrame(frame2Payload, { now: '2026-12-01T12:00:00.000Z', role: 'Designer' });
+    const renamedQ = import2.questions.find(q => q.kind === 'code-renamed');
+    expect(renamedQ).toBeDefined();
+    expect(store.readLayers().layers[`node:${FILE_KEY}:30:10`]?.status).toBe('unmatched');
+    store.answerQuestion({ questionId: renamedQ!.id, optionId: 'confirm', role: 'Designer' });
+    expect(store.readLayers().layers[`node:${FILE_KEY}:30:10`]?.match?.code?.component).toBe('MetricCard');
+    expect(store.readLayers().layers[`node:${FILE_KEY}:30:10`]?.status).toBe('matched');
+  });
 });

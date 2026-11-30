@@ -56,6 +56,7 @@ export interface OnSpecCallbacks {
   onOverrideFigmaRule?: (input: { ruleFile: string; part: string; property: string; localValue: string; reason: string; role: ReviewerRole }) => Promise<void>;
   onAnswerFigmaQuestion?: FigmaPanelCallbacks['onAnswerQuestion'];
   onDecideFigmaDiff?: FigmaPanelCallbacks['onDecideDiff'];
+  onChangeFigmaMatch?: FigmaPanelCallbacks['onChangeLayerMatch'];
   onSendBack: (input: { componentId: string; note?: string; role: ReviewerRole }) => Promise<void>;
   onMarkReviewed: (input: { ruleFile: string; role: ReviewerRole }) => Promise<void>;
   onAddRule: (input: { component: SpecComponent }) => Promise<void>;
@@ -1171,7 +1172,8 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
               role={profile.role}
               callbacks={{
                 onAnswerQuestion: callbacks.onAnswerFigmaQuestion,
-                onDecideDiff: callbacks.onDecideFigmaDiff
+                onDecideDiff: callbacks.onDecideFigmaDiff,
+                onChangeLayerMatch: callbacks.onChangeFigmaMatch
               }}
             />
           ) : (
