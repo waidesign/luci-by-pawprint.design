@@ -1,0 +1,299 @@
+/**
+ * Computes grouped Figma re-import diffs against the last accepted snapshot (v0.8, Brief 02 §4 & §5).
+ * Produces: tokens-changed, components-changed, renamed, needs-match, new-in-figma, local-overrides.
+ * Pure and browser-safe.
+ */
+import { formatVariableValue, normalizeFigmaPayload, selectComponentNodes } from './normalize.js';
+import { scoreClosestOrphanLayers, scoreClosestOrphanTokens } from './match.js';
+import {
+  layerIdentityKey,
+  sanitizeFigmaLabel,
+  tokenIdentityKey,
+  type FigmaDiffGroup,
+  type FigmaDiffItem,
+  type FigmaImportPayload,
+  type FigmaImportSnapshot,
+  type FigmaLayersFile,
+  type FigmaPendingDiff,
+  type FigmaTokensFile
+} from './schema.js';
+
+export interface ComputeDiffOptions {
+  now?: string;
+}
+
+/**
+ * Compare a new Figma import payload against the prior accepted snapshot and saved layer/token mappings.
+ * Never mutates `.luci/design/` or saved mappings directly; returns pending items for human accept/reject.
+ */
+export function computeFigmaReimportDiff(
+  prevSnapshot: FigmaImportSnapshot,
+  nextPayload: FigmaImportPayload,
+  layersFile: FigmaLayersFile,
+  tokensFile: FigmaTokensFile,
+  options: ComputeDiffOptions = {}
+): FigmaPendingDiff {
+  const now = options.now ?? new Date().toISOString();
+  const fileKey = nextPayload.figma.fileKey;
+  const frameId = nextPayload.figma.frameNodeId;
+  const items: FigmaDiffItem[] = [];
+
+  const prevOut = normalizeFigmaPayload(prevSnapshot.payload, { layersFile, tokensFile });
+  const nextOut = normalizeFigmaPayload(nextPayload, { layersFile, tokensFile });
+
+  // Index new nodes and variables by identity key
+  const nextVarByKey = new Map<string, (typeof nextPayload.variables)[number]>();
+  for (const v of nextPayload.variables) {
+    nextVarByKey.set(tokenIdentityKey(fileKey, v), v);
+  }
+  const prevVarByKey = new Map<string, (typeof prevSnapshot.payload.variables)[number]>();
+  for (const v of prevSnapshot.payload.variables) {
+    prevVarByKey.set(tokenIdentityKey(fileKey, v), v);
+  }
+
+  const nextCompByKey = new Map(nextOut.components.map(c => [c.layerKey, c]));
+  const prevCompByKey = new Map(prevOut.components.map(c => [c.layerKey, c]));
+
+  // Map tokenKey -> affected component rule files
+  const affectedByToken = new Map<string, Set<string>>();
+  for (const n of nextPayload.nodes) {
+    if (!n.bound) continue;
+    const lKey = layerIdentityKey(fileKey, n);
+    const layerEntry = layersFile.layers[lKey];
+    const compFile = nextCompByKey.get(lKey)?.fileName ?? layerEntry?.match?.rule;
+    if (!compFile) continue;
+    for (const ids of Object.values(n.bound)) {
+      for (const vid of ids) {
+        const v = nextPayload.variables.find(x => x.id === vid);
+        if (!v) continue;
+        const tk = tokenIdentityKey(fileKey, v);
+        const set = affectedByToken.get(tk) ?? new Set<string>();
+        set.add(compFile);
+        affectedByToken.set(tk, set);
+      }
+    }
+  }
+
+  const mappedTokenKeys = new Set(Object.keys(tokensFile.tokens));
+  // 1. Tokens: changed, renamed, orphaned (needs match), new
+  for (const [tk, prevEntry] of Object.entries(tokensFile.tokens)) {
+    if (prevEntry.fileKey !== fileKey || prevEntry.status === 'skipped') continue;
+    const nextVar = nextVarByKey.get(tk);
+    if (!nextVar) {
+      if (prevVarByKey.has(tk)) {
+        const suggestions = scoreClosestOrphanTokens(prevEntry, nextPayload, mappedTokenKeys);
+        items.push({
+          id: `diff:tok-orphan:${tk}`,
+          group: 'needs-match',
+          title: `Variable ${prevEntry.label} is missing in Figma`,
+          detail: `${prevEntry.label} (${prevEntry.value}) was deleted or recreated in another collection. Components use the value only until matched.`,
+          targetKey: tk,
+          before: prevEntry.value,
+          suggestions,
+          decision: 'pending'
+        });
+      }
+      continue;
+    }
+
+    const nextLabel = sanitizeFigmaLabel(nextVar.name, 160);
+    if (nextLabel !== prevEntry.label) {
+      items.push({
+        id: `diff:tok-rename:${tk}`,
+        group: 'renamed',
+        title: `Renamed variable: ${prevEntry.label} -> ${nextLabel}`,
+        detail: 'Same Figma variable ID; label updated without re-asking.',
+        targetKey: tk,
+        before: prevEntry.label,
+        after: nextLabel,
+        decision: 'accepted'
+      });
+    }
+
+    const nextVal = formatVariableValue(nextVar, nextPayload.variables);
+    if (nextVal !== prevEntry.value) {
+      const affected = [...(affectedByToken.get(tk) ?? [])];
+      items.push({
+        id: `diff:tok-change:${tk}`,
+        group: 'tokens-changed',
+        title: `${nextLabel} ${prevEntry.value} -> ${nextVal}`,
+        detail: affected.length
+          ? `${affected.length} component${affected.length === 1 ? '' : 's'} affected (${affected.join(', ')}).`
+          : 'Token value updated in Figma.',
+        targetKey: tk,
+        before: prevEntry.value,
+        after: nextVal,
+        affectedComponents: affected,
+        decision: 'pending'
+      });
+    }
+  }
+
+  for (const [tk, nextVar] of nextVarByKey.entries()) {
+    if (!prevVarByKey.has(tk) && !tokensFile.tokens[tk]) {
+      const label = sanitizeFigmaLabel(nextVar.name, 160);
+      const val = formatVariableValue(nextVar, nextPayload.variables);
+      items.push({
+        id: `diff:tok-new:${tk}`,
+        group: 'new-in-figma',
+        title: `New variable: ${label} (${val})`,
+        detail: `New ${nextVar.type.toLowerCase()} variable in ${nextVar.collection}.`,
+        targetKey: tk,
+        after: val,
+        decision: 'pending'
+      });
+    }
+  }
+
+  // 2. Layers: changed, renamed, orphaned (needs match), new, overrides
+  const nextAllNodes = nextPayload.nodes;
+  const nextNodeByIdentity = new Map<string, (typeof nextAllNodes)[number]>();
+  for (const n of nextAllNodes) nextNodeByIdentity.set(layerIdentityKey(fileKey, n), n);
+
+  const mappedLayerKeys = new Set(Object.keys(layersFile.layers));
+
+  for (const [lk, layer] of Object.entries(layersFile.layers)) {
+    if (layer.fileKey !== fileKey || layer.frame !== frameId || layer.status === 'skipped') continue;
+    const nextNode = nextNodeByIdentity.get(lk);
+    if (!nextNode) {
+      const suggestions = scoreClosestOrphanLayers(layer, nextPayload, mappedLayerKeys);
+      items.push({
+        id: `diff:layer-orphan:${lk}`,
+        group: 'needs-match',
+        title: `Needs a match: ${layer.label}`,
+        detail: 'Layer ID is no longer in this frame (deleted, duplicated, or detached). On spec shows No rule until confirmed.',
+        targetKey: lk,
+        ...(layer.match?.rule ? { ruleFile: layer.match.rule } : {}),
+        suggestions,
+        decision: 'pending'
+      });
+      continue;
+    }
+
+    const nextLabel = sanitizeFigmaLabel(nextNode.component?.name ?? nextNode.name);
+    if (nextLabel !== layer.label) {
+      items.push({
+        id: `diff:layer-rename:${lk}`,
+        group: 'renamed',
+        title: `Renamed: ${layer.label} -> ${nextLabel}`,
+        detail: 'Same Figma ID; checks continue using the same rule.',
+        targetKey: lk,
+        ...(layer.match?.rule ? { ruleFile: layer.match.rule } : {}),
+        before: layer.label,
+        after: nextLabel,
+        decision: 'accepted'
+      });
+    }
+
+    const prevComp = prevCompByKey.get(lk);
+    const nextComp = nextCompByKey.get(lk);
+    if (prevComp && nextComp) {
+      const prevMap = new Map(prevComp.capture.anatomy[0]!.styles.map(s => [s.property, s.value.computed]));
+      const nextMap = new Map(nextComp.capture.anatomy[0]!.styles.map(s => [s.property, s.value.computed]));
+      const allProps = new Set([...prevMap.keys(), ...nextMap.keys()]);
+      for (const prop of allProps) {
+        if (prop === 'width' || prop === 'height') continue;
+        const before = prevMap.get(prop);
+        const after = nextMap.get(prop);
+        if (before !== after) {
+          const ov = layer.overrides.find(o => o.part === 'container' && o.property === prop);
+          if (ov) continue; // Handled in local-overrides group below
+          items.push({
+            id: `diff:comp:${lk}:${prop}`,
+            group: 'components-changed',
+            title: `${nextLabel} ${prop} ${before ?? 'unset'} -> ${after ?? 'unset'}`,
+            detail: `Property changed in Figma frame ${prevSnapshot.frameLabel}.`,
+            targetKey: lk,
+            ...(layer.match?.rule ? { ruleFile: layer.match.rule } : {}),
+            part: 'container',
+            property: prop,
+            before: before ?? 'unset',
+            after: after ?? 'unset',
+            decision: 'pending'
+          });
+        }
+      }
+    }
+
+    // Always list every active local override on every re-import diff
+    for (const ov of layer.overrides) {
+      const currentVal = nextComp?.capture.anatomy.find(p => p.part === ov.part)?.styles.find(s => s.property === ov.property)?.value.computed;
+      const nowMatches = currentVal === ov.localValue;
+      items.push({
+        id: `diff:ov:${lk}:${ov.part}:${ov.property}`,
+        group: 'local-overrides',
+        title: nowMatches
+          ? `${layer.label} ${ov.property}: Figma now matches your override (${ov.localValue}). Remove the label?`
+          : `Local override on ${layer.label}: ${ov.property} = ${ov.localValue} (Figma: ${currentVal ?? ov.figmaValue})`,
+        detail: `${ov.reason} (${ov.role}, ${ov.at.slice(0, 10)})`,
+        targetKey: lk,
+        ...(layer.match?.rule ? { ruleFile: layer.match.rule } : {}),
+        part: ov.part,
+        property: ov.property,
+        before: currentVal ?? ov.figmaValue,
+        after: ov.localValue,
+        decision: 'pending'
+      });
+    }
+  }
+
+  for (const node of selectComponentNodes(nextPayload)) {
+    const lk = layerIdentityKey(fileKey, node);
+    if (!prevCompByKey.has(lk) && !layersFile.layers[lk]) {
+      const label = sanitizeFigmaLabel(node.component?.name ?? node.name);
+      items.push({
+        id: `diff:layer-new:${lk}`,
+        group: 'new-in-figma',
+        title: `New layer: ${label}`,
+        detail: 'Add this component as a Figma design rule?',
+        targetKey: lk,
+        decision: 'pending'
+      });
+    }
+  }
+
+  const root = nextPayload.nodes.find(n => n.id === frameId);
+  return {
+    version: 1,
+    fileKey,
+    frameNodeId: frameId,
+    importedAt: now,
+    snapshot: {
+      version: 1,
+      fileKey,
+      frameNodeId: frameId,
+      fileLabel: sanitizeFigmaLabel(nextPayload.figma.fileLabel ?? fileKey),
+      frameLabel: sanitizeFigmaLabel(root?.name ?? frameId),
+      importedAt: now,
+      payload: nextPayload
+    },
+    items
+  };
+}
+
+const GROUP_HEADINGS: Readonly<Record<FigmaDiffGroup, string>> = {
+  'tokens-changed': 'Tokens changed',
+  'components-changed': 'Components changed',
+  renamed: 'Renamed (auto-updated)',
+  'needs-match': 'Needs a match (No rule until confirmed)',
+  'new-in-figma': 'New in Figma',
+  'code-moved': 'Code moved or renamed',
+  'local-overrides': 'Local overrides'
+};
+
+export function formatFigmaDiffSummary(items: readonly FigmaDiffItem[]): string {
+  if (!items.length) return 'No changes from the last accepted Figma import.';
+  const lines: string[] = [];
+  for (const group of Object.keys(GROUP_HEADINGS) as FigmaDiffGroup[]) {
+    const groupItems = items.filter(i => i.group === group);
+    if (!groupItems.length) continue;
+    lines.push(`${GROUP_HEADINGS[group]} (${groupItems.length}):`);
+    for (const item of groupItems) {
+      lines.push(`- ${item.title}`);
+      if (item.suggestions?.length) {
+        lines.push(`  Suggestions: ${item.suggestions.map(s => `${s.label} (${s.detail ?? ''})`).join('; ')}`);
+      }
+    }
+  }
+  return lines.join('\n');
+}
