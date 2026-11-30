@@ -149,16 +149,20 @@ describe('figma token matcher', () => {
       { token: '--color-slate-50', value: '#f8fafc' } // value-only match against color/slate/50? Wait: color/slate/50 normalized differs slightly -> still tested
     ]);
 
-    // 1) codeSyntax.WEB maps immediately without asking
+    // 1) codeSyntax.WEB maps immediately without asking and is NOT stamped as human-confirmed
     const radKey = tokenIdentityKey(FILE_KEY, payload.variables.find(v => v.id === 'VariableID:6:160')!);
     expect(res.tokensFile.tokens[radKey]?.status).toBe('mapped');
     expect(res.tokensFile.tokens[radKey]?.code?.token).toBe('--radius-card');
     expect(res.tokensFile.tokens[radKey]?.code?.how).toBe('code-syntax');
+    expect(res.tokensFile.tokens[radKey]?.code?.confirmedByRole).toBeUndefined();
+    expect(res.tokensFile.tokens[radKey]?.code?.confirmedAt).toBeUndefined();
 
-    // 2) spacing/4 == --spacing-4 at 32px -> auto-mapped
+    // 2) spacing/4 == --spacing-4 at 32px -> auto-mapped and NOT stamped as human-confirmed
     const spKey = tokenIdentityKey(FILE_KEY, payload.variables.find(v => v.id === 'VariableID:6:138')!);
     expect(res.tokensFile.tokens[spKey]?.status).toBe('mapped');
     expect(res.tokensFile.tokens[spKey]?.code?.token).toBe('--spacing-4');
+    expect(res.tokensFile.tokens[spKey]?.code?.confirmedByRole).toBeUndefined();
+    expect(res.tokensFile.tokens[spKey]?.code?.confirmedAt).toBeUndefined();
 
     // 3) Alias keeps semantic name & records primitive, never quietly maps via primitive
     const semKey = tokenIdentityKey(FILE_KEY, payload.variables.find(v => v.id === 'VariableID:7:200')!);

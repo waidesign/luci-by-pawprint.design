@@ -235,13 +235,13 @@ export function matchFigmaTokens(
       status: 'unclear'
     };
 
-    // 1. Figma codeSyntax.WEB
+    // 1. Figma codeSyntax.WEB (automatic match — not stamped as human-confirmed)
     const syntaxToken = extractCssVarName(v.codeSyntax?.WEB);
     if (syntaxToken) {
       tokens[key] = {
         ...baseEntry,
         status: 'mapped',
-        code: { token: syntaxToken, how: 'code-syntax', confirmedByRole: 'Designer', confirmedAt: now }
+        code: { token: syntaxToken, how: 'code-syntax' }
       };
       mappedCount++;
       continue;
@@ -337,7 +337,7 @@ export function matchFigmaTokens(
       tokens[key] = {
         ...baseEntry,
         status: 'mapped',
-        code: { token: exactBoth[0]!.token, how: 'name-and-value', confirmedByRole: 'Designer', confirmedAt: now }
+        code: { token: exactBoth[0]!.token, how: 'name-and-value' }
       };
       mappedCount++;
       continue;

@@ -447,8 +447,8 @@ export const figmaTokenEntrySchema = z.object({
   code: z.object({
     token: z.string().regex(/^--[\w-]+$/).nullable(),
     how: z.enum(FIGMA_TOKEN_HOW),
-    confirmedByRole: z.enum(REVIEWER_ROLES),
-    confirmedAt: z.iso.datetime()
+    confirmedByRole: z.enum(REVIEWER_ROLES).optional(),
+    confirmedAt: z.iso.datetime().optional()
   }).strict().optional(),
   override: figmaTokenOverrideSchema.optional(),
   status: z.enum(FIGMA_TOKEN_STATUSES)

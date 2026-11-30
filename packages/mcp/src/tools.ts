@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { MEMORY_FILES, PROPOSAL_TARGETS, PRODUCT, formatProposal, hideHomePaths } from '@luci-dev/format';
-import { DETAIL_LEVELS, FEEDBACK_STATUSES, REVIEWER_ROLES, formatFeedbackPrompt, layoutChangeText, sourceText as feedbackSourceText, type FeedbackItem } from '@luci-dev/format/feedback';
+import { DETAIL_LEVELS, FEEDBACK_STATUSES, formatFeedbackPrompt, layoutChangeText, sourceText as feedbackSourceText, type FeedbackItem } from '@luci-dev/format/feedback';
 import {
   SPEC_STATE_LABELS,
   buildLayoutTree,
@@ -692,7 +692,7 @@ export const TOOLS: readonly LuciTool[] = [
     `Import a JSON payload produced by Luci's read-only script inside Figma's \`use_figma\` MCP tool into ${PRODUCT.projectDir}/design/ and ${PRODUCT.projectDir}/figma/ (works with Figma's MCP server; Luci makes zero network calls). Rejects payloads without \`use_figma\`. First import saves matched rules with origin "figma"; re-imports hold diffs for the human to review. Never answer Luci's Figma questions yourself; tell the user to answer in the Luci toolbar or with \`${PRODUCT.command} figma\`.`,
     {
       payload: z.record(z.string(), z.unknown()).describe('Exact JSON object returned by running get_figma_import_script inside Figma use_figma'),
-      role: z.enum(REVIEWER_ROLES).optional().describe('Role importing or confirming the rules (default: Designer)'),
+      dryRun: z.boolean().optional().describe('Validate and preview what would be saved or queued without writing any files'),
       projectPath
     }, WRITE,
     (args, deps) => {
@@ -700,13 +700,17 @@ export const TOOLS: readonly LuciTool[] = [
       const figmaStore = new FigmaStore(root);
       if (!figmaStore.available) return notInitialized(root);
       try {
-        const report = figmaStore.importFrame(args.payload, { ...(args.role ? { role: args.role } : {}) });
+        const report = figmaStore.importFrame(args.payload, { ...(args.dryRun ? { dryRun: true } : {}) });
         const lines: string[] = [
           `# Figma import: ${quoteFigmaText(report.frameLabel)} (${quoteFigmaText(report.fileLabel)})`,
-          `Status: ${report.isReimport ? 're-import' : 'first import'} · origin: figma`
+          `Status: ${report.isReimport ? 're-import' : 'first import'} · origin: figma${report.dryRun ? ' · dry-run (nothing written)' : ''}`
         ];
         if (report.writtenFiles.length) {
-          lines.push('', 'Saved rule files:', ...report.writtenFiles.map(f => `- ${f}`));
+          lines.push(
+            '',
+            report.dryRun ? 'Would save rule files (dry-run, nothing written):' : 'Saved rule files:',
+            ...report.writtenFiles.map(f => `- ${f}`)
+          );
         }
         if (report.matchedByCodeConnect.length) {
           lines.push('', 'Matched via Code Connect:', ...report.matchedByCodeConnect.map(m => `- ${quoteFigmaText(m.label)} -> ${quoteFigmaText(m.component)}`));
@@ -715,7 +719,12 @@ export const TOOLS: readonly LuciTool[] = [
           lines.push('', 'Matched by name:', ...report.matchedByName.map(m => `- ${quoteFigmaText(m.label)} -> ${quoteFigmaText(m.component)}`));
         }
         if (report.isReimport) {
-          lines.push('', `Pending re-import diff (${report.diffItems.length} item${report.diffItems.length === 1 ? '' : 's'}):`);
+          lines.push(
+            '',
+            report.dryRun
+              ? `Would queue re-import diff (${report.diffItems.length} item${report.diffItems.length === 1 ? '' : 's'}, dry-run, nothing written):`
+              : `Pending re-import diff (${report.diffItems.length} item${report.diffItems.length === 1 ? '' : 's'}):`
+          );
           lines.push(sanitizeFigmaLabel(report.diffSummary, 600));
           lines.push(`Ask the user to review and accept or reject changes in the Luci toolbar or with \`${PRODUCT.command} figma diff\`.`);
         }

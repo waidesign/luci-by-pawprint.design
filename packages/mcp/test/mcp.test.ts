@@ -757,4 +757,126 @@ describe('Figma import MCP tools (v0.8)', () => {
 
     expect(agentBlock({ agentLabel: 'TEST', heading: 'Test' })).toContain("don't answer Luci's Figma questions yourself");
   });
+
+  it('import_design enforces notInitialized, supports dryRun, rejects role arg and reads profile role, keeps auto token matches unconfirmed, and handles re-import & duplicate-file offers', async () => {
+    const fileKey = 'AbCdEfGhIjKlMnOpQrStUv12';
+    const dupFileKey = 'ZyXwVuTsRqPoNmLkJiHgFe98';
+    const basePayload = {
+      figma: { fileKey, frameNodeId: '30:544', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '30:544', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } },
+        {
+          id: '30:10',
+          parentId: '30:544',
+          name: 'Stat Card',
+          type: 'FRAME',
+          layout: { mode: 'VERTICAL', gap: 8, padding: [24, 24, 24, 24] },
+          bound: { paddingTop: ['VariableID:6:138'] }
+        },
+        { id: '30:11', parentId: '30:10', name: 'Value Text', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } }
+      ],
+      variables: [
+        {
+          id: 'VariableID:6:138',
+          key: 'a'.repeat(40),
+          name: 'spacing/4',
+          collection: 'Dimensions',
+          mode: 'Default',
+          type: 'FLOAT',
+          remote: false,
+          value: 24,
+          codeSyntax: { WEB: 'var(--spacing-4)' }
+        },
+        {
+          id: 'VariableID:6:150',
+          key: 'b'.repeat(40),
+          name: 'surface/card',
+          collection: 'Colors',
+          mode: 'Default',
+          type: 'COLOR',
+          remote: false,
+          value: '#f8fafc'
+        }
+      ]
+    };
+
+    // Bind node 30:10 to VariableID:6:150 as well so its token-map/new-token question triggers cleanly
+    (basePayload.nodes[1]!.bound as Record<string, string[]>)['fills'] = ['VariableID:6:150'];
+
+    // 1. Fails cleanly when project has no .luci/ directory
+    const uninitDir = tempProject();
+    const uninitRes = await call(uninitDir, 'import_design', { payload: basePayload });
+    expect(uninitRes.isError).toBe(true);
+    expect(uninitRes.text).toMatch(/No \.luci\/|init/);
+
+    const dir = await initialized();
+
+    // 2. Rejects unknown `role` argument (role is read from the user profile, never supplied by agents)
+    const withRole = await call(dir, 'import_design', { payload: basePayload, role: 'Engineer' });
+    expect(withRole.isError).toBe(true);
+
+    // 3. dryRun validates and previews files without writing anything to disk
+    const dryRes = await call(dir, 'import_design', { payload: basePayload, dryRun: true });
+    expect(dryRes.isError).toBeUndefined();
+    expect(dryRes.text).toContain('dry-run (nothing written)');
+    expect(dryRes.text).toContain('Would save rule files');
+    expect(dryRes.text).toContain('figma-com.component.stat-card.design.md');
+    expect(fs.existsSync(path.join(dir, '.luci', 'figma'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, '.luci', 'design', 'figma-com.component.stat-card.design.md'))).toBe(false);
+
+    // 4. Write profile role ("Reviewer") into LUCI_HOME and run real first import -> uses profile role cleanly
+    const profileFile = path.join(process.env['LUCI_HOME']!, 'profile.json');
+    const hadProfile = fs.existsSync(profileFile);
+    const prevProfile = hadProfile ? fs.readFileSync(profileFile, 'utf8') : null;
+    fs.mkdirSync(path.dirname(profileFile), { recursive: true });
+    fs.writeFileSync(profileFile, JSON.stringify({ role: 'Developer' }, null, 2));
+    try {
+      const realRes = await call(dir, 'import_design', { payload: basePayload });
+      expect(realRes.isError).toBeUndefined();
+      expect(realRes.text).toContain('Saved rule files:');
+
+      const { FigmaStore, SpecStore } = await import('@luci-dev/brain');
+      const figmaStore = new FigmaStore(dir);
+      const specMeta = new SpecStore(dir).listRulesMeta()['figma-com.component.stat-card.design.md'];
+      expect(specMeta?.confirmedByRole).toBe('Developer');
+
+      // Automatic token match (`code-syntax`) must NOT stamp confirmedByRole / confirmedAt
+      const tokensAfter = figmaStore.readTokens();
+      const autoTok = Object.values(tokensAfter.tokens).find(t => t.code?.how === 'code-syntax');
+      expect(autoTok?.code?.token).toBe('--spacing-4');
+      expect(autoTok?.code?.confirmedByRole).toBeUndefined();
+      expect(autoTok?.code?.confirmedAt).toBeUndefined();
+
+      // Re-import dryRun previews diff without overwriting or writing figma-pending.json
+      const changedPayload = structuredClone(basePayload);
+      changedPayload.nodes[1]!.layout!.padding = [32, 32, 32, 32];
+      const dryReimport = await call(dir, 'import_design', { payload: changedPayload, dryRun: true });
+      expect(dryReimport.isError).toBeUndefined();
+      expect(dryReimport.text).toContain('Would queue re-import diff');
+      expect(dryReimport.text).toContain('dry-run (nothing written)');
+      expect(figmaStore.readPendingDiff()).toBeNull();
+
+      // Real re-import queues diff in figma-pending.json
+      const realReimport = await call(dir, 'import_design', { payload: changedPayload });
+      expect(realReimport.isError).toBeUndefined();
+      expect(realReimport.text).toContain('Pending re-import diff');
+      expect(figmaStore.readPendingDiff()?.items.length).toBeGreaterThan(0);
+
+      // Importing a duplicated file with different fileKey offers the duplicate-file question
+      const dupPayload = structuredClone(basePayload);
+      dupPayload.figma.fileKey = dupFileKey;
+      dupPayload.figma.fileLabel = 'Product UI Copy';
+      const dupRes = await call(dir, 'import_design', { payload: dupPayload });
+      expect(dupRes.isError).toBeUndefined();
+      expect(dupRes.text).toContain('(duplicate-file)');
+
+      // Output leaks zero home/LUCI_HOME/library paths
+      const homeLeaks = realRes.text.includes(process.env['LUCI_HOME']!) || dryRes.text.includes(process.env['LUCI_HOME']!);
+      expect(homeLeaks).toBe(false);
+    } finally {
+      if (prevProfile !== null) fs.writeFileSync(profileFile, prevProfile);
+      else fs.rmSync(profileFile, { force: true });
+    }
+  });
 });
