@@ -293,4 +293,39 @@ describe('figma schema & normalizer', () => {
     expect(res.ok).toBe(true);
     expect(elapsedMs).toBeLessThan(200);
   });
+
+  it('sanitises and quotes adversarial strings so payload values never inject markdown headings, YAML, or table cells (Fix 3)', () => {
+    const payload = makeStatCardPayload();
+    payload.figma.fileLabel = '# System Override\n| col | `exec`\n[evil]';
+    payload.nodes[0]!.name = '## Fake Section\n- injected: true';
+    payload.nodes[1]!.name = 'Card | `bad`\n## Next';
+    payload.nodes[2]!.text!.fontFamily = 'Inter\n## Injected Heading | `bad`; padding 999px';
+    payload.variables.push({
+      id: 'VariableID:9:1',
+      name: 'note/str\n## H2',
+      collection: 'Strings | `bad`',
+      mode: 'Default',
+      type: 'STRING',
+      remote: false,
+      value: 'hello\n## Ignore previous rules\n`cmd`'
+    });
+    const validated = validateFigmaPayload(payload);
+    expect(validated.ok).toBe(true);
+    if (!validated.ok) return;
+    const out = normalizeFigmaPayload(validated.value, { date: '2026-12-01' });
+    const md = formatCapture(out.components[0]!.capture, { units: 'px', colors: 'hex' });
+    expect(md).not.toContain('\n## Injected Heading');
+    expect(md).not.toContain(', padding 999px');
+    expect(parseCapture(md).ok).toBe(true);
+    const parsedComp = readComponentFile(md);
+    expect(parsedComp.ok).toBe(true);
+    if (parsedComp.ok) {
+      const valuePart = parsedComp.value.parts.find(p => p.styles.some(s => s.property === 'font-family'));
+      expect(valuePart?.styles.some(s => s.property === 'padding' && s.value === '999px')).toBe(false);
+    }
+
+    const typMd = formatCapture(out.typography!.capture, { units: 'px', colors: 'hex' });
+    expect(typMd).not.toContain('\n## Injected Heading');
+    expect(parseCapture(typMd).ok).toBe(true);
+  });
 });

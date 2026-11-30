@@ -76,15 +76,21 @@ export function normalizeFrameNodeId(raw: string): string {
   return /^\d+-\d+$/.test(trimmed) ? trimmed.replace('-', ':') : trimmed;
 }
 
-/** Remove control chars, backticks, pipes, newlines and leading `#` markers so Figma labels stay harmless text labels. */
+/** Remove control chars, bidi overrides, backticks, pipes, brackets, newlines and leading markdown markers so Figma labels stay harmless text labels. */
 export function sanitizeFigmaLabel(raw: string, maxLen = 120): string {
   const cleaned = raw
-    .replace(/[\r\n\0\u0001-\u001f\u007f]+/g, ' ')
-    .replace(/[`|]/g, ' ')
+    .replace(/[\r\n\0\u0001-\u001f\u007f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ')
+    .replace(/[`|<>\[\]]/g, ' ')
+    .replace(/^[#>*+-]+(?:\s+|$)/g, '')
     .replace(/^#+/, '')
     .replace(/\s+/g, ' ')
     .trim();
   return (cleaned || 'item').slice(0, maxLen);
+}
+
+/** Sanitise and wrap an untrusted Figma string in quotes before placing it in markdown or tool output. */
+export function quoteFigmaText(raw: string, maxLen = 120): string {
+  return JSON.stringify(sanitizeFigmaLabel(raw, maxLen));
 }
 
 export const figmaNodeSchema = z.object({

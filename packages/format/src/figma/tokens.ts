@@ -9,6 +9,7 @@ import {
   resolveVariableChain
 } from './normalize.js';
 import {
+  quoteFigmaText,
   sanitizeFigmaLabel,
   tokenIdentityKey,
   type FigmaImportPayload,
@@ -195,7 +196,7 @@ export function matchFigmaTokens(
       : null;
 
     if (aliasInfo) {
-      notes.push(`Imported from Figma: ${label} (alias of ${aliasInfo.label}, ${resolvedVal})`);
+      notes.push(`Imported from Figma: ${quoteFigmaText(label, 160)} (alias of ${quoteFigmaText(aliasInfo.label, 160)}, ${quoteFigmaText(resolvedVal, 120)})`);
     }
 
     const prev = existing.tokens[key];
@@ -258,7 +259,7 @@ export function matchFigmaTokens(
         fileKey: payload.figma.fileKey,
         frameNodeId: payload.figma.frameNodeId,
         targetId: key,
-        prompt: `${nodeLabel}'s ${mismatchedUse.field} uses the variable ${label} (${resolvedVal}). Keep ${resolvedVal} as the ${mismatchedUse.field} rule?`,
+        prompt: `${quoteFigmaText(nodeLabel, 80)}'s ${mismatchedUse.field} uses the variable ${quoteFigmaText(label, 160)} (${quoteFigmaText(resolvedVal, 120)}). Keep ${quoteFigmaText(resolvedVal, 120)} as the ${mismatchedUse.field} rule?`,
         options: [
           { id: 'keep-value', label: 'Keep the value without a token', value: resolvedVal },
           { id: 'map-token', label: 'Map to a matching code token' },
@@ -286,7 +287,7 @@ export function matchFigmaTokens(
             fileKey: payload.figma.fileKey,
             frameNodeId: payload.figma.frameNodeId,
             targetId: key,
-            prompt: `Figma sets font weight with "${resolvedVal}" (${label}). Use the standard font-weight scale (Thin 100 to Black 900; "${resolvedVal}" -> ${mappedWeight})?`,
+            prompt: `Figma sets font weight with ${quoteFigmaText(resolvedVal, 80)} (${quoteFigmaText(label, 120)}). Use the standard font-weight scale (Thin 100 to Black 900; ${quoteFigmaText(resolvedVal, 80)} -> ${mappedWeight})?`,
             options: [
               { id: 'confirm-table', label: `Use standard weight table (${resolvedVal} -> ${mappedWeight})`, value: String(mappedWeight) },
               { id: 'keep-value', label: 'Keep without a token' }
@@ -354,9 +355,9 @@ export function matchFigmaTokens(
     const candidates = [...new Set([...exactBoth, ...sameValue, ...sameName])].slice(0, 5);
     if (candidates.length > 0) {
       const first = candidates[0]!;
-      const prompt = candidates.length === 1
-        ? `Is Figma's ${label} (${resolvedVal}) your ${first.token} (${first.value})?`
-        : `Which code token matches Figma's ${label} (${resolvedVal})?`;
+        const prompt = candidates.length === 1
+        ? `Is Figma's ${quoteFigmaText(label, 160)} (${quoteFigmaText(resolvedVal, 120)}) your ${first.token} (${first.value})?`
+        : `Which code token matches Figma's ${quoteFigmaText(label, 160)} (${quoteFigmaText(resolvedVal, 120)})?`;
       questions.push({
         id: `q:tok:${key}`,
         kind: 'token-map',
@@ -379,7 +380,7 @@ export function matchFigmaTokens(
         fileKey: payload.figma.fileKey,
         frameNodeId: payload.figma.frameNodeId,
         targetId: key,
-        prompt: `No code token matches Figma's ${label} (${resolvedVal}). Add a new token, or check the value only?`,
+        prompt: `No code token matches Figma's ${quoteFigmaText(label, 160)} (${quoteFigmaText(resolvedVal, 120)}). Add a new token, or check the value only?`,
         options: [
           { id: 'add-new', label: 'Add a new token (enter CSS variable name)' },
           { id: 'keep-value', label: 'Keep value without a token' },

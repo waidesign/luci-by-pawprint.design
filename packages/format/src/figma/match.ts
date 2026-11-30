@@ -8,6 +8,7 @@ import { normalizeTokenSlug } from './tokens.js';
 import {
   layerIdentityKey,
   normalizeFrameNodeId,
+  quoteFigmaText,
   sanitizeFigmaLabel,
   tokenIdentityKey,
   type FigmaImportPayload,
@@ -111,9 +112,9 @@ export function detectDuplicateFileOffer(
           fileKey: payload.figma.fileKey,
           frameNodeId: frameId,
           targetId: existingKey,
-          prompt: `This looks like a copy of ${info.label}. Use the same layer and token matches?`,
+          prompt: `This looks like a copy of ${quoteFigmaText(info.label)}. Use the same layer and token matches?`,
           options: [
-            { id: 'reuse', label: `Yes, reuse matches from ${info.label}`, value: existingKey },
+            { id: 'reuse', label: `Yes, reuse matches from ${quoteFigmaText(info.label)}`, value: existingKey },
             { id: 'fresh', label: 'No, start fresh' }
           ],
           createdAt: new Date().toISOString()
@@ -165,7 +166,7 @@ export function proposeSameNameGroups(
         fileKey: payload.figma.fileKey,
         frameNodeId: payload.figma.frameNodeId,
         targetId: bucket.nodes.map(n => layerIdentityKey(payload.figma.fileKey, n)).join(','),
-        prompt: `${bucket.nodes.length} frames called ${bucket.label} have the same structure. Are they one component in your code?`,
+        prompt: `${bucket.nodes.length} frames called ${quoteFigmaText(bucket.label)} have the same structure. Are they one component in your code?`,
         options: [
           { id: 'one-component', label: 'Yes, one component', value: groupSlug },
           { id: 'separate', label: 'No, keep separate' }
@@ -226,8 +227,8 @@ export function matchLayersFirstPass(
         layerKey,
         node,
         how: 'code-connect',
-        component: node.codeConnect.componentName,
-        file: node.codeConnect.source
+        component: sanitizeFigmaLabel(node.codeConnect.componentName, 200),
+        file: sanitizeFigmaLabel(node.codeConnect.source, 400).replace(/\s+/g, '')
       });
       continue;
     }
@@ -264,7 +265,7 @@ export function matchLayersFirstPass(
         fileKey: payload.figma.fileKey,
         frameNodeId: payload.figma.frameNodeId,
         targetId: layerKey,
-        prompt: `Which part of your app builds ${label}?`,
+        prompt: `Which part of your app builds ${quoteFigmaText(label)}?`,
         options: [
           ...candidateOptions,
           { id: 'waiting-for-build', label: 'Not built yet' },

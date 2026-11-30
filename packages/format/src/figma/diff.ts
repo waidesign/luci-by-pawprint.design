@@ -7,6 +7,7 @@ import { formatVariableValue, normalizeFigmaPayload, selectComponentNodes } from
 import { scoreClosestOrphanLayers, scoreClosestOrphanTokens } from './match.js';
 import {
   layerIdentityKey,
+  quoteFigmaText,
   sanitizeFigmaLabel,
   tokenIdentityKey,
   type FigmaDiffGroup,
@@ -85,8 +86,8 @@ export function computeFigmaReimportDiff(
         items.push({
           id: `diff:tok-orphan:${tk}`,
           group: 'needs-match',
-          title: `Variable ${prevEntry.label} is missing in Figma`,
-          detail: `${prevEntry.label} (${prevEntry.value}) was deleted or recreated in another collection. Components use the value only until matched.`,
+          title: `Variable ${quoteFigmaText(prevEntry.label, 160)} is missing in Figma`,
+          detail: `${quoteFigmaText(prevEntry.label, 160)} (${quoteFigmaText(prevEntry.value, 120)}) was deleted or recreated in another collection. Components use the value only until matched.`,
           targetKey: tk,
           before: prevEntry.value,
           suggestions,
@@ -101,7 +102,7 @@ export function computeFigmaReimportDiff(
       items.push({
         id: `diff:tok-rename:${tk}`,
         group: 'renamed',
-        title: `Renamed variable: ${prevEntry.label} -> ${nextLabel}`,
+        title: `Renamed variable: ${quoteFigmaText(prevEntry.label, 160)} -> ${quoteFigmaText(nextLabel, 160)}`,
         detail: 'Same Figma variable ID; label updated without re-asking.',
         targetKey: tk,
         before: prevEntry.label,
@@ -116,7 +117,7 @@ export function computeFigmaReimportDiff(
       items.push({
         id: `diff:tok-change:${tk}`,
         group: 'tokens-changed',
-        title: `${nextLabel} ${prevEntry.value} -> ${nextVal}`,
+        title: `${quoteFigmaText(nextLabel, 160)} ${quoteFigmaText(prevEntry.value, 120)} -> ${quoteFigmaText(nextVal, 120)}`,
         detail: affected.length
           ? `${affected.length} component${affected.length === 1 ? '' : 's'} affected (${affected.join(', ')}).`
           : 'Token value updated in Figma.',
@@ -132,12 +133,13 @@ export function computeFigmaReimportDiff(
   for (const [tk, nextVar] of nextVarByKey.entries()) {
     if (!prevVarByKey.has(tk) && !tokensFile.tokens[tk]) {
       const label = sanitizeFigmaLabel(nextVar.name, 160);
+      const collection = sanitizeFigmaLabel(nextVar.collection, 160);
       const val = formatVariableValue(nextVar, nextPayload.variables);
       items.push({
         id: `diff:tok-new:${tk}`,
         group: 'new-in-figma',
-        title: `New variable: ${label} (${val})`,
-        detail: `New ${nextVar.type.toLowerCase()} variable in ${nextVar.collection}.`,
+        title: `New variable: ${quoteFigmaText(label, 160)} (${quoteFigmaText(val, 120)})`,
+        detail: `New ${nextVar.type.toLowerCase()} variable in ${quoteFigmaText(collection, 160)}.`,
         targetKey: tk,
         after: val,
         decision: 'pending'
@@ -160,7 +162,7 @@ export function computeFigmaReimportDiff(
       items.push({
         id: `diff:layer-orphan:${lk}`,
         group: 'needs-match',
-        title: `Needs a match: ${layer.label}`,
+        title: `Needs a match: ${quoteFigmaText(layer.label)}`,
         detail: 'Layer ID is no longer in this frame (deleted, duplicated, or detached). On spec shows No rule until confirmed.',
         targetKey: lk,
         ...(layer.match?.rule ? { ruleFile: layer.match.rule } : {}),
@@ -175,7 +177,7 @@ export function computeFigmaReimportDiff(
       items.push({
         id: `diff:layer-rename:${lk}`,
         group: 'renamed',
-        title: `Renamed: ${layer.label} -> ${nextLabel}`,
+        title: `Renamed: ${quoteFigmaText(layer.label)} -> ${quoteFigmaText(nextLabel)}`,
         detail: 'Same Figma ID; checks continue using the same rule.',
         targetKey: lk,
         ...(layer.match?.rule ? { ruleFile: layer.match.rule } : {}),
@@ -201,8 +203,8 @@ export function computeFigmaReimportDiff(
           items.push({
             id: `diff:comp:${lk}:${prop}`,
             group: 'components-changed',
-            title: `${nextLabel} ${prop} ${before ?? 'unset'} -> ${after ?? 'unset'}`,
-            detail: `Property changed in Figma frame ${prevSnapshot.frameLabel}.`,
+            title: `${quoteFigmaText(nextLabel)} ${prop} ${before ?? 'unset'} -> ${after ?? 'unset'}`,
+            detail: `Property changed in Figma frame ${quoteFigmaText(prevSnapshot.frameLabel)}.`,
             targetKey: lk,
             ...(layer.match?.rule ? { ruleFile: layer.match.rule } : {}),
             part: 'container',
@@ -244,7 +246,7 @@ export function computeFigmaReimportDiff(
       items.push({
         id: `diff:layer-new:${lk}`,
         group: 'new-in-figma',
-        title: `New layer: ${label}`,
+        title: `New layer: ${quoteFigmaText(label)}`,
         detail: 'Add this component as a Figma design rule?',
         targetKey: lk,
         decision: 'pending'

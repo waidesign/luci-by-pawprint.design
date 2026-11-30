@@ -18,6 +18,7 @@ import { formatColor, round } from '../capture/values.js';
 import {
   figmaNodeUrl,
   layerIdentityKey,
+  normalizeFrameNodeId,
   sanitizeFigmaLabel,
   tokenIdentityKey,
   type FigmaImportPayload,
@@ -165,7 +166,7 @@ export function formatVariableValue(v: FigmaVariable, all: readonly FigmaVariabl
   if (typeof val === 'number') {
     return v.type === 'FLOAT' && !/weight|opacity|ratio/i.test(v.name) ? `${round(val)}px` : round(val);
   }
-  return String(val);
+  return sanitizeFigmaLabel(String(val), 160);
 }
 
 function nodeElementLabel(node: FigmaNode): string {
@@ -275,7 +276,10 @@ function nodeStyles(
   }
 
   if (node.text) {
-    if (node.text.fontFamily) push('font-family', node.text.fontFamily, ['fontFamily']);
+    if (node.text.fontFamily) {
+      const cleanFam = sanitizeFigmaLabel(node.text.fontFamily, 120).replace(/[;,"\\]/g, ' ').replace(/\s+/g, ' ').trim();
+      push('font-family', `"${cleanFam}"`, ['fontFamily']);
+    }
     if (typeof node.text.fontSize === 'number') push('font-size', `${round(node.text.fontSize)}px`, ['fontSize']);
     const w = resolveFigmaWeightNumber(node.text.fontWeight, node.text.fontStyle);
     if (w !== undefined) push('font-weight', String(w), ['fontStyle', 'fontWeight']);
@@ -420,7 +424,7 @@ function buildComponentCapture(
 
 /** Identify component candidates directly inside a frame (components, instances, or child frames with children). */
 export function selectComponentNodes(payload: FigmaImportPayload): FigmaNode[] {
-  const rootId = payload.figma.frameNodeId;
+  const rootId = normalizeFrameNodeId(payload.figma.frameNodeId);
   const childrenByParent = new Map<string, FigmaNode[]>();
   for (const n of payload.nodes) {
     if (!n.parentId) continue;
@@ -468,7 +472,7 @@ function buildSystems(
 
   for (const n of textNodes) {
     const t = n.text!;
-    const family = t.fontFamily!;
+    const family = sanitizeFigmaLabel(t.fontFamily!, 120).replace(/[;,"\\]/g, ' ').replace(/\s+/g, ' ').trim();
     const size = t.fontSize!;
     const weight = resolveFigmaWeightNumber(t.fontWeight, t.fontStyle) ?? 400;
     const lh = t.lineHeight?.unit === 'PIXELS' && t.lineHeight.value
@@ -684,7 +688,8 @@ export function normalizeFigmaPayload(
     });
   }
 
-  const root = payload.nodes.find(n => n.id === payload.figma.frameNodeId);
+  const rootId = normalizeFrameNodeId(payload.figma.frameNodeId);
+  const root = payload.nodes.find(n => n.id === rootId);
   let section: NormalizedFigmaOutput['section'] = null;
   if (root) {
     const frameSlug = toCaptureName(sanitizeFigmaLabel(root.name));

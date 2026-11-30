@@ -748,12 +748,12 @@ describe('Figma import MCP tools (v0.8)', () => {
     const checks = await call(dir, 'get_design_checks');
     expect(checks.isError).toBeUndefined();
     expect(checks.text).toContain('Needs a match');
-    expect(checks.text).toContain('Local override on container padding -> 16px');
+    expect(checks.text).toContain('Local override on container padding -> "16px"');
 
     const report = await call(dir, 'get_spec_report');
     expect(report.isError).toBeUndefined();
     expect(report.text).toContain('Needs a match');
-    expect(report.text).toContain('Local override on container padding -> 16px');
+    expect(report.text).toContain('Local override on container padding -> "16px"');
 
     expect(agentBlock({ agentLabel: 'TEST', heading: 'Test' })).toContain("don't answer Luci's Figma questions yourself");
   });

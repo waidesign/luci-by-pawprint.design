@@ -23,7 +23,7 @@ import {
   parseCapture,
   readComponentFile
 } from '@luci-dev/format/capture';
-import { FIGMA_MISSING_USE_FIGMA_MESSAGE } from '@luci-dev/format/figma';
+import { FIGMA_MISSING_USE_FIGMA_MESSAGE, quoteFigmaText, sanitizeFigmaLabel } from '@luci-dev/format/figma';
 import {
   CODE_MAP_SETUP_HINT,
   CodeMap,
@@ -702,32 +702,32 @@ export const TOOLS: readonly LuciTool[] = [
       try {
         const report = figmaStore.importFrame(args.payload, { ...(args.role ? { role: args.role } : {}) });
         const lines: string[] = [
-          `# Figma import: ${report.frameLabel} (${report.fileLabel})`,
+          `# Figma import: ${quoteFigmaText(report.frameLabel)} (${quoteFigmaText(report.fileLabel)})`,
           `Status: ${report.isReimport ? 're-import' : 'first import'} · origin: figma`
         ];
         if (report.writtenFiles.length) {
           lines.push('', 'Saved rule files:', ...report.writtenFiles.map(f => `- ${f}`));
         }
         if (report.matchedByCodeConnect.length) {
-          lines.push('', 'Matched via Code Connect:', ...report.matchedByCodeConnect.map(m => `- ${m.label} -> ${m.component}`));
+          lines.push('', 'Matched via Code Connect:', ...report.matchedByCodeConnect.map(m => `- ${quoteFigmaText(m.label)} -> ${quoteFigmaText(m.component)}`));
         }
         if (report.matchedByName.length) {
-          lines.push('', 'Matched by name:', ...report.matchedByName.map(m => `- ${m.label} -> ${m.component}`));
+          lines.push('', 'Matched by name:', ...report.matchedByName.map(m => `- ${quoteFigmaText(m.label)} -> ${quoteFigmaText(m.component)}`));
         }
         if (report.isReimport) {
           lines.push('', `Pending re-import diff (${report.diffItems.length} item${report.diffItems.length === 1 ? '' : 's'}):`);
-          lines.push(report.diffSummary);
+          lines.push(sanitizeFigmaLabel(report.diffSummary, 600));
           lines.push(`Ask the user to review and accept or reject changes in the Luci toolbar or with \`${PRODUCT.command} figma diff\`.`);
         }
         if (report.questionsCount > 0) {
           lines.push('', `Questions waiting for the user (${report.questionsCount}):`);
           for (const q of report.questions) {
-            lines.push(`- [${q.id}] (${q.kind}) ${q.prompt}`);
+            lines.push(`- [${sanitizeFigmaLabel(q.id, 120)}] (${q.kind}) ${sanitizeFigmaLabel(q.prompt, 400)}`);
           }
           lines.push(`Do not answer these questions yourself. Ask the user to answer in the Luci toolbar or with \`${PRODUCT.command} figma answer\`.`);
         }
         if (report.notes.length) {
-          lines.push('', ...report.notes.map(n => `- ${n}`));
+          lines.push('', ...report.notes.map(n => `- ${sanitizeFigmaLabel(n, 400)}`));
         }
         return text(lines.join('\n'));
       } catch (err) {
@@ -878,18 +878,18 @@ function formatFigmaStatusSection(store: FigmaStore): string | null {
   ];
   const needsMatch = status.matchedRules.filter(m => m.status === 'orphaned' || m.status === 'unmatched');
   if (needsMatch.length) {
-    lines.push('', `Needs a match (${needsMatch.length}):`, ...needsMatch.map(m => `- **${m.label}** (\`${m.ruleFile}\`): Needs a match`));
+    lines.push('', `Needs a match (${needsMatch.length}):`, ...needsMatch.map(m => `- **${quoteFigmaText(m.label)}** (\`${m.ruleFile}\`): Needs a match`));
   }
   const waiting = status.matchedRules.filter(m => m.status === 'waiting-for-build');
   if (waiting.length) {
-    lines.push('', `Waiting for a build (${waiting.length}):`, ...waiting.map(m => `- **${m.label}** (\`${m.ruleFile}\`): Waiting for a build`));
+    lines.push('', `Waiting for a build (${waiting.length}):`, ...waiting.map(m => `- **${quoteFigmaText(m.label)}** (\`${m.ruleFile}\`): Waiting for a build`));
   }
   const withOverrides = status.matchedRules.filter(m => m.overrides.length > 0);
   if (withOverrides.length) {
     lines.push('', 'Local overrides:');
     for (const m of withOverrides) {
       for (const ov of m.overrides) {
-        lines.push(`- **${m.label}** (\`${m.ruleFile}\`): Local override on ${ov.part} ${ov.property} -> ${ov.localValue} (Figma: ${ov.figmaValue}) - ${ov.reason} (${ov.role})`);
+        lines.push(`- **${quoteFigmaText(m.label)}** (\`${m.ruleFile}\`): Local override on ${sanitizeFigmaLabel(ov.part, 80)} ${sanitizeFigmaLabel(ov.property, 80)} -> ${quoteFigmaText(ov.localValue, 120)} (Figma: ${quoteFigmaText(ov.figmaValue, 120)}) - ${sanitizeFigmaLabel(ov.reason, 200)} (${ov.role})`);
       }
     }
   }

@@ -100,10 +100,10 @@ export function captureFileName(meta: Pick<CaptureMeta, 'source' | 'scope' | 'na
 /** A name slug from free text: "Heading 1" -> "heading-1". */
 export const toCaptureName = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'item';
 
-// A YAML plain scalar when it is safe to read back (starts with a letter or digit; no "#", quotes
-// or ": "; not a YAML keyword), JSON-quoted otherwise. The frontmatter reader accepts both.
+// A YAML plain scalar when it is safe to read back (starts with a letter or digit; no newlines,
+// quotes, brackets, braces, hashes, pipes, backticks or ": "; not a YAML keyword), JSON-quoted otherwise.
 const yaml = (value: string) =>
-  /^[A-Za-z0-9][^#'"]*$/.test(value) && !value.includes(': ') && !/\s$/.test(value) && !/^(true|false|null|yes|no|on|off)$/i.test(value)
+  /^[A-Za-z0-9][^#'"\r\n\0\u0001-\u001f\u007f`|{}\[\]]*$/.test(value) && !value.includes(': ') && !/\s$/.test(value) && !/^(true|false|null|yes|no|on|off)$/i.test(value)
     ? value
     : JSON.stringify(value);
 

@@ -165,7 +165,7 @@ describe('figma token matcher', () => {
     expect(res.tokensFile.tokens[semKey]?.label).toBe('color/text/primary');
     expect(res.tokensFile.tokens[semKey]?.aliasOf?.label).toBe('color/brand/800');
     expect(res.tokensFile.tokens[semKey]?.status).toBe('unclear');
-    expect(res.notes.some(n => n.includes('color/text/primary') && n.includes('alias of color/brand/800'))).toBe(true);
+    expect(res.notes.some(n => n.includes('color/text/primary') && n.includes('alias of "color/brand/800"'))).toBe(true);
 
     // 4) Questions: font-weight-table, field-mismatch (fontSize -> line-height/4xl), value-only / new-token
     expect(res.questions.some(q => q.kind === 'font-weight-table')).toBe(true);
