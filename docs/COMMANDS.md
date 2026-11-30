@@ -86,6 +86,20 @@ The captures saved in `.luci/design/` (from the dev toolbar or the extension). `
 | `luci capture crawl <urls...>` | Visit a list of routes or URLs in one pass and merge them into site-level systems in `.luci/design/`. `--base <url>` for routes, `--stitch` also writes `DESIGN.md`, `--storybook` discovers stories from a Storybook server (`/index.json` or `/stories.json`). |
 | `luci capture layout <file>` | Print the computed layout tree of a component or section capture. |
 
+### Figma import (works with Figma's MCP server)
+
+Review imported Figma components and variables saved in `.luci/figma/`, answer matching questions, decide re-import diffs, or keep labelled local overrides.
+
+| Command | What it does |
+| :--- | :--- |
+| `luci figma [status]` | Show imported Figma frames, layers, tokens, open questions, pending diffs, and local overrides (`--json` for scripts). |
+| `luci figma questions` | List waiting Figma matching questions (`--json` for scripts). |
+| `luci figma answer <questionId> <optionId>` | Answer a waiting Figma question (`--value`, `--selector`, `--component`, `--file`, `--role`). |
+| `luci figma diff` | Show the pending Figma re-import diff waiting for your review (`--json` for scripts). |
+| `luci figma accept [itemId]` | Accept a pending diff item, `--group <group>`, or all pending items (`--all`, `--role`). |
+| `luci figma reject <itemId> --reason <text>` | Reject a pending Figma change with a required reason and record it as a local override. |
+| `luci figma override <ruleFile>` | Keep a labelled local override directly on an imported Figma rule (`--part`, `--property`, `--value`, `--reason`, `--role`). |
+
 ### On spec
 
 Check whether changed components match your saved rules, print the Spec report, manage the agent stop gate ("Enforced in Claude Code, best effort elsewhere."), or set your local role.
@@ -267,3 +281,5 @@ For other agents, add a stdio MCP server that runs `npx -y @luci-dev/mcp@latest`
 | `get_layout_tree` | The flex and grid layout tree of a component or section capture. | Reads only |
 | `propose_capture_rule` | Propose a rule from a component capture ("Build every primary button like …"). | `.luci/memory/proposed/` |
 | `crawl_site_design` | Visit several pages of a site and merge their typography, colors and spacing into site-level systems. | `.luci/design/` |
+| `get_figma_import_script` | Return Luci's static read-only Plugin API script for Figma's `use_figma` MCP tool (works with Figma's MCP server; not affiliated with Figma). | Reads only |
+| `import_design` | Import a JSON payload produced by Luci's script inside Figma's `use_figma` tool into `.luci/design/` and `.luci/figma/`. Zero network calls from Luci; questions stay for the human. | `.luci/design/` and `.luci/figma/` |

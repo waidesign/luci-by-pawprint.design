@@ -1,6 +1,7 @@
 import { PRODUCT } from '@luci-dev/format';
 import { CAPTURE_HELP, captureCommand } from './commands/capture.js';
 import { DOCTOR_HELP, doctorCommand } from './commands/doctor.js';
+import { FIGMA_HELP, figmaCommand } from './commands/figma.js';
 import { INIT_HELP, initCommand } from './commands/init.js';
 import { INTAKE_HELP, intakeCommand } from './commands/intake.js';
 import { MAP_HELP, mapCommand } from './commands/map.js';
@@ -43,6 +44,7 @@ const helpCommand: Command = async (_args, ctx) => {
   ctx.out(`  ${SERVE_HELP}`);
   ctx.out(`  ${TOOLBAR_HELP}`);
   ctx.out(`  ${CAPTURE_HELP}`);
+  ctx.out(`  ${FIGMA_HELP}`);
   ctx.out(`  ${SPEC_HELP}`);
   ctx.out(`  ${UPGRADE_HELP}`);
   ctx.out(`  ${BENCHMARK_HELP}`);
@@ -64,6 +66,7 @@ export const COMMANDS: Readonly<Record<string, Command>> = {
   toolbar: toolbarCommand,
   capture: captureCommand,
   captures: captureCommand,
+  figma: figmaCommand,
   spec: specCommand,
   benchmark: benchmarkCommand,
   eval: benchmarkCommand,

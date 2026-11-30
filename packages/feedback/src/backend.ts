@@ -22,6 +22,17 @@ import {
 } from '@luci-dev/format/feedback';
 import type { ServerResolver } from './react.js';
 import type {
+  FigmaDiffGroup,
+  FigmaDiffItem,
+  FigmaLayerEntry,
+  FigmaLayerOverride,
+  FigmaLayerStatus,
+  FigmaPendingDiff,
+  FigmaQuestion,
+  FigmaQuestionsFile,
+  FigmaTokenEntry
+} from '@luci-dev/format/figma';
+import type {
   CheckRun,
   OnSpecConfig,
   RuleChallengeStatus,
@@ -36,6 +47,42 @@ export interface SpecSnapshot {
   report: string;
   settings: Required<OnSpecConfig>;
 }
+
+export interface FigmaMatchedRuleInfo {
+  ruleFile: string;
+  layerKey: string;
+  label: string;
+  fileKey: string;
+  nodeId: string;
+  status: FigmaLayerStatus;
+  component?: string;
+  file?: string;
+  selector?: string;
+  overrides: FigmaLayerOverride[];
+}
+
+export interface FigmaStatusInfo {
+  filesCount: number;
+  framesCount: number;
+  layersCount: number;
+  tokensCount: number;
+  questionsCount: number;
+  pendingDiffCount: number;
+  overridesCount: number;
+  orphanedCount: number;
+  waitingCount: number;
+  matchedRules: FigmaMatchedRuleInfo[];
+}
+
+export interface FigmaBridgeSnapshot {
+  status: FigmaStatusInfo;
+  questions: FigmaQuestion[];
+  pendingDiff: FigmaPendingDiff | null;
+  layers: Record<string, FigmaLayerEntry>;
+  tokens: Record<string, FigmaTokenEntry>;
+}
+
+export type FigmaDiffAction = 'accept' | 'reject' | 'keep-override' | 'use-figma' | 'remove-override' | 'rematch' | 'manual' | 'remove-rule';
 
 export interface NewItem {
   page: { url: string; route?: string; title?: string; source?: string };
@@ -149,6 +196,18 @@ export interface FeedbackBackend {
   setUpdateSettings?(patch: Partial<{ check: boolean; auto: boolean; dismissedVersion: string | null }>): Promise<UpdateStatusSnapshot>;
   /** Run safe CLI upgrade via luci serve. */
   applyUpdate?(): Promise<UpgradeApplyResult>;
+  /** Figma import review (v0.8): current status, questions, pending diff & local overrides. */
+  getFigma?(): Promise<FigmaBridgeSnapshot>;
+  /** Figma import questions waiting for a human answer. */
+  getFigmaQuestions?(): Promise<FigmaQuestionsFile>;
+  /** Answer one Figma question as a human reviewer. */
+  answerFigmaQuestion?(input: { questionId: string; optionId: string; customValue?: string; selector?: string; component?: string; file?: string; role?: ReviewerRole }): Promise<{ remaining: number; question: FigmaQuestion; questions: FigmaQuestion[]; status: FigmaStatusInfo; rulesMeta: Record<string, RuleMeta>; report: string }>;
+  /** Read pending Figma re-import diff. */
+  getFigmaDiff?(): Promise<{ pendingDiff: FigmaPendingDiff | null }>;
+  /** Accept, reject (creates labelled local override), or resolve a pending Figma diff item or group. */
+  decideFigmaDiff?(input: { itemId?: string; group?: FigmaDiffGroup; action: FigmaDiffAction; rematchTargetKey?: string; reason?: string; role?: ReviewerRole }): Promise<{ remaining: number; pending: FigmaPendingDiff | null; status: FigmaStatusInfo; rulesMeta: Record<string, RuleMeta>; report: string }>;
+  /** Record a labelled local override directly on a Figma-sourced rule. */
+  overrideFigmaRule?(input: { ruleFile: string; part: string; property: string; localValue: string; reason: string; role?: ReviewerRole }): Promise<{ override: FigmaLayerOverride; status: FigmaStatusInfo; rulesMeta: Record<string, RuleMeta>; report: string }>;
 }
 
 export class BridgeError extends Error {}
@@ -199,7 +258,13 @@ export function bridgeBackend(url: string, fetchImpl: typeof fetch = (...a) => f
     getUpdates: () => call<UpdateStatusSnapshot>('GET', '/updates'),
     checkUpdates: () => call<UpdateStatusSnapshot>('POST', '/updates/check', {}),
     setUpdateSettings: (patch) => call<UpdateStatusSnapshot>('PATCH', '/updates/settings', patch),
-    applyUpdate: () => call<UpgradeApplyResult>('POST', '/updates/apply', {})
+    applyUpdate: () => call<UpgradeApplyResult>('POST', '/updates/apply', {}),
+    getFigma: () => call<FigmaBridgeSnapshot>('GET', '/figma'),
+    getFigmaQuestions: () => call<FigmaQuestionsFile>('GET', '/figma/questions'),
+    answerFigmaQuestion: (input) => call('POST', '/figma/answer', input),
+    getFigmaDiff: () => call<{ pendingDiff: FigmaPendingDiff | null }>('GET', '/figma/diff'),
+    decideFigmaDiff: (input) => call('POST', '/figma/decide', input),
+    overrideFigmaRule: (input) => call('POST', '/figma/override', input)
   };
 }
 

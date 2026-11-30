@@ -21,6 +21,8 @@ import {
   DesignStore,
   FeedbackError,
   FeedbackStore,
+  FigmaError,
+  FigmaStore,
   SpecError,
   SpecStore,
   ensureLuciIgnore,
@@ -40,6 +42,9 @@ import {
   type CommandRunner,
   type FetchLike
 } from '@luci-dev/brain';
+import {
+  FIGMA_DIFF_GROUPS
+} from '@luci-dev/format/figma';
 import {
   buildBaseline,
   checkRunSchema,
@@ -188,6 +193,31 @@ const updateSettingsBodySchema = z.object({
 const profileBodySchema = z.object({
   role: z.enum(REVIEWER_ROLES)
 });
+const figmaAnswerBodySchema = z.object({
+  questionId: z.string().min(1).max(200),
+  optionId: z.string().min(1).max(200),
+  customValue: z.string().max(1000).optional(),
+  selector: z.string().max(500).optional(),
+  component: z.string().max(200).optional(),
+  file: z.string().max(500).optional(),
+  role: z.enum(REVIEWER_ROLES).optional()
+});
+const figmaDecideBodySchema = z.object({
+  itemId: z.string().min(1).max(200).optional(),
+  group: z.enum(FIGMA_DIFF_GROUPS).optional(),
+  action: z.enum(['accept', 'reject', 'keep-override', 'use-figma', 'remove-override', 'rematch', 'manual', 'remove-rule']),
+  rematchTargetKey: z.string().max(300).optional(),
+  reason: z.string().max(2000).optional(),
+  role: z.enum(REVIEWER_ROLES).optional()
+});
+const figmaOverrideBodySchema = z.object({
+  ruleFile: z.string().min(1).max(1000),
+  part: z.string().trim().min(1).max(200),
+  property: z.string().trim().min(1).max(200),
+  localValue: z.string().trim().min(1).max(500),
+  reason: z.string().trim().min(1).max(2000),
+  role: z.enum(REVIEWER_ROLES).optional()
+});
 
 class HttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -283,6 +313,7 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
   const design = new DesignStore(options.projectDir);
   const checks = new CheckStore(options.projectDir);
   const spec = new SpecStore(options.projectDir);
+  const figma = new FigmaStore(options.projectDir);
   const resolveServer = serverResolver(options.projectDir);
   const extensionIds = [...LUCI_EXTENSION_IDS, ...(options.extensionIds ?? [])];
   const allowed = (o: string) => isAllowedOrigin(o, extensionIds);
@@ -571,6 +602,84 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
         send(200, { ...settings, hooks: installedAgentHooks(options.projectDir) });
         return;
       }
+      // Figma import review (v0.8): status, questions, human answers, pending diff decisions & local overrides
+      if (route === '/figma' && req.method === 'GET') {
+        send(200, {
+          status: figma.getStatus(),
+          questions: figma.readQuestions().questions,
+          pendingDiff: figma.readPendingDiff(),
+          layers: figma.readLayers().layers,
+          tokens: figma.readTokens().tokens
+        });
+        return;
+      }
+      if (route === '/figma/questions' && req.method === 'GET') {
+        send(200, figma.readQuestions());
+        return;
+      }
+      if (route === '/figma/answer' && req.method === 'POST') {
+        const body = parse(figmaAnswerBodySchema, await readBody(req, res));
+        const role = body.role ?? readUserRole();
+        const ans = figma.answerQuestion({
+          questionId: body.questionId,
+          optionId: body.optionId,
+          ...(body.customValue !== undefined ? { customValue: body.customValue } : {}),
+          ...(body.selector !== undefined ? { selector: body.selector } : {}),
+          ...(body.component !== undefined ? { component: body.component } : {}),
+          ...(body.file !== undefined ? { file: body.file } : {}),
+          role
+        });
+        send(200, {
+          ...ans,
+          questions: figma.readQuestions().questions,
+          status: figma.getStatus(),
+          rulesMeta: spec.listRulesMeta(),
+          report: spec.formatReport()
+        });
+        return;
+      }
+      if (route === '/figma/diff' && req.method === 'GET') {
+        send(200, { pendingDiff: figma.readPendingDiff() });
+        return;
+      }
+      if (route === '/figma/decide' && req.method === 'POST') {
+        const body = parse(figmaDecideBodySchema, await readBody(req, res));
+        const role = body.role ?? readUserRole();
+        const decided = figma.decideDiff({
+          ...(body.itemId !== undefined ? { itemId: body.itemId } : {}),
+          ...(body.group !== undefined ? { group: body.group } : {}),
+          action: body.action,
+          ...(body.rematchTargetKey !== undefined ? { rematchTargetKey: body.rematchTargetKey } : {}),
+          ...(body.reason !== undefined ? { reason: body.reason } : {}),
+          role
+        });
+        send(200, {
+          ...decided,
+          status: figma.getStatus(),
+          rulesMeta: spec.listRulesMeta(),
+          report: spec.formatReport()
+        });
+        return;
+      }
+      if (route === '/figma/override' && req.method === 'POST') {
+        const body = parse(figmaOverrideBodySchema, await readBody(req, res));
+        const role = body.role ?? readUserRole();
+        const override = figma.applyLocalOverride({
+          ruleFile: body.ruleFile,
+          part: body.part,
+          property: body.property,
+          localValue: body.localValue,
+          reason: body.reason,
+          role
+        });
+        send(200, {
+          override,
+          status: figma.getStatus(),
+          rulesMeta: spec.listRulesMeta(),
+          report: spec.formatReport()
+        });
+        return;
+      }
       // Update checker & opt-in CLI upgrader (v0.7): works with ~/.luci/ even before project init
       const currentVersion = options.version || cliVersion();
       if (route === '/updates' && req.method === 'GET') {
@@ -631,9 +740,11 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
           ? (/No feedback item/.test(err.message) ? 404 : 409)
           : err instanceof SpecError
             ? (/not found/i.test(err.message) ? 404 : 400)
-            : err instanceof DesignError || err instanceof URIError
-              ? 400
-              : 500;
+            : err instanceof FigmaError
+              ? (/not found|unknown question|unknown rule|no pending/i.test(err.message) ? 404 : 400)
+              : err instanceof DesignError || err instanceof URIError
+                ? 400
+                : 500;
       if (!res.headersSent) send(status, { error: err instanceof Error ? err.message : String(err) });
     });
   });

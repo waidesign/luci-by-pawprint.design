@@ -485,4 +485,66 @@ describe('luci serve: the bridge (M6.3)', () => {
       else process.env['LUCI_HOME'] = origHome;
     }
   });
+
+  it('serves /figma endpoints over loopback with origin and x-luci checks', async () => {
+    const { dir, bridge } = await project();
+    const { FigmaStore } = await import('@luci-dev/brain');
+    const fileKey = 'AbCdEfGhIjKlMnOpQrStUv12';
+    const make = (padding: number) => ({
+      figma: { fileKey, frameNodeId: '30:544', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '30:544', name: 'Metrics Frame', type: 'FRAME' as const, layout: { mode: 'HORIZONTAL' as const, gap: 24 } },
+        { id: '30:10', parentId: '30:544', name: 'Stat Card', type: 'FRAME' as const, layout: { mode: 'VERTICAL' as const, gap: 8, padding: [padding, padding, padding, padding] as [number, number, number, number] } },
+        { id: '30:11', parentId: '30:10', name: 'Value Text', type: 'TEXT' as const, text: { fontFamily: 'Inter', fontSize: 16 } }
+      ],
+      variables: []
+    });
+
+    const store = new FigmaStore(dir);
+    store.importFrame(make(24), { codeCandidates: [{ name: 'MetricTile', file: 'src/MetricTile.tsx' }] });
+
+    // Non-loopback Origin and missing x-luci are refused cleanly
+    expect((await request(bridge, 'POST', '/figma/override', {
+      headers: { origin: 'https://evil.example' },
+      body: { ruleFile: 'figma-com.component.stat-card.design.md', part: 'container', property: 'gap', localValue: '8px', reason: 'test' }
+    })).status).toBe(403);
+    expect((await request(bridge, 'POST', '/figma/override', {
+      headers: { 'x-luci': '' },
+      body: { ruleFile: 'figma-com.component.stat-card.design.md', part: 'container', property: 'gap', localValue: '8px', reason: 'test' }
+    })).status).toBe(403);
+
+    const getRes = await request(bridge, 'GET', '/figma');
+    expect(getRes.status).toBe(200);
+    expect(getRes.json().questions.length).toBeGreaterThan(0);
+
+    const q = getRes.json().questions[0];
+    const ansRes = await request(bridge, 'POST', '/figma/answer', {
+      body: { questionId: q.id, optionId: q.options[0].id }
+    });
+    expect(ansRes.status).toBe(200);
+    expect(ansRes.json().remaining).toBe(0);
+
+    // Re-import -> /figma/diff -> reject without reason fails (400) -> reject with reason succeeds
+    store.importFrame(make(32));
+    const diffRes = await request(bridge, 'GET', '/figma/diff');
+    expect(diffRes.status).toBe(200);
+    const padItem = diffRes.json().pendingDiff.items.find((i: { group: string; property?: string }) => i.group === 'components-changed' && i.property === 'padding');
+
+    expect((await request(bridge, 'POST', '/figma/decide', {
+      body: { itemId: padItem.id, action: 'reject', reason: '   ' }
+    })).status).toBe(400);
+
+    const decideOk = await request(bridge, 'POST', '/figma/decide', {
+      body: { itemId: padItem.id, action: 'reject', reason: 'Keep tighter mobile fit' }
+    });
+    expect(decideOk.status).toBe(200);
+    expect(decideOk.json().status.overridesCount).toBe(1);
+
+    const ovRes = await request(bridge, 'POST', '/figma/override', {
+      body: { ruleFile: 'figma-com.component.stat-card.design.md', part: 'container', property: 'border-radius', localValue: '8px', reason: 'DS match' }
+    });
+    expect(ovRes.status).toBe(200);
+    expect(ovRes.json().override.localValue).toBe('8px');
+  });
 });

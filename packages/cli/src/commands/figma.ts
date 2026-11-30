@@ -1,0 +1,344 @@
+import { PRODUCT } from '@luci-dev/format';
+import { REVIEWER_ROLES, type ReviewerRole } from '@luci-dev/format/feedback';
+import { FIGMA_DIFF_GROUPS, formatFigmaDiffSummary, type FigmaDiffGroup } from '@luci-dev/format/figma';
+import { FigmaError, FigmaStore, SpecError, findProjectRoot, readUserRole } from '@luci-dev/brain';
+import { isHelp, type Command } from '../context.js';
+
+export const FIGMA_HELP = `figma [status | questions | answer | diff | accept | reject | override]
+                        Review Figma imports, answer questions, decide diffs, or keep local overrides.`;
+
+function matchRole(raw: string): ReviewerRole | null {
+  const lower = raw.trim().toLowerCase();
+  return REVIEWER_ROLES.find(r => r.toLowerCase() === lower) ?? null;
+}
+
+function readFlagValue(args: readonly string[], index: number, flag: string): { value: string; nextIndex: number } {
+  const eqPrefix = `${flag}=`;
+  const current = args[index] ?? '';
+  if (current.startsWith(eqPrefix)) {
+    return { value: current.slice(eqPrefix.length), nextIndex: index };
+  }
+  const next = args[index + 1];
+  if (next === undefined) {
+    throw new FigmaError(`${flag} requires a value.`);
+  }
+  return { value: next, nextIndex: index + 1 };
+}
+
+function formatStatusLabel(status: string): string {
+  if (status === 'orphaned' || status === 'unmatched') return 'Needs a match';
+  if (status === 'waiting-for-build') return 'Waiting for a build';
+  return status;
+}
+
+export const figmaCommand: Command = async (args, ctx) => {
+  if (isHelp(args)) {
+    ctx.out(`Usage: ${PRODUCT.command} ${FIGMA_HELP}`);
+    return 0;
+  }
+
+  const [sub = 'status', ...rest] = args;
+  const root = findProjectRoot(ctx.cwd).root;
+  const store = new FigmaStore(root);
+  if (!store.available) {
+    ctx.err(`No ${PRODUCT.projectDir}/ in ${root}. Run \`${PRODUCT.command} init\` first.`);
+    return 1;
+  }
+
+  try {
+    if (sub === 'status') {
+      const jsonMode = rest.includes('--json');
+      const status = store.getStatus();
+      if (jsonMode) {
+        ctx.out(JSON.stringify(status, null, 2));
+        return 0;
+      }
+      ctx.out(
+        `Figma imports: ${status.filesCount} file(s), ${status.framesCount} frame(s), ${status.layersCount} layer(s), ${status.tokensCount} token(s)`
+      );
+      ctx.out(
+        `Waiting: ${status.questionsCount} question(s), ${status.pendingDiffCount} diff item(s), ${status.overridesCount} local override(s), ${status.orphanedCount} need a match`
+      );
+      for (const rule of status.matchedRules) {
+        const target = rule.component || rule.selector || 'unmapped';
+        const ov = rule.overrides.length ? ` (${rule.overrides.length} local override${rule.overrides.length === 1 ? '' : 's'})` : '';
+        ctx.out(`  - ${rule.label} [${formatStatusLabel(rule.status)}] -> ${rule.ruleFile} (${target})${ov}`);
+      }
+      return 0;
+    }
+
+    if (sub === 'questions') {
+      const jsonMode = rest.includes('--json');
+      const qFile = store.readQuestions();
+      if (jsonMode) {
+        ctx.out(JSON.stringify(qFile, null, 2));
+        return 0;
+      }
+      if (!qFile.questions.length) {
+        ctx.out('No Figma questions waiting for you.');
+        return 0;
+      }
+      ctx.out(`Figma questions (${qFile.questions.length}):`);
+      for (const q of qFile.questions) {
+        ctx.out(`\n[${q.id}] (${q.kind}) ${q.prompt}`);
+        for (const opt of q.options) {
+          ctx.out(`  - ${opt.id}: ${opt.label}${opt.detail ? ` (${opt.detail})` : ''}`);
+        }
+        ctx.out(`  Answer with: ${PRODUCT.command} figma answer ${q.id} <optionId>`);
+      }
+      return 0;
+    }
+
+    if (sub === 'answer') {
+      const positional: string[] = [];
+      let customValue: string | undefined;
+      let selector: string | undefined;
+      let component: string | undefined;
+      let file: string | undefined;
+      let role: ReviewerRole = readUserRole();
+
+      for (let i = 0; i < rest.length; i++) {
+        const a = rest[i]!;
+        if (a === '--value' || a.startsWith('--value=')) {
+          const parsed = readFlagValue(rest, i, '--value');
+          customValue = parsed.value;
+          i = parsed.nextIndex;
+        } else if (a === '--selector' || a.startsWith('--selector=')) {
+          const parsed = readFlagValue(rest, i, '--selector');
+          selector = parsed.value;
+          i = parsed.nextIndex;
+        } else if (a === '--component' || a.startsWith('--component=')) {
+          const parsed = readFlagValue(rest, i, '--component');
+          component = parsed.value;
+          i = parsed.nextIndex;
+        } else if (a === '--file' || a.startsWith('--file=')) {
+          const parsed = readFlagValue(rest, i, '--file');
+          file = parsed.value;
+          i = parsed.nextIndex;
+        } else if (a === '--role' || a.startsWith('--role=')) {
+          const parsed = readFlagValue(rest, i, '--role');
+          const matched = matchRole(parsed.value);
+          if (!matched) {
+            ctx.err(`Unknown role: ${parsed.value}. Choose one of: ${REVIEWER_ROLES.join(', ')}`);
+            return 1;
+          }
+          role = matched;
+          i = parsed.nextIndex;
+        } else if (a.startsWith('-')) {
+          ctx.err(`Unknown option for figma answer: ${a}`);
+          return 1;
+        } else {
+          positional.push(a);
+        }
+      }
+
+      const [questionId, optionId, ...extraValue] = positional;
+      if (!questionId || !optionId) {
+        ctx.err(`Usage: ${PRODUCT.command} figma answer <questionId> <optionId> [--value <text>] [--selector <sel>] [--component <name>] [--file <path>]`);
+        return 1;
+      }
+      if (!customValue && extraValue.length) customValue = extraValue.join(' ');
+      const res = store.answerQuestion({
+        questionId,
+        optionId,
+        ...(customValue ? { customValue } : {}),
+        ...(selector ? { selector } : {}),
+        ...(component ? { component } : {}),
+        ...(file ? { file } : {}),
+        role
+      });
+      ctx.out(`Answered ${res.question.id} with "${optionId}". Remaining questions: ${res.remaining}.`);
+      return 0;
+    }
+
+    if (sub === 'diff') {
+      const jsonMode = rest.includes('--json');
+      const pending = store.readPendingDiff();
+      if (jsonMode) {
+        ctx.out(JSON.stringify(pending, null, 2));
+        return 0;
+      }
+      if (!pending || !pending.items.length) {
+        ctx.out('No pending Figma re-import diff.');
+        return 0;
+      }
+      ctx.out(`Pending Figma re-import diff (${pending.snapshot.frameLabel}, ${pending.items.length} item(s)):`);
+      ctx.out(formatFigmaDiffSummary(pending.items));
+      for (const item of pending.items) {
+        const change = item.before !== undefined && item.after !== undefined
+          ? `: ${item.before} -> ${item.after}`
+          : '';
+        ctx.out(`  - [${item.id}] (${item.group}) ${item.title}${change} [${item.decision}]`);
+      }
+      return 0;
+    }
+
+    if (sub === 'accept') {
+      let itemId: string | undefined;
+      let group: FigmaDiffGroup | undefined;
+      let all = false;
+      let role: ReviewerRole = readUserRole();
+
+      for (let i = 0; i < rest.length; i++) {
+        const a = rest[i]!;
+        if (a === '--all') {
+          all = true;
+        } else if (a === '--group' || a.startsWith('--group=')) {
+          const parsed = readFlagValue(rest, i, '--group');
+          if (!FIGMA_DIFF_GROUPS.includes(parsed.value as FigmaDiffGroup)) {
+            ctx.err(`Unknown diff group: ${parsed.value}. Choose one of: ${FIGMA_DIFF_GROUPS.join(', ')}`);
+            return 1;
+          }
+          group = parsed.value as FigmaDiffGroup;
+          i = parsed.nextIndex;
+        } else if (a === '--role' || a.startsWith('--role=')) {
+          const parsed = readFlagValue(rest, i, '--role');
+          const matched = matchRole(parsed.value);
+          if (!matched) {
+            ctx.err(`Unknown role: ${parsed.value}.`);
+            return 1;
+          }
+          role = matched;
+          i = parsed.nextIndex;
+        } else if (a.startsWith('-')) {
+          ctx.err(`Unknown option for figma accept: ${a}`);
+          return 1;
+        } else if (!itemId) {
+          itemId = a;
+        } else {
+          ctx.err(`Unexpected argument for figma accept: ${a}`);
+          return 1;
+        }
+      }
+
+      if (group) {
+        const res = store.decideDiff({ group, action: 'accept', role });
+        ctx.out(`Accepted group "${group}". Remaining items: ${res.remaining}.`);
+        return 0;
+      }
+      if (itemId && !all) {
+        const res = store.decideDiff({ itemId, action: 'accept', role });
+        ctx.out(`Accepted diff item "${itemId}". Remaining items: ${res.remaining}.`);
+        return 0;
+      }
+      const pending = store.readPendingDiff();
+      if (!pending || !pending.items.length) {
+        ctx.out('No pending Figma diff items to accept.');
+        return 0;
+      }
+      let remaining = pending.items.length;
+      for (const item of pending.items) {
+        const res = store.decideDiff({ itemId: item.id, action: 'accept', role });
+        remaining = res.remaining;
+      }
+      ctx.out(`Accepted ${pending.items.length} diff item(s). Remaining items: ${remaining}.`);
+      return 0;
+    }
+
+    if (sub === 'reject') {
+      let itemId: string | undefined;
+      let reason = '';
+      let role: ReviewerRole = readUserRole();
+      const extraReason: string[] = [];
+
+      for (let i = 0; i < rest.length; i++) {
+        const a = rest[i]!;
+        if (a === '--reason' || a.startsWith('--reason=')) {
+          const parsed = readFlagValue(rest, i, '--reason');
+          reason = parsed.value;
+          i = parsed.nextIndex;
+        } else if (a === '--role' || a.startsWith('--role=')) {
+          const parsed = readFlagValue(rest, i, '--role');
+          const matched = matchRole(parsed.value);
+          if (!matched) {
+            ctx.err(`Unknown role: ${parsed.value}.`);
+            return 1;
+          }
+          role = matched;
+          i = parsed.nextIndex;
+        } else if (a.startsWith('-')) {
+          ctx.err(`Unknown option for figma reject: ${a}`);
+          return 1;
+        } else if (!itemId) {
+          itemId = a;
+        } else {
+          extraReason.push(a);
+        }
+      }
+
+      const finalReason = (reason || extraReason.join(' ')).trim();
+      if (!itemId || !finalReason) {
+        ctx.err(`Usage: ${PRODUCT.command} figma reject <itemId> --reason <text>`);
+        return 1;
+      }
+      const res = store.decideDiff({ itemId, action: 'reject', reason: finalReason, role });
+      ctx.out(`Rejected "${itemId}" and recorded local override (${finalReason}). Remaining items: ${res.remaining}.`);
+      return 0;
+    }
+
+    if (sub === 'override') {
+      let ruleFile: string | undefined;
+      let part = '';
+      let property = '';
+      let localValue = '';
+      let reason = '';
+      let role: ReviewerRole = readUserRole();
+
+      for (let i = 0; i < rest.length; i++) {
+        const a = rest[i]!;
+        if (a === '--part' || a.startsWith('--part=')) {
+          const parsed = readFlagValue(rest, i, '--part');
+          part = parsed.value;
+          i = parsed.nextIndex;
+        } else if (a === '--property' || a.startsWith('--property=')) {
+          const parsed = readFlagValue(rest, i, '--property');
+          property = parsed.value;
+          i = parsed.nextIndex;
+        } else if (a === '--value' || a.startsWith('--value=')) {
+          const parsed = readFlagValue(rest, i, '--value');
+          localValue = parsed.value;
+          i = parsed.nextIndex;
+        } else if (a === '--reason' || a.startsWith('--reason=')) {
+          const parsed = readFlagValue(rest, i, '--reason');
+          reason = parsed.value;
+          i = parsed.nextIndex;
+        } else if (a === '--role' || a.startsWith('--role=')) {
+          const parsed = readFlagValue(rest, i, '--role');
+          const matched = matchRole(parsed.value);
+          if (!matched) {
+            ctx.err(`Unknown role: ${parsed.value}.`);
+            return 1;
+          }
+          role = matched;
+          i = parsed.nextIndex;
+        } else if (a.startsWith('-')) {
+          ctx.err(`Unknown option for figma override: ${a}`);
+          return 1;
+        } else if (!ruleFile) {
+          ruleFile = a;
+        } else {
+          ctx.err(`Unexpected argument for figma override: ${a}`);
+          return 1;
+        }
+      }
+
+      if (!ruleFile || !part.trim() || !property.trim() || !localValue.trim() || !reason.trim()) {
+        ctx.err(`Usage: ${PRODUCT.command} figma override <ruleFile> --part <part> --property <prop> --value <val> --reason <text>`);
+        return 1;
+      }
+      const ov = store.applyLocalOverride({ ruleFile, part, property, localValue, reason, role });
+      ctx.out(`Saved local override on ${ruleFile} (${ov.part} ${ov.property}: ${ov.localValue} - ${ov.reason}).`);
+      return 0;
+    }
+
+    ctx.err(`Unknown figma subcommand: ${sub}`);
+    ctx.out(`\nUsage: ${PRODUCT.command} ${FIGMA_HELP}`);
+    return 1;
+  } catch (err) {
+    if (err instanceof FigmaError || err instanceof SpecError) {
+      ctx.err(err.message);
+      return 1;
+    }
+    throw err;
+  }
+};
