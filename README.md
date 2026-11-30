@@ -1,7 +1,7 @@
 # Luci
 
 <p align="center">
-  <strong>The local-first toolkit that gives AI coding agents memory, UI/UX skills, live design capture, and precise feedback.</strong>
+  <strong>Checks your AI coding agent's UI against your design rules on save, backed by local project memory, UI/UX skills, live design capture, and pinned feedback.</strong>
 </p>
 
 <p align="center">
@@ -62,6 +62,7 @@ The ones you will use most:
 | `luci skills use <task>` | Load the skills that fit a task |
 | `luci doctor` | Check the install and this project, and say how to fix what is wrong |
 | `luci update` | Refresh the files Luci wrote into this project |
+| `luci upgrade` | Check for a newer Luci CLI release, view release notes, or upgrade |
 
 **[Full command reference](./docs/COMMANDS.md):** every terminal command and option, the dev toolbar's tools and keys, the Chrome extension, and the tools your agent can call through `luci-mcp`.
 
@@ -69,12 +70,12 @@ The ones you will use most:
 
 ## Updating Luci
 
-Luci never checks for updates on its own (it makes no network calls). A new version reaches you when you fetch it:
+By default, the Luci CLI runs a read-only update check against npm (`registry.npmjs.org`) and GitHub Releases (`api.github.com`) at most once every 24 hours (cached in `~/.luci/update-check.json`), sending no user, device, or project identifiers. Turn it off anytime with `luci upgrade --check-updates off`, in Dev Settings, or with `LUCI_NO_UPDATE_CHECK=1`. Automatic upgrades stay off unless you opt in.
 
 | How you run Luci | How to update |
 | :--- | :--- |
 | `npx @luci-dev/cli@latest …` | Nothing to do: `@latest` fetches the newest version every time. |
-| Installed with `npm install -g @luci-dev/cli` | `npm install -g @luci-dev/cli@latest` |
+| Installed with `npm install -g @luci-dev/cli` | Run `luci upgrade` (or `npm install -g @luci-dev/cli@latest`) |
 | Agent connected to `luci-mcp` with `npx -y @luci-dev/mcp@latest` | Nothing to do: restart your agent to start the new version. |
 
 Check which version you have with `luci --version`. The newest is on [npm](https://www.npmjs.com/package/@luci-dev/cli).
@@ -128,9 +129,11 @@ Check which version you have with `luci --version`. The newest is on [npm](https
 ## Privacy & Local-First
 
 - **100% Local**: Everything runs on `localhost` (`127.0.0.1`).
-- **Zero Telemetry**: No tracking, analytics, or background network calls.
+- **Zero Telemetry**: No tracking, analytics, or personal/device identifiers.
 - **No Cloud Dependency**: No API keys, accounts, or logins required.
+- **Read-only CLI update check (opt-out)**: Checks npm and GitHub Releases at most once every 24 hours with static headers only (no IDs, version, or project data); disable with `LUCI_NO_UPDATE_CHECK=1` or `luci upgrade --check-updates off`. The Chrome extension makes zero external network requests.
 - **Commands that use the network (only when you run them)**:
+  - `luci upgrade` (checks npm / GitHub Releases and installs `@luci-dev/cli` when you confirm)
   - `luci skills add <github-link>` (fetches the skill from GitHub)
   - `luci skills licenses` (checks personal skill licences on GitHub)
   - `luci map --install` (downloads `uv` and Graphify after asking for confirmation)

@@ -2,7 +2,13 @@
 
 All notable changes to Luci will be documented in this file.
 
-## Unreleased
+## 0.7.1 (2026-12-01)
+
+### Fixes
+- **Safer Windows & stale-cache CLI upgrades (`runCliUpgrade`):** Automatically retries `npm install -g` with `--prefer-online` on stale npm cache `ETARGET` errors, and retries with `--force` on `EEXIST` **only** when every reported conflicting path explicitly names Luci's own CLI shims (`luci`, `luci.cmd`, `luci.ps1`, `luci-dev`, `luci-dev.cmd`, `luci-dev.ps1`), refusing `--force` for any other package's command files. Preserves `--prefer-online --force` if both occur in sequence.
+- **Docs & release hygiene:** Fixed `0.6.0` and `0.7.0` headings in `CHANGELOG.md`, led `README.md` with On spec live design checking, and updated `README.md` to document `luci upgrade` and the opt-out 24-hour read-only update check.
+
+## 0.7.0 (2026-11-30)
 
 ### On spec
 - **Four-state component verification:** Checks changed components on save/hot reload at two widths (project breakpoints from `.luci/design/` when present, else `375px` and `1440px`) using the Design Check engine: **On spec** (`Matches your rules`, with the approved Lucide `paw-print` icon), **Drift** (exact value vs. rule), **No rule** (prefers `No rule` over a wrong verdict, with **Add a rule?**), and **Excused** (requires a reason).
@@ -16,7 +22,7 @@ All notable changes to Luci will be documented in this file.
 - **Check for updates, release notes, and `luci upgrade`:** Adds a 24-hour cached read-only check against npm (`@luci-dev/cli`) and GitHub Releases (no telemetry or identifiers; disabled by `LUCI_NO_UPDATE_CHECK=1` or `CI`). Adds `luci upgrade [--check] [--notes] [--yes] [--auto on|off] [--check-updates on|off]` (keeping `luci update` for refreshing project `.luci/` files) and interactive update prompts before `luci serve` and `luci init`.
 - **GUI update banner & opt-in auto-update:** Adds a calm dismissible **Update available** banner with **What's new** release notes and **Update now** (or copyable command for local-dev checkouts), plus **Updates** settings (**Check now**, **Check for updates** on by default, **Auto-update CLI** off by default) in Dev Settings and Chrome Extension Settings.
 
-## 0.6.0 (not released yet)
+## 0.6.0 (2026-11-27)
 
 ### Highlights
 - **Team Feedback:** reviewers leave notes on a live or staging site in the Chrome extension's new **Team Feedback** tab and send one review over Slack or email; the designer pastes reviews into the dev toolbar's **Builder** tab, which merges duplicates, places each note on its element, checks it against the project's design files and shows the exact text the agent will get. The agent sees roles, never names.
