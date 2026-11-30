@@ -8,7 +8,7 @@
 import {
   LUCI_UI_ATTRIBUTE, TOOLBAR_REPLACE_EVENT, UI_PREFS_EVENT,
   captureElementRuleMarkdown, mountOnSpec, mountToolbar, mountUpdateBanner, readUiPrefs, startSpecWatcher, writeUiPrefs,
-  type BarPlace, type BasketStore, type CheckNote, type OnSpecHandle, type OnSpecSettingsBridge,
+  type BarPlace, type BasketStore, type CheckNote, type FigmaPanelData, type OnSpecHandle, type OnSpecSettingsBridge,
   type SpecRuleFile, type SpecWatcherHandle, type UpdateBannerHandle, type UpdatesBridge
 } from '@luci-dev/capture';
 import {
@@ -277,13 +277,40 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
 
   const loadRuleFiles = async (): Promise<SpecRuleFile[]> => {
     if (!backend.listCaptures || !backend.readCapture) return [];
-    const listed = await backend.listCaptures();
+    const [listed, figmaSnap] = await Promise.all([
+      backend.listCaptures(),
+      backend.getFigma?.().catch(() => null) ?? Promise.resolve(null)
+    ]);
+    const figmaByRule = new Map(
+      (figmaSnap?.status.matchedRules ?? []).map(m => [m.ruleFile.replace(/^\.luci\/design\//, ''), m])
+    );
+    const unconfirmedTokens = figmaSnap
+      ? Object.values(figmaSnap.tokens)
+          .filter(t => t.status === 'new-pending' || t.status === 'unclear' || t.status === 'orphaned')
+          .map(t => `--${t.label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`)
+      : [];
     const componentFiles = listed.filter(f => f.scope === 'component');
     const out: SpecRuleFile[] = [];
     for (const f of componentFiles) {
       try {
         const markdown = await backend.readCapture(f.file);
-        out.push({ file: f.file, name: f.name || f.file, type: f.type || 'component', markdown });
+        const figmaMatch = figmaByRule.get(f.file);
+        const isFigma = Boolean(figmaMatch) || /^origin:\s*figma\b/m.test(markdown) || /^figma-com\./i.test(f.file);
+        out.push({
+          file: f.file,
+          name: f.name || f.file,
+          type: f.type || 'component',
+          markdown,
+          ...(isFigma ? {
+            origin: 'figma' as const,
+            ...(figmaMatch ? {
+              figmaStatus: figmaMatch.status,
+              ...(figmaMatch.selector ? { figmaSelector: figmaMatch.selector } : {}),
+              ...(figmaMatch.component ? { figmaComponent: figmaMatch.component } : {})
+            } : {}),
+            ...(unconfirmedTokens.length ? { unconfirmedTokens } : {})
+          } : {})
+        });
       } catch {
         // skip unreadable rule file
       }
@@ -373,6 +400,47 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
           onSpecProfile = saved;
           ui.update({ profile: saved });
         },
+        onOverrideFigmaRule: async ({ ruleFile, part, property, localValue, reason, role }) => {
+          if (!backend.overrideFigmaRule) return;
+          const res = await backend.overrideFigmaRule({ ruleFile, part, property, localValue, reason, role });
+          const figmaSnap = await backend.getFigma?.().catch(() => null);
+          ui.update({
+            rulesMeta: res.rulesMeta,
+            report: res.report,
+            ...(figmaSnap ? { figma: { status: figmaSnap.status, questions: figmaSnap.questions, pendingDiff: figmaSnap.pendingDiff } } : {})
+          });
+          await watcher.run({ forceAll: true });
+        },
+        onAnswerFigmaQuestion: async (input) => {
+          if (!backend.answerFigmaQuestion) return;
+          const res = await backend.answerFigmaQuestion(input);
+          const diffRes = await backend.getFigmaDiff?.().catch(() => null);
+          ui.update({
+            rulesMeta: res.rulesMeta,
+            report: res.report,
+            figma: {
+              status: res.status,
+              questions: res.questions,
+              pendingDiff: diffRes?.pendingDiff ?? null
+            }
+          });
+          await watcher.run({ forceAll: true });
+        },
+        onDecideFigmaDiff: async (input) => {
+          if (!backend.decideFigmaDiff) return;
+          const res = await backend.decideFigmaDiff(input);
+          const qRes = await backend.getFigmaQuestions?.().catch(() => null);
+          ui.update({
+            rulesMeta: res.rulesMeta,
+            report: res.report,
+            figma: {
+              status: res.status,
+              questions: qRes?.questions ?? [],
+              pendingDiff: res.pending
+            }
+          });
+          await watcher.run({ forceAll: true });
+        },
         verdictForElement: (el) => watcher.verdictForElement(el)
       }
     });
@@ -380,8 +448,9 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
 
     void Promise.all([
       backend.getSpec().catch(() => null),
-      backend.getUserProfile?.().catch(() => null) ?? Promise.resolve(null)
-    ]).then(([snap, prof]) => {
+      backend.getUserProfile?.().catch(() => null) ?? Promise.resolve(null),
+      backend.getFigma?.().catch(() => null) ?? Promise.resolve(null)
+    ]).then(([snap, prof, figmaSnap]) => {
       if (onSpecUi !== ui) return;
       if (snap) {
         onSpecState = snap.state;
@@ -390,7 +459,8 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
       if (prof) onSpecProfile = prof;
       ui.update({
         ...(snap ? { state: snap.state, rulesMeta: snap.rulesMeta, report: snap.report, settings: snap.settings } : {}),
-        ...(prof ? { profile: prof } : {})
+        ...(prof ? { profile: prof } : {}),
+        ...(figmaSnap ? { figma: { status: figmaSnap.status, questions: figmaSnap.questions, pendingDiff: figmaSnap.pendingDiff } } : {})
       });
       void watcher.run();
     });

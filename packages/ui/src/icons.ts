@@ -33,7 +33,14 @@ export {
   FilePlus as IconNewPage,
   Redo2 as IconRedo,
   RotateCcw as IconReset,
-  ChevronDown as IconChevron
+  ChevronDown as IconChevron,
+  Import as IconImport,
+  FileDiff as IconFigmaDiff,
+  Tag as IconRenamed,
+  Link2Off as IconNeedsMatch,
+  Pin as IconLocalOverride,
+  CircleDashed as IconWaitingBuild,
+  CircleQuestionMark as IconFigmaQuestion
 } from 'lucide-preact';
 export type { LucideIcon } from 'lucide-preact';
 
@@ -71,7 +78,14 @@ export const ICON_NAMES = {
   "new-page": "file-plus",
   "redo": "redo-2",
   "reset": "rotate-ccw",
-  "chevron": "chevron-down"
+  "chevron": "chevron-down",
+  "import": "import",
+  "figma-diff": "file-diff",
+  "renamed": "tag",
+  "needs-match": "link-2-off",
+  "local-override": "pin",
+  "waiting-build": "circle-dashed",
+  "figma-question": "circle-question-mark"
 } as const;
 /** Stroke, colour and sizes (px) for every icon. */
 export const ICON_STYLE = {

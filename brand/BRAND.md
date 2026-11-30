@@ -159,6 +159,14 @@ Rules: clear space equal to the height of the u; horizontal logo at least 96 px 
 
 ## 9. Approved icons
 
-Approved Lucide icons live in `brand/luci-icons.json` and sync to `packages/ui/src/icons.ts` via `pnpm brand:sync`. Notably:
+Approved Lucide icons live in `brand/luci-icons.json` and sync to `packages/ui/src/icons.ts` via `pnpm brand:sync`. Icons always appear alongside a word label, never icon alone. Notably:
 
 - `paw-print` (`on-spec` / `IconOnSpec`): On spec status ("Matches your rules") in the after-edit pill, On spec list, and optional hover badge.
+- `import` (`import` / `IconImport`): "Imported from Figma" label on imported rules and On spec history.
+- `file-diff` (`figma-diff` / `IconFigmaDiff`): Figma panel header and re-import diff groups ("Figma re-import: N to review").
+- `tag` (`renamed` / `IconRenamed`): Renamed components or tokens between Figma and code.
+- `link-2-off` (`needs-match` / `IconNeedsMatch`): Orphaned or unmatched Figma layers and tokens ("Needs a match").
+- `pin` (`local-override` / `IconLocalOverride`): Labelled local overrides kept over Figma values ("Local override").
+- `circle-dashed` (`waiting-build` / `IconWaitingBuild`): Figma layers deferred until code exists ("Waiting for a build").
+- `circle-question-mark` (`figma-question` / `IconFigmaQuestion`): Matching questions waiting for a human answer ("Question waiting for you").
+- Reused approved icons for Figma flows: `circle-check` (`success` / `IconSuccess`) for accept, `undo-2` (`undo` / `IconUndo`) for reject, and `plus` (`add` / `IconAdd`) for "New in Figma".

@@ -6,6 +6,14 @@ export { TOOLBAR_REPLACE_EVENT, TOOLBAR_TAG, mountToolbar, type MountOptions, ty
 export { Toolbar, type ProposedRule, type ToolbarProps } from './toolbar.js';
 export { TOOLBAR_CSS } from './styles.js';
 export { ON_SPEC_CSS, FULL_TOOLBAR_CSS } from './styles.js';
+export {
+  FigmaPanel,
+  type FigmaDiffDecisionAction,
+  type FigmaMatchedRuleView,
+  type FigmaPanelCallbacks,
+  type FigmaPanelData,
+  type FigmaStatusView
+} from './figmaPanel.js';
 export { ON_SPEC_TAG, mountOnSpec, type OnSpecCallbacks, type OnSpecHandle, type OnSpecMountOptions, type OnSpecStateView } from './onSpec.js';
 export { UPDATE_BANNER_TAG, mountUpdateBanner, type UpdateBannerHandle } from './updateBanner.js';
 export { ButtonSpinner, Loading, nextPaint } from './loading.js';

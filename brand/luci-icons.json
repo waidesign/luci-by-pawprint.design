@@ -146,6 +146,34 @@
       "lucide": "chevron-down",
       "use": "Dropdowns and menus that open"
     },
+    "import": {
+      "lucide": "import",
+      "use": "Imported from Figma label"
+    },
+    "figma-diff": {
+      "lucide": "file-diff",
+      "use": "Figma panel and re-import diff"
+    },
+    "renamed": {
+      "lucide": "tag",
+      "use": "Renamed in Figma or code"
+    },
+    "needs-match": {
+      "lucide": "link-2-off",
+      "use": "Needs a match"
+    },
+    "local-override": {
+      "lucide": "pin",
+      "use": "Local override"
+    },
+    "waiting-build": {
+      "lucide": "circle-dashed",
+      "use": "Waiting for a build"
+    },
+    "figma-question": {
+      "lucide": "circle-question-mark",
+      "use": "Question waiting for you"
+    },
     "menu": {
       "file": "logo/luci-mark-tile.svg",
       "use": "Toolbar menu button"

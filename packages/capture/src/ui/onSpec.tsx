@@ -31,8 +31,11 @@ import {
   IconCheck,
   IconClose,
   IconCopy,
+  IconFigmaDiff,
   IconHide,
+  IconImport,
   IconInfo,
+  IconLocalOverride,
   IconOnSpec,
   IconReset,
   IconSuccess,
@@ -41,6 +44,7 @@ import {
   loadFonts
 } from '@luci-dev/ui';
 import { LUCI_UI_ATTRIBUTE } from '../dom.js';
+import { FigmaPanel, type FigmaPanelCallbacks, type FigmaPanelData } from './figmaPanel.js';
 import { ON_SPEC_CSS } from './styles.js';
 import { readUiPrefs, UI_PREFS_EVENT } from './theme.js';
 
@@ -50,6 +54,8 @@ export interface OnSpecCallbacks {
   onExcuse: (input: { componentId: string; reason: string; role: ReviewerRole }) => Promise<void>;
   onUpdateRule: (input: { componentId: string; ruleFile: string; selector: string; role: ReviewerRole }) => Promise<void>;
   onOverrideFigmaRule?: (input: { ruleFile: string; part: string; property: string; localValue: string; reason: string; role: ReviewerRole }) => Promise<void>;
+  onAnswerFigmaQuestion?: FigmaPanelCallbacks['onAnswerQuestion'];
+  onDecideFigmaDiff?: FigmaPanelCallbacks['onDecideDiff'];
   onSendBack: (input: { componentId: string; note?: string; role: ReviewerRole }) => Promise<void>;
   onMarkReviewed: (input: { ruleFile: string; role: ReviewerRole }) => Promise<void>;
   onAddRule: (input: { component: SpecComponent }) => Promise<void>;
@@ -64,6 +70,7 @@ export interface OnSpecStateView {
   report: string;
   settings: Required<OnSpecConfig>;
   profile: { role: ReviewerRole; saved: boolean };
+  figma?: FigmaPanelData;
 }
 
 export interface OnSpecMountOptions {
@@ -168,8 +175,9 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
   const { data, open, revealReq } = snap;
   const setOpen = (v: boolean) => store.setOpen(v);
 
-  const { state, rulesMeta, report, settings, profile } = data;
+  const { state, rulesMeta, report, settings, profile, figma } = data;
   const components = state.components;
+  const [panelTab, setPanelTab] = useState<'on-spec' | 'figma'>('on-spec');
   const [side, setSide] = useState<'left' | 'right'>(() => (readUiPrefs(doc).dock === 'left' ? 'right' : 'left'));
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -473,6 +481,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
   const renderComponentBody = (comp: SpecComponent, snippet: string, mode: 'list' | 'popover') => {
     const ruleKey = comp.ruleFile ? normalizeRuleKey(comp.ruleFile) : null;
     const meta = ruleKey ? rulesMeta[ruleKey] ?? null : null;
+    const figmaMatched = ruleKey ? figma?.status.matchedRules.find(m => normalizeRuleKey(m.ruleFile) === ruleKey) ?? null : null;
     const challenge = getRuleChallengeStatus(meta);
     const isWhyOpen = whyOpenId === comp.id;
     const isEditingThis = activeAction?.id === comp.id;
@@ -502,6 +511,18 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
             )}
           </div>
           <div class="os-row-right">
+            {meta?.origin === 'figma' && (
+              <span class="fg-chip" data-kind="imported">
+                <Icon icon={IconImport} size="compact" />
+                <span>Imported from Figma</span>
+              </span>
+            )}
+            {figmaMatched && figmaMatched.overrides.length > 0 && (
+              <span class="fg-chip" data-kind="local-override">
+                <Icon icon={IconLocalOverride} size="compact" />
+                <span>Local override</span>
+              </span>
+            )}
             <span class="os-badge" data-part="on-spec-state" data-state={comp.state}>
               <StateIcon state={comp.state} earned={earnedIds.has(comp.id)} />
               <span>{SPEC_STATE_LABELS[comp.state]}</span>
@@ -878,7 +899,23 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
             {meta ? (
               <>
                 <span>Origin: {formatRuleOrigin(meta)}</span>
+                {meta.originDetail && meta.origin === 'figma' && (
+                  <span>Figma link: <code>{meta.originDetail}</code></span>
+                )}
                 <span>Originally confirmed by: {meta.confirmedByRole} on {meta.confirmedAt.slice(0, 10)}</span>
+                {figmaMatched && figmaMatched.overrides.length > 0 && (
+                  <div class="fg-overrides-list">
+                    {figmaMatched.overrides.map((ov, idx) => (
+                      <div key={idx} class="fg-override-item">
+                        <span class="fg-chip" data-kind="local-override">
+                          <Icon icon={IconLocalOverride} size="compact" />
+                          <span>Local override</span>
+                        </span>
+                        <span>{ov.part} {ov.property}: <code>{ov.localValue}</code> (Figma: <code>{ov.figmaValue}</code>) - {ov.reason}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 {meta.history.length > 0 && (
                   <ul class="os-history">
                     {meta.history.slice(-8).map((entry, idx) => (
@@ -902,7 +939,16 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
 
   const summaryText = formatSpecSummary(components);
   const hasDrift = components.some(c => c.state === 'drift');
-  const showPill = components.length > 0 || open;
+  const pendingFigmaDiffCount = figma?.pendingDiff?.items.filter(i => i.decision === 'pending').length ?? 0;
+  const pendingFigmaQuestionsCount = figma?.questions.length ?? 0;
+  const hasFigmaContent = Boolean(figma && (figma.status.layersCount > 0 || pendingFigmaQuestionsCount > 0 || pendingFigmaDiffCount > 0));
+  const figmaReviewCount = pendingFigmaDiffCount + pendingFigmaQuestionsCount;
+  const pillLabel = pendingFigmaDiffCount > 0
+    ? (components.length > 0 ? `${summaryText} · Figma re-import: ${pendingFigmaDiffCount} to review` : `Figma re-import: ${pendingFigmaDiffCount} to review`)
+    : pendingFigmaQuestionsCount > 0
+      ? (components.length > 0 ? `${summaryText} · ${pendingFigmaQuestionsCount} Figma question${pendingFigmaQuestionsCount === 1 ? '' : 's'}` : `${pendingFigmaQuestionsCount} Figma question${pendingFigmaQuestionsCount === 1 ? '' : 's'}`)
+      : summaryText;
+  const showPill = components.length > 0 || open || figmaReviewCount > 0;
   const vw = win.innerWidth || 1280;
   const vh = win.innerHeight || 800;
 
@@ -1009,19 +1055,22 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           data-side={side}
           data-has-drift={hasDrift ? 'true' : undefined}
           aria-expanded={open}
-          aria-label={`On spec: ${summaryText}`}
-          title="On spec: click to view component verdicts, drift actions and Spec report"
+          aria-label={`On spec: ${pillLabel}`}
+          title="On spec: click to view component verdicts, Figma imports, drift actions and Spec report"
           onClick={() => {
             const nextOpen = !open;
             setSelectedPinId(null);
+            if (nextOpen && components.length === 0 && hasFigmaContent) {
+              setPanelTab('figma');
+            }
             setOpen(nextOpen);
             if (nextOpen) setPinsVisible(true);
           }}
         >
           <span class={pillEarned ? 'os-paw-earned' : undefined}>
-            <Icon icon={IconOnSpec} size="compact" />
+            <Icon icon={pendingFigmaDiffCount > 0 && components.length === 0 ? IconFigmaDiff : IconOnSpec} size="compact" />
           </span>
-          <span>{summaryText}</span>
+          <span>{pillLabel}</span>
         </button>
       )}
 
@@ -1088,38 +1137,79 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
             </div>
           </div>
 
-          <p class="os-summary" data-part="on-spec-summary">
-            {checkState === 'checking'
-              ? 'Checking components…'
-              : checkState === 'done'
-                ? `${summaryText} · Checked just now · Role: ${profile.role}`
-                : components.length === 0
-                  ? `No components checked yet. Save a component rule in Capture or edit a ruled component. · Role: ${profile.role}`
-                  : `${summaryText} · ${components.every(c => c.state === 'on-spec') ? SPEC_MATCHES_PHRASE : `Widths: ${state.widths.map(w => `${w}px`).join(', ')}`} · Role: ${profile.role}`}
-          </p>
+          {hasFigmaContent && (
+            <div class="os-tabs" role="tablist" aria-label="On spec views">
+              <button
+                type="button"
+                role="tab"
+                class="os-tab"
+                data-tab="on-spec"
+                aria-selected={panelTab === 'on-spec'}
+                onClick={() => setPanelTab('on-spec')}
+              >
+                <Icon icon={IconOnSpec} size="compact" />
+                <span>On spec</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="os-tab"
+                data-tab="figma"
+                aria-selected={panelTab === 'figma'}
+                onClick={() => setPanelTab('figma')}
+              >
+                <Icon icon={IconFigmaDiff} size="compact" />
+                <span>Figma{figmaReviewCount > 0 ? ` (${figmaReviewCount})` : ''}</span>
+              </button>
+            </div>
+          )}
 
-          {errorMsg && <p class="os-sub" role="alert">{errorMsg}</p>}
-          {renderRolePrompt()}
+          {panelTab === 'figma' && figma ? (
+            <FigmaPanel
+              doc={doc}
+              data={figma}
+              role={profile.role}
+              callbacks={{
+                onAnswerQuestion: callbacks.onAnswerFigmaQuestion,
+                onDecideDiff: callbacks.onDecideFigmaDiff
+              }}
+            />
+          ) : (
+            <>
+              <p class="os-summary" data-part="on-spec-summary">
+                {checkState === 'checking'
+                  ? 'Checking components…'
+                  : checkState === 'done'
+                    ? `${summaryText} · Checked just now · Role: ${profile.role}`
+                    : components.length === 0
+                      ? `No components checked yet. Save a component rule in Capture or edit a ruled component. · Role: ${profile.role}`
+                      : `${summaryText} · ${components.every(c => c.state === 'on-spec') ? SPEC_MATCHES_PHRASE : `Widths: ${state.widths.map(w => `${w}px`).join(', ')}`} · Role: ${profile.role}`}
+              </p>
 
-          {components.length > 0 && (
-            <ul class="os-list" data-part="on-spec-list">
-              {components.map(comp => {
-                const pin = pinById.get(comp.id);
-                return (
-                  <li
-                    key={comp.id}
-                    class="os-row"
-                    data-part="on-spec-row"
-                    data-spec-state={comp.state}
-                    data-component-id={comp.id}
-                    onPointerEnter={() => { if (pin) setHoveredId(comp.id); }}
-                    onPointerLeave={() => setHoveredId(prev => (prev === comp.id ? null : prev))}
-                  >
-                    {renderComponentBody(comp, pin?.snippet ?? '', 'list')}
-                  </li>
-                );
-              })}
-            </ul>
+              {errorMsg && <p class="os-sub" role="alert">{errorMsg}</p>}
+              {renderRolePrompt()}
+
+              {components.length > 0 && (
+                <ul class="os-list" data-part="on-spec-list">
+                  {components.map(comp => {
+                    const pin = pinById.get(comp.id);
+                    return (
+                      <li
+                        key={comp.id}
+                        class="os-row"
+                        data-part="on-spec-row"
+                        data-spec-state={comp.state}
+                        data-component-id={comp.id}
+                        onPointerEnter={() => { if (pin) setHoveredId(comp.id); }}
+                        onPointerLeave={() => setHoveredId(prev => (prev === comp.id ? null : prev))}
+                      >
+                        {renderComponentBody(comp, pin?.snippet ?? '', 'list')}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </>
           )}
         </div>
       )}
