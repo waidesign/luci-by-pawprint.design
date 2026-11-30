@@ -168,6 +168,7 @@ export const figmaVariableSchema = z.object({
   name: z.string().min(1).max(200),
   collection: z.string().min(1).max(200),
   mode: z.string().min(1).max(120),
+  otherModes: z.array(z.string().min(1).max(120)).max(32).optional(),
   type: z.enum(FIGMA_VARIABLE_TYPES),
   remote: z.boolean(),
   value: z.union([
@@ -437,6 +438,7 @@ export const figmaTokenEntrySchema = z.object({
   labelHistory: z.array(z.string().max(200)).max(50),
   collection: z.string().min(1).max(200),
   mode: z.string().min(1).max(120),
+  otherModes: z.array(z.string().min(1).max(120)).max(32).optional(),
   type: z.enum(FIGMA_VARIABLE_TYPES),
   value: z.string().max(500),
   aliasOf: z.object({

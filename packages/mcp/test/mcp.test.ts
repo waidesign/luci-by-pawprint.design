@@ -924,6 +924,71 @@ describe('Figma import MCP tools (v0.8)', () => {
     const importRes = await call(dir, 'import_design', { payload: runtimePayload });
     expect(importRes.isError).toBeUndefined();
 
+    // Resolved variable mode (Fix 9): frame resolved mode wins over collection default, other modes reported as "not imported"
+    const modeVars = [
+      {
+        id: 'VariableID:9:1',
+        key: 'e'.repeat(40),
+        name: 'surface/panel',
+        variableCollectionId: 'VariableCollectionId:9:1',
+        valuesByMode: {
+          'mode-light': { r: 1, g: 1, b: 1, a: 1 },
+          'mode-dark': { r: 0.1, g: 0.1, b: 0.1, a: 1 }
+        },
+        resolvedType: 'COLOR',
+        remote: false,
+        codeSyntax: { WEB: 'var(--surface-panel)' }
+      }
+    ];
+    const modeColls = [
+      {
+        id: 'VariableCollectionId:9:1',
+        name: 'Theme',
+        defaultModeId: 'mode-light',
+        modes: [
+          { modeId: 'mode-light', name: 'Light' },
+          { modeId: 'mode-dark', name: 'Dark' },
+          { modeId: 'mode-contrast', name: 'High Contrast' }
+        ]
+      }
+    ];
+    const modeViolations: string[] = [];
+    const wrapMode = makeReadOnlyProxy(modeViolations, ASYNC_READ_ALLOWLIST);
+    const modePayload = await runner(wrapMode({
+      fileKey: 'AbCdEfGhIjKlMnOpQrStUv12',
+      root: { name: 'Themed Sheet' },
+      getNodeByIdAsync: async () => ({
+        id: '30:544',
+        name: 'Dark Card',
+        type: 'FRAME',
+        visible: true,
+        resolvedVariableModes: { 'VariableCollectionId:9:1': 'mode-dark' },
+        fills: [{ type: 'SOLID', visible: true, opacity: 1, color: { r: 0.1, g: 0.1, b: 0.1 } }],
+        boundVariables: { fills: [{ id: 'VariableID:9:1' }] },
+        children: []
+      }),
+      variables: {
+        getLocalVariableCollectionsAsync: async () => modeColls,
+        getLocalVariablesAsync: async () => modeVars,
+        getVariableByIdAsync: async (id: string) => modeVars.find(v => v.id === id) ?? null
+      }
+    }, 'figma'));
+    expect(modeViolations).toEqual([]);
+    expect(modePayload.variables[0]?.mode).toBe('Dark');
+    expect(modePayload.variables[0]?.otherModes).toEqual(['Light', 'High Contrast']);
+
+    const modeDir = await initialized();
+    const modeImportRes = await call(modeDir, 'import_design', { payload: modePayload });
+    expect(modeImportRes.isError).toBeUndefined();
+    expect(modeImportRes.text).toContain('not imported');
+    expect(modeImportRes.text).toContain('"Light"');
+    expect(modeImportRes.text).toContain('"High Contrast"');
+    const { FigmaStore: ModeFigmaStore } = await import('@luci-dev/brain');
+    const importedTok = Object.values(new ModeFigmaStore(modeDir).readTokens().tokens)[0];
+    expect(importedTok?.mode).toBe('Dark');
+    expect(importedTok?.value).toBe('#1a1a1a');
+    expect(importedTok?.otherModes).toEqual(['Light', 'High Contrast']);
+
     // Sync getNodeById fallback against strict Proxy
     const syncViolations: string[] = [];
     const wrapSync = makeReadOnlyProxy(syncViolations, new Set([...ASYNC_READ_ALLOWLIST, 'getNodeById']));

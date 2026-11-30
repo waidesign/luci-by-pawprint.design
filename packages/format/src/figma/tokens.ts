@@ -181,7 +181,20 @@ export function matchFigmaTokens(
     }
   }
 
+  const unimportedModes = new Map<string, { collection: string; importedMode: string; otherModes: Set<string> }>();
+
   for (const v of usedVars) {
+    if (v.otherModes?.length) {
+      const colLabel = sanitizeFigmaLabel(v.collection, 160);
+      const modeLabel = sanitizeFigmaLabel(v.mode, 100);
+      const mapKey = `${colLabel}::${modeLabel}`;
+      let rec = unimportedModes.get(mapKey);
+      if (!rec) {
+        rec = { collection: colLabel, importedMode: modeLabel, otherModes: new Set<string>() };
+        unimportedModes.set(mapKey, rec);
+      }
+      for (const om of v.otherModes) rec.otherModes.add(sanitizeFigmaLabel(om, 100));
+    }
     const key = tokenIdentityKey(payload.figma.fileKey, v);
     usedTokenKeys.push(key);
     const label = sanitizeFigmaLabel(v.name, 160);
@@ -189,10 +202,10 @@ export function matchFigmaTokens(
     const chain = resolveVariableChain(payload.variables, v.id);
     const aliasInfo = chain?.aliasOf
       ? {
-          id: chain.aliasOf.id,
-          label: sanitizeFigmaLabel(chain.aliasOf.name, 160),
-          value: formatVariableValue(chain.aliasOf, payload.variables)
-        }
+        id: chain.aliasOf.id,
+        label: sanitizeFigmaLabel(chain.aliasOf.name, 160),
+        value: formatVariableValue(chain.aliasOf, payload.variables)
+      }
       : null;
 
     if (aliasInfo) {
@@ -229,6 +242,7 @@ export function matchFigmaTokens(
       labelHistory,
       collection: sanitizeFigmaLabel(v.collection, 160),
       mode: sanitizeFigmaLabel(v.mode, 100),
+      ...(v.otherModes?.length ? { otherModes: v.otherModes.map(m => sanitizeFigmaLabel(m, 100)) } : {}),
       type: v.type,
       value: resolvedVal,
       aliasOf: aliasInfo,
@@ -355,7 +369,7 @@ export function matchFigmaTokens(
     const candidates = [...new Set([...exactBoth, ...sameValue, ...sameName])].slice(0, 5);
     if (candidates.length > 0) {
       const first = candidates[0]!;
-        const prompt = candidates.length === 1
+      const prompt = candidates.length === 1
         ? `Is Figma's ${quoteFigmaText(label, 160)} (${quoteFigmaText(resolvedVal, 120)}) your ${first.token} (${first.value})?`
         : `Which code token matches Figma's ${quoteFigmaText(label, 160)} (${quoteFigmaText(resolvedVal, 120)})?`;
       questions.push({
@@ -390,6 +404,14 @@ export function matchFigmaTokens(
         createdAt: now
       });
     }
+  }
+
+  for (const info of unimportedModes.values()) {
+    const others = [...info.otherModes].filter(Boolean);
+    if (!others.length) continue;
+    notes.push(
+      `Other modes in ${quoteFigmaText(info.collection, 160)} (not imported; imported ${quoteFigmaText(info.importedMode, 100)}): ${others.map(m => quoteFigmaText(m, 100)).join(', ')}`
+    );
   }
 
   return {
