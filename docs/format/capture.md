@@ -14,9 +14,10 @@ This page covers single tokens and page systems (M4), components and the basket 
 | `scope` | yes | `token`, `system`, `component`, `section` (v0.2) or `page` (`collection` for the basket export) |
 | `type` | yes | For `token`: `text`, `color` or `spacing`. For `system`: `typography`, `color` or `spacing`. For `component`: what it is. For `page`: `page` |
 | `source` | yes | The page: origin and path only. The query and fragment are dropped, because they can carry personal data. With the **Source** setting `site`, only the site's name (`lattice.com`: the host without `www.`, with the port for a local server); a page without a host keeps its address |
-| `selector` | tokens and components | The picked element. System and page files have none |
+| `selector` | capture tokens and components | The picked element. System, page and unmapped `origin: figma` files have none |
 | `captured` | yes | `YYYY-MM-DD` |
-| `method` | yes | `measured` when read from the live DOM; `estimated` when guessed, such as a pixel picked from an image or a palette from a screenshot (v0.4); `authored` when read from the project's own stylesheets (the design baseline, B14) |
+| `method` | yes | `measured` when read from the live DOM; `estimated` when guessed, such as a pixel picked from an image or a palette from a screenshot (v0.4); `authored` when read from the project's own stylesheets (the design baseline, B14); `imported` when brought in from a design file (e.g. Figma via user's agent, v0.8) |
+| `origin` | no | Provenance origin when not `capture` (for example `figma`) |
 | `extends` | no | Another capture file this one builds on |
 
 Values are plain YAML scalars when they read back unchanged, and JSON-quoted otherwise (selectors with `#`, quotes or `: `).

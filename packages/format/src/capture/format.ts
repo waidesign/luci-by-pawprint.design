@@ -111,7 +111,7 @@ function frontmatter(meta: CaptureMeta & { pages?: readonly string[] | undefined
   const m = metaSchema.parse(meta);
   const rows: [string, string | undefined][] = [
     ['name', m.name], ['scope', m.scope], ['type', m.type], ['source', sourceText(m.source, settings)],
-    ['selector', m.selector], ['captured', m.captured], ['method', m.method], ['extends', m.extends]
+    ['selector', m.selector], ['captured', m.captured], ['method', m.method], ['origin', m.origin], ['extends', m.extends]
   ];
   const lines = rows.filter(([, v]) => v !== undefined).map(([k, v]) => `${k}: ${yaml(v!)}`);
   // A site-level system: the pages it was merged from, by path (the source is the site)

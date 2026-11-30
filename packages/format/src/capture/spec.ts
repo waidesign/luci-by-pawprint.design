@@ -7,6 +7,9 @@ import { z } from 'zod';
 import { REVIEWER_ROLES, type ReviewerRole } from '../feedback/schema.js';
 import { CHECK_KINDS, type CheckDifference, type CheckResult } from './check.js';
 import type { ComponentSpec } from './read.js';
+import { RULE_ORIGINS, type RuleOrigin } from './schema.js';
+
+export { RULE_ORIGINS, type RuleOrigin };
 
 export const SPEC_STATES = ['on-spec', 'drift', 'no-rule', 'excused'] as const;
 export type SpecStateKind = (typeof SPEC_STATES)[number];
@@ -23,9 +26,6 @@ export const SPEC_MATCHES_PHRASE = 'Matches your rules';
 export const SPEC_GATE_CLAIM = 'Enforced in Claude Code, best effort elsewhere.';
 export const DEFAULT_SPEC_WIDTHS = [375, 1440] as const;
 export const MAX_AUTO_FIX_ROUNDS = 2;
-
-export const RULE_ORIGINS = ['capture', 'figma', 'manual', 'update-rule'] as const;
-export type RuleOrigin = (typeof RULE_ORIGINS)[number];
 
 export const RULE_HISTORY_KINDS = [
   'created',

@@ -14,9 +14,12 @@ export const TOKEN_TYPES = ['text', 'color', 'spacing'] as const;
 export const SYSTEM_TYPES = ['typography', 'color', 'spacing'] as const;
 /**
  * `measured` for values read from the live DOM; `estimated` for values guessed (a pixel on an image,
- * a palette from a screenshot); `authored` for values read from the project's own stylesheets (B14).
+ * a palette from a screenshot); `authored` for values read from the project's own stylesheets (B14);
+ * `imported` for design specs imported from external design tools (v0.8, e.g. Figma via user's agent).
  */
-export const CAPTURE_METHODS = ['measured', 'estimated', 'authored'] as const;
+export const CAPTURE_METHODS = ['measured', 'estimated', 'authored', 'imported'] as const;
+export const RULE_ORIGINS = ['capture', 'figma', 'manual', 'update-rule'] as const;
+export type RuleOrigin = (typeof RULE_ORIGINS)[number];
 export const COLOR_ROLES = ['background', 'text', 'border', 'accent'] as const;
 export const UNIT_SETTINGS = ['smart', 'px', 'rem', 'both'] as const;
 export type UnitSetting = (typeof UNIT_SETTINGS)[number];
@@ -125,6 +128,7 @@ export const metaSchema = z.object({
   selector: z.string().min(1).optional(),
   captured: isoDate,
   method: z.enum(CAPTURE_METHODS),
+  origin: z.enum(RULE_ORIGINS).optional(),
   extends: z.string().min(1).optional()
 });
 export type CaptureMeta = z.infer<typeof metaSchema>;
@@ -402,7 +406,7 @@ export const layoutTreeNodeSchema: z.ZodType<LayoutTreeNode> = z.lazy(() => z.ob
 }));
 
 export const componentSchema = z.object({
-  meta: metaSchema.extend({ scope: z.literal('component'), type: slug, selector: z.string().min(1) }),
+  meta: metaSchema.extend({ scope: z.literal('component'), type: slug, selector: z.string().min(1).optional() }),
   instructions: instructionsField,
   /** Custom properties the component uses, with resolved values. */
   tokens: z.array(z.object({ token: z.string().regex(/^--[\w-]+$/), value: z.string().min(1), usedFor: z.array(z.string().min(1)) })),
@@ -462,6 +466,10 @@ export const componentSchema = z.object({
   icons: z.array(z.object({ part: slug, icon: iconSchema })).optional(),
   /** Detected stack of the host site (v0.5). */
   stack: stackSchema.optional()
+}).superRefine((val, ctx) => {
+  if (val.meta.origin !== 'figma' && !val.meta.selector) {
+    ctx.addIssue({ code: 'custom', path: ['meta', 'selector'], message: 'selector is required unless origin is figma' });
+  }
 });
 export type ComponentCapture = z.infer<typeof componentSchema>;
 
@@ -472,7 +480,7 @@ export type ComponentCapture = z.infer<typeof componentSchema>;
  * the text), image slots, and components (several alike in a row become one line with a count).
  */
 export const sectionSchema = z.object({
-  meta: metaSchema.extend({ scope: z.literal('section'), type: slug, selector: z.string().min(1) }),
+  meta: metaSchema.extend({ scope: z.literal('section'), type: slug, selector: z.string().min(1).optional() }),
   instructions: instructionsField,
   /** Custom properties the section's own boxes and text use (the components' are in their files). */
   tokens: z.array(z.object({ token: z.string().regex(/^--[\w-]+$/), value: z.string().min(1), usedFor: z.array(z.string().min(1)) })),
@@ -507,6 +515,10 @@ export const sectionSchema = z.object({
   layoutTree: layoutTreeNodeSchema.optional(),
   /** Detected stack of the host site (v0.5). */
   stack: stackSchema.optional()
+}).superRefine((val, ctx) => {
+  if (val.meta.origin !== 'figma' && !val.meta.selector) {
+    ctx.addIssue({ code: 'custom', path: ['meta', 'selector'], message: 'selector is required unless origin is figma' });
+  }
 });
 export type SectionCapture = z.infer<typeof sectionSchema>;
 
