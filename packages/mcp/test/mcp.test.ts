@@ -677,7 +677,7 @@ describe('On spec MCP tools (v0.7)', () => {
 });
 
 describe('Figma import MCP tools (v0.8)', () => {
-  it('get_figma_import_script returns a static read-only script with zero write APIs', async () => {
+  it('get_figma_import_script passes wider static read-only checks and executes cleanly against a strict recursive Proxy without writes or .characters access', async () => {
     const dir = await initialized();
     expect(TOOLS.find(t => t.name === 'get_figma_import_script')?.annotations.readOnlyHint).toBe(true);
     const res = await call(dir, 'get_figma_import_script', { frameNodeId: '30-544', fileKey: 'AbCdEfGhIjKlMnOpQrStUv12' });
@@ -686,8 +686,199 @@ describe('Figma import MCP tools (v0.8)', () => {
     expect(parsed.scriptVersion).toBe('1');
     expect(parsed.requiredTool).toBe('use_figma');
     expect(parsed.script).toContain('30:544');
-    expect(parsed.script).not.toMatch(/\.(set|create)\w*\s*\(/);
-    expect(parsed.script).not.toMatch(/\.remove\s*\(|setPluginData|getPluginData|\.characters\b/);
+
+    // Wider static checks: no mutating/destructive Plugin API calls, no network/eval, no pluginData, no .characters
+    expect(parsed.script).not.toMatch(
+      /\.(set|create|delete|remove|resize|move|append|insert|clone|ungroup|flatten|booleanOperation|import\w*|loadFont\w*|notify|closePlugin|commit\w*|triggerUndo|saveVersion\w*)\w*\s*\(/
+    );
+    expect(parsed.script).not.toMatch(
+      /\b(setPluginData|setSharedPluginData|getPluginData|getSharedPluginData|fetch|XMLHttpRequest|WebSocket|eval|Function|importScripts)\b|\.(characters|pluginData|sharedPluginData)\b/
+    );
+    expect(parsed.script).not.toMatch(
+      /(?:figma|node|rootNode|main|ts|v|coll|style)\s*\[[^\]]+\]\s*=/
+    );
+
+    // Runtime Proxy check: execute the actual script against a recursive read-only Proxy
+    const violations: string[] = [];
+    const FORBIDDEN_WRITE_KEYS = new Set([
+      'remove', 'resize', 'appendChild', 'insertChild', 'clone', 'ungroup',
+      'flatten', 'booleanOperation', 'notify', 'closePlugin', 'loadFontAsync'
+    ]);
+    const FORBIDDEN_READ_KEYS = new Set(['characters', 'pluginData', 'sharedPluginData']);
+
+    const wrapReadOnly = <T>(value: T, trail: string): T => {
+      if (!value || (typeof value !== 'object' && typeof value !== 'function')) return value;
+      if (typeof value === 'function') {
+        return new Proxy(value as unknown as (...args: unknown[]) => unknown, {
+          apply(fn, thisArg, argArray) {
+            const rawTarget = (thisArg && typeof thisArg === 'object' && '__raw' in (thisArg as Record<string, unknown>))
+              ? (thisArg as Record<string, unknown>)['__raw']
+              : thisArg;
+            const out = Reflect.apply(fn, rawTarget, argArray);
+            if (out && typeof (out as Promise<unknown>).then === 'function') {
+              return (out as Promise<unknown>).then(resolved => wrapReadOnly(resolved, `${trail}()`));
+            }
+            return wrapReadOnly(out, `${trail}()`);
+          }
+        }) as unknown as T;
+      }
+
+      return new Proxy(value as object, {
+        get(target, prop) {
+          if (prop === '__raw') return target;
+          const key = String(prop);
+          if (
+            FORBIDDEN_READ_KEYS.has(key)
+            || FORBIDDEN_WRITE_KEYS.has(key)
+            || /^(set|create|delete|import)[A-Z]/.test(key)
+            || key === 'setPluginData'
+            || key === 'getPluginData'
+            || key === 'setSharedPluginData'
+            || key === 'getSharedPluginData'
+          ) {
+            violations.push(`forbidden access: ${trail}.${key}`);
+            throw new Error(`Forbidden Proxy access: ${trail}.${key}`);
+          }
+          const got = Reflect.get(target, prop, target);
+          if (typeof got === 'function') {
+            return wrapReadOnly(got.bind(target), `${trail}.${key}`);
+          }
+          return wrapReadOnly(got, `${trail}.${key}`);
+        },
+        set(_target, prop) {
+          violations.push(`forbidden set: ${trail}.${String(prop)}`);
+          throw new Error(`Forbidden Proxy set: ${trail}.${String(prop)}`);
+        },
+        defineProperty(_target, prop) {
+          violations.push(`forbidden defineProperty: ${trail}.${String(prop)}`);
+          throw new Error(`Forbidden Proxy defineProperty: ${trail}.${String(prop)}`);
+        },
+        deleteProperty(_target, prop) {
+          violations.push(`forbidden deleteProperty: ${trail}.${String(prop)}`);
+          throw new Error(`Forbidden Proxy deleteProperty: ${trail}.${String(prop)}`);
+        }
+      }) as T;
+    };
+
+    const mockTextNode = {
+      id: '30:11',
+      name: 'Card Heading',
+      type: 'TEXT',
+      visible: true,
+      width: 220,
+      height: 24,
+      fontName: { family: 'Inter', style: 'Semi Bold' },
+      fontWeight: 600,
+      fontSize: 16,
+      lineHeight: { unit: 'PIXELS', value: 24 },
+      textStyleId: 'S:heading-md',
+      characters: 'Top secret copywriting that must never be read or returned',
+      children: []
+    };
+    const mockMainComponent = {
+      id: '1:5',
+      name: 'Variant=Primary',
+      key: 'c'.repeat(40),
+      remote: false,
+      parent: { type: 'COMPONENT_SET', name: 'Stat Badge' }
+    };
+    const mockInstance = {
+      id: '30:10',
+      name: 'Stat Badge',
+      type: 'INSTANCE',
+      visible: true,
+      width: 120,
+      height: 28,
+      layoutMode: 'HORIZONTAL',
+      itemSpacing: 8,
+      getMainComponentAsync: async () => mockMainComponent,
+      children: []
+    };
+    const mockRoot = {
+      id: '30:544',
+      name: 'Metrics Frame',
+      type: 'FRAME',
+      visible: true,
+      width: 400,
+      height: 200,
+      layoutMode: 'VERTICAL',
+      itemSpacing: 16,
+      paddingTop: 24,
+      paddingRight: 24,
+      paddingBottom: 24,
+      paddingLeft: 24,
+      fills: [{ type: 'SOLID', visible: true, opacity: 1, color: { r: 1, g: 1, b: 1 } }],
+      boundVariables: {
+        paddingTop: { id: 'VariableID:6:138' },
+        fills: [{ id: 'VariableID:7:200' }]
+      },
+      children: [mockInstance, mockTextNode]
+    };
+    const mockVars = [
+      {
+        id: 'VariableID:6:138',
+        key: 'a'.repeat(40),
+        name: 'spacing/4',
+        variableCollectionId: 'VariableCollectionId:1:1',
+        valuesByMode: { '1:0': 24 },
+        resolvedType: 'FLOAT',
+        remote: false,
+        codeSyntax: { WEB: 'var(--spacing-4)' },
+        scopes: ['GAP']
+      },
+      {
+        id: 'VariableID:7:200',
+        key: 'b'.repeat(40),
+        name: 'color/text/primary',
+        variableCollectionId: 'VariableCollectionId:1:2',
+        valuesByMode: { '2:0': { type: 'VARIABLE_ALIAS', id: 'VariableID:6:142' } },
+        resolvedType: 'COLOR',
+        remote: false
+      },
+      {
+        id: 'VariableID:6:142',
+        key: 'd'.repeat(40),
+        name: 'color/brand/800',
+        variableCollectionId: 'VariableCollectionId:1:2',
+        valuesByMode: { '2:0': { r: 0.15, g: 0.22, b: 0.17, a: 1 } },
+        resolvedType: 'COLOR',
+        remote: false
+      }
+    ];
+    const mockColls = [
+      { id: 'VariableCollectionId:1:1', name: 'Dimensions', defaultModeId: '1:0', modes: [{ modeId: '1:0', name: 'Default' }] },
+      { id: 'VariableCollectionId:1:2', name: 'Colors', defaultModeId: '2:0', modes: [{ modeId: '2:0', name: 'Default' }] }
+    ];
+    const mockFigma = {
+      fileKey: 'AbCdEfGhIjKlMnOpQrStUv12',
+      root: { name: 'Product Design System' },
+      getNodeByIdAsync: async (id: string) => (id === '30:544' ? mockRoot : null),
+      getStyleByIdAsync: async (id: string) => (id === 'S:heading-md' ? { id, name: 'Heading/MD', key: 'e'.repeat(40) } : null),
+      variables: {
+        getLocalVariableCollectionsAsync: async () => mockColls,
+        getLocalVariablesAsync: async () => mockVars,
+        getVariableByIdAsync: async (id: string) => mockVars.find(v => v.id === id) ?? null
+      }
+    };
+
+    const runner = new Function('figma', `return (${parsed.script})`);
+    const runtimePayload = await runner(wrapReadOnly(mockFigma, 'figma'));
+    expect(violations).toEqual([]);
+
+    const serialized = JSON.stringify(runtimePayload);
+    expect(serialized).not.toContain('Top secret copywriting');
+
+    const { validateFigmaPayload } = await import('@luci-dev/format/figma');
+    const validated = validateFigmaPayload(runtimePayload);
+    expect(validated.ok).toBe(true);
+    if (validated.ok) {
+      expect(validated.value.nodes.map(n => n.id)).toEqual(['30:544', '30:10', '30:11']);
+      expect(validated.value.variables.map(v => v.id)).toEqual(['VariableID:6:138', 'VariableID:6:142', 'VariableID:7:200']);
+    }
+
+    // Payload produced by the Proxy-run script imports cleanly via import_design
+    const importRes = await call(dir, 'import_design', { payload: runtimePayload });
+    expect(importRes.isError).toBeUndefined();
   });
 
   it('import_design rejects missing use_figma, forbids agent answers, and feeds list_captures, get_design_checks, and get_spec_report', async () => {
