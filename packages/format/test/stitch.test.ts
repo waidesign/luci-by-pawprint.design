@@ -173,4 +173,33 @@ describe('B-30: stitch export respects settings and cleans invalid/estimated val
     expect(md).toContain('8px corners, 1rem 1.5rem padding, a 1px solid #e5e7eb border');
     expect(md).toContain('Its label is Inter 2rem, weight 600.');
   });
+
+  it('exports DESIGN.md seamlessly from imported Figma component and system captures without selector', () => {
+    const figmaComp: ComponentCapture = {
+      ...button,
+      meta: {
+        name: 'stat-card',
+        scope: 'component',
+        type: 'card',
+        source: 'https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv12',
+        origin: 'figma',
+        captured: '2026-12-01',
+        method: 'imported'
+      }
+    };
+    const colorCap = systems[0]!;
+    const figmaColor = {
+      ...colorCap,
+      meta: {
+        ...colorCap.meta,
+        source: 'https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv12',
+        origin: 'figma' as const,
+        method: 'imported' as const
+      }
+    } as Capture;
+    const md = formatStitch([figmaColor, figmaComp]);
+    expect(md).toContain('## Colors');
+    expect(md).toContain('## Components');
+    expect(md).toContain('### Stat Card');
+  });
 });

@@ -2,6 +2,14 @@
 
 All notable changes to Luci will be documented in this file.
 
+## Unreleased
+
+### Added
+- **Figma import (works with Figma's MCP server):** Imports frames and variables via Figma's `use_figma` MCP tool (`get_figma_import_script` and `import_design` in `luci-mcp`) with zero network calls from Luci (not affiliated with Figma).
+- **Identity tracking, matching, and safe re-import diffs:** Tracks components and variables by Figma key/node identity under `.luci/figma/`, detects code-side component renames and moves, holds re-import changes in a pending diff until reviewed, and records rejected changes with a required reason as labelled **Local overrides**.
+- **Human-only questions and CLI/bridge/UI review:** Adds `luci figma [status | questions | answer | diff | accept | reject | override]`, loopback-only `/figma/*` bridge endpoints, approved Lucide icons in the **Figma** devtool tab with **Point at it** element picking, pill note (`Figma re-import: N to review`), and the **Update rule** Figma dialog (`Copy Figma link` or `Keep local override`).
+- **On spec & Team Feedback integration:** Skips fixed Figma `width`/`height` comparisons in On spec checks, keeps `orphaned`/`unmatched`/`waiting-for-build` rules as `No rule`, omits unconfirmed tokens, leaves `## Variants` unchecked in 0.8, and surfaces `Imported from Figma` origin labels in Team Feedback Builder checks.
+
 ## 0.7.1 (2026-12-01)
 
 ### Fixes

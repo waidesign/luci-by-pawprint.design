@@ -114,6 +114,7 @@ Check which version you have with `luci --version`. The newest is on [npm](https
   - **Design Basket**: Collect multiple elements across pages and download as a single `DESIGN.md`.
 - **Files**: `DESIGN.md` (Google Stitch format) by default, or Luci tables, Tailwind and CSS Variables. **Smart units** by default: rem for text and spacing, fluid `%`/`vw`/`vh` kept as written, px for borders, radii and shadows.
 - **Design Check & On spec**: Compares changed components against your saved rules on save/hot reload across two widths (`On spec`, `Drift`, `No rule`, `Excused`), shows a calm after-edit pill (`12/12 on spec`) with one-click **Why this rule?** history, generates a markdown **Spec report**, and gates agent completion (2 automatic fix rounds before `"N need you"`). **Enforced in Claude Code, best effort elsewhere.**
+- **Figma import (works with Figma's MCP server)**: Imports Figma frames and variables as local `.luci/design/` rules using Figma's `use_figma` tool (zero network calls from Luci; human-only questions and re-import diff review; not affiliated with Figma): see [Importing Designs from Figma](./docs/FIGMA.md).
 - **Crawl a site**: `luci capture crawl <urls...>` captures several pages into one design system; `--storybook` crawls every story of a Storybook.
 
 ### 4. Feedback (`@luci-dev/feedback`)
