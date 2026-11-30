@@ -323,7 +323,8 @@ export class FigmaStore {
       tokensCount: Object.keys(tokens.tokens).length,
       questionsCount: questions.questions.length,
       pendingDiffCount: pending ? pending.items.filter(i => i.decision === 'pending').length : 0,
-      overridesCount: layerEntries.reduce((n, l) => n + l.overrides.length, 0),
+      overridesCount: layerEntries.reduce((n, l) => n + l.overrides.length, 0) +
+        Object.values(tokens.tokens).filter(t => Boolean(t.override)).length,
       orphanedCount: layerEntries.filter(l => l.status === 'orphaned').length,
       waitingCount: layerEntries.filter(l => l.status === 'waiting-for-build').length,
       matchedRules: this.listMatchedRules()
@@ -869,7 +870,44 @@ export class FigmaStore {
     const specStore = new SpecStore(this.projectDir);
     const designStore = new DesignStore(this.projectDir);
 
-    let needsNormalize = false;
+    const prevSnap = this.readSnapshot(pending.fileKey, pending.frameNodeId);
+    const nextGroups = new Map<string, typeof pending.snapshot.payload.nodes>();
+    for (const layer of Object.values(layersFile.layers)) {
+      if (!layer.group || layer.fileKey !== pending.fileKey || layer.frame !== pending.frameNodeId) continue;
+      const node = pending.snapshot.payload.nodes.find(n => layerIdentityKey(pending.fileKey, n) === layerIdentityKey(layer.fileKey, {
+        id: layer.nodeId,
+        component: layer.kind === 'component' && layer.componentKey
+          ? { key: layer.componentKey, name: layer.label, remote: true }
+          : undefined
+      }));
+      if (!node) continue;
+      const arr = nextGroups.get(layer.group) ?? [];
+      arr.push(node);
+      nextGroups.set(layer.group, arr);
+    }
+    const nextNormalized = normalizeFigmaPayload(pending.snapshot.payload, {
+      date: at.slice(0, 10),
+      layersFile,
+      tokensFile,
+      ...(nextGroups.size ? { groups: nextGroups } : {}),
+      ...(layersFile.files[pending.fileKey]?.frames[pending.frameNodeId]?.sectionRule
+        ? { sectionFileName: layersFile.files[pending.fileKey]!.frames[pending.frameNodeId]!.sectionRule }
+        : {})
+    });
+
+    const patchRuleFile = (ruleFile: string, fn: (md: string) => string, note: string) => {
+      const existing = designStore.read(ruleFile);
+      if (!existing) return;
+      const updated = fn(existing);
+      if (updated !== existing) {
+        designStore.save(ruleFile, updated);
+        specStore.recordRuleCreated(ruleFile, { origin: 'figma', role, note, at });
+      }
+    };
+
+    const acceptedTokenKeys = new Set<string>();
+    const acceptedNewLayerKeys = new Set<string>();
+    const takenFiles = this.collectTakenRuleFiles(layersFile);
 
     for (const item of targets) {
       if (input.action === 'reject') {
@@ -877,20 +915,65 @@ export class FigmaStore {
         if (!reason) throw new FigmaError('A reason is required when rejecting a Figma change (it creates a local override).');
         item.decision = 'rejected';
         item.reason = reason;
-        const layer = layersFile.layers[item.targetKey];
-        if (layer && item.property && item.before !== undefined && item.after !== undefined) {
-          layer.overrides.push({
-            part: item.part ?? 'container',
-            property: item.property,
-            figmaValue: item.after,
-            localValue: item.before,
+        const tk = tokensFile.tokens[item.targetKey];
+        if (tk && item.group === 'tokens-changed') {
+          const figmaVal = item.after ?? '';
+          const localVal = item.before ?? tk.value;
+          tk.value = localVal;
+          tk.override = {
+            figmaValue: figmaVal,
+            localValue: localVal,
             reason,
             role,
             at
-          });
+          };
+          const propName = tk.code?.token ?? tk.label;
+          const affectedFiles = new Set(item.affectedComponents ?? []);
+          for (const layer of Object.values(layersFile.layers)) {
+            const rule = layer.match?.rule;
+            if (!rule || (affectedFiles.size > 0 && !affectedFiles.has(rule))) continue;
+            layer.overrides = [
+              ...layer.overrides.filter(o => !(o.part === 'tokens' && o.property === propName)),
+              {
+                part: 'tokens',
+                property: propName,
+                figmaValue: figmaVal,
+                localValue: localVal,
+                reason,
+                role,
+                at
+              }
+            ];
+            specStore.recordFigmaOverride(rule, {
+              part: 'tokens',
+              property: propName,
+              reason,
+              role,
+              note: `Kept ${localVal} instead of Figma's ${figmaVal}`,
+              at
+            });
+          }
+          continue;
+        }
+
+        const layer = layersFile.layers[item.targetKey];
+        if (layer && item.property && item.before !== undefined && item.after !== undefined) {
+          const partName = item.part ?? 'container';
+          layer.overrides = [
+            ...layer.overrides.filter(o => !(o.part === partName && o.property === item.property)),
+            {
+              part: partName,
+              property: item.property,
+              figmaValue: item.after,
+              localValue: item.before,
+              reason,
+              role,
+              at
+            }
+          ];
           if (layer.match?.rule) {
             specStore.recordFigmaOverride(layer.match.rule, {
-              part: item.part ?? 'container',
+              part: partName,
               property: item.property,
               reason,
               role,
@@ -902,19 +985,100 @@ export class FigmaStore {
       } else if (input.action === 'accept' || input.action === 'use-figma') {
         item.decision = input.action === 'use-figma' ? 'used-figma' : 'accepted';
         const tk = tokensFile.tokens[item.targetKey];
-        if (tk && item.after) tk.value = item.after;
+        if (tk && (item.group === 'tokens-changed' || item.id.startsWith('diff:tok-ov:'))) {
+          const nextVal = item.id.startsWith('diff:tok-ov:')
+            ? (item.before ?? tk.value)
+            : (item.after ?? tk.value);
+          tk.value = nextVal;
+          if (input.action === 'use-figma') {
+            delete tk.override;
+            const propName = tk.code?.token ?? tk.label;
+            for (const layer of Object.values(layersFile.layers)) {
+              layer.overrides = layer.overrides.filter(o => !(o.part === 'tokens' && o.property === propName));
+            }
+          }
+          acceptedTokenKeys.add(item.targetKey);
+          continue;
+        }
+        if (item.id.startsWith('diff:tok-new:')) {
+          const nextVar = pending.snapshot.payload.variables.find(
+            v => tokenIdentityKey(pending.fileKey, v) === item.targetKey
+          );
+          if (nextVar) {
+            tokensFile.tokens[item.targetKey] = {
+              id: nextVar.id,
+              ...(nextVar.key ? { key: nextVar.key } : {}),
+              fileKey: pending.fileKey,
+              remote: nextVar.remote,
+              label: sanitizeFigmaLabel(nextVar.name, 160),
+              labelHistory: [],
+              collection: sanitizeFigmaLabel(nextVar.collection, 160),
+              mode: sanitizeFigmaLabel(nextVar.mode, 100),
+              type: nextVar.type,
+              value: item.after ?? String(nextVar.value),
+              aliasOf: null,
+              status: 'new-pending'
+            };
+          }
+          continue;
+        }
+        if (item.id.startsWith('diff:layer-new:')) {
+          acceptedNewLayerKeys.add(item.targetKey);
+          continue;
+        }
         const layer = layersFile.layers[item.targetKey];
         if (layer && input.action === 'use-figma' && item.property) {
           layer.overrides = layer.overrides.filter(o => !(o.part === (item.part ?? 'container') && o.property === item.property));
         }
-        needsNormalize = true;
+        const ruleFile = layer?.match?.rule ?? item.ruleFile;
+        const compOut = nextNormalized.components.find(c => c.layerKey === item.targetKey);
+        if (ruleFile && item.property) {
+          const partName = item.part ?? 'container';
+          const nextMd = compOut ? formatCapture(compOut.capture, { units: 'px', colors: 'hex' }) : null;
+          const nextPropVal = nextMd ? extractPropertyFromMarkdown(nextMd, partName, item.property) : null;
+          patchRuleFile(
+            ruleFile,
+            md => nextPropVal
+              ? replacePropertyInMarkdown(md, partName, item.property!, nextPropVal)
+              : removePropertyFromMarkdown(md, partName, item.property!),
+            `Accepted Figma change on ${partName} ${item.property}`
+          );
+        } else if (ruleFile && compOut) {
+          designStore.save(ruleFile, formatCapture(compOut.capture, { units: 'px', colors: 'hex' }));
+          specStore.recordRuleCreated(ruleFile, { origin: 'figma', role, note: 'Accepted Figma re-import change', at });
+        }
       } else if (input.action === 'keep-override') {
         item.decision = 'kept-override';
       } else if (input.action === 'remove-override') {
         item.decision = 'used-figma';
+        const tk = tokensFile.tokens[item.targetKey];
+        if (tk && item.id.startsWith('diff:tok-ov:')) {
+          tk.value = item.before ?? tk.value;
+          delete tk.override;
+          const propName = tk.code?.token ?? tk.label;
+          for (const layer of Object.values(layersFile.layers)) {
+            layer.overrides = layer.overrides.filter(o => !(o.part === 'tokens' && o.property === propName));
+          }
+          acceptedTokenKeys.add(item.targetKey);
+          continue;
+        }
         const layer = layersFile.layers[item.targetKey];
         if (layer && item.property) {
           layer.overrides = layer.overrides.filter(o => !(o.part === (item.part ?? 'container') && o.property === item.property));
+          const ruleFile = layer.match?.rule ?? item.ruleFile;
+          const compOut = nextNormalized.components.find(c => c.layerKey === item.targetKey);
+          if (ruleFile && compOut) {
+            const nextMd = formatCapture(compOut.capture, { units: 'px', colors: 'hex' });
+            const partName = item.part ?? 'container';
+            const nextPropVal = extractPropertyFromMarkdown(nextMd, partName, item.property);
+            patchRuleFile(
+              ruleFile,
+              md => nextPropVal
+                ? replacePropertyInMarkdown(md, partName, item.property!, nextPropVal)
+                : removePropertyFromMarkdown(md, partName, item.property!),
+              `Removed local override on ${partName} ${item.property}`
+            );
+          }
         }
       } else if (input.action === 'rematch') {
         const newKey = input.rematchTargetKey ?? item.suggestions?.[0]?.value;
@@ -932,8 +1096,17 @@ export class FigmaStore {
               : undefined
           };
           delete layersFile.layers[item.targetKey];
-          if (oldLayer.match?.rule) {
-            specStore.recordRuleCreated(oldLayer.match.rule, {
+          const compOut = nextNormalized.components.find(c => c.layerKey === newKey);
+          const ruleFile = oldLayer.match?.rule;
+          if (ruleFile && compOut) {
+            let md = formatCapture(compOut.capture, { units: 'px', colors: 'hex' });
+            for (const ov of oldLayer.overrides) {
+              md = replacePropertyInMarkdown(md, ov.part, ov.property, ov.localValue);
+            }
+            designStore.save(ruleFile, md);
+          }
+          if (ruleFile) {
+            specStore.recordRuleCreated(ruleFile, {
               origin: 'figma',
               role,
               note: `Matched to new Figma layer ${parsedNodeId}, was ${oldLayer.nodeId}`,
@@ -941,7 +1114,6 @@ export class FigmaStore {
             });
           }
         }
-        needsNormalize = true;
       } else if (input.action === 'manual') {
         item.decision = 'manual';
         const oldLayer = layersFile.layers[item.targetKey];
@@ -956,15 +1128,56 @@ export class FigmaStore {
       }
     }
 
-    this.writeLayers(layersFile);
-    this.writeTokens(tokensFile);
-    if (needsNormalize) {
-      this.writeNormalizedToDesignStore(pending.snapshot.payload, layersFile, tokensFile, {
+    // Apply accepted token changes strictly onto prevSnap payload (never applying undecided node changes)
+    if (acceptedTokenKeys.size > 0) {
+      const basePayload = structuredClone(prevSnap?.payload ?? pending.snapshot.payload);
+      const nextVarsByKey = new Map(
+        pending.snapshot.payload.variables.map(v => [tokenIdentityKey(pending.fileKey, v), v])
+      );
+      basePayload.variables = basePayload.variables.map(v => {
+        const tk = tokenIdentityKey(pending.fileKey, v);
+        if (!acceptedTokenKeys.has(tk)) return v;
+        return nextVarsByKey.get(tk) ?? v;
+      });
+      this.writeNormalizedToDesignStore(basePayload, layersFile, tokensFile, {
         now: at,
         role,
         dryRun: false
       });
     }
+
+    // Add ONLY accepted new-in-figma component layers cleanly without disturbing undecided items
+    for (const newKey of acceptedNewLayerKeys) {
+      const compOut = nextNormalized.components.find(c => c.layerKey === newKey);
+      const nextNode = pending.snapshot.payload.nodes.find(n => layerIdentityKey(pending.fileKey, n) === newKey);
+      if (!compOut || !nextNode) continue;
+      const label = sanitizeFigmaLabel(nextNode.component?.name ?? nextNode.name);
+      const ruleFile = this.allocateUniqueRuleFile('component', label, takenFiles);
+      layersFile.layers[newKey] = {
+        kind: nextNode.component?.remote ? 'component' : 'node',
+        fileKey: pending.fileKey,
+        nodeId: nextNode.id,
+        ...(nextNode.component?.key ? { componentKey: nextNode.component.key } : {}),
+        frame: pending.frameNodeId,
+        label,
+        labelHistory: [],
+        signature: computeStructureSignature(pending.snapshot.payload.nodes, nextNode.id),
+        status: 'unmatched',
+        match: {
+          how: 'asked',
+          rule: ruleFile,
+          confirmedByRole: role,
+          confirmedAt: at
+        },
+        overrides: []
+      };
+      const md = formatCapture({ ...compOut.capture, meta: { ...compOut.capture.meta, name: ruleFile.replace(/^figma-com\.component\./, '').replace(/\.design\.md$/, '') } }, { units: 'px', colors: 'hex' });
+      designStore.save(ruleFile, md);
+      specStore.recordRuleCreated(ruleFile, { origin: 'figma', role, note: `Added new Figma component ${label}`, at });
+    }
+
+    this.writeLayers(layersFile);
+    this.writeTokens(tokensFile);
 
     const remaining = pending.items.filter(i => i.decision === 'pending').length;
     if (remaining === 0) {
@@ -1037,11 +1250,50 @@ export class FigmaStore {
   }
 }
 
+/** Extract `<value>` (+ optional token) for one property inside an Anatomy line. */
+function extractPropertyFromMarkdown(markdown: string, part: string, property: string): string | null {
+  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
+  const prefix = `- ${part} `;
+  const esc = property.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const propRe = new RegExp(`(?:^|[,;]\\s*)\\b${esc}\\s+([^,;]+)`);
+  for (const line of lines) {
+    if (!line.startsWith(prefix)) continue;
+    const colon = line.indexOf(': ');
+    if (colon === -1) continue;
+    const styles = line.slice(colon + 2);
+    const m = propRe.exec(styles);
+    if (m?.[1]) return m[1].trim();
+  }
+  return null;
+}
+
+/** Remove a single property from an Anatomy line inside a `.design.md` file cleanly. */
+function removePropertyFromMarkdown(markdown: string, part: string, property: string): string {
+  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
+  const prefix = `- ${part} `;
+  const esc = property.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const propRe = new RegExp(`(?:,\\s*)?\\b${esc}\\s+[^,;]+(?:,\\s*)?`, 'g');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (!line.startsWith(prefix)) continue;
+    const colon = line.indexOf(': ');
+    if (colon === -1) continue;
+    const before = line.slice(0, colon + 2);
+    const styles = line.slice(colon + 2).replace(propRe, match =>
+      match.startsWith(',') && match.trimEnd().endsWith(',') ? ', ' : ''
+    ).replace(/^[,\s]+|[,\s]+$/g, '');
+    lines[i] = `${before}${styles || 'no styles of its own'}`;
+    break;
+  }
+  return lines.join('\n');
+}
+
 /** Update a single property value in an Anatomy line inside a `.design.md` file cleanly. */
 function replacePropertyInMarkdown(markdown: string, part: string, property: string, nextValue: string): string {
   const lines = markdown.replace(/\r\n/g, '\n').split('\n');
   const prefix = `- ${part} `;
-  const propRe = new RegExp(`(\\b${property}\\s+)([^,;]+)(?=[,;]|$)`);
+  const esc = property.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const propRe = new RegExp(`(\\b${esc}\\s+)([^,;]+)(?=[,;]|$)`);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     if (!line.startsWith(prefix)) continue;

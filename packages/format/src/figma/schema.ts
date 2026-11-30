@@ -419,6 +419,15 @@ export type FigmaTokenStatus = (typeof FIGMA_TOKEN_STATUSES)[number];
 export const FIGMA_TOKEN_HOW = ['code-syntax', 'name-and-value', 'asked', 'new-token'] as const;
 export type FigmaTokenHow = (typeof FIGMA_TOKEN_HOW)[number];
 
+export const figmaTokenOverrideSchema = z.object({
+  figmaValue: z.string().max(400),
+  localValue: z.string().max(400),
+  reason: z.string().trim().min(1).max(1000),
+  role: z.enum(REVIEWER_ROLES),
+  at: z.iso.datetime()
+}).strict();
+export type FigmaTokenOverride = z.infer<typeof figmaTokenOverrideSchema>;
+
 export const figmaTokenEntrySchema = z.object({
   id: z.string().regex(figmaVariableIdRe),
   key: z.string().regex(figmaHexKeyRe).optional(),
@@ -441,6 +450,7 @@ export const figmaTokenEntrySchema = z.object({
     confirmedByRole: z.enum(REVIEWER_ROLES),
     confirmedAt: z.iso.datetime()
   }).strict().optional(),
+  override: figmaTokenOverrideSchema.optional(),
   status: z.enum(FIGMA_TOKEN_STATUSES)
 }).strict();
 export type FigmaTokenEntry = z.infer<typeof figmaTokenEntrySchema>;

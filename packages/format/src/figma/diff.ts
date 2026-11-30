@@ -112,7 +112,23 @@ export function computeFigmaReimportDiff(
     }
 
     const nextVal = formatVariableValue(nextVar, nextPayload.variables);
-    if (nextVal !== prevEntry.value) {
+    if (prevEntry.override) {
+      const nowMatches = nextVal === prevEntry.override.localValue;
+      const affected = [...(affectedByToken.get(tk) ?? [])];
+      items.push({
+        id: `diff:tok-ov:${tk}`,
+        group: 'local-overrides',
+        title: nowMatches
+          ? `Token ${quoteFigmaText(nextLabel, 160)}: Figma now matches your override (${quoteFigmaText(prevEntry.override.localValue, 120)}). Remove the label?`
+          : `Local override on token ${quoteFigmaText(nextLabel, 160)}: ${quoteFigmaText(prevEntry.override.localValue, 120)} (Figma: ${quoteFigmaText(nextVal, 120)})`,
+        detail: `${sanitizeFigmaLabel(prevEntry.override.reason, 400)} (${prevEntry.override.role}, ${prevEntry.override.at.slice(0, 10)})`,
+        targetKey: tk,
+        before: nextVal,
+        after: prevEntry.override.localValue,
+        affectedComponents: affected,
+        decision: 'pending'
+      });
+    } else if (nextVal !== prevEntry.value) {
       const affected = [...(affectedByToken.get(tk) ?? [])];
       items.push({
         id: `diff:tok-change:${tk}`,

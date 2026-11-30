@@ -253,4 +253,104 @@ describe('FigmaStore', () => {
     expect(spaceMd).toContain('24px');
     expect(spaceMd).toContain('32px');
   });
+
+  it('decideDiff applies only decided items and creates a labelled override when rejecting a token change (Fix 1)', () => {
+    const dir = makeProject();
+    const store = new FigmaStore(dir);
+
+    const makeTwoCardPayload = (opts: { cardPad: number; badgeGap: number; tokenVal: number }): FigmaImportPayload => ({
+      figma: { fileKey: FILE_KEY, frameNodeId: '30:544', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '30:544', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } },
+        {
+          id: '30:10',
+          parentId: '30:544',
+          name: 'Stat Card',
+          type: 'FRAME',
+          layout: { mode: 'VERTICAL', gap: 8, padding: [opts.cardPad, opts.cardPad, opts.cardPad, opts.cardPad] },
+          style: { radius: [12, 12, 12, 12] },
+          bound: { paddingTop: ['VariableID:6:138'] }
+        },
+        { id: '30:11', parentId: '30:10', name: 'Stat Label', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } },
+        {
+          id: '30:20',
+          parentId: '30:544',
+          name: 'Status Pill',
+          type: 'FRAME',
+          layout: { mode: 'HORIZONTAL', gap: opts.badgeGap, padding: [4, 8, 4, 8] }
+        },
+        { id: '30:21', parentId: '30:20', name: 'Pill Text', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 12 } }
+      ],
+      variables: [
+        {
+          id: 'VariableID:6:138',
+          name: 'spacing/4',
+          collection: 'Dimensions',
+          mode: 'Default',
+          type: 'FLOAT',
+          remote: false,
+          value: opts.tokenVal,
+          codeSyntax: { WEB: 'var(--spacing-4)' }
+        }
+      ]
+    });
+
+    store.importFrame(makeTwoCardPayload({ cardPad: 24, badgeGap: 4, tokenVal: 24 }), {
+      now: '2026-12-01T10:00:00.000Z',
+      role: 'Designer'
+    });
+
+    // Re-import with TWO changed components + ONE changed token
+    const reimport = store.importFrame(makeTwoCardPayload({ cardPad: 32, badgeGap: 14, tokenVal: 32 }), {
+      now: '2026-12-01T11:00:00.000Z',
+      role: 'Designer'
+    });
+
+    const pillGapDiff = reimport.diffItems.find(
+      i => i.group === 'components-changed' && i.ruleFile === 'figma-com.component.status-pill.design.md' && i.property === 'gap'
+    )!;
+    expect(pillGapDiff).toBeDefined();
+
+    // Accept ONLY Status Pill gap -> Stat Card (undecided) must remain untouched at padding 24px
+    store.decideDiff({ itemId: pillGapDiff.id, action: 'accept', role: 'Designer' });
+    expect(fs.readFileSync(path.join(dir, '.luci', 'design', 'figma-com.component.status-pill.design.md'), 'utf8')).toContain('gap 14px');
+    expect(fs.readFileSync(path.join(dir, '.luci', 'design', 'figma-com.component.stat-card.design.md'), 'utf8')).toContain('padding 24px');
+
+    // Reject the token change -> creates labelled override on token, layer, and rules-meta.json, and lists in next diff
+    const tokDiff = reimport.diffItems.find(i => i.group === 'tokens-changed')!;
+    expect(tokDiff).toBeDefined();
+    store.decideDiff({
+      itemId: tokDiff.id,
+      action: 'reject',
+      reason: 'Keep 24px grid token for dense cards',
+      role: 'Designer'
+    });
+
+    const tokensAfter = store.readTokens();
+    const tokEntry = tokensAfter.tokens[tokDiff.targetKey];
+    expect(tokEntry?.value).toBe('24px');
+    expect(tokEntry?.override?.localValue).toBe('24px');
+    expect(tokEntry?.override?.figmaValue).toBe('32px');
+    expect(tokEntry?.override?.reason).toBe('Keep 24px grid token for dense cards');
+
+    const statCardLayer = Object.values(store.readLayers().layers).find(
+      l => l.match?.rule === 'figma-com.component.stat-card.design.md'
+    );
+    expect(statCardLayer?.overrides.some(o => o.property === '--spacing-4' && o.localValue === '24px')).toBe(true);
+    expect(store.getStatus().overridesCount).toBeGreaterThanOrEqual(2);
+    expect(new SpecStore(dir).listRulesMeta()['figma-com.component.stat-card.design.md']?.history.some(h => h.kind === 'figma-override')).toBe(true);
+
+    // Finish remaining card padding reject -> re-import again shows token override in local-overrides group
+    const cardPadDiff = reimport.diffItems.find(
+      i => i.group === 'components-changed' && i.ruleFile === 'figma-com.component.stat-card.design.md' && i.property === 'padding'
+    )!;
+    store.decideDiff({ itemId: cardPadDiff.id, action: 'reject', reason: 'Same dense card rule', role: 'Designer' });
+
+    const thirdImport = store.importFrame(makeTwoCardPayload({ cardPad: 32, badgeGap: 14, tokenVal: 36 }), {
+      now: '2026-12-01T12:00:00.000Z',
+      role: 'Designer'
+    });
+    expect(thirdImport.diffItems.some(i => i.group === 'local-overrides' && i.id.startsWith('diff:tok-ov:'))).toBe(true);
+  });
 });
