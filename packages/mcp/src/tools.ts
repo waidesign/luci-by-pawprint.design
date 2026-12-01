@@ -653,7 +653,9 @@ export const TOOLS: readonly LuciTool[] = [
                 ? `: ${c.note || "Luci couldn't load this width."}`
                 : c.state === 'no-rule'
                   ? `: ${c.note || 'Add a rule?'}`
-                  : ': Matches your rules';
+                  : c.note
+                    ? `: Matches your rules (${c.note})`
+                    : ': Matches your rules';
           lines.push(`- **${c.name}** (\`${c.selector}\`): ${stateLabel}${rounds}${origin}${ovTag}${matchTag}${detail}`);
         }
         lines.push('', `Suggested final line: ${formatAgentSummaryLine(specState)}`);

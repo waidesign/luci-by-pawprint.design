@@ -754,4 +754,117 @@ None.
       await new Promise<void>(resolve => { srv.closeAllConnections(); srv.close(() => resolve()); });
     }
   });
+
+  it('measures other stated widths via hidden frame even without media queries (vw padding at 1440px window)', async () => {
+    // No @media rules anywhere: #vw-card uses 2vw padding (~28.8px at 1440px, ~7.5px at 375px).
+    const html = `<!doctype html><html><head><style>
+      #vw-card {
+        display: block;
+        width: 240px;
+        padding: 2vw;
+        background-color: rgb(255, 255, 255);
+        color: rgb(17, 17, 17);
+        border-radius: 12px;
+      }
+    </style></head><body>
+      <article id="vw-card">Viewport Padded Card</article>
+    </body></html>`;
+
+    const srv = http.createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html' }).end(html);
+    });
+    await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve));
+    const origin = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+
+    const vwRuleMd = `---
+name: vw-card
+scope: component
+type: card
+source: ${origin}/
+selector: "#vw-card"
+captured: 2026-12-01
+method: measured
+---
+
+## Tokens
+None.
+
+## Anatomy
+- container — article: padding 29px, background-color #ffffff, color #111111, border-radius 12px
+
+## States
+| State | Changes |
+| --- | --- |
+
+## Motion
+- None.
+`;
+
+    try {
+      // 1. Real element with vw padding at 1440px window (no media queries) still checks 375px frame -> catches 375px drift
+      const ctx1 = await browser.newContext({ viewport: { width: 1440, height: 800 } });
+      const page1 = await ctx1.newPage();
+      await page1.goto(`${origin}/`);
+      await page1.addScriptTag({ content: bundle });
+      const resVw = await page1.evaluate(async (md) => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const api = (window as any).LuciCapture;
+        const el = document.querySelector('#vw-card')!;
+        const watcher = api.startSpecWatcher({
+          doc: document,
+          debounceMs: 50,
+          loadRules: async () => [{ file: 'test.component.vw-card.design.md', name: 'vw-card', type: 'card', selector: '#vw-card', markdown: md }],
+          onVerdicts: () => {}
+        });
+        await watcher.run({ forceAll: true });
+        const v = watcher.verdictForElement(el);
+        watcher.stop();
+        return v;
+      }, vwRuleMd);
+      await ctx1.close();
+
+      expect(resVw?.widthsChecked).toEqual([375, 1440]);
+      expect(resVw?.state).toBe('drift');
+      expect(resVw?.differences.some((d: { property: string; width?: number }) => d.property === 'padding' && d.width === 375)).toBe(true);
+      expect(resVw?.differences.some((d: { property: string; width?: number }) => d.property === 'padding' && d.width === 1440)).toBe(false);
+
+      // 2. Client-only element with NO media queries at 1440px window still attempts 375px frame -> [1440] + Not checked at 375px
+      const ctx2 = await browser.newContext({ viewport: { width: 1440, height: 800 } });
+      const page2 = await ctx2.newPage();
+      await page2.goto(`${origin}/`);
+      await page2.addScriptTag({ content: bundle });
+      const missingRuleMd = vwRuleMd.replace(/#vw-card/g, '#vw-client-only');
+      const resMissing375 = await page2.evaluate(async (md) => {
+        const dyn = document.createElement('article');
+        dyn.id = 'vw-client-only';
+        dyn.style.padding = '2vw';
+        dyn.style.width = '240px';
+        dyn.style.backgroundColor = 'rgb(255, 255, 255)';
+        dyn.style.color = 'rgb(17, 17, 17)';
+        dyn.style.borderRadius = '12px';
+        dyn.textContent = 'Client Only Viewport Padded Card';
+        document.body.appendChild(dyn);
+
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const api = (window as any).LuciCapture;
+        const watcher = api.startSpecWatcher({
+          doc: document,
+          debounceMs: 50,
+          frameTimeoutMs: 250,
+          loadRules: async () => [{ file: 'test.component.vw-client-only.design.md', name: 'vw-client-only', type: 'card', selector: '#vw-client-only', markdown: md }],
+          onVerdicts: () => {}
+        });
+        await watcher.run({ forceAll: true });
+        const v = watcher.verdictForElement(dyn);
+        watcher.stop();
+        return v;
+      }, missingRuleMd);
+      await ctx2.close();
+
+      expect(resMissing375?.widthsChecked).toEqual([1440]);
+      expect(resMissing375?.note).toBe("Not checked at 375px: Luci couldn't load this width.");
+    } finally {
+      await new Promise<void>(resolve => { srv.closeAllConnections(); srv.close(() => resolve()); });
+    }
+  });
 });

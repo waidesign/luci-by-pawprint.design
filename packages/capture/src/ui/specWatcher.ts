@@ -434,6 +434,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
   let warmFrameUrl = '';
   let warmFrameReady = false;
   let warmFrameBlocked = false;
+  let warmFrameBaseStyles = new Set<string>();
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let running = false;
@@ -462,6 +463,27 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
       warmFrame = null;
       warmFrameUrl = '';
       warmFrameReady = false;
+      warmFrameBaseStyles = new Set<string>();
+    }
+  };
+
+  /** Sync dynamically added/HMR <style> tags from doc.head into the warm iframe head. */
+  const syncMirroredHeadStyles = (fdoc: Document) => {
+    const fhead = fdoc.head;
+    if (!fhead) return;
+    for (const old of Array.from(fhead.querySelectorAll('style[data-luci-sync-style]'))) {
+      old.remove();
+    }
+    for (const s of Array.from(doc.head?.querySelectorAll('style') ?? [])) {
+      if (isLuciNode(s)) continue;
+      const css = s.textContent ?? '';
+      if (!css || warmFrameBaseStyles.has(css)) continue;
+      const clone = fdoc.createElement('style');
+      clone.setAttribute(LUCI_UI_ATTRIBUTE, '1');
+      clone.setAttribute('data-luci-sync-style', '1');
+      if (s.media) clone.media = s.media;
+      clone.textContent = css;
+      fhead.appendChild(clone);
     }
   };
 
@@ -500,6 +522,9 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
           destroyWarmFrame();
           return null;
         }
+        warmFrameBaseStyles = new Set(
+          Array.from(fdoc.querySelectorAll('style')).map(s => s.textContent ?? '').filter(Boolean)
+        );
         warmFrameReady = true;
       } catch {
         warmFrameBlocked = true;
@@ -520,6 +545,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
       return null;
     }
     if (!fdoc) return null;
+    syncMirroredHeadStyles(fdoc);
     if (waitSelector && !findBySelector(fdoc, waitSelector)) {
       const deadline = Date.now() + frameTimeoutMs;
       while (!stopped && Date.now() < deadline && !findBySelector(fdoc, waitSelector)) {
@@ -665,10 +691,9 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
         return [...latestById.values()];
       }
 
-      // Evaluate ruled components at the stated project widths ([narrow, wide]), NEVER at win.innerWidth.
-      const needsWarmFrames = dirty.some(d =>
-        d.match.rule !== null && (mediaQueriesFor(d.el).length > 0 || (isRealOrigin && liveMatchesWidth === null))
-      );
+      // Evaluate ruled components at every stated width ([narrow, wide]), NEVER assuming other widths match
+      // just because no @media rule matched at the current viewport (vw/clamp/flex can still differ).
+      const needsWarmFrames = isRealOrigin && dirty.some(d => d.match.rule !== null);
       const missingWidths = needsWarmFrames ? widths.filter(w => w !== liveMatchesWidth) : [];
       const frameByWidth = new Map<number, { doc: Document; live: LiveSnapshot }>();
       let frameBlocked = false;
@@ -758,9 +783,9 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
           let note: string | undefined;
           let verdictReason: SpecVerdictReason | undefined;
 
-          // 0ms fast path: no media queries apply AND either live already matches a stated width
-          // or we are on a synthetic about:blank document where iframes cannot mirror parent DOM.
-          if (!hasMq && (liveMatchesWidth !== null || !isRealOrigin)) {
+          // Synthetic about:blank documents cannot load hidden iframes of themselves; evaluate live directly,
+          // and count a width as checked only when live actually matches that stated width.
+          if (!isRealOrigin) {
             const liveEval = await evaluateAtWidth(
               live, entry, liveMatchesWidth ?? wideWidth, choice, ruleFile, match.ambiguous, prev?.excuse ?? null
             );
@@ -797,8 +822,8 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
                 ? "This element doesn't look like the saved rule."
                 : SPEC_REASON_MESSAGES[ev.reason];
             }
-            if (finalState !== 'no-rule') {
-              widthsChecked.push(narrowWidth, wideWidth);
+            if (finalState !== 'no-rule' && liveMatchesWidth !== null) {
+              widthsChecked.push(liveMatchesWidth);
             }
           } else {
             // Check ONLY the stated project widths [narrowWidth, wideWidth], never win.innerWidth.
@@ -939,7 +964,11 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
   observer = new MutationObserver(mutations => {
     if (stopped || suppressingMutations) return;
     const meaningful = mutations.some(m => !isLuciMutation(m));
-    if (meaningful) scheduleCheck();
+    if (!meaningful) return;
+    if (warmFrameReady && warmFrame?.contentDocument && doc.head && mutations.some(m => doc.head!.contains(m.target))) {
+      try { syncMirroredHeadStyles(warmFrame.contentDocument); } catch { /* ignore */ }
+    }
+    scheduleCheck();
   });
 
   if (doc.body) {

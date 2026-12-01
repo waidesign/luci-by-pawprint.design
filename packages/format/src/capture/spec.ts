@@ -448,7 +448,7 @@ export function formatSpecReport(
       const ruleName = c.ruleFile ? c.ruleFile.replace(/^\.luci\/design\//, '') : 'none';
       const stateLabel = c.reason === 'width-not-checked' ? 'Not checked' : SPEC_STATE_LABELS[c.state];
       let detail = '';
-      if (c.state === 'on-spec') detail = SPEC_MATCHES_PHRASE;
+      if (c.state === 'on-spec') detail = c.note ? `${SPEC_MATCHES_PHRASE} (${c.note})` : SPEC_MATCHES_PHRASE;
       else if (c.state === 'drift') {
         const first = c.differences[0] ? formatDriftDetail(c.differences[0]) : 'Differs from rule';
         const extra = c.differences.length > 1 ? ` (+${c.differences.length - 1} more)` : '';
