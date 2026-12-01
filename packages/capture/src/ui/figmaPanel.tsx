@@ -20,13 +20,10 @@ import {
 import type { ReviewerRole } from '@luci-dev/format/feedback';
 import {
   Icon,
-  IconAdd,
-  IconFigmaDiff,
   IconFigmaQuestion,
   IconImport,
   IconLocalOverride,
   IconNeedsMatch,
-  IconRenamed,
   IconSelect,
   IconSuccess,
   IconUndo,
@@ -131,16 +128,6 @@ const GROUP_LABELS: Readonly<Record<FigmaDiffGroup, string>> = {
   'code-moved': 'Code component moved',
   'local-overrides': 'Local overrides'
 };
-
-function GroupIcon({ group }: { group: FigmaDiffGroup }) {
-  if (group === 'renamed' || group === 'code-moved') return <Icon icon={IconRenamed} size="compact" />;
-  if (group === 'back-in-figma') return <Icon icon={IconSuccess} size="compact" />;
-  if (group === 'removed-in-luci') return <Icon icon={IconUndo} size="compact" />;
-  if (group === 'needs-match') return <Icon icon={IconNeedsMatch} size="compact" />;
-  if (group === 'new-in-figma') return <Icon icon={IconAdd} size="compact" />;
-  if (group === 'local-overrides') return <Icon icon={IconLocalOverride} size="compact" />;
-  return <Icon icon={IconFigmaDiff} size="compact" />;
-}
 
 function StatusLabel({ status }: { status: FigmaLayerStatus }) {
   if (status === 'orphaned') {
@@ -354,7 +341,6 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
       {!isCompactPointing && data.questions.length > 0 && (
         <section class="fg-section" data-part="figma-questions-section">
           <h3 class="fg-section-title">
-            <Icon icon={IconFigmaQuestion} size="compact" />
             <span>Question waiting for you ({data.questions.length})</span>
           </h3>
           <ul class="os-list">
@@ -457,7 +443,6 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
         <section class="fg-section" data-part="figma-diff-section">
           <div class="fg-section-head">
             <h3 class="fg-section-title">
-              <Icon icon={IconFigmaDiff} size="compact" />
               <span>Re-import diff ({pendingItems.length} to review)</span>
             </h3>
             {acceptEligibleItems.length > 1 && callbacks.onDecideDiff && (
@@ -489,7 +474,6 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
           {[...grouped.entries()].map(([group, items]) => (
             <div key={group} class="fg-diff-group" data-group={group}>
               <div class="fg-group-label">
-                <GroupIcon group={group} />
                 <span>{GROUP_LABELS[group]} ({items.length})</span>
               </div>
               <ul class="os-list">
@@ -684,7 +668,6 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
       {!isCompactPointing && data.status.matchedRules.length > 0 && (
         <section class="fg-section" data-part="figma-rules-section">
           <h3 class="fg-section-title">
-            <Icon icon={IconImport} size="compact" />
             <span>Imported rules ({data.status.matchedRules.length})</span>
           </h3>
           <ul class="os-list">
