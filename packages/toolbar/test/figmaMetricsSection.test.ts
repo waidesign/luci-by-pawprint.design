@@ -443,10 +443,10 @@ describe('MetricsSection Figma import regression (round 2)', { timeout: 90_000 }
       expect(metricRows.every(r => r.name === 'MetricCard' && r.state === 'on-spec' && r.differences.length === 0)).toBe(true);
       expect(metricRows.every(r => r.widthsChecked.length === 1 && r.widthsChecked[0] === 1440)).toBe(true);
       expect(metricRows.map(r => r.variant).sort()).toEqual([
-        'background-color #f8fafc',
-        'gap 40px, justify-content flex-start, background-color #ebf0e3',
-        'gap 40px, justify-content flex-start, background-color #edf1ee',
-        'the base design'
+        'gap 40px, background-color #ebf0e3',
+        'gap 40px, background-color #edf1ee',
+        'justify-content space-between',
+        'justify-content space-between, background-color #f8fafc'
       ]);
 
       expect(introRows).toHaveLength(1);
@@ -459,8 +459,11 @@ describe('MetricsSection Figma import regression (round 2)', { timeout: 90_000 }
       const rowText = (await page.locator('[data-part="on-spec-row"]').allTextContents()).join('\n');
       expect(rowText).toContain('MetricCard');
       expect(rowText).toContain('intro-content');
-      expect(rowText).toContain('Checked as the base design');
-      expect(rowText).toContain('Checked as gap 40px, justify-content flex-start, background-color #ebf0e3');
+      expect(rowText).toContain('Checked as justify-content space-between');
+      expect(rowText).toContain('Checked as gap 40px, background-color #ebf0e3');
+      expect(rowText).not.toContain('justify-content flex-start');
+      const cardRuleMd = fs.readFileSync(path.join(dir, '.luci', 'design', 'figma-com.component.metric-card.design.md'), 'utf8');
+      expect(cardRuleMd).not.toContain('justify-content flex-start');
       expect(rowText).toContain('Checked at 1440px');
       expect(rowText).not.toContain('375px');
 

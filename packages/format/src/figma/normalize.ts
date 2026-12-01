@@ -227,7 +227,10 @@ function nodeStyles(
       push('flex-wrap', 'wrap', []);
     }
     if (node.layout.primaryAlign && PRIMARY_ALIGN_MAP[node.layout.primaryAlign]) {
-      push('justify-content', PRIMARY_ALIGN_MAP[node.layout.primaryAlign]!, []);
+      const justify = PRIMARY_ALIGN_MAP[node.layout.primaryAlign]!;
+      if (!isNothingStyleValue('justify-content', justify)) {
+        push('justify-content', justify, []);
+      }
     }
     if (node.layout.counterAlign && COUNTER_ALIGN_MAP[node.layout.counterAlign]) {
       push('align-items', COUNTER_ALIGN_MAP[node.layout.counterAlign]!, []);
@@ -442,25 +445,47 @@ function buildComponentCapture(
     const namesDiffer = new Set(rawNames).size > 1;
     const usedVariantNames = new Set<string>();
 
-    const computedDiffs = variantNodes.map(vn => {
-      const { anatomy: vnAnatomy } = buildNodeAnatomy(vn);
-      const { pairs } = pairPartsByPositionAndKind(anatomy, vnAnatomy);
+    const variantAnatomies = variantNodes.map(vn => buildNodeAnatomy(vn).anatomy);
+
+    // Properties present on `anatomy` where at least one variant falls back to CSS default (unset / nothing)
+    // must not be baked into shared `## Anatomy`; hoist them to only the variants that actually set them
+    // so CSS defaults (e.g. `justify-content flex-start`) never appear in variant labels or Differences.
+    const variantPairs = variantAnatomies.map(vnAnatomy => pairPartsByPositionAndKind(anatomy, vnAnatomy).pairs);
+    for (const basePart of anatomy) {
+      basePart.styles = basePart.styles.filter(bs => {
+        if (bs.property === 'width' || bs.property === 'height') return true;
+        if (isNothingStyleValue(bs.property, bs.value.computed) && !bs.value.token) return false;
+        const everyVariantSetsNonDefault = variantPairs.every(pairs => {
+          const pair = pairs.find(p => p.want === basePart);
+          if (!pair) return true;
+          const match = pair.have.styles.find(s => s.property === bs.property);
+          return Boolean(match && (Boolean(match.value.token) || !isNothingStyleValue(match.property, match.value.computed)));
+        });
+        return everyVariantSetsNonDefault;
+      });
+    }
+
+    const computedDiffs = variantNodes.map((_, idx) => {
+      const pairs = variantPairs[idx]!;
       const differences: { property: string; value: { computed: string; token?: string } }[] = [];
       for (const { want: basePart, have: vnPart } of pairs) {
         const prefix = basePart.part === 'container' ? '' : `${basePart.part} `;
         const baseMap = new Map(basePart.styles.map(s => [s.property, s.value.computed]));
         for (const s of vnPart.styles) {
           if (s.property === 'width' || s.property === 'height') continue;
+          if (!s.value.token && isNothingStyleValue(s.property, s.value.computed)) continue;
           if (baseMap.get(s.property) !== s.value.computed) {
             differences.push({ property: `${prefix}${s.property}`, value: s.value });
           }
         }
         for (const bs of basePart.styles) {
           if (bs.property === 'width' || bs.property === 'height') continue;
+          const unsetVal = INITIAL_UNSET_VALUE[bs.property] ?? 'none';
+          if (isNothingStyleValue(bs.property, unsetVal)) continue;
           if (!vnPart.styles.some(x => x.property === bs.property) && !isNothingStyleValue(bs.property, bs.value.computed)) {
             differences.push({
               property: `${prefix}${bs.property}`,
-              value: { computed: INITIAL_UNSET_VALUE[bs.property] ?? 'none' }
+              value: { computed: unsetVal }
             });
           }
         }

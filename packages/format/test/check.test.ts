@@ -652,17 +652,20 @@ method: measured
       variables: [v1]
     }, { date: '2026-12-01', tokensFile, groups: new Map([['metric-card', [nodeBase, nodeMoss]]]) });
     const valCard = valuePayload.components.find(c => c.capture.meta.name === 'metric-card')!;
-    expect(valCard.capture.variants?.[0]?.name).toBe('the base design');
-    expect(valCard.capture.variants?.[1]?.name).toBe('gap 40px, justify-content flex-start, align-items center, +1 more');
-    // Check token-first label directly (when tokenized background is within first 3 diffs)
+    expect(valCard.capture.variants?.[0]?.name).toBe('justify-content space-between');
+    expect(valCard.capture.variants?.[1]?.name).toBe('gap 40px, align-items center, moss-100');
+    expect(valCard.capture.variants?.[1]?.differences.some(d => d.property === 'justify-content')).toBe(false);
+    // Check token-first label directly (and that default values like justify-content: flex-start are omitted)
     const tokenSummary = (await import('../src/capture/check.js')).summarizeVariantDifferences([
+      { part: 'container', property: 'justify-content', value: 'flex-start' },
       { part: 'container', property: 'background-color', value: '#ebf0e3', token: '--color-moss-100' },
       { part: 'container', property: 'gap', value: '40px' }
     ]);
     expect(tokenSummary).toBe('moss-100, gap 40px');
     const roundTripped = spec(formatCapture(valCard.capture, { units: 'px', colors: 'hex' }));
-    expect(roundTripped.variants?.[0]?.name).toBe('the base design');
-    expect(roundTripped.variants?.[1]?.name).toBe('gap 40px, justify-content flex-start, align-items center, +1 more');
+    expect(roundTripped.variants?.[0]?.name).toBe('justify-content space-between');
+    expect(roundTripped.variants?.[1]?.name).toBe('gap 40px, align-items center, moss-100');
+    expect(roundTripped.variants?.[1]?.styles.some(s => s.property === 'justify-content')).toBe(false);
   });
 
   it('infers container text-align from shared text parts and skips inherited text-align on parts when the rule omits it', () => {

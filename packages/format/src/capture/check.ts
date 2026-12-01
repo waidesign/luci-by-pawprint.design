@@ -674,6 +674,8 @@ export function summarizeVariantDifferences(
   const formatted: string[] = [];
   const seen = new Set<string>();
   for (const item of items) {
+    const propName = item.part ? item.property : (item.property.split(/\s+/).pop() ?? item.property);
+    if (!item.token && isNothingStyleValue(propName, item.value)) continue;
     const cleanPart = item.part && item.part !== 'container' ? `${item.part} ` : '';
     const piece = item.token
       ? item.token.replace(/^--/, '').replace(/^color-/, '')
@@ -683,6 +685,7 @@ export function summarizeVariantDifferences(
       formatted.push(piece);
     }
   }
+  if (formatted.length === 0) return 'the base design';
   if (formatted.length <= 3) return formatted.join(', ');
   return `${formatted.slice(0, 3).join(', ')}, +${formatted.length - 3} more`;
 }
