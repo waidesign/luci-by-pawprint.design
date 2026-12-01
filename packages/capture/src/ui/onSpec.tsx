@@ -1577,13 +1577,15 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
               </button>
               <button
                 type="button"
-                class="btn-secondary btn-sm btn-with-ico"
+                class="btn-secondary btn-sm btn-icon"
                 data-action="copy-spec-report"
-                title="Copy a markdown Spec report of every checked component"
+                aria-label={copied ? 'Copied' : 'Copy report'}
+                data-tip={copied ? 'Copied' : 'Copy report'}
+                data-tip-align="right"
+                title={copied ? 'Copied' : 'Copy report'}
                 onClick={() => void copyReport()}
               >
                 <Icon icon={copied ? IconSuccess : IconCopy} size="compact" />
-                <span>{copied ? 'Copied' : 'Copy report'}</span>
               </button>
               <button
                 type="button"

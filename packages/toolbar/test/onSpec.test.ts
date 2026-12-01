@@ -174,9 +174,15 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       await page.locator('[data-part="on-spec-panel"]').waitFor();
       expect(await page.locator('[data-part="on-spec-panel"]').innerText()).toContain('Drift');
 
-      // Header buttons stay crisp & single-line (icon-only Re-check + non-wrapping Copy report)
-      const copyBox = await page.locator('[data-action="copy-spec-report"]').boundingBox();
+      // Header buttons stay crisp & single-line (icon-only Re-check + icon-only Copy report with tooltip & accessible name)
+      const copyBtn = page.locator('[data-action="copy-spec-report"]');
+      const copyBox = await copyBtn.boundingBox();
       expect(copyBox && copyBox.height).toBeLessThan(40);
+      expect((await copyBtn.textContent())?.trim()).toBe('');
+      expect(await copyBtn.locator('svg').count()).toBe(1);
+      expect(await copyBtn.getAttribute('aria-label')).toBe('Copy report');
+      expect(await copyBtn.getAttribute('title')).toBe('Copy report');
+      expect(await copyBtn.getAttribute('data-tip')).toBe('Copy report');
       expect(await page.locator('[data-action="check-now"]').getAttribute('aria-label')).toBe('Re-check');
 
       // Re-check shows loading ("checking") then "done" feedback
