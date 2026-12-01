@@ -1055,4 +1055,116 @@ None.
     expect(res.leftVerdict?.differences.some((d: { property: string }) => d.property === 'text-align')).toBe(true);
     expect(res.leftVerdict?.differences.some((d: { kind: string }) => d.kind === 'part')).toBe(false);
   });
+
+  it('prefers stable selectors (component name, data attribute, or semantic class) over nth-of-type and survives sibling reordering', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    await page.setContent(`
+      <main>
+        <section class="pricing">
+          <div class="filler">Banner</div>
+          <article data-component="MetricCard" class="flex p-4">Metric A</article>
+          <div data-testid="intro-block" class="flex flex-col p-6 gap-4">Intro</div>
+          <div class="flex p-4 gap-4 intro-content rounded-lg bg-white text-sm">Semantic class</div>
+          <div class="flex flex-col p-4 rounded-xl bg-white" id="react-only-target">React utility card</div>
+          <div class="Card_root__a1b2c p-4">Hashed sibling 1</div>
+          <div class="Card_root__d3e4f p-4">Hashed sibling 2</div>
+          <div class="card">Pricing card</div>
+        </section>
+        <section class="footer-notes">
+          <div class="card">Footer card</div>
+        </section>
+      </main>
+    `);
+    await page.addScriptTag({ content: bundle });
+
+    const out = await page.evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const api = (window as any).LuciCapture;
+
+      // Attach a React component fiber on a Tailwind-only element with no semantic class or data-* (strip id too)
+      const reactEl = document.querySelector('#react-only-target')!;
+      reactEl.removeAttribute('id');
+      function UtilityCard() {}
+      const compFiber = { type: UtilityCard, return: null };
+      (reactEl as unknown as Record<string, unknown>).__reactFiber$test = { type: 'div', return: compFiber };
+
+      const dataCompEl = document.querySelector('[data-component="MetricCard"]')!;
+      const testIdEl = document.querySelector('[data-testid="intro-block"]')!;
+      const semClassEl = document.querySelector('.intro-content')!;
+      const scopedCardEl = document.querySelector('.pricing .card')!;
+      const bareEl = document.querySelector('.Card_root__d3e4f')!;
+
+      const picks = {
+        dataComp: api.stableMatchForElement(dataCompEl, document),
+        testId: api.stableMatchForElement(testIdEl, document),
+        semClass: api.stableMatchForElement(semClassEl, document),
+        reactUtility: api.stableMatchForElement(reactEl, document),
+        scopedCard: api.stableMatchForElement(scopedCardEl, document),
+        bareFallback: api.stableMatchForElement(bareEl, document)
+      };
+
+      // Reorder siblings inside .pricing: move testIdEl, semClassEl, and reactEl to the top & prepend a new <div>
+      const pricing = document.querySelector('.pricing')!;
+      const inserted = document.createElement('div');
+      inserted.textContent = 'Inserted before';
+      pricing.prepend(inserted);
+      pricing.appendChild(testIdEl);
+      pricing.insertBefore(semClassEl, pricing.firstChild);
+      pricing.insertBefore(reactEl, pricing.firstChild);
+
+      const live = api.liveSnapshot(document);
+      const testIdRule = {
+        file: 'figma-com.component.intro.design.md',
+        name: 'intro',
+        type: 'card',
+        origin: 'figma' as const,
+        figmaStatus: 'matched' as const,
+        selector: picks.testId.selector,
+        markdown: '---\nname: intro\n---\n'
+      };
+      const semClassRule = {
+        file: 'figma-com.component.intro-content.design.md',
+        name: 'intro-content',
+        type: 'card',
+        origin: 'figma' as const,
+        figmaStatus: 'matched' as const,
+        selector: picks.semClass.selector,
+        markdown: '---\nname: intro-content\n---\n'
+      };
+      const reactRule = {
+        file: 'figma-com.component.utility-card.design.md',
+        name: 'utility-card',
+        type: 'card',
+        origin: 'figma' as const,
+        figmaStatus: 'matched' as const,
+        figmaComponent: picks.reactUtility.component,
+        markdown: '---\nname: utility-card\n---\n'
+      };
+
+      const rules = [testIdRule, semClassRule, reactRule];
+      const empty = new Map<string, string>();
+      return {
+        picks,
+        afterReorder: {
+          testId: api.matchRuleForElement(testIdEl, live.entryFor(testIdEl)!, rules, empty).rule?.file ?? null,
+          semClass: api.matchRuleForElement(semClassEl, live.entryFor(semClassEl)!, rules, empty).rule?.file ?? null,
+          reactUtility: api.matchRuleForElement(reactEl, live.entryFor(reactEl)!, rules, empty).rule?.file ?? null
+        }
+      };
+    });
+
+    await context.close();
+
+    expect(out.picks.dataComp).toEqual({ component: 'MetricCard', selector: '[data-component="MetricCard"]' });
+    expect(out.picks.testId).toEqual({ selector: '[data-testid="intro-block"]' });
+    expect(out.picks.semClass).toEqual({ selector: '.intro-content' });
+    expect(out.picks.reactUtility).toEqual({ component: 'UtilityCard' });
+    expect(out.picks.scopedCard).toEqual({ selector: '.pricing .card' });
+    expect(out.picks.bareFallback.selector).toContain('nth-of-type');
+
+    expect(out.afterReorder.testId).toBe('figma-com.component.intro.design.md');
+    expect(out.afterReorder.semClass).toBe('figma-com.component.intro-content.design.md');
+    expect(out.afterReorder.reactUtility).toBe('figma-com.component.utility-card.design.md');
+  });
 });

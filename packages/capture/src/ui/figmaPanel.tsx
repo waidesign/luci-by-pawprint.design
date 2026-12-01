@@ -33,6 +33,7 @@ import {
   IconWaitingBuild
 } from '@luci-dev/ui';
 import { LUCI_UI_ATTRIBUTE } from '../dom.js';
+import { stableMatchForElement } from './specWatcher.js';
 import type { FigmaPickRequest } from './toolbar.js';
 import { liveSnapshot } from './tools.js';
 
@@ -200,7 +201,9 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
       if (!target || target.closest(`[${LUCI_UI_ATTRIBUTE}]`)) return;
       e.preventDefault();
       e.stopPropagation();
-      const selector = liveSnapshot(doc).entryFor(target)?.selector || target.tagName.toLowerCase();
+      const pickedMatch = stableMatchForElement(target, doc);
+      const selector = pickedMatch.selector || (!pickedMatch.component ? (liveSnapshot(doc).entryFor(target)?.selector || target.tagName.toLowerCase()) : undefined);
+      const component = pickedMatch.component;
       const qId = pointingQuestionId;
       const lKey = pointingLayerKey;
       setPointingQuestionId(null);
@@ -211,14 +214,16 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
         ? callbacks.onAnswerQuestion?.({
             questionId: qId,
             optionId: 'point',
-            selector,
-            customValue: selector,
+            ...(selector ? { selector } : {}),
+            ...(component ? { component } : {}),
+            customValue: component || selector || '',
             role
           })
         : lKey
           ? callbacks.onChangeLayerMatch?.({
               layerKey: lKey,
-              selector,
+              ...(component ? { component } : {}),
+              ...(selector ? { selector } : {}),
               role
             }).then(() => {
               setChangeLayerKey(null);
@@ -390,13 +395,16 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
                         callbacks.onStartPicker?.({
                           label,
                           sizes,
-                          onConfirm: async (selector) => {
+                          onConfirm: async (selector, match) => {
                             setPointingQuestionId(null);
+                            const sel = match?.selector || selector || undefined;
+                            const comp = match?.component || undefined;
                             await callbacks.onAnswerQuestion?.({
                               questionId: q.id,
                               optionId: 'point',
-                              selector,
-                              customValue: selector,
+                              ...(sel ? { selector: sel } : {}),
+                              ...(comp ? { component: comp } : {}),
+                              customValue: comp || sel || '',
                               role
                             });
                           },
@@ -701,9 +709,16 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
                           callbacks.onStartPicker?.({
                             label,
                             sizes,
-                            onConfirm: async (selector) => {
+                            onConfirm: async (selector, match) => {
                               setPointingLayerKey(null);
-                              await callbacks.onChangeLayerMatch?.({ layerKey: rule.layerKey, selector, role });
+                              const sel = match?.selector || selector || undefined;
+                              const comp = match?.component || undefined;
+                              await callbacks.onChangeLayerMatch?.({
+                                layerKey: rule.layerKey,
+                                ...(comp ? { component: comp } : {}),
+                                ...(sel ? { selector: sel } : {}),
+                                role
+                              });
                               setChangeLayerKey(null);
                               setChangeValue('');
                             },

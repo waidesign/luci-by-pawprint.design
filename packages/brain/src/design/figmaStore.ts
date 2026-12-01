@@ -1010,7 +1010,7 @@ export class FigmaStore {
           }
         } else {
           const opt = q.options.find(o => o.id === input.optionId);
-          const component = input.component ?? input.customValue ?? opt?.value ?? opt?.label;
+          const component = input.component ?? input.customValue ?? input.selector ?? opt?.value ?? opt?.label;
           if (!component?.trim()) throw new FigmaError('Choose a component, selector, Not built yet, or Skip.');
           const sharedRule = layer.match?.rule ?? figmaCaptureFileName('component', 'component');
           for (const [mk, member] of groupMembers) {
@@ -1028,9 +1028,13 @@ export class FigmaStore {
             };
             prunedQuestionTargetIds.add(mk);
           }
-          // Write selector into the design file when user pointed on page
-          if (input.selector && sharedRule) {
-            this.patchRuleFrontmatterSelector(sharedRule, input.selector);
+          // Write selector into the design file when user pointed on page, or clear stale selector on component-only match
+          if (sharedRule) {
+            if (input.selector) {
+              this.patchRuleFrontmatterSelector(sharedRule, input.selector);
+            } else if (input.component) {
+              this.removeRuleFrontmatterSelector(sharedRule);
+            }
           }
         }
         this.writeLayers(layersFile);
@@ -1254,6 +1258,8 @@ export class FigmaStore {
     this.writeLayers(layersFile);
     if (selector) {
       this.patchRuleFrontmatterSelector(ruleFile, selector);
+    } else if (input.component) {
+      this.removeRuleFrontmatterSelector(ruleFile);
     }
     return layer;
   }
@@ -1267,6 +1273,16 @@ export class FigmaStore {
     const updated = /^selector:/m.test(normalized)
       ? normalized.replace(/^selector:.*$/m, `selector: ${yamlScalar}`)
       : normalized.replace(/^source:.*$/m, m => `${m}\nselector: ${yamlScalar}`);
+    store.save(ruleFile, updated);
+  }
+
+  private removeRuleFrontmatterSelector(ruleFile: string): void {
+    const store = new DesignStore(this.projectDir);
+    const content = store.read(ruleFile);
+    if (!content) return;
+    const normalized = content.replace(/\r\n/g, '\n');
+    if (!/^selector:/m.test(normalized)) return;
+    const updated = normalized.replace(/^selector:.*\n?/m, '');
     store.save(ruleFile, updated);
   }
 

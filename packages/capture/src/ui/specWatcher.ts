@@ -21,7 +21,7 @@ import {
   type SpecVerdictReason
 } from '@luci-dev/format/capture';
 import { componentType } from '../component.js';
-import { LUCI_UI_ATTRIBUTE } from '../dom.js';
+import { LUCI_UI_ATTRIBUTE, selectorFor } from '../dom.js';
 import type { ElementSnapshot } from '../model.js';
 import { pageComponents } from '../page.js';
 import { LUCI_FRAME_NAME, mediaQueriesFor } from '../responsive.js';
@@ -290,6 +290,254 @@ function readNearestFrameworkComponentName(el: Element): string[] {
     return n ? [n] : [];
   }
   return [];
+}
+
+/** Stable element identity chosen by "Point at it" (prefers component name, data attribute, id, or semantic class over nth-of-type). */
+export interface StableElementMatch {
+  selector?: string;
+  component?: string;
+}
+
+const PRIORITY_DATA_ATTRS = [
+  'data-component',
+  'data-testid',
+  'data-test-id',
+  'data-slot',
+  'data-qa',
+  'data-cy',
+  'data-name',
+  'data-section',
+  'data-part',
+  'data-id'
+] as const;
+
+const IGNORED_DATA_ATTR_RE = /^data-(?:luci-|state$|open$|active$|selected$|checked$|disabled$|expanded$|orientation$|side$|align$|index$|row$|col$|key$|radix-|headlessui-|reactid$|v-)/i;
+
+const UTILITY_CLASS_WORDS = new Set([
+  'block', 'inline', 'inline-block', 'flex', 'inline-flex', 'grid', 'inline-grid', 'table', 'contents',
+  'hidden', 'visible', 'invisible', 'collapse', 'static', 'fixed', 'absolute', 'relative', 'sticky',
+  'isolate', 'truncate', 'antialiased', 'subpixel-antialiased', 'italic', 'not-italic', 'underline',
+  'overline', 'line-through', 'no-underline', 'uppercase', 'lowercase', 'capitalize', 'normal-case',
+  'sr-only', 'not-sr-only', 'container', 'prose', 'group', 'peer', 'grow', 'shrink', 'border',
+  'rounded', 'shadow', 'ring', 'outline', 'transition', 'transform', 'filter', 'blur', 'invert',
+  'sepia', 'grayscale', 'resize', 'clearfix'
+]);
+
+const UTILITY_CLASS_PREFIX_RE = /^-?(?:p|px|py|pt|pr|pb|pl|ps|pe|m|mx|my|mt|mr|mb|ml|ms|me|w|h|size|min-w|max-w|min-h|max-h|gap|gap-x|gap-y|space-x|space-y|inset|inset-x|inset-y|top|right|bottom|left|start|end|basis|z|order|col-span|col-start|col-end|row-span|row-start|row-end|auto-cols|auto-rows|items|justify|content|self|place|float|clear|object|overflow|overscroll|aspect|columns|font|text|leading|tracking|align|whitespace|break|hyphens|indent|decoration|underline-offset|list|line-clamp|bg|from|via|to|divide|outline|ring|opacity|mix-blend|bg-blend|blur|brightness|contrast|drop-shadow|grayscale|hue-rotate|invert|saturate|sepia|backdrop|transition|duration|ease|delay|animate|scale|rotate|translate|skew|origin|accent|appearance|cursor|caret|scroll|snap|touch|select|will-change|fill|stroke)-/;
+
+const UTILITY_AMBIGUOUS_PREFIX_RE = /^(?:flex-(?:row|col|wrap|nowrap|1|auto|initial|none|grow|shrink)|grid-(?:cols|rows|flow)-|box-(?:border|content)|(?:border|shadow)-(?:0|2|4|8|x|y|t|r|b|l|s|e|none|sm|md|lg|xl|2xl|inner|solid|dashed|dotted|double|hidden|collapse|separate|spacing|transparent|current|inherit|black|white|slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)(?:-|$)|rounded-(?:none|sm|md|lg|xl|2xl|3xl|full|t|r|b|l|tl|tr|br|bl|s|e|ss|se|ee|es)(?:-|$))/;
+
+const LANDMARK_TAGS = new Set(['header', 'footer', 'nav', 'main', 'aside']);
+const GENERIC_CONTAINER_TAGS = new Set(['div', 'span']);
+
+function looksHashedToken(value: string): boolean {
+  if (/(?:__[A-Za-z0-9_-]{4,}|_[a-z0-9]{5,}$|^(?:css|sc|emotion|svelte|astro|jsx|styled)-[a-z0-9_-]+$)/i.test(value)) {
+    return true;
+  }
+  if (/^[0-9a-f]{7,}$/i.test(value)) return true;
+  return /\d{3,}|[a-z]+[A-Z0-9][a-zA-Z0-9]{4,}/.test(value) && /\d/.test(value);
+}
+
+function isSemanticClass(cls: string): boolean {
+  if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(cls)) return false;
+  if (looksHashedToken(cls)) return false;
+  if (UTILITY_CLASS_WORDS.has(cls)) return false;
+  if (UTILITY_CLASS_PREFIX_RE.test(cls)) return false;
+  if (UTILITY_AMBIGUOUS_PREFIX_RE.test(cls)) return false;
+  return true;
+}
+
+function escapeCssAttrValue(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+function queryMatches(root: Document | ShadowRoot, selector: string): Element[] {
+  try {
+    return Array.from(root.querySelectorAll(selector));
+  } catch {
+    return [];
+  }
+}
+
+function collectStableDataSelectors(el: Element): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const addAttr = (name: string) => {
+    if (seen.has(name) || IGNORED_DATA_ATTR_RE.test(name)) return;
+    const raw = el.getAttribute(name);
+    if (!raw) return;
+    const val = raw.trim();
+    if (!val || val.length > 80 || /[\r\n]/.test(val)) return;
+    if (looksHashedToken(val) && name !== 'data-component') return;
+    seen.add(name);
+    out.push(`[${name}="${escapeCssAttrValue(val)}"]`);
+  };
+  for (const attr of PRIORITY_DATA_ATTRS) addAttr(attr);
+  for (const attr of Array.from(el.attributes)) {
+    if (attr.name.startsWith('data-')) addAttr(attr.name);
+  }
+  return out;
+}
+
+function stableAncestorTokens(el: Element, root: Document | ShadowRoot): string[] {
+  const tokens: string[] = [];
+  let cur: Element | null = el.parentElement;
+  let steps = 0;
+  while (cur && steps++ < 6) {
+    const tag = cur.tagName.toLowerCase();
+    if (tag === 'body' || tag === 'html') break;
+    if (cur.id && /^[A-Za-z][\w-]*$/.test(cur.id) && !looksHashedToken(cur.id)) {
+      const idSel = `#${cur.id}`;
+      if (queryMatches(root, idSel).length === 1) tokens.push(idSel);
+    }
+    const dataSels = collectStableDataSelectors(cur);
+    if (dataSels.length > 0) tokens.push(dataSels[0]!);
+    const semClasses = Array.from(cur.classList).filter(isSemanticClass);
+    if (semClasses.length > 0) tokens.push(`.${semClasses[0]}`);
+    if (LANDMARK_TAGS.has(tag) && queryMatches(root, tag).length === 1) {
+      tokens.push(tag);
+    }
+    cur = cur.parentElement;
+  }
+  return [...new Set(tokens)];
+}
+
+function stableSelectorInner(
+  el: Element,
+  root: Document | ShadowRoot,
+  opts: { allowAncestorTag: boolean }
+): { selector?: string; isStable: boolean } {
+  const isUnique = (sel: string) => {
+    const found = queryMatches(root, sel);
+    return found.length === 1 && found[0] === el;
+  };
+  const ancestors = stableAncestorTokens(el, root);
+
+  // 1. Stable data-* attributes (unique first, then narrowed/repeated)
+  const dataSels = collectStableDataSelectors(el);
+  let fallbackDataSel: string | undefined;
+  for (const sel of dataSels) {
+    const found = queryMatches(root, sel);
+    if (!found.includes(el)) continue;
+    if (found.length === 1) return { selector: sel, isStable: true };
+    if (!fallbackDataSel) {
+      let best = sel;
+      let bestCount = found.length;
+      for (const anc of ancestors) {
+        const scoped = `${anc} ${sel}`;
+        const scopedFound = queryMatches(root, scoped);
+        if (scopedFound.includes(el) && scopedFound.length < bestCount) {
+          best = scoped;
+          bestCount = scopedFound.length;
+          if (bestCount === 1) break;
+        }
+      }
+      fallbackDataSel = best;
+    }
+  }
+
+  // 2. Stable non-hashed #id
+  if (el.id && /^[A-Za-z][\w-]*$/.test(el.id) && !looksHashedToken(el.id) && isUnique(`#${el.id}`)) {
+    return { selector: `#${el.id}`, isStable: true };
+  }
+
+  // 3. Repeated/scoped stable data-* attribute (e.g. [data-component="MetricCard"] or [data-slot="card"])
+  if (fallbackDataSel) {
+    return { selector: fallbackDataSel, isStable: true };
+  }
+
+  // 4. Semantic CSS class(es)
+  const classes = Array.from(el.classList).filter(isSemanticClass);
+  const tag = el.tagName.toLowerCase();
+  if (classes.length > 0) {
+    for (const cls of classes) {
+      if (isUnique(`.${cls}`)) return { selector: `.${cls}`, isStable: true };
+    }
+    if (classes.length >= 2) {
+      const combo = `.${classes[0]}.${classes[1]}`;
+      if (isUnique(combo)) return { selector: combo, isStable: true };
+    }
+    for (const cls of classes) {
+      if (isUnique(`${tag}.${cls}`)) return { selector: `${tag}.${cls}`, isStable: true };
+    }
+    const base = `.${classes[0]}`;
+    const baseFound = queryMatches(root, base);
+    if (baseFound.includes(el)) {
+      let best = base;
+      let bestCount = baseFound.length;
+      for (const anc of ancestors) {
+        const scoped = `${anc} ${base}`;
+        const scopedFound = queryMatches(root, scoped);
+        if (scopedFound.includes(el) && scopedFound.length < bestCount) {
+          best = scoped;
+          bestCount = scopedFound.length;
+          if (bestCount === 1) break;
+        }
+      }
+      return { selector: best, isStable: true };
+    }
+  }
+
+  // 5. Unique non-generic tag under a stable ancestor (e.g. #hero > button, .plan > h2)
+  if (opts.allowAncestorTag && !GENERIC_CONTAINER_TAGS.has(tag)) {
+    for (const anc of ancestors) {
+      const direct = `${anc} > ${tag}`;
+      if (isUnique(direct)) return { selector: direct, isStable: true };
+      const desc = `${anc} ${tag}`;
+      if (isUnique(desc)) return { selector: desc, isStable: true };
+    }
+  }
+
+  return { isStable: false };
+}
+
+/**
+ * Pick a stable match for "Point at it": prefers a component name (data-component or React/Vue root),
+ * stable data attribute, id, or semantic class; falls back to positional nth-of-type only as a last resort.
+ */
+export function stableMatchForElement(
+  el: Element,
+  root: Document | ShadowRoot = el.ownerDocument
+): StableElementMatch {
+  const dataComp = el.getAttribute('data-component')?.trim() || undefined;
+  const fwName = readNearestFrameworkComponentName(el)[0]?.trim() || undefined;
+  const component = dataComp || fwName;
+
+  const elRoot = el.getRootNode();
+  if (root !== elRoot && elRoot !== el.ownerDocument && 'host' in elRoot && elRoot.host) {
+    const host = elRoot.host as Element;
+    const hostMatch = stableMatchForElement(host, root);
+    const innerSel = stableSelectorInner(el, elRoot as ShadowRoot, { allowAncestorTag: !component });
+    if (innerSel.isStable && innerSel.selector) {
+      const hostPart = hostMatch.selector ?? selectorFor(host, root);
+      return {
+        ...(component ? { component } : {}),
+        selector: `${hostPart} >> ${innerSel.selector}`
+      };
+    }
+    if (component) return { component };
+    return { selector: selectorFor(el, root) };
+  }
+
+  const selRes = stableSelectorInner(el, root, { allowAncestorTag: !component });
+  if (selRes.isStable && selRes.selector) {
+    return {
+      ...(component ? { component } : {}),
+      selector: selRes.selector
+    };
+  }
+  if (component) {
+    return { component };
+  }
+  return { selector: selectorFor(el, root) };
+}
+
+/** Return the most stable CSS selector for an element, falling back to selectorFor only as a last resort. */
+export function stableSelectorFor(
+  el: Element,
+  root: Document | ShadowRoot = el.ownerDocument
+): string {
+  return stableMatchForElement(el, root).selector ?? selectorFor(el, root);
 }
 
 /**

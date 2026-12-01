@@ -28,8 +28,11 @@ export {
   displayNameForElement,
   extractProjectWidths,
   matchRuleForElement,
+  stableMatchForElement,
+  stableSelectorFor,
   startSpecWatcher,
   type SpecRuleFile,
   type SpecWatcherHandle,
-  type SpecWatcherOptions
+  type SpecWatcherOptions,
+  type StableElementMatch
 } from './specWatcher.js';

@@ -494,8 +494,8 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
           };
           const wrapped: FigmaPickRequest = {
             ...req,
-            onConfirm: async (selector) => {
-              await req.onConfirm(selector);
+            onConfirm: async (selector, match) => {
+              await req.onConfirm(selector, match);
               restoreMode();
             },
             onCancel: () => {

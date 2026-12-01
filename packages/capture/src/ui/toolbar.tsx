@@ -39,6 +39,7 @@ import type { ElementSnapshot } from '../model.js';
 import { manualState, type ComputedMap, type StateName } from '../states.js';
 import { elementName } from '../naming.js';
 import { LUCI_UI_ATTRIBUTE } from '../dom.js';
+import { stableMatchForElement, type StableElementMatch } from './specWatcher.js';
 import { elementAt, eligibilityOf, eventTarget, firstChildOf, hoverLabel, parentOf, scrollableAncestor, touchScreen } from './picker.js';
 import { ButtonSpinner, Loading, nextPaint } from './loading.js';
 import { projectLabel } from './projectLabel.js';
@@ -81,7 +82,7 @@ import {
 export interface FigmaPickRequest {
   label: string;
   sizes: { width: number; height: number }[];
-  onConfirm: (selector: string) => Promise<void>;
+  onConfirm: (selector: string, match?: StableElementMatch) => Promise<void>;
   onCancel?: () => void;
 }
 
@@ -1101,7 +1102,11 @@ export function Toolbar(props: ToolbarProps) {
     if (!cur || !picked || picked.eligibility.status !== 'allowed') return;
     setBusy('Saving match…');
     try {
-      await cur.onConfirm(picked.entry.selector);
+      const pickedEl = picked.live.nodes[picked.entry.id];
+      const match: StableElementMatch = pickedEl
+        ? stableMatchForElement(pickedEl, doc)
+        : { selector: picked.entry.selector };
+      await cur.onConfirm(match.selector ?? '', match);
       setFigmaPick(null);
       setPicked(null);
       aim(null);

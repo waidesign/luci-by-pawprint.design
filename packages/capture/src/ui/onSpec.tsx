@@ -554,12 +554,19 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
     callbacks.onStartFigmaPicker?.({
       label,
       sizes,
-      onConfirm: async (selector) => {
+      onConfirm: async (selector, match) => {
         setPointingMatch(null);
         setBusy(true);
         setErrorMsg(null);
         try {
-          await callbacks.onChangeFigmaMatch?.({ layerKey: candidate.layerKey, selector, role });
+          const sel = match?.selector || selector || undefined;
+          const comp = match?.component || undefined;
+          await callbacks.onChangeFigmaMatch?.({
+            layerKey: candidate.layerKey,
+            ...(comp ? { component: comp } : {}),
+            ...(sel ? { selector: sel } : {}),
+            role
+          });
         } catch (err) {
           setErrorMsg(err instanceof Error ? err.message : String(err));
         } finally {

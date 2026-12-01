@@ -112,13 +112,15 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       expect(await page.locator('[data-part="figma-size-hint"]').textContent()).toContain('Figma · Primary Button  320 × 48');
       expect(await page.locator('[data-part="selected-name"]').textContent()).toContain('h2');
 
-      // ArrowUp widens to parent .plan card, then "Use this element" saves the parent selector
+      // ArrowUp widens to parent .plan card, then "Use this element" saves a stable selector (not nth-of-type)
       await page.keyboard.press('ArrowUp');
       expect(await page.locator('[data-part="selected-name"]').textContent()).not.toContain('h2');
       await page.locator('[data-action="figma-use-element"]').click();
       await page.locator('[data-part="figma-question-card"]').waitFor({ state: 'detached' });
       const savedLayer = Object.values(store.readLayers().layers)[0];
-      expect(savedLayer?.match?.code?.selector).toBe('section > div:nth-of-type(1)');
+      expect(savedLayer?.match?.code?.selector).toBe('.plan');
+      expect(savedLayer?.match?.code?.component).toBe('PlanCard');
+      expect(savedLayer?.match?.code?.selector).not.toContain('nth-of-type');
       expect(savedLayer?.match?.code?.selector).not.toContain('h2');
 
       // 1. Update rule on Drift opens Figma dialog cleanly (unconditional, no conditional skip)
@@ -642,6 +644,55 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       expect(await changeBtn.textContent()).toContain('Change match');
     } finally {
       await ctx2.close();
+    }
+  });
+
+  it('Point at it saves a stable selector so reordering a sibling does not break the match', async () => {
+    const dir = tempProject();
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+
+    const store = new FigmaStore(dir);
+    store.importFrame(makePayload(24), { now: '2026-12-01T10:00:00.000Z', role: 'Designer' });
+
+    const bridge = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => bundle });
+    bridges.push(bridge);
+
+    const { ctx, page } = await openWithBridge(bridge.url, bridge.figmaToken);
+    try {
+      await page.locator('[data-part="on-spec-pill"]').click();
+      await page.locator('[data-action="figma-point-element"]').click();
+      await page.locator('[data-part="pick-layer"]').waitFor();
+
+      // Click inside the second .plan card and widen with ArrowUp to the card itself (where positional nth-of-type(2) would break on reorder)
+      const secondPlanHeading = (await page.locator('main .plan h2').nth(1).boundingBox())!;
+      await page.mouse.click(secondPlanHeading.x + secondPlanHeading.width / 2, secondPlanHeading.y + secondPlanHeading.height / 2);
+      await page.locator('[data-part="figma-selected"]').waitFor();
+      await page.keyboard.press('ArrowUp');
+      await page.locator('[data-action="figma-use-element"]').click();
+      await page.locator('[data-part="figma-question-card"]').waitFor({ state: 'detached' });
+
+      const savedLayer = Object.values(store.readLayers().layers)[0];
+      expect(savedLayer?.match?.code?.selector).toBe('.plan');
+      expect(savedLayer?.match?.code?.component).toBe('PlanCard');
+      expect(savedLayer?.match?.code?.selector).not.toContain('nth-of-type');
+
+      // Reorder siblings and insert a brand new <div> before the cards inside <section>
+      await page.evaluate(() => {
+        const section = document.querySelector('main section')!;
+        const plans = Array.from(section.querySelectorAll('.plan'));
+        const extra = document.createElement('div');
+        extra.textContent = 'Promo banner';
+        section.insertBefore(extra, plans[0]!);
+        section.insertBefore(plans[1]!, plans[0]!);
+      });
+
+      await page.locator('[data-tab="on-spec"]').click();
+      await page.locator('[data-action="check-now"]').click();
+      await expect.poll(async () => page.locator('[data-part="on-spec-row"]').count()).toBeGreaterThanOrEqual(2);
+      const rowTexts = await page.locator('[data-part="on-spec-row"]').allTextContents();
+      expect(rowTexts.filter(t => t.includes('PlanCard') && t.includes('Imported from Figma')).length).toBe(2);
+    } finally {
+      await ctx.close();
     }
   });
 });
