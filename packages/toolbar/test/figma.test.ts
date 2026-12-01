@@ -917,4 +917,65 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       await ctx.close();
     }
   });
+
+  it('shows Back in Figma with accepted chip in Figma tab until next import even when nothing else is waiting', async () => {
+    const dir = tempProject();
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+
+    const store = new FigmaStore(dir);
+    const basePayload: FigmaImportPayload = {
+      figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Sample UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '10:1', name: 'Hero Section', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 16 } },
+        { id: '10:10', parentId: '10:1', name: 'Plan Card', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 12, padding: [24, 24, 24, 24] } },
+        { id: '10:11', parentId: '10:10', name: 'Title', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 18 } }
+      ],
+      variables: []
+    };
+    store.importFrame(basePayload, {
+      codeCandidates: [{ name: 'PlanCard', file: 'src/PlanCard.tsx' }],
+      now: '2026-12-01T10:00:00.000Z',
+      role: 'Designer'
+    });
+
+    // Delete in Figma -> re-import -> Needs a match
+    const deletedPayload: FigmaImportPayload = {
+      figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Sample UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [{ id: '10:1', name: 'Hero Section', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 16 } }],
+      variables: []
+    };
+    store.importFrame(deletedPayload, { now: '2026-12-01T11:00:00.000Z', role: 'Designer' });
+
+    // Undo delete in Figma (no other changes -> 0 pending items) -> re-import
+    const cleanRestore = store.importFrame(basePayload, { now: '2026-12-01T11:30:00.000Z', role: 'Designer' });
+    expect(cleanRestore.diffItems.some(i => i.group === 'back-in-figma' && i.decision === 'accepted')).toBe(true);
+    expect(store.getStatus().pendingDiffCount).toBe(0);
+
+    const bridge = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => bundle });
+    bridges.push(bridge);
+
+    const { ctx, page } = await openWithBridge(bridge.url, bridge.figmaToken);
+    try {
+      await page.locator('[data-part="on-spec-pill"]').click();
+      await page.locator('[data-tab="figma"]').click();
+
+      const backGroup = page.locator('[data-group="back-in-figma"]');
+      await backGroup.waitFor();
+      const text = await backGroup.textContent();
+      expect(text).toContain('Back in Figma: Plan Card (same Figma ID)');
+      expect(await backGroup.locator('.fg-chip').textContent()).toBe('accepted');
+
+      // Next clean import clears it
+      store.importFrame(basePayload, { now: '2026-12-01T12:00:00.000Z', role: 'Designer' });
+      await page.reload();
+      await page.locator('[data-part="on-spec-pill"]').click();
+      await page.locator('[data-tab="figma"]').click();
+      await page.locator('[data-part="figma-panel"]').waitFor();
+      expect(await page.locator('[data-group="back-in-figma"]').count()).toBe(0);
+    } finally {
+      await ctx.close();
+    }
+  });
 });

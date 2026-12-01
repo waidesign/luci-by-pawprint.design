@@ -1052,15 +1052,20 @@ describe('FigmaStore', () => {
     // Still has pending diff because components-changed is pending
     expect(store.readPendingDiff()?.items.some(i => i.decision === 'pending')).toBe(true);
 
-    // 3b. Re-orphan and restore cleanly with 0 pending changes -> finalizes snapshot & clears figma-pending.json
+    // 3b. Re-orphan and restore cleanly with 0 pending changes -> finalizes snapshot, keeps Back in Figma visible until next import
     store.importFrame(deletedPayload, { now: '2026-12-01T12:00:00.000Z', role: 'Designer' });
     expect(store.readLayers().layers[cardKey]?.status).toBe('orphaned');
     const cleanRestore = store.importFrame(basePayload, { now: '2026-12-01T12:30:00.000Z', role: 'Designer' });
     expect(cleanRestore.questionsCount).toBe(0);
     expect(cleanRestore.diffItems.some(i => i.group === 'back-in-figma' && i.title === 'Back in Figma: Stat Card (same Figma ID)' && i.decision === 'accepted')).toBe(true);
     expect(store.getStatus().orphanedCount).toBe(0);
+    expect(store.getStatus().pendingDiffCount).toBe(0);
     expect(store.readLayers().layers[cardKey]?.status).toBe('matched');
     expect(store.readLayers().layers[cardKey]?.preOrphanStatus).toBeUndefined();
+    expect(store.readPendingDiff()?.items.some(i => i.group === 'back-in-figma' && i.decision === 'accepted')).toBe(true);
+
+    // Subsequent clean import with no diff clears figma-pending.json
+    store.importFrame(basePayload, { now: '2026-12-01T12:35:00.000Z', role: 'Designer' });
     expect(store.readPendingDiff()).toBeNull();
   });
 

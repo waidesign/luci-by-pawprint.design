@@ -814,14 +814,15 @@ export class FigmaStore {
             filePath: this.snapshotPath(fileKey, frameId),
             content: `${JSON.stringify(validSnap, null, 2)}\n`
           });
-        } else {
+        }
+        if (diff.items.length > 0) {
           const validDiff = figmaPendingDiffSchema.parse(diff);
           pendingWrites.push({ filePath: this.pendingFile, content: `${JSON.stringify(validDiff, null, 2)}\n` });
         }
 
         if (!dryRun) {
           this.commitAtomicWrites(pendingWrites);
-          if (remainingPending === 0) {
+          if (diff.items.length === 0) {
             this.clearPendingDiff();
           }
         }

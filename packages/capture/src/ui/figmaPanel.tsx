@@ -443,7 +443,7 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
         <section class="fg-section" data-part="figma-diff-section">
           <div class="fg-section-head">
             <h3 class="fg-section-title">
-              <span>Re-import diff ({pendingItems.length} to review)</span>
+              <span>{pendingItems.length > 0 ? `Re-import diff (${pendingItems.length} to review)` : 'Re-import diff'}</span>
             </h3>
             {acceptEligibleItems.length > 1 && callbacks.onDecideDiff && (
               <button
