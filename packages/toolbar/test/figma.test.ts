@@ -782,7 +782,11 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       await page.reload();
       await page.locator('[data-part="on-spec-pill"]').click();
       await page.locator('[data-tab="on-spec"]').click();
-      await page.locator('[data-part="on-spec-row"][data-spec-state="no-rule"]').first().waitFor();
+      const orphanedRow = page.locator('[data-part="on-spec-row"][data-spec-state="no-rule"]').first();
+      await orphanedRow.waitFor();
+      // Item 3: Needs a match row shows "Open Figma questions" instead of "Add a rule?"
+      expect(await orphanedRow.locator('[data-action="add-rule"]').count()).toBe(0);
+      expect(await orphanedRow.locator('[data-action="open-figma-questions"]').textContent()).toContain('Open Figma questions');
       // Clicking Re-check must NOT drop the No rule row
       await page.locator('[data-action="check-now"]').click();
       await page.waitForTimeout(350);

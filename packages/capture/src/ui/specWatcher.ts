@@ -1017,7 +1017,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
               fixRounds: 0,
               needsHuman: false,
               reason: 'missing-rule',
-              matchedRuleFile: undefined,
+              matchedRuleFile: prev.ruleFile ?? prev.matchedRuleFile,
               hadRule: true,
               note: undefined,
               excuse: null
@@ -1041,7 +1041,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
               fixRounds: 0,
               needsHuman: false,
               reason: 'missing-rule',
-              matchedRuleFile: undefined,
+              matchedRuleFile: prev.ruleFile ?? prev.matchedRuleFile,
               hadRule: true,
               note: undefined,
               excuse: null

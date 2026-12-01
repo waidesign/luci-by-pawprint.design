@@ -586,18 +586,45 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
     const isAmbiguous = comp.state === 'no-rule' && comp.reason === 'ambiguous-rule';
     const hasWaitingFigmaQuestions = (figma?.questions.length ?? 0) > 0;
     const normLabel = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const compNorm = normLabel(comp.name);
     const figmaRules = figma?.status.matchedRules ?? [];
     const figmaCandidate = !figmaMatched && figma
       ? figmaRules.find(
           m => (candidateRuleKey && normalizeRuleKey(m.ruleFile) === candidateRuleKey) || (Boolean(m.selector) && m.selector === comp.selector)
         ) ?? (isAmbiguous
           ? figmaRules.find(
-              m => normLabel(m.component ?? '') === normLabel(comp.name) || normLabel(m.label) === normLabel(comp.name)
+              m => normLabel(m.component ?? '') === compNorm || normLabel(m.label) === compNorm
             ) ?? null
           : null)
       : null;
+    const pendingNeedsMatch = figma?.pendingDiff?.items.filter(i => i.decision === 'pending' && i.group === 'needs-match') ?? [];
+    const waitingFigmaRule = figmaCandidate && (figmaCandidate.status === 'orphaned' || figmaCandidate.status === 'unmatched')
+      ? figmaCandidate
+      : figmaRules.find(m =>
+          (m.status === 'orphaned' || m.status === 'unmatched') && (
+            (candidateRuleKey && normalizeRuleKey(m.ruleFile) === candidateRuleKey) ||
+            (Boolean(m.selector) && m.selector === comp.selector) ||
+            (compNorm.length > 0 && (normLabel(m.component ?? '') === compNorm || normLabel(m.label) === compNorm))
+          )
+        ) ?? null;
     const isWidthNotChecked = comp.reason === 'width-not-checked';
     const isLowConfidenceFigma = comp.state === 'no-rule' && comp.reason === 'low-confidence-match' && figmaCandidate !== null;
+    const waitingLayerKey = waitingFigmaRule?.layerKey ?? null;
+    const figmaLayerIsMatched = figmaCandidate !== null && figmaCandidate.status === 'matched';
+    const hasRowWaitingFigma = Boolean(
+      waitingFigmaRule ||
+      (!figmaLayerIsMatched && (
+        pendingNeedsMatch.some(i =>
+          (i.ruleFile && candidateRuleKey && normalizeRuleKey(i.ruleFile) === candidateRuleKey) ||
+          (compNorm.length >= 3 && normLabel(i.title.replace(/^Needs a match:\s*/i, '')) === compNorm)
+        ) ||
+        (figma?.questions ?? []).some(q =>
+          (waitingLayerKey && q.targetId.split(',').includes(waitingLayerKey)) ||
+          (compNorm.length >= 3 && normLabel(q.prompt).includes(compNorm))
+        )
+      ))
+    );
+    const showOpenFigmaQuestions = comp.state === 'no-rule' && !isLowConfidenceFigma && (hasRowWaitingFigma || (isAmbiguous && hasWaitingFigmaQuestions));
     const noRuleReasonText = comp.note
       || (comp.reason && comp.reason !== 'excused' ? SPEC_REASON_MESSAGES[comp.reason] : 'No saved rule matches this component.');
     const challenge = getRuleChallengeStatus(meta);
@@ -869,42 +896,40 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
         {comp.state === 'no-rule' && !isWidthNotChecked && (
           <div class="os-actions">
             <span class="os-sub" data-part="no-rule-reason">{noRuleReasonText}</span>
-            {isAmbiguous ? (
-              hasWaitingFigmaQuestions ? (
-                <button
-                  type="button"
-                  class="btn-secondary btn-sm btn-with-ico"
-                  data-action="open-figma-questions"
-                  disabled={busy}
-                  onClick={() => {
-                    setSelectedPinId(null);
-                    setOpen(true);
-                    setPanelTab('figma');
-                  }}
-                >
-                  <Icon icon={IconFigmaDiff} size="compact" />
-                  <span>Open Figma questions</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  class="btn-secondary btn-sm btn-with-ico"
-                  data-action="change-figma-match"
-                  {...(figmaCandidate ? { 'data-layer-key': figmaCandidate.layerKey } : {})}
-                  disabled={busy || (!figmaCandidate && figmaRules.length === 0) || !callbacks.onStartFigmaPicker || !callbacks.onChangeFigmaMatch}
-                  onClick={() => {
-                    if (figmaCandidate) {
-                      startChangeMatchPicker(figmaCandidate);
-                    } else if (figmaRules.length > 0) {
-                      setChosenFigmaLayerKey('');
-                      setActiveAction({ id: comp.id, kind: 'choose-figma-rule' });
-                    }
-                  }}
-                >
-                  <Icon icon={IconSelect} size="compact" />
-                  <span>Change match</span>
-                </button>
-              )
+            {showOpenFigmaQuestions ? (
+              <button
+                type="button"
+                class="btn-secondary btn-sm btn-with-ico"
+                data-action="open-figma-questions"
+                disabled={busy}
+                onClick={() => {
+                  setSelectedPinId(null);
+                  setOpen(true);
+                  setPanelTab('figma');
+                }}
+              >
+                <Icon icon={IconFigmaDiff} size="compact" />
+                <span>Open Figma questions</span>
+              </button>
+            ) : isAmbiguous ? (
+              <button
+                type="button"
+                class="btn-secondary btn-sm btn-with-ico"
+                data-action="change-figma-match"
+                {...(figmaCandidate ? { 'data-layer-key': figmaCandidate.layerKey } : {})}
+                disabled={busy || (!figmaCandidate && figmaRules.length === 0) || !callbacks.onStartFigmaPicker || !callbacks.onChangeFigmaMatch}
+                onClick={() => {
+                  if (figmaCandidate) {
+                    startChangeMatchPicker(figmaCandidate);
+                  } else if (figmaRules.length > 0) {
+                    setChosenFigmaLayerKey('');
+                    setActiveAction({ id: comp.id, kind: 'choose-figma-rule' });
+                  }
+                }}
+              >
+                <Icon icon={IconSelect} size="compact" />
+                <span>Change match</span>
+              </button>
             ) : isLowConfidenceFigma && figmaCandidate ? (
               <button
                 type="button"
