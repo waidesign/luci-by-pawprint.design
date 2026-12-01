@@ -5,7 +5,7 @@
  */
 import { z } from 'zod';
 import { REVIEWER_ROLES, type ReviewerRole } from '../feedback/schema.js';
-import { CHECK_KINDS, type CheckDifference, type CheckResult } from './check.js';
+import { CHECK_KINDS, pairPartsByPositionAndKind, type CheckDifference, type CheckResult } from './check.js';
 import type { ComponentSpec } from './read.js';
 import { RULE_ORIGINS, type RuleOrigin } from './schema.js';
 
@@ -219,8 +219,14 @@ export function evaluateSpecVerdict(input: EvaluateVerdictInput): EvaluatedVerdi
     const builtContainer = normalizeTag(input.built.parts[0]?.element);
     if (!compatibleContainerTags(designContainer, builtContainer)) {
       const requiredParts = input.design.parts.filter(p => !p.optional);
-      const builtPartNames = new Set(input.built.parts.map(p => p.part));
-      const matchedParts = requiredParts.filter(p => builtPartNames.has(p.part)).length;
+      let matchedParts = 0;
+      if (input.design.meta.origin === 'figma') {
+        const paired = pairPartsByPositionAndKind(requiredParts, input.built.parts);
+        matchedParts = paired.pairs.length;
+      } else {
+        const builtPartNames = new Set(input.built.parts.map(p => p.part));
+        matchedParts = requiredParts.filter(p => builtPartNames.has(p.part)).length;
+      }
       const overlap = requiredParts.length > 0 ? matchedParts / requiredParts.length : 0;
       if (overlap < 0.5 || (requiredParts.length <= 1 && input.result.matches.length === 0)) {
         return {
@@ -393,9 +399,12 @@ export function formatAgentSummaryLine(stateOrComponents: Pick<SpecTaskState, 'c
 }
 
 /** Concise drift description: "padding 14px, rule says 16px (--space-4)". */
-export function formatDriftDetail(diff: Pick<SpecDifference, 'part' | 'state' | 'property' | 'expected' | 'actual' | 'width' | 'comment'>): string {
+export function formatDriftDetail(diff: Pick<SpecDifference, 'kind' | 'part' | 'state' | 'property' | 'expected' | 'actual' | 'width' | 'comment'>): string {
   const widthPrefix = diff.width ? `[${diff.width}px] ` : '';
   const statePrefix = diff.state ? `${diff.state} ` : '';
+  if (diff.kind === 'part' && diff.property === 'structure') {
+    return `${widthPrefix}${diff.comment}`;
+  }
   if (diff.expected && diff.actual && diff.property) {
     return `${widthPrefix}${statePrefix}${diff.property} ${diff.actual}, rule says ${diff.expected}`;
   }

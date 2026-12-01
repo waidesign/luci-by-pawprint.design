@@ -360,39 +360,171 @@ function compareAccessibility(design: SpecCheck[], built: SpecCheck[], out: Chec
   }
 }
 
+const INLINE_TEXT_RANGE_EL = /^(?:em|i|strong|b|u|s|del|ins|mark|small|sub|sup|abbr|cite|q|time)(?:\s|\(|$)/i;
+const VISIBLE_WRAPPER_STYLE_RE = /^(?:background|background-color|background-image|border|border-(?:top|right|bottom|left)(?:-(?:width|style|color))?|border-width|border-style|border-color|border-radius|border-(?:top|bottom)-(?:left|right)-radius|box-shadow|opacity)$/;
+
+export type PartKind = 'container' | 'text' | 'icon' | 'image' | 'field' | 'action' | 'link' | 'item' | 'other';
+
+export interface PartLike {
+  part: string;
+  element: string;
+  styles: readonly { property: string; value: string | { computed: string } }[];
+}
+
+export function classifyPartKind(p: Pick<PartLike, 'part' | 'element'>): PartKind {
+  if (p.part === 'container') return 'container';
+  const base = p.part.replace(/-\d+$/, '');
+  const el = p.element.trim().toLowerCase();
+  if (base === 'icon' || /^svg(?:\s|\(|$)/.test(el)) return 'icon';
+  if (base === 'image' || /^(?:img|picture|image|video|canvas)(?:\s|\(|$)/.test(el)) return 'image';
+  if (base === 'field' || /^(?:input|select|textarea)(?:\s|\(|$)/.test(el)) return 'field';
+  if (base === 'action' || /^button(?:\s|\(|$)/.test(el)) return 'action';
+  if (base === 'link' || /^a(?:\s|\(|$)/.test(el)) return 'link';
+  if (base === 'item' || /^li(?:\s|\(|$)/.test(el)) return 'item';
+  if (
+    el === 'text'
+    || /\(text\)/.test(el)
+    || /^(?:span|p|h[1-6]|label|code|pre|kbd|blockquote|figcaption|dt|dd)(?:\s|\(|$)/.test(el)
+    || ['heading', 'description', 'label', 'code'].includes(base)
+  ) {
+    return 'text';
+  }
+  if (
+    /^(?:div|section|article|main|aside|header|footer|nav|ul|ol|figure|dialog)(?:\s|\(|$)/.test(el)
+    || /\((?:flex|box|frame|group|component|instance|section)\)/.test(el)
+  ) {
+    return 'container';
+  }
+  return 'other';
+}
+
+function isUnstyledWrapperDiv(p: PartLike): boolean {
+  if (p.part === 'container') return false;
+  if (classifyPartKind(p) !== 'container') return false;
+  if (!/^div(?:\s|\(|$)/i.test(p.element.trim())) return false;
+  for (const s of p.styles) {
+    if (!VISIBLE_WRAPPER_STYLE_RE.test(s.property)) continue;
+    const val = typeof s.value === 'string' ? s.value : s.value.computed;
+    if (!isNothingStyleValue(s.property, val)) return false;
+  }
+  return true;
+}
+
+export interface PartPairingResult<D extends PartLike, B extends PartLike> {
+  pairs: { want: D; have: B }[];
+  unmatchedDesign: D[];
+  unmatchedBuilt: B[];
+}
+
+/**
+ * Pair Figma design parts with target parts: exact part-name matches first, then in order
+ * within each part kind (`container`, `text`, `icon`, ...). Unmatched non-root wrapper `div`s
+ * without visible styles are skipped cleanly.
+ */
+export function pairPartsByPositionAndKind<D extends PartLike, B extends PartLike>(
+  designParts: readonly D[],
+  builtParts: readonly B[]
+): PartPairingResult<D, B> {
+  const usedD = new Set<number>();
+  const usedB = new Set<number>();
+  const pairs: { want: D; have: B }[] = [];
+
+  // 1. Exact part-name agreement wins first
+  designParts.forEach((want, di) => {
+    const bi = builtParts.findIndex((have, idx) => !usedB.has(idx) && have.part === want.part);
+    if (bi !== -1) {
+      usedD.add(di);
+      usedB.add(bi);
+      pairs.push({ want, have: builtParts[bi]! });
+    }
+  });
+
+  // 2. Remaining parts paired in order within each kind (excluding inline text-formatting spans)
+  const remD = designParts
+    .map((p, idx) => ({ p, idx }))
+    .filter(x => !usedD.has(x.idx) && !INLINE_TEXT_RANGE_EL.test(x.p.element));
+  const remB = builtParts
+    .map((p, idx) => ({ p, idx }))
+    .filter(x => !usedB.has(x.idx) && !INLINE_TEXT_RANGE_EL.test(x.p.element));
+
+  const builtQueues = new Map<PartKind, { p: B; idx: number }[]>();
+  for (const b of remB) {
+    const kind = classifyPartKind(b.p);
+    const list = builtQueues.get(kind) ?? [];
+    list.push(b);
+    builtQueues.set(kind, list);
+  }
+
+  for (const d of remD) {
+    const kind = classifyPartKind(d.p);
+    const q = builtQueues.get(kind);
+    if (q && q.length > 0) {
+      const b = q.shift()!;
+      usedD.add(d.idx);
+      usedB.add(b.idx);
+      pairs.push({ want: d.p, have: b.p });
+    }
+  }
+
+  const unmatchedDesign = remD
+    .filter(d => !usedD.has(d.idx) && !isUnstyledWrapperDiv(d.p))
+    .map(d => d.p);
+  const unmatchedBuilt = remB
+    .filter(b => !usedB.has(b.idx) && !isUnstyledWrapperDiv(b.p))
+    .map(b => b.p);
+
+  return { pairs, unmatchedDesign, unmatchedBuilt };
+}
+
 /** Compare a built component (its file, read) with its design file (read). */
 export function checkComponent(design: ComponentSpec, built: ComponentSpec, options: CheckOptions = {}): CheckResult {
   const out: CheckResult = { design: { name: design.meta.name, type: design.meta.type, source: design.meta.source }, matches: [], differences: [] };
   const isFigma = design.meta.origin === 'figma';
-  const builtParts = new Map(built.parts.map(p => [p.part, p]));
   const both = new Set<string>();
-  const INLINE_TEXT_RANGE_EL = /^(?:em|i|strong|b|u|s|del|ins|mark|small|sub|sup|abbr|cite|q|time)(?:\s|\(|$)/i;
-  for (const want of design.parts) {
-    const have = builtParts.get(want.part);
-    if (!have) {
-      if (INLINE_TEXT_RANGE_EL.test(want.element)) continue;
+  const stripFigmaSizes = (part: SpecPart): SpecPart =>
+    isFigma ? { ...part, styles: part.styles.filter(s => s.property !== 'width' && s.property !== 'height') } : part;
+
+  if (isFigma) {
+    const { pairs, unmatchedDesign, unmatchedBuilt } = pairPartsByPositionAndKind(design.parts, built.parts);
+    if (unmatchedDesign.length > 0 || unmatchedBuilt.length > 0) {
+      const describeParts = (list: readonly SpecPart[]) =>
+        list.map(p => `${p.part} (${classifyPartKind(p)})`).join(', ') || 'none';
       out.differences.push({
-        kind: 'part', part: want.part, property: 'part', expected: want.element, actual: 'none',
-        comment: `The design has ${article(want.part)} ${want.part} (${want.element})${want.optional ? ', optional' : ''}; the built one has none.`, priority: want.optional ? 'low' : 'medium'
+        kind: 'part',
+        part: 'container',
+        property: 'structure',
+        expected: unmatchedDesign.length > 0 ? describeParts(unmatchedDesign) : 'none',
+        actual: unmatchedBuilt.length > 0 ? describeParts(unmatchedBuilt) : 'none',
+        comment: `Structure differs: design has extra ${describeParts(unmatchedDesign)}; built has extra ${describeParts(unmatchedBuilt)}.`,
+        priority: 'medium'
       });
-      continue;
     }
-    both.add(want.part);
-    // Figma FIXED frame dimensions are reference info only so responsive builds do not produce false Drift (Brief 02).
-    const wantForCompare = isFigma
-      ? { ...want, styles: want.styles.filter(s => s.property !== 'width' && s.property !== 'height') }
-      : want;
-    const haveForCompare = isFigma
-      ? { ...have, styles: have.styles.filter(s => s.property !== 'width' && s.property !== 'height') }
-      : have;
-    compareStyles(wantForCompare, haveForCompare, options, out);
-  }
-  for (const extra of built.parts.filter(p => !design.parts.some(d => d.part === p.part))) {
-    if (INLINE_TEXT_RANGE_EL.test(extra.element)) continue;
-    out.differences.push({
-      kind: 'part', part: extra.part, property: 'part', expected: 'none', actual: extra.element,
-      comment: `The built one has ${article(extra.part)} ${extra.part} (${extra.element}) that the design does not have.`, priority: 'low'
-    });
+    for (const { want, have } of pairs) {
+      both.add(want.part);
+      compareStyles(stripFigmaSizes(want), stripFigmaSizes({ ...have, part: want.part }), options, out);
+    }
+  } else {
+    const builtParts = new Map(built.parts.map(p => [p.part, p]));
+    for (const want of design.parts) {
+      const have = builtParts.get(want.part);
+      if (!have) {
+        if (INLINE_TEXT_RANGE_EL.test(want.element)) continue;
+        out.differences.push({
+          kind: 'part', part: want.part, property: 'part', expected: want.element, actual: 'none',
+          comment: `The design has ${article(want.part)} ${want.part} (${want.element})${want.optional ? ', optional' : ''}; the built one has none.`, priority: want.optional ? 'low' : 'medium'
+        });
+        continue;
+      }
+      both.add(want.part);
+      compareStyles(want, have, options, out);
+    }
+    for (const extra of built.parts.filter(p => !design.parts.some(d => d.part === p.part))) {
+      if (INLINE_TEXT_RANGE_EL.test(extra.element)) continue;
+      out.differences.push({
+        kind: 'part', part: extra.part, property: 'part', expected: 'none', actual: extra.element,
+        comment: `The built one has ${article(extra.part)} ${extra.part} (${extra.element}) that the design does not have.`, priority: 'low'
+      });
+    }
   }
   for (const want of design.states) compareState(want, built.states.find(s => s.state === want.state), both, options, out);
   compareMotion(design.motion, built.motion, both, options, out);

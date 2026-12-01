@@ -338,4 +338,91 @@ method: measured
       { property: 'line-height', value: '24px' }
     ]);
   });
+
+  it('pairs Figma parts by position and kind, skips unstyled wrapper divs, flags visible unmatched wrappers or count mismatches as one Structure differs', () => {
+    const mkCard = (origin: 'figma' | 'measured', anatomyLines: string[]) => spec(`---
+name: metric-card
+scope: component
+type: card
+source: ${origin === 'figma' ? 'https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv12' : 'http://127.0.0.1:3000/'}
+${origin === 'figma' ? 'origin: figma\n' : ''}captured: 2026-12-01
+method: ${origin === 'figma' ? 'imported' : 'measured'}
+---
+
+## Tokens
+- None.
+
+## Anatomy
+${anatomyLines.join('\n')}
+
+## States
+| State | Changes |
+| --- | --- |
+
+## Motion
+- None.
+`);
+
+    // 1. Figma named text parts pair by position & kind with built parts; unstyled wrapper metric-content is skipped
+    const figmaWithUnstyledWrapper = mkCard('figma', [
+      '- container — div (flex): display flex, flex-direction column, padding 32px',
+      '- metric-content — div (flex): display flex, flex-direction column, gap 8px',
+      '- metric-value — span (text): color #26372c, font-size 48px',
+      '- metric-label — span (text): color #1e1e1e, font-size 24px',
+      '- metric-description — span (text): color #404040, font-size 16px'
+    ]);
+    const builtCard = mkCard('measured', [
+      '- container — article: display flex, flex-direction column, padding 32px',
+      '- description — p: color #26372c, font-size 48px',
+      '- heading — h3: color #1e1e1e, font-size 24px',
+      '- description-2 — p: color #404040, font-size 16px'
+    ]);
+    expect(checkComponent(figmaWithUnstyledWrapper, builtCard).differences).toEqual([]);
+
+    // 2. Unmatched wrapper div with visible styles (background-color / border / radius / box-shadow / opacity) reports Structure differs
+    const figmaWithStyledWrapper = mkCard('figma', [
+      '- container — div (flex): padding 32px',
+      '- accent-box — div (flex): background-color #e1eae4, border-radius 8px',
+      '- metric-value — span (text): color #26372c, font-size 48px'
+    ]);
+    const builtOneText = mkCard('measured', [
+      '- container — article: padding 32px',
+      '- description — p: color #26372c, font-size 48px'
+    ]);
+    const styledRes = checkComponent(figmaWithStyledWrapper, builtOneText);
+    expect(styledRes.differences.filter(d => d.kind === 'part')).toHaveLength(1);
+    expect(styledRes.differences[0]?.comment).toContain('Structure differs');
+
+    // 3. Matching wrapper present on both sides pairs and compares styles normally
+    const builtWithStyledWrapper = mkCard('measured', [
+      '- container — article: padding 32px',
+      '- box — div: background-color #e1eae4, border-radius 12px',
+      '- description — p: color #26372c, font-size 48px'
+    ]);
+    const pairedWrapperRes = checkComponent(figmaWithStyledWrapper, builtWithStyledWrapper);
+    expect(pairedWrapperRes.differences.some(d => d.kind === 'part')).toBe(false);
+    expect(pairedWrapperRes.differences.some(d => d.part === 'accent-box' && d.property === 'border-radius')).toBe(true);
+
+    // 4. Count/kind mismatch reports ONE "Structure differs" while still comparing paired parts
+    const builtExtraAndDrift = mkCard('measured', [
+      '- container — article: padding 32px',
+      '- description — p: color #ff0000, font-size 48px',
+      '- heading — h3: color #1e1e1e, font-size 24px',
+      '- description-2 — p: color #404040, font-size 16px',
+      '- icon — svg: width 16px'
+    ]);
+    const mismatchRes = checkComponent(figmaWithUnstyledWrapper, builtExtraAndDrift);
+    expect(mismatchRes.differences.filter(d => d.kind === 'part')).toHaveLength(1);
+    expect(mismatchRes.differences.find(d => d.kind === 'part')?.comment).toContain('Structure differs');
+    expect(mismatchRes.differences.some(d => d.part === 'metric-value' && d.property === 'color')).toBe(true);
+
+    // 5. Non-Figma captured rules keep strict name matching
+    const capturedRule = mkCard('measured', [
+      '- container — div: padding 32px',
+      '- title — p: color #26372c'
+    ]);
+    const capturedRes = checkComponent(capturedRule, builtOneText);
+    expect(capturedRes.differences.some(d => d.property === 'part' && d.part === 'title')).toBe(true);
+    expect(capturedRes.differences.some(d => d.comment.includes('Structure differs'))).toBe(false);
+  });
 });
