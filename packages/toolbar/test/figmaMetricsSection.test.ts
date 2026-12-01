@@ -16,12 +16,12 @@ import { startBridge, type Bridge } from '../../cli/src/serve/bridge.js';
 const FILE_KEY = 'c2Udyeu6M7UTYFEfRX4RQx';
 const projects: string[] = [];
 
+/* Copied verbatim from E:\luci-figma-test (src/index.css + MetricsSection.css + MetricCard.css) — no added @media rules. */
 const METRICS_CSS = `
 :root {
   --color-forest-800: #26372c;
   --color-forest-100: #e1eae4;
   --color-moss-100: #ebf0e3;
-  --color-moss-800: #14532d;
   --color-neutral-100: #edf1ee;
   --color-tailwind-slate-50: #f8fafc;
   --color-tailwind-neutral-700: #404040;
@@ -47,10 +47,27 @@ const METRICS_CSS = `
   --radius-lg: 24px;
 
   font-family: var(--font-family-body);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
-*, *::before, *::after { box-sizing: border-box; }
-body { margin: 0; }
-h2, h3, p { margin: 0; }
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+h2,
+h3,
+p {
+  margin: 0;
+}
 
 .metrics-section {
   display: flex;
@@ -65,6 +82,7 @@ h2, h3, p { margin: 0; }
   gap: 40px;
   width: 100%;
   max-width: 1280px;
+  overflow-wrap: break-word;
 }
 .metrics-section__intro {
   display: flex;
@@ -109,11 +127,6 @@ h2, h3, p { margin: 0; }
   min-width: 1px;
   max-width: 400px;
 }
-@media (max-width: 768px) {
-  .metrics-section { padding: 0 24px; }
-  .metrics-section__grid { flex-direction: column; align-items: stretch; }
-  .metrics-section__column, .metric-card--tall { max-width: none; }
-}
 .metric-card {
   display: flex;
   flex-direction: column;
@@ -136,7 +149,6 @@ h2, h3, p { margin: 0; }
 .metric-card--moss { background: var(--color-moss-100); }
 .metric-card--neutral { background: var(--color-neutral-100); }
 .metric-card--slate { background: var(--color-tailwind-slate-50); }
-.metric-card--moss-variant .metric-card__value { color: var(--color-moss-800); }
 .metric-card__content {
   display: flex;
   flex-direction: column;
@@ -197,7 +209,7 @@ function renderPageHtml(options: { reactFibers: boolean; mossTextVariant?: boole
 
   return `<!doctype html>
 <html>
-<head><meta charset="utf-8"><style>${METRICS_CSS}</style></head>
+<head><meta charset="utf-8"><style>${METRICS_CSS}${options.mossTextVariant ? '\n.metric-card--moss-variant .metric-card__value { color: #14532d; }' : ''}</style></head>
 <body>
   <div id="root">
     <section class="metrics-section">
@@ -287,7 +299,7 @@ function makeMetricsPayload(options: { mossValueHex?: string } = {}): FigmaImpor
     figma: { fileKey: FILE_KEY, frameNodeId: '30:544', fileLabel: 'Document' },
     read: { script: '1', tools: ['use_figma'] },
     nodes: [
-      { id: '30:544', name: 'Metrics Section', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 10, padding: [0, 80, 0, 80], primaryAlign: 'MIN', counterAlign: 'CENTER' } },
+      { id: '30:544', name: 'Metrics Section', type: 'FRAME', size: { width: 1440, height: 800, sizingH: 'FIXED', sizingV: 'FIXED' }, layout: { mode: 'VERTICAL', gap: 10, padding: [0, 80, 0, 80], primaryAlign: 'MIN', counterAlign: 'CENTER' } },
       { id: '30:4', parentId: '30:544', name: 'Content Container', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 40, primaryAlign: 'MIN', counterAlign: 'CENTER' } },
       { id: '30:5', parentId: '30:4', name: 'Intro Content', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 24, primaryAlign: 'MIN', counterAlign: 'CENTER' } },
       {
@@ -425,13 +437,16 @@ describe('MetricsSection Figma import regression (round 2)', { timeout: 90_000 }
       const metricRows = saved.components.filter(c => c.ruleFile === '.luci/design/figma-com.component.metric-card.design.md');
       const introRows = saved.components.filter(c => c.ruleFile === '.luci/design/figma-com.component.intro-content.design.md');
 
+      expect(saved.widths).toEqual([1440]);
       expect(metricRows).toHaveLength(4);
       expect(metricRows.every(r => r.name === 'MetricCard' && r.state === 'on-spec' && r.differences.length === 0)).toBe(true);
+      expect(metricRows.every(r => r.widthsChecked.length === 1 && r.widthsChecked[0] === 1440)).toBe(true);
       expect(metricRows.map(r => r.variant).sort()).toEqual(['variant-1', 'variant-2', 'variant-3', 'variant-4']);
 
       expect(introRows).toHaveLength(1);
       expect(introRows[0]?.name).toBe('intro-content');
       expect(introRows[0]?.state).toBe('on-spec');
+      expect(introRows[0]?.widthsChecked).toEqual([1440]);
       expect(introRows[0]?.differences).toEqual([]);
 
       await expect.poll(async () => page.locator('[data-part="on-spec-row"]').count()).toBe(5);
@@ -440,6 +455,8 @@ describe('MetricsSection Figma import regression (round 2)', { timeout: 90_000 }
       expect(rowText).toContain('intro-content');
       expect(rowText).toContain('Checked as variant-1');
       expect(rowText).toContain('Checked as variant-2');
+      expect(rowText).toContain('Checked at 1440px');
+      expect(rowText).not.toContain('375px');
 
       // 2. Production build case (no React component names): bind shared .metric-card selector -> still finds all 4 cards
       store.changeLayerMatch({ layerKey: `node:${FILE_KEY}:30:9`, selector: '.metric-card', role: 'Designer' });
@@ -459,6 +476,11 @@ describe('MetricsSection Figma import regression (round 2)', { timeout: 90_000 }
             c => c.id.endsWith('::/prod') && c.ruleFile === '.luci/design/figma-com.component.metric-card.design.md' && c.state === 'on-spec'
           ).length;
         }).toBe(4);
+        const cards = new SpecStore(dir).readState().components.filter(
+          c => c.id.endsWith('::/prod') && c.ruleFile === '.luci/design/figma-com.component.metric-card.design.md' && c.state === 'on-spec'
+        );
+        expect(cards).toHaveLength(4);
+        expect(cards.every(c => c.widthsChecked.length === 1 && c.widthsChecked[0] === 1440)).toBe(true);
       } finally {
         await ctxProd.close();
       }
@@ -498,7 +520,7 @@ describe('MetricsSection Figma import regression (round 2)', { timeout: 90_000 }
       const savedVar = new SpecStore(dirVar).readState();
       const cards = savedVar.components.filter(c => c.ruleFile === '.luci/design/figma-com.component.metric-card.design.md');
       expect(cards).toHaveLength(4);
-      expect(cards.every(c => c.state === 'on-spec' && c.differences.length === 0)).toBe(true);
+      expect(cards.every(c => c.state === 'on-spec' && c.differences.length === 0 && c.widthsChecked.length === 1 && c.widthsChecked[0] === 1440)).toBe(true);
     } finally {
       await ctxVar.close();
     }
