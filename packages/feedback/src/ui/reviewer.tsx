@@ -767,7 +767,7 @@ export function Reviewer(props: ReviewerProps) {
                 <p class="comment" style={{ margin: 0 }}>{openNote.note}</p>
                 <div class="row">
                   <button type="button" data-action="edit-review-note" onClick={() => { setEditingNoteId(openNote.id); setEditingText(openNote.note); }}>Edit</button>
-                  <button type="button" class="btn-danger" data-action="delete-review-note" onClick={() => deleteNote(openNote.id)}>Delete</button>
+                  <button type="button" class="btn-danger-text" data-action="delete-review-note" onClick={() => deleteNote(openNote.id)}>Delete</button>
                   <button type="button" onClick={() => setOpenNoteId(null)}>Close</button>
                 </div>
               </>

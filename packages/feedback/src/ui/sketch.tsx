@@ -273,7 +273,7 @@ export function Sketch(props: SketchProps) {
               <summary>This part</summary>
               <div class="row">
                 <button type="button" data-action="wf-split" disabled={selBlock.span < 2 || selRow.blocks.length >= 12} title="Two side by side: this one and a new one on its right" onClick={split}>Split in two</button>
-                <button class="btn-danger" type="button" data-action="wf-remove-block" onClick={removeBlock}>Remove</button>
+                <button class="btn-danger-text" type="button" data-action="wf-remove-block" onClick={removeBlock}>Remove</button>
               </div>
             </details>
             <details open data-section="wf-row">
@@ -290,7 +290,7 @@ export function Sketch(props: SketchProps) {
                 <button type="button" data-action="wf-row-up" disabled={rowIndex === 0} onClick={() => moveRow(-1)}>Move up</button>
                 <button type="button" data-action="wf-row-down" disabled={rowIndex === rows.length - 1} onClick={() => moveRow(1)}>Move down</button>
                 <button type="button" data-action="wf-row-below" onClick={() => addRow(selRow.id)}>+ Row below</button>
-                <button class="btn-danger" type="button" data-action="wf-remove-row" disabled={rows.length === 1} onClick={removeRow}>Remove row</button>
+                <button class="btn-danger-text" type="button" data-action="wf-remove-row" disabled={rows.length === 1} onClick={removeRow}>Remove row</button>
               </div>
             </details>
           </div>

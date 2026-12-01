@@ -2569,7 +2569,7 @@ export function Toolbar(props: ToolbarProps) {
                     {edited !== null && (
                       <span class="row">
                         <span class="dim" data-part="edited-note">Edited by hand. Units and colours no longer change it.</span>
-                        <button type="button" class="btn-danger" data-action="undo-edits" onClick={() => setEdited(null)}>Undo my edits</button>
+                        <button type="button" class="btn-danger-text" data-action="undo-edits" onClick={() => setEdited(null)}>Undo my edits</button>
                       </span>
                     )}
                   </div>

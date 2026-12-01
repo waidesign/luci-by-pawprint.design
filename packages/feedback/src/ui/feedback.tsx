@@ -1386,7 +1386,7 @@ function NoteDetails(props: {
           </button>
         )}
         <button type="button" data-action="edit" onClick={() => setEditing(true)}>Edit</button>
-        <button class="btn-danger" type="button" data-action="delete" onClick={() => void act(async () => { await backend.remove(item.ref); props.onClose?.(); })}>Delete</button>
+        <button class="btn-danger-text" type="button" data-action="delete" onClick={() => void act(async () => { await backend.remove(item.ref); props.onClose?.(); })}>Delete</button>
         {props.onClose && <button type="button" data-action="close-item" onClick={props.onClose}>Close</button>}
       </div>
     </div>
@@ -1457,7 +1457,7 @@ function NotesPanel(props: {
         {props.webhook && <button type="button" data-action="send-webhook" disabled={!props.scope.count} onClick={props.webhook.send}>Send to webhook</button>}
         <button type="button" data-action="mark-copied-done" disabled={!copied.length} title="You checked the agent's work on every copied note"
           onClick={() => void props.act(async () => { for (const i of copied) await props.backend.change(i.ref, { action: 'done' }); })}>Mark all copied as done ({copied.length})</button>
-        <button class="btn-danger" type="button" data-action="clear-done" disabled={!done.length} title="Delete the notes that are done" onClick={() => void props.act(() => props.backend.clear('done'))}>Clear done ({done.length})</button>
+        <button class="btn-danger-text" type="button" data-action="clear-done" disabled={!done.length} title="Delete the notes that are done" onClick={() => void props.act(() => props.backend.clear('done'))}>Clear done ({done.length})</button>
       </div>
       {props.webhook?.note && <p class="dim" data-part="webhook-note">{props.webhook.note}</p>}
     </>

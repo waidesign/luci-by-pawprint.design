@@ -132,6 +132,24 @@ describe('B-68: WCAG AA contrast & valid tokens', () => {
     }
   });
 
+  it('solid btn-danger is used only for final confirm buttons inside confirm cards, never one-step destructive triggers', () => {
+    const violations: string[] = [];
+    for (const dir of SURFACES) {
+      for (const file of files(dir)) {
+        if (!file.endsWith('.tsx')) continue;
+        const src = readFileSync(join(root, file), 'utf8');
+        const lines = src.split(/\r?\n/);
+        for (let i = 0; i < lines.length; i++) {
+          if (/\bbtn-danger\b(?!-text)/.test(lines[i]!)) {
+            const window = lines.slice(Math.max(0, i - 8), Math.min(lines.length, i + 4)).join('\n');
+            if (!/-confirm\b|confirm-unsave|confirm-card/.test(window)) violations.push(`${file}:${i + 1}`);
+          }
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
   it('exports approved Lucide paw-print icon as IconOnSpec', () => {
     expect(ICON_NAMES['on-spec']).toBe('paw-print');
     expect(IconOnSpec).toBeDefined();

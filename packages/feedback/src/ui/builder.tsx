@@ -532,7 +532,7 @@ export function Builder(props: BuilderProps) {
             Preview &amp; send to agent ({selectedItems.length})
           </button>
         )}
-        <button type="button" class="btn-danger" data-action="clear-builder" onClick={clearAll}>
+        <button type="button" class="btn-danger-text" data-action="clear-builder" onClick={clearAll}>
           Clear reviews
         </button>
       </div>

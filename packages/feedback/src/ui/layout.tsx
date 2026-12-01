@@ -540,7 +540,7 @@ export function Layout(props: LayoutProps) {
       <h2>New: {partName(ins.what)}</h2>
       <p class="dim" data-part="insert-where">{KIND_TEXT[ins.what.kind]}{ins.what.file ? ` · ${ins.what.file}` : ''}. Goes {POSITION_TEXT[ins.position]} {nameWithComponent(ins.anchor)}.</p>
       <div class="row">
-        <button class="btn-danger" type="button" data-action="remove-insert" onClick={() => { p.removeInsert(ins.id); selectInsert(null); bump(); }}>Remove</button>
+        <button class="btn-danger-text" type="button" data-action="remove-insert" onClick={() => { p.removeInsert(ins.id); selectInsert(null); bump(); }}>Remove</button>
         <button type="button" data-action="deselect" onClick={() => selectInsert(null)}>Pick another</button>
       </div>
       <label class="stack">
