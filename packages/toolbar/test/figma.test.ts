@@ -642,8 +642,48 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       const changeBtn = row.locator('[data-action="change-figma-match"]');
       await changeBtn.waitFor();
       expect(await changeBtn.textContent()).toContain('Change match');
+      expect(await changeBtn.getAttribute('title')).toBeNull();
     } finally {
       await ctx2.close();
+    }
+
+    // Case 3: Ambiguous row whose name matches NO Figma rule opens chooser with nothing preselected
+    specStore.saveVerdicts({
+      components: [
+        {
+          id: 'main > .plan::/',
+          name: 'UnrelatedSection',
+          selector: 'main > .plan',
+          page: 'http://127.0.0.1:3000/',
+          ruleFile: null,
+          state: 'no-rule',
+          checkedAt: '2026-12-01T10:06:00.000Z',
+          widthsChecked: [],
+          matches: 0,
+          differences: [],
+          fixRounds: 0,
+          needsHuman: false,
+          reason: 'ambiguous-rule',
+          note: 'More than one saved rule could match this component.'
+        }
+      ]
+    });
+    const { ctx: ctx3, page: page3 } = await openWithBridge(bridge.url, bridge.figmaToken);
+    try {
+      await page3.locator('[data-part="on-spec-pill"]').click();
+      const row = page3.locator('[data-part="on-spec-row"]').first();
+      await row.waitFor();
+      await row.locator('[data-action="change-figma-match"]').click();
+      const chooser = page3.locator('[data-part="choose-figma-rule-box"]');
+      await chooser.waitFor();
+      const radios = chooser.locator('[data-part="choose-figma-rule-option"]');
+      expect(await radios.count()).toBeGreaterThan(0);
+      expect(await chooser.locator('[data-part="choose-figma-rule-option"]:checked').count()).toBe(0);
+      expect(await chooser.locator('[data-action="choose-figma-rule-confirm"]').isDisabled()).toBe(true);
+      await radios.first().check();
+      expect(await chooser.locator('[data-action="choose-figma-rule-confirm"]').isDisabled()).toBe(false);
+    } finally {
+      await ctx3.close();
     }
   });
 

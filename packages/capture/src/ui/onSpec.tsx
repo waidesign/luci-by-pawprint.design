@@ -195,7 +195,8 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
   const checkDoneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [whyOpenId, setWhyOpenId] = useState<string | null>(null);
-  const [activeAction, setActiveAction] = useState<{ id: string; kind: 'excuse' | 'update' | 'send-back' | 'remove' } | null>(null);
+  const [activeAction, setActiveAction] = useState<{ id: string; kind: 'excuse' | 'update' | 'send-back' | 'remove' | 'choose-figma-rule' } | null>(null);
+  const [chosenFigmaLayerKey, setChosenFigmaLayerKey] = useState<string>('');
   const [addedUndo, setAddedUndo] = useState<{ id: string; selector: string; ruleFile: string } | null>(null);
   const addedUndoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [excuseReason, setExcuseReason] = useState('');
@@ -585,13 +586,14 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
     const isAmbiguous = comp.state === 'no-rule' && comp.reason === 'ambiguous-rule';
     const hasWaitingFigmaQuestions = (figma?.questions.length ?? 0) > 0;
     const normLabel = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const figmaRules = figma?.status.matchedRules ?? [];
     const figmaCandidate = !figmaMatched && figma
-      ? figma.status.matchedRules.find(
+      ? figmaRules.find(
           m => (candidateRuleKey && normalizeRuleKey(m.ruleFile) === candidateRuleKey) || (Boolean(m.selector) && m.selector === comp.selector)
         ) ?? (isAmbiguous
-          ? figma.status.matchedRules.find(
+          ? figmaRules.find(
               m => normLabel(m.component ?? '') === normLabel(comp.name) || normLabel(m.label) === normLabel(comp.name)
-            ) ?? figma.status.matchedRules[0] ?? null
+            ) ?? null
           : null)
       : null;
     const isWidthNotChecked = comp.reason === 'width-not-checked';
@@ -864,7 +866,6 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                   type="button"
                   class="btn-secondary btn-sm btn-with-ico"
                   data-action="open-figma-questions"
-                  title="Review waiting Figma questions to resolve the duplicate match"
                   disabled={busy}
                   onClick={() => {
                     setSelectedPinId(null);
@@ -881,9 +882,15 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                   class="btn-secondary btn-sm btn-with-ico"
                   data-action="change-figma-match"
                   {...(figmaCandidate ? { 'data-layer-key': figmaCandidate.layerKey } : {})}
-                  title="Pick a specific matching element on the page for this rule"
-                  disabled={busy || !figmaCandidate || !callbacks.onStartFigmaPicker || !callbacks.onChangeFigmaMatch}
-                  onClick={() => { if (figmaCandidate) startChangeMatchPicker(figmaCandidate); }}
+                  disabled={busy || (!figmaCandidate && figmaRules.length === 0) || !callbacks.onStartFigmaPicker || !callbacks.onChangeFigmaMatch}
+                  onClick={() => {
+                    if (figmaCandidate) {
+                      startChangeMatchPicker(figmaCandidate);
+                    } else if (figmaRules.length > 0) {
+                      setChosenFigmaLayerKey('');
+                      setActiveAction({ id: comp.id, kind: 'choose-figma-rule' });
+                    }
+                  }}
                 >
                   <Icon icon={IconSelect} size="compact" />
                   <span>Change match</span>
@@ -955,6 +962,54 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 })}
               >
                 Keep as is (reviewed)
+              </button>
+            </div>
+          </div>
+        )}
+
+        {isEditingThis && activeAction?.kind === 'choose-figma-rule' && figmaRules.length > 0 && (
+          <div class="os-inline-box" data-part="choose-figma-rule-box">
+            <p class="os-sub">Choose a Figma rule to match this component to:</p>
+            <div class="os-role-choices" role="radiogroup" aria-label="Figma rules">
+              {figmaRules.map(rule => (
+                <label key={rule.layerKey} class="os-sub" style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+                  <input
+                    type="radio"
+                    name={`choose-figma-rule-${mode}-${comp.id}`}
+                    value={rule.layerKey}
+                    data-part="choose-figma-rule-option"
+                    checked={chosenFigmaLayerKey === rule.layerKey}
+                    onChange={() => setChosenFigmaLayerKey(rule.layerKey)}
+                  />
+                  <span>{rule.label} ({rule.ruleFile})</span>
+                </label>
+              ))}
+            </div>
+            <div class="os-actions">
+              <button
+                type="button"
+                class="btn-primary btn-sm"
+                data-action="choose-figma-rule-confirm"
+                disabled={busy || !chosenFigmaLayerKey}
+                onClick={() => {
+                  const chosen = figmaRules.find(r => r.layerKey === chosenFigmaLayerKey);
+                  if (!chosen) return;
+                  setActiveAction(null);
+                  setChosenFigmaLayerKey('');
+                  startChangeMatchPicker(chosen);
+                }}
+              >
+                Point at it
+              </button>
+              <button
+                type="button"
+                class="btn-ghost btn-sm"
+                onClick={() => {
+                  setActiveAction(null);
+                  setChosenFigmaLayerKey('');
+                }}
+              >
+                Cancel
               </button>
             </div>
           </div>
