@@ -1067,6 +1067,17 @@ export class FigmaStore {
     store.save(ruleFile, updated);
   }
 
+  private patchRuleFrontmatterOrigin(ruleFile: string, origin: 'figma' | 'manual'): void {
+    const store = new DesignStore(this.projectDir);
+    const content = store.read(ruleFile);
+    if (!content) return;
+    const normalized = content.replace(/\r\n/g, '\n');
+    const updated = /^origin:/m.test(normalized)
+      ? normalized.replace(/^origin:.*$/m, `origin: ${origin}`)
+      : normalized.replace(/^method:.*$/m, m => `${m}\norigin: ${origin}`);
+    store.save(ruleFile, updated);
+  }
+
   /**
    * Decide pending re-import diff items (accept, reject = create labelled local override,
    * keep-override, use-figma, remove-override, or rematch orphan).
@@ -1344,6 +1355,7 @@ export class FigmaStore {
               : undefined
           };
           if (existingTargetLayer && newKey !== item.targetKey && existingTargetLayer.match?.rule) {
+            this.patchRuleFrontmatterOrigin(existingTargetLayer.match.rule, 'manual');
             specStore.recordRuleCreated(existingTargetLayer.match.rule, {
               origin: 'manual',
               originDetail: `Manual rule after ${nextLabel} replaced its Figma match`,
@@ -1408,6 +1420,7 @@ export class FigmaStore {
         const oldLayer = layersFile.layers[item.targetKey];
         if (oldLayer) {
           if (oldLayer.match?.rule) {
+            this.patchRuleFrontmatterOrigin(oldLayer.match.rule, 'manual');
             specStore.recordRuleCreated(oldLayer.match.rule, {
               origin: 'manual',
               originDetail: `Kept as manual rule (was Figma ${oldLayer.label})`,

@@ -389,4 +389,68 @@ method: imported
     expect(res.nestedDirectFile).toBeNull();
     expect(res.cardDirectFile).toBe('figma-com.component.stat-card.design.md');
   });
+
+  it('specWatcher: no longer treats a figma-com.* rule converted to origin: manual as a Figma rule', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    await page.setContent(`
+      <article id="manual-card" style="width: 320px; height: 180px; padding: 16px; border-radius: 12px;">
+        <span>Metric</span>
+      </article>
+    `);
+    await page.addScriptTag({ content: bundle });
+
+    const manualMd = `---
+name: manual-card
+scope: component
+type: card
+source: https://www.figma.com/design/SampleFileKey12345678901
+selector: "#manual-card"
+captured: 2026-12-01
+method: imported
+origin: manual
+---
+
+## Tokens
+- --spacing-4: 24px
+
+## Anatomy
+- container — div: width 320px, height 180px, padding 24px (\`--spacing-4\`), border-radius 12px
+
+## States
+| State | Changes |
+| --- | --- |
+
+## Motion
+- None.
+`;
+
+    const verdict = await page.evaluate(async (md) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const api = (window as any).LuciCapture;
+      const el = document.querySelector('#manual-card')!;
+      const watcher = api.startSpecWatcher({
+        doc: document,
+        debounceMs: 50,
+        loadRules: async () => [{
+          file: 'figma-com.component.manual-card.design.md',
+          name: 'manual-card',
+          type: 'card',
+          markdown: md
+        }],
+        onVerdicts: () => {}
+      });
+      await watcher.run({ forceAll: true });
+      const v = watcher.verdictForElement(el);
+      watcher.stop();
+      return v;
+    }, manualMd);
+
+    await context.close();
+
+    expect(verdict?.state).toBe('drift');
+    const padDiff = verdict?.differences.find((d: { property: string }) => d.property === 'padding');
+    expect(padDiff).toBeDefined();
+    expect(padDiff?.comment).not.toContain('Figma rule');
+  });
 });

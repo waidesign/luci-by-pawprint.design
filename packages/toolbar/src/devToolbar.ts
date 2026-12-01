@@ -296,7 +296,8 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
       try {
         const markdown = await backend.readCapture(f.file);
         const figmaMatch = figmaByRule.get(f.file);
-        const isFigma = Boolean(figmaMatch) || /^origin:\s*figma\b/m.test(markdown) || /^figma-com\./i.test(f.file);
+        const mdOrigin = /^origin:\s*([a-z-]+)\b/m.exec(markdown)?.[1];
+        const isFigma = Boolean(figmaMatch) || mdOrigin === 'figma' || (!mdOrigin && /^figma-com\./i.test(f.file));
         out.push({
           file: f.file,
           name: f.name || f.file,
@@ -310,7 +311,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
               ...(figmaMatch.component ? { figmaComponent: figmaMatch.component } : {})
             } : {}),
             ...(unconfirmedTokens.length ? { unconfirmedTokens } : {})
-          } : {})
+          } : mdOrigin ? { origin: mdOrigin as SpecRuleFile['origin'] } : {})
         });
       } catch {
         // skip unreadable rule file

@@ -172,10 +172,22 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       await page.locator('[data-part="figma-remove-confirm-box"] button:has-text("Cancel")').click();
       expect(store.getStatus().orphanedCount).toBe(1);
 
-      // Resolving via "Keep as a manual rule" clears orphan status completely
+      // Resolving via "Keep as a manual rule" clears orphan status completely and updates rule origin to manual
       await nmGroup.locator('[data-action="figma-keep-manual"]').click();
       await page.locator('[data-part="figma-needs-match-actions"]').waitFor({ state: 'detached' });
       expect(store.getStatus().orphanedCount).toBe(0);
+
+      // Switch back to On spec -> no longer tagged "Imported from Figma", and Update rule opens normal manual flow
+      await page.locator('[data-tab="on-spec"]').click();
+      const manualRow = page.locator('[data-part="on-spec-row"]').first();
+      await manualRow.waitFor();
+      const manualRowText = await manualRow.textContent();
+      expect(manualRowText).not.toContain('Imported from Figma');
+      expect(manualRowText).not.toContain('No rule');
+      await manualRow.locator('[data-action="update-rule-open"]').click();
+      expect(await page.locator('[data-part="figma-update-dialog"]').count()).toBe(0);
+      await page.locator('[data-action="update-rule-confirm"]').waitFor();
+      await page.locator('button:has-text("Cancel")').first().click();
 
       // Prohibited wording check across whole rendered surface
       const panelText = await page.locator('[data-part="on-spec-panel"]').textContent();

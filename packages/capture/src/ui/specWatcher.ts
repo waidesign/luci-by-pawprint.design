@@ -38,7 +38,7 @@ export interface SpecRuleFile {
   type: string;
   selector?: string;
   markdown: string;
-  origin?: 'capture' | 'figma' | 'authored';
+  origin?: 'capture' | 'figma' | 'manual' | 'update-rule' | 'authored';
   figmaStatus?: 'matched' | 'unmatched' | 'waiting-for-build' | 'skipped' | 'orphaned';
   figmaSelector?: string;
   figmaComponent?: string;
@@ -203,8 +203,12 @@ interface MatchedRule {
   ambiguous: boolean;
 }
 
-const isFigmaRule = (r: SpecRuleFile): boolean =>
-  r.origin === 'figma' || /^figma-com\./.test(r.file) || /^origin:\s*figma\b/m.test(r.markdown);
+const isFigmaRule = (r: SpecRuleFile): boolean => {
+  if (r.origin && r.origin !== 'figma') return false;
+  const mdOrigin = /^origin:\s*([a-z-]+)\b/m.exec(r.markdown)?.[1];
+  if (mdOrigin) return mdOrigin === 'figma';
+  return r.origin === 'figma' || /^figma-com\./.test(r.file);
+};
 
 const isUnboundFigmaRule = (r: SpecRuleFile): boolean =>
   isFigmaRule(r) && (r.figmaStatus === 'orphaned' || r.figmaStatus === 'unmatched' || r.figmaStatus === 'waiting-for-build' || r.figmaStatus === 'skipped');

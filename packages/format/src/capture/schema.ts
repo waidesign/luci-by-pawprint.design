@@ -467,8 +467,8 @@ export const componentSchema = z.object({
   /** Detected stack of the host site (v0.5). */
   stack: stackSchema.optional()
 }).superRefine((val, ctx) => {
-  if (val.meta.origin !== 'figma' && !val.meta.selector) {
-    ctx.addIssue({ code: 'custom', path: ['meta', 'selector'], message: 'selector is required unless origin is figma' });
+  if (val.meta.origin !== 'figma' && val.meta.origin !== 'manual' && !val.meta.selector) {
+    ctx.addIssue({ code: 'custom', path: ['meta', 'selector'], message: 'selector is required unless origin is figma or manual' });
   }
 });
 export type ComponentCapture = z.infer<typeof componentSchema>;
@@ -516,8 +516,8 @@ export const sectionSchema = z.object({
   /** Detected stack of the host site (v0.5). */
   stack: stackSchema.optional()
 }).superRefine((val, ctx) => {
-  if (val.meta.origin !== 'figma' && !val.meta.selector) {
-    ctx.addIssue({ code: 'custom', path: ['meta', 'selector'], message: 'selector is required unless origin is figma' });
+  if (val.meta.origin !== 'figma' && val.meta.origin !== 'manual' && !val.meta.selector) {
+    ctx.addIssue({ code: 'custom', path: ['meta', 'selector'], message: 'selector is required unless origin is figma or manual' });
   }
 });
 export type SectionCapture = z.infer<typeof sectionSchema>;

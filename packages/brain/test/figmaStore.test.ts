@@ -468,7 +468,13 @@ describe('FigmaStore', () => {
 
     store.decideDiff({ itemId: orphanItemA.id, action: 'manual', role: 'Designer' });
     expect(store.getStatus().orphanedCount).toBe(0);
-    expect(fs.existsSync(path.join(dir, '.luci', 'design', 'figma-com.component.stat-card.design.md'))).toBe(true);
+    const manualRulePath = path.join(dir, '.luci', 'design', 'figma-com.component.stat-card.design.md');
+    expect(fs.existsSync(manualRulePath)).toBe(true);
+    const manualMd = fs.readFileSync(manualRulePath, 'utf8');
+    expect(manualMd).toMatch(/^origin:\s*manual$/m);
+    const parsedManual = parseCapture(manualMd);
+    expect(parsedManual.ok).toBe(true);
+    if (parsedManual.ok) expect(parsedManual.value.meta.origin).toBe('manual');
     expect(new SpecStore(dir).listRulesMeta()['figma-com.component.stat-card.design.md']?.origin).toBe('manual');
 
     // Case B: Use this one (rematch) on an orphan -> rematches cleanly & clears orphan status
@@ -689,6 +695,9 @@ describe('FigmaStore', () => {
     expect(store.readLayers().layers[frame2LayerKey]?.match?.rule).toBe('figma-com.component.stat-card.design.md');
     expect(store.readLayers().layers[`node:${FILE_KEY}:30:10`]).toBeUndefined();
     expect(new SpecStore(dir).listRulesMeta()['figma-com.component.hero-banner.design.md']?.origin).toBe('manual');
+    const displacedMd = fs.readFileSync(path.join(dir, '.luci', 'design', 'figma-com.component.hero-banner.design.md'), 'utf8');
+    expect(displacedMd).toMatch(/^origin:\s*manual$/m);
+    expect(parseCapture(displacedMd).ok).toBe(true);
 
     store.decideDiff({
       itemId: tokOrphan!.id,
