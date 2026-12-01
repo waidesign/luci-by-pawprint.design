@@ -805,7 +805,13 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
               : err instanceof DesignError || err instanceof URIError
                 ? 400
                 : 500;
-      if (!res.headersSent) send(status, { error: err instanceof Error ? err.message : String(err) });
+      const code = err instanceof FigmaError ? err.code : undefined;
+      if (!res.headersSent) {
+        send(status, {
+          error: err instanceof Error ? err.message : String(err),
+          ...(code ? { code } : {})
+        });
+      }
     });
   });
 

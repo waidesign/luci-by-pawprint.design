@@ -609,4 +609,63 @@ describe('luci serve: the bridge (M6.3)', () => {
     expect(figmaState.json().questions.some((q: { kind: string }) => q.kind === 'code-moved')).toBe(true);
     expect(store.readLayers().layers['node:AbCdEfGhIjKlMnOpQrStUv12:30:10']?.status).toBe('unmatched');
   });
+
+  it('returns FIGMA_SWAP_CONFIRM_REQUIRED code on /figma/decide swap refusal until confirmSwap is sent', async () => {
+    const { dir } = await project();
+    const { FigmaStore } = await import('@luci-dev/brain');
+    const store = new FigmaStore(dir);
+
+    store.importFrame({
+      figma: { fileKey: 'AbCdEfGhIjKlMnOpQrStUv12', frameNodeId: '10:1', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '10:1', name: 'Metrics Frame', type: 'FRAME' },
+        { id: '30:10', parentId: '10:1', name: 'Stat Card', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 8 } },
+        { id: '30:11', parentId: '30:10', name: 'Stat Title', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } }
+      ],
+      variables: []
+    }, { codeCandidates: [{ name: 'StatCard', file: 'src/StatCard.tsx' }] });
+
+    store.importFrame({
+      figma: { fileKey: 'AbCdEfGhIjKlMnOpQrStUv12', frameNodeId: '20:1', fileLabel: 'Marketing UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '20:1', name: 'Hero Frame', type: 'FRAME' },
+        { id: '40:10', parentId: '20:1', name: 'Hero Banner', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 16 } },
+        { id: '40:11', parentId: '40:10', name: 'Hero Title', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 20 } }
+      ],
+      variables: []
+    }, { codeCandidates: [{ name: 'HeroBanner', file: 'src/HeroBanner.tsx' }] });
+
+    store.importFrame({
+      figma: { fileKey: 'AbCdEfGhIjKlMnOpQrStUv12', frameNodeId: '10:1', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '10:1', name: 'Metrics Frame', type: 'FRAME' },
+        { id: '40:10', parentId: '10:1', name: 'Hero Banner', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 16 } },
+        { id: '40:11', parentId: '40:10', name: 'Hero Title', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 20 } }
+      ],
+      variables: []
+    });
+
+    const b = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => '/* tb */' });
+    bridges.push(b);
+    const toolbarToken = b.figmaToken;
+    const orphan = store.readPendingDiff()!.items.find(i => i.group === 'needs-match')!;
+    const targetKey = 'node:AbCdEfGhIjKlMnOpQrStUv12:40:10';
+
+    const refused = await request(b, 'POST', '/figma/decide', {
+      headers: { 'x-luci-figma-token': toolbarToken },
+      body: { itemId: orphan.id, action: 'rematch', rematchTargetKey: targetKey }
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.json().code).toBe('FIGMA_SWAP_CONFIRM_REQUIRED');
+
+    const accepted = await request(b, 'POST', '/figma/decide', {
+      headers: { 'x-luci-figma-token': toolbarToken },
+      body: { itemId: orphan.id, action: 'rematch', rematchTargetKey: targetKey, confirmSwap: true }
+    });
+    expect(accepted.status).toBe(200);
+    expect(store.getStatus().orphanedCount).toBe(0);
+  });
 });

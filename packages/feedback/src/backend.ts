@@ -214,7 +214,14 @@ export interface FeedbackBackend {
   changeFigmaMatch?(input: { layerKey: string; component?: string; file?: string; selector?: string; role?: ReviewerRole }): Promise<{ layer: FigmaLayerEntry; status: FigmaStatusInfo; rulesMeta: Record<string, RuleMeta>; report: string }>;
 }
 
-export class BridgeError extends Error {}
+export class BridgeError extends Error {
+  readonly code?: string;
+  constructor(message: string, code?: string) {
+    super(message);
+    this.name = 'BridgeError';
+    if (code) this.code = code;
+  }
+}
 
 /** The project, through `luci serve` at `url` ("http://127.0.0.1:4545"). */
 export function bridgeBackend(
@@ -237,8 +244,8 @@ export function bridgeBackend(
     } catch {
       throw new BridgeError(`Luci is not reachable at ${url}. Is \`luci serve\` still running?`);
     }
-    const data = await res.json().catch(() => ({})) as { error?: string };
-    if (!res.ok) throw new BridgeError(data.error ?? `Luci answered ${res.status}.`);
+    const data = await res.json().catch(() => ({})) as { error?: string; code?: string };
+    if (!res.ok) throw new BridgeError(data.error ?? `Luci answered ${res.status}.`, data.code);
     return data as T;
   };
   const figmaWriteHeaders = () => (figmaToken ? { 'x-luci-figma-token': figmaToken } : undefined);

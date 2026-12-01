@@ -30,6 +30,7 @@ import {
   computeFigmaReimportDiff,
   computeStructureSignature,
   detectDuplicateFileOffer,
+  FIGMA_ERROR_CODES,
   figmaCaptureFileName,
   formatFigmaDiffSummary,
   figmaImportSnapshotSchema,
@@ -78,7 +79,14 @@ export const FIGMA_TOKENS_FILE = 'tokens.json';
 export const FIGMA_QUESTIONS_FILE = 'figma-questions.json';
 export const FIGMA_PENDING_FILE = 'figma-pending.json';
 
-export class FigmaError extends Error {}
+export class FigmaError extends Error {
+  readonly code?: string;
+  constructor(message: string, code?: string) {
+    super(message);
+    this.name = 'FigmaError';
+    if (code) this.code = code;
+  }
+}
 
 export interface FigmaImportReport {
   ok: true;
@@ -1336,7 +1344,8 @@ export class FigmaStore {
           const existingTargetLayer = newKey !== item.targetKey ? layersFile.layers[newKey] : undefined;
           if (existingTargetLayer && !input.confirmSwap) {
             throw new FigmaError(
-              `Figma layer "${newKey}" already belongs to another rule (${existingTargetLayer.label}). Confirm swapping it to replace that match.`
+              `Figma layer "${newKey}" already belongs to another rule (${existingTargetLayer.label}). Confirm swapping it to replace that match.`,
+              FIGMA_ERROR_CODES.SWAP_CONFIRM_REQUIRED
             );
           }
           const parsedNodeId = matchedNode.id;
@@ -1392,7 +1401,8 @@ export class FigmaStore {
           const existingTargetTok = newKey !== item.targetKey ? tokensFile.tokens[newKey] : undefined;
           if (existingTargetTok && !input.confirmSwap) {
             throw new FigmaError(
-              `Figma variable "${newKey}" already belongs to another token (${existingTargetTok.label}). Confirm swapping it to replace that match.`
+              `Figma variable "${newKey}" already belongs to another token (${existingTargetTok.label}). Confirm swapping it to replace that match.`,
+              FIGMA_ERROR_CODES.SWAP_CONFIRM_REQUIRED
             );
           }
           const nextLabel = sanitizeFigmaLabel(nextVar.name, 160);

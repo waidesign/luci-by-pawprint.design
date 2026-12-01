@@ -11,6 +11,9 @@ export const FIGMA_MAX_NODES = 2000;
 export const FIGMA_MAX_VARIABLES = 500;
 export const FIGMA_MAX_ALIAS_DEPTH = 16;
 export const FIGMA_KNOWN_SCRIPT_VERSIONS = ['1'] as const;
+export const FIGMA_ERROR_CODES = {
+  SWAP_CONFIRM_REQUIRED: 'FIGMA_SWAP_CONFIRM_REQUIRED'
+} as const;
 export const FIGMA_MISSING_USE_FIGMA_MESSAGE =
   "Luci needs Figma's use_figma tool to import with Figma IDs. It's on Figma's remote MCP server. Nothing was imported.";
 

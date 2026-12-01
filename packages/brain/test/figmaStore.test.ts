@@ -4,8 +4,8 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LAYOUT_VERSION } from '@luci-dev/format';
 import { parseCapture } from '@luci-dev/format/capture';
-import { layerIdentityKey, tokenIdentityKey, type FigmaImportPayload } from '@luci-dev/format/figma';
-import { FigmaStore, SpecStore } from '../src/index.js';
+import { FIGMA_ERROR_CODES, layerIdentityKey, tokenIdentityKey, type FigmaImportPayload } from '@luci-dev/format/figma';
+import { FigmaError, FigmaStore, SpecStore } from '../src/index.js';
 
 const FILE_KEY = 'SampleFileKey12345678901';
 const temps: string[] = [];
@@ -664,22 +664,36 @@ describe('FigmaStore', () => {
       role: 'Designer'
     })).toThrow(/not in this import's variables/i);
 
-    // 2) Refuses target key already belonging to another frame's layer or token without confirmSwap
+    // 2) Refuses target key already belonging to another frame's layer or token without confirmSwap (with stable error code)
     const frame2LayerKey = layerIdentityKey(FILE_KEY, frame2.nodes[1]!);
     const frame2TokKey = tokenIdentityKey(FILE_KEY, frame2.variables[0]!);
-    expect(() => store.decideDiff({
-      itemId: statOrphan!.id,
-      action: 'rematch',
-      rematchTargetKey: frame2LayerKey,
-      role: 'Designer'
-    })).toThrow(/Confirm swapping it/);
+    let layerErr: unknown;
+    try {
+      store.decideDiff({
+        itemId: statOrphan!.id,
+        action: 'rematch',
+        rematchTargetKey: frame2LayerKey,
+        role: 'Designer'
+      });
+    } catch (err) {
+      layerErr = err;
+    }
+    expect(layerErr).toBeInstanceOf(FigmaError);
+    expect((layerErr as FigmaError).code).toBe(FIGMA_ERROR_CODES.SWAP_CONFIRM_REQUIRED);
 
-    expect(() => store.decideDiff({
-      itemId: tokOrphan!.id,
-      action: 'rematch',
-      rematchTargetKey: frame2TokKey,
-      role: 'Designer'
-    })).toThrow(/Confirm swapping it/);
+    let tokErr: unknown;
+    try {
+      store.decideDiff({
+        itemId: tokOrphan!.id,
+        action: 'rematch',
+        rematchTargetKey: frame2TokKey,
+        role: 'Designer'
+      });
+    } catch (err) {
+      tokErr = err;
+    }
+    expect(tokErr).toBeInstanceOf(FigmaError);
+    expect((tokErr as FigmaError).code).toBe(FIGMA_ERROR_CODES.SWAP_CONFIRM_REQUIRED);
 
     // Target still belongs to Hero Banner before confirmation
     expect(store.readLayers().layers[frame2LayerKey]?.label).toBe('Hero Banner');

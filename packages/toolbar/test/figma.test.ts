@@ -236,4 +236,84 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       await ctx.close();
     }
   });
+
+  it('opens swap confirmation via stable error code regardless of error message text', async () => {
+    const dir = tempProject();
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+
+    const store = new FigmaStore(dir);
+    store.importFrame(makePayload(24, 'Plan Card'), {
+      codeCandidates: [{ name: 'PlanCard', file: 'src/components/PlanCard.jsx' }],
+      now: '2026-12-01T10:00:00.000Z',
+      role: 'Designer'
+    });
+    store.importFrame({
+      figma: { fileKey: FILE_KEY, frameNodeId: '20:1', fileLabel: 'Marketing UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '20:1', name: 'Hero Frame', type: 'FRAME' },
+        { id: '20:10', parentId: '20:1', name: 'Hero Card', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 16 } },
+        { id: '20:11', parentId: '20:10', name: 'Hero Text', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 18 } }
+      ],
+      variables: []
+    }, {
+      codeCandidates: [{ name: 'HeroCard', file: 'src/components/HeroCard.jsx' }],
+      now: '2026-12-01T10:05:00.000Z',
+      role: 'Designer'
+    });
+
+    // Re-import frame 10:1 where 10:10 disappeared and 20:10 (owned by HeroCard) is offered as a target suggestion
+    store.importFrame({
+      figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Sample UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '10:1', name: 'Hero Section', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 16 } },
+        { id: '20:10', parentId: '10:1', name: 'Hero Card', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 16 } },
+        { id: '20:11', parentId: '20:10', name: 'Hero Text', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 18 } }
+      ],
+      variables: []
+    }, { now: '2026-12-01T11:00:00.000Z', role: 'Designer' });
+
+    const pending = store.readPendingDiff()!;
+    const orphanItem = pending.items.find(i => i.group === 'needs-match')!;
+    orphanItem.suggestions = [{ id: 'cand-hero', label: 'Hero Card', value: `node:${FILE_KEY}:20:10`, detail: 'Owned by HeroCard' }];
+    fs.writeFileSync(path.join(dir, '.luci', 'local', 'figma-pending.json'), `${JSON.stringify(pending, null, 2)}\n`, 'utf8');
+
+    const bridge = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => bundle });
+    bridges.push(bridge);
+
+    const { ctx, page } = await openWithBridge(bridge.url, bridge.figmaToken);
+    try {
+      // Rewrite the server error message text on the swap refusal while preserving its error code
+      let rewroteOnce = false;
+      await page.route('**/figma/decide', async route => {
+        const res = await route.fetch();
+        if (res.status() === 400 && !rewroteOnce) {
+          rewroteOnce = true;
+          const body = await res.json() as { error: string; code?: string };
+          await route.fulfill({
+            status: 400,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: 'Localized or custom message text', code: body.code })
+          });
+          return;
+        }
+        await route.fulfill({ response: res });
+      });
+
+      await page.locator('[data-part="on-spec-pill"]').click();
+      await page.locator('[data-tab="figma"]').click();
+      await page.locator('[data-action="figma-use-this-one"]').first().click();
+
+      const swapBox = page.locator('[data-part="figma-swap-confirm-box"]');
+      await swapBox.waitFor();
+      expect(await swapBox.textContent()).toContain('Localized or custom message text');
+
+      await swapBox.locator('[data-action="figma-swap-confirm"]').click();
+      await swapBox.waitFor({ state: 'detached' });
+      expect(store.getStatus().orphanedCount).toBe(0);
+    } finally {
+      await ctx.close();
+    }
+  });
 });

@@ -6,14 +6,15 @@
  */
 import { h } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import type {
-  FigmaDiffGroup,
-  FigmaDiffItem,
-  FigmaLayerOverride,
-  FigmaLayerStatus,
-  FigmaMatchHow,
-  FigmaPendingDiff,
-  FigmaQuestion
+import {
+  FIGMA_ERROR_CODES,
+  type FigmaDiffGroup,
+  type FigmaDiffItem,
+  type FigmaLayerOverride,
+  type FigmaLayerStatus,
+  type FigmaMatchHow,
+  type FigmaPendingDiff,
+  type FigmaQuestion
 } from '@luci-dev/format/figma';
 import type { ReviewerRole } from '@luci-dev/format/feedback';
 import {
@@ -268,7 +269,8 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
       setSwapConfirm(null);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (action === 'rematch' && rematchTargetKey && !confirmSwap && msg.includes('Confirm swapping it')) {
+      const code = (err as { code?: unknown } | null)?.code;
+      if (action === 'rematch' && rematchTargetKey && !confirmSwap && code === FIGMA_ERROR_CODES.SWAP_CONFIRM_REQUIRED) {
         setSwapConfirm({ itemId: item.id, targetKey: rematchTargetKey, message: msg });
       } else {
         setErrMsg(msg);
