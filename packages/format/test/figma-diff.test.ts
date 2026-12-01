@@ -737,9 +737,21 @@ describe('figma grouping, matching & re-import diff', () => {
     const diff = computeFigmaReimportDiff(prevSnap, nextPayload, layersFile, tokensFile);
     const tokItem = diff.items.find(i => i.group === 'tokens-changed');
     expect(tokItem?.title).toBe('spacing/4 24px -> 32px');
-    expect(tokItem?.detail).toContain('1 component affected');
+    expect(tokItem?.detail).toContain('1 component affected (StatCard)');
+    expect(tokItem?.detail).not.toContain('.design.md');
     const compItem = diff.items.find(i => i.group === 'components-changed' && i.property === 'gap');
     expect(compItem?.title).toBe('Stat Card gap 8px -> 12px');
-    expect(compItem?.detail).toContain('1 component affected');
+    expect(compItem?.detail).toContain('1 component affected (StatCard)');
+    expect(compItem?.detail).not.toContain('.design.md');
+
+    // Without a code component match, falls back to rule name (never a *.design.md filename)
+    delete layersFile.layers[cardKey]!.match!.code;
+    const diffNoCode = computeFigmaReimportDiff(prevSnap, nextPayload, layersFile, tokensFile);
+    const tokNoCode = diffNoCode.items.find(i => i.group === 'tokens-changed');
+    expect(tokNoCode?.detail).toContain('1 component affected (stat-card)');
+    expect(tokNoCode?.detail).not.toContain('.design.md');
+    const compNoCode = diffNoCode.items.find(i => i.group === 'components-changed' && i.property === 'gap');
+    expect(compNoCode?.detail).toContain('1 component affected (stat-card)');
+    expect(compNoCode?.detail).not.toContain('.design.md');
   });
 });

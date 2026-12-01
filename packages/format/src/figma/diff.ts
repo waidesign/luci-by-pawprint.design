@@ -33,6 +33,13 @@ function fnv1aHex(text: string, seed: number): string {
   return h.toString(16).padStart(8, '0');
 }
 
+function ruleNameFromFile(ruleFile: string): string {
+  const base = ruleFile.replace(/^\.luci\/design\//, '').split('/').pop() ?? ruleFile;
+  return base
+    .replace(/\.design\.md$/i, '')
+    .replace(/^[^.]+\.(?:component|section|system|token|page|collection)\./i, '');
+}
+
 function findLayerNodeInPayload(
   payload: FigmaImportPayload,
   fileKey: string,
@@ -127,22 +134,25 @@ export function computeFigmaReimportDiff(
   const nextCompByKey = new Map(nextOut.components.map(c => [c.layerKey, c]));
   const prevCompByKey = new Map(prevOut.components.map(c => [c.layerKey, c]));
 
-  // Map tokenKey -> affected component rule files
-  const affectedByToken = new Map<string, Set<string>>();
+  // Map tokenKey -> Map(compFile -> displayName: code component name, else rule name)
+  const affectedByToken = new Map<string, Map<string, string>>();
   for (const n of nextPayload.nodes) {
     if (!n.bound) continue;
     const lKey = layerIdentityKey(fileKey, n);
     const layerEntry = layersFile.layers[lKey];
-    const compFile = nextCompByKey.get(lKey)?.fileName ?? layerEntry?.match?.rule;
+    const nextComp = nextCompByKey.get(lKey);
+    const compFile = nextComp?.fileName ?? layerEntry?.match?.rule;
     if (!compFile) continue;
+    const codeName = layerEntry?.match?.code?.component;
     for (const ids of Object.values(n.bound)) {
       for (const vid of ids) {
         const v = nextPayload.variables.find(x => x.id === vid);
         if (!v) continue;
         const tk = tokenIdentityKey(fileKey, v);
-        const set = affectedByToken.get(tk) ?? new Set<string>();
-        set.add(compFile);
-        affectedByToken.set(tk, set);
+        const byFile = affectedByToken.get(tk) ?? new Map<string, string>();
+        const prevName = byFile.get(compFile);
+        byFile.set(compFile, codeName ?? prevName ?? ruleNameFromFile(compFile));
+        affectedByToken.set(tk, byFile);
       }
     }
   }
@@ -218,7 +228,7 @@ export function computeFigmaReimportDiff(
     const nextVal = formatVariableValue(nextVar, nextPayload.variables);
     if (prevEntry.override) {
       const nowMatches = nextVal === prevEntry.override.localValue;
-      const affected = [...(affectedByToken.get(tk) ?? [])];
+      const affected = [...(affectedByToken.get(tk)?.keys() ?? [])];
       items.push({
         id: `diff:tok-ov:${tk}`,
         group: 'local-overrides',
@@ -233,13 +243,15 @@ export function computeFigmaReimportDiff(
         decision: 'pending'
       });
     } else if (nextVal !== prevEntry.value) {
-      const affected = [...(affectedByToken.get(tk) ?? [])];
+      const byFile = affectedByToken.get(tk);
+      const affected = [...(byFile?.keys() ?? [])];
+      const affectedNames = [...(byFile?.values() ?? [])];
       items.push({
         id: `diff:tok-change:${tk}`,
         group: 'tokens-changed',
         title: `${nextLabel} ${sanitizeFigmaLabel(prevEntry.value, 120)} -> ${sanitizeFigmaLabel(nextVal, 120)}`,
         detail: affected.length
-          ? `${affected.length} component${affected.length === 1 ? '' : 's'} affected (${affected.join(', ')}).`
+          ? `${affected.length} component${affected.length === 1 ? '' : 's'} affected (${affectedNames.join(', ')}).`
           : '0 components affected.',
         targetKey: tk,
         before: prevEntry.value,
@@ -326,7 +338,8 @@ export function computeFigmaReimportDiff(
       const prevMap = new Map(prevComp.capture.anatomy[0]!.styles.map(s => [s.property, s.value.computed]));
       const nextMap = new Map(nextComp.capture.anatomy[0]!.styles.map(s => [s.property, s.value.computed]));
       const allProps = new Set([...prevMap.keys(), ...nextMap.keys()]);
-      const affectedName = layer.match?.code?.component ?? layer.match?.rule ?? nextLabel;
+      const affectedName = layer.match?.code?.component
+        ?? (layer.match?.rule ? ruleNameFromFile(layer.match.rule) : nextLabel);
       for (const prop of allProps) {
         if (prop === 'width' || prop === 'height') continue;
         const before = prevMap.get(prop);
