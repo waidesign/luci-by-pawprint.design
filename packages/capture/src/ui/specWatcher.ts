@@ -233,28 +233,43 @@ function polishFigmaDifferences(diffs: SpecDifference[], rule: SpecRuleFile): Sp
   });
 }
 
-function readFrameworkComponentNames(el: Element): string[] {
-  const names: string[] = [];
+function findNearestReactOwner(el: Element): { fiber: unknown; name: string } | null {
   const rec = el as unknown as Record<string, unknown>;
   for (const key of Object.keys(rec)) {
-    if (key.startsWith('__reactFiber$') || key.startsWith('__reactInternalInstance$')) {
-      let fiber = rec[key] as { type?: unknown; return?: unknown } | null | undefined;
-      let steps = 0;
-      while (fiber && steps++ < 12) {
-        const t = fiber.type as { displayName?: string; name?: string } | string | undefined;
-        if (typeof t === 'function' || (typeof t === 'object' && t !== null)) {
-          const n = t.displayName || t.name;
-          if (n && /^[A-Z]/.test(n) && !names.includes(n)) names.push(n);
+    if (!key.startsWith('__reactFiber$') && !key.startsWith('__reactInternalInstance$')) continue;
+    let fiber = rec[key] as { type?: unknown; return?: unknown } | null | undefined;
+    let steps = 0;
+    while (fiber && steps++ < 12) {
+      const t = fiber.type as { displayName?: string; name?: string } | string | undefined;
+      if (typeof t === 'function' || (typeof t === 'object' && t !== null)) {
+        const n = t.displayName || t.name;
+        if (n && /^[A-Z]/.test(n)) {
+          return { fiber, name: n };
         }
-        fiber = fiber.return as typeof fiber;
       }
-    } else if (key === '__vueParentComponent') {
-      const comp = rec[key] as { type?: { name?: string; __name?: string } } | undefined;
-      const n = comp?.type?.__name || comp?.type?.name;
-      if (n && !names.includes(n)) names.push(n);
+      fiber = fiber.return as typeof fiber;
     }
   }
-  return names;
+  return null;
+}
+
+function readNearestFrameworkComponentName(el: Element): string[] {
+  const ownReact = findNearestReactOwner(el);
+  if (ownReact) {
+    const parentReact = el.parentElement ? findNearestReactOwner(el.parentElement) : null;
+    // An internal child element shares the same nearest owner fiber as its parent; only the component's own root matches it
+    if (parentReact && parentReact.fiber === ownReact.fiber) return [];
+    return [ownReact.name];
+  }
+  const rec = el as unknown as Record<string, unknown>;
+  const vue = rec.__vueParentComponent as { type?: { name?: string; __name?: string } } | undefined;
+  if (vue) {
+    const parentVue = (el.parentElement as unknown as Record<string, unknown> | null)?.__vueParentComponent;
+    if (parentVue && parentVue === vue) return [];
+    const n = vue.type?.__name || vue.type?.name;
+    return n ? [n] : [];
+  }
+  return [];
 }
 
 /**
@@ -304,7 +319,7 @@ export function matchRuleForElement(
     el.getAttribute('aria-label') ||
     ''
   );
-  const fwHints = readFrameworkComponentNames(el).map(n => normalizeName(n));
+  const fwHints = readNearestFrameworkComponentName(el).map(n => normalizeName(n));
   const hints = [...new Set([attrHint, ...fwHints].filter(Boolean))];
   if (hints.length > 0) {
     const compactHints = hints.map(h => h.replace(/\s+/g, ''));

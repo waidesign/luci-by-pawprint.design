@@ -263,4 +263,130 @@ method: imported
     // orphaned and waiting-for-build never bind -> No rule (not even emitted as drift/on-spec)
     expect(res.orphanVerdict).toBeNull();
   });
+
+  it('specWatcher: uses only the nearest owning component name (button inside StatCard never gets StatCard rule; StatCard inside Dashboard matches StatCard)', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    await page.setContent(`
+      <section id="dash" style="padding: 32px;">
+        <article id="stat-card" style="width: 320px; border: 1px solid #ccc; padding: 16px;">
+          <button id="inner-btn" type="button" style="padding: 8px;">Save</button>
+          <button id="nested-comp-btn" type="button" style="padding: 8px;">Cancel</button>
+        </article>
+      </section>
+    `);
+    await page.addScriptTag({ content: bundle });
+
+    const ruleTemplate = `---
+name: stat-card
+scope: component
+type: card
+source: https://www.figma.com/design/SampleFileKey12345678901
+origin: figma
+captured: 2026-12-01
+method: imported
+---
+
+## Tokens
+- --spacing-4: 24px
+
+## Anatomy
+- container — div: width 320px, height 180px, padding 24px (\`--spacing-4\`), border-radius 12px
+
+## Variants
+- variant=compact: padding 12px
+
+## States
+| State | Changes |
+| --- | --- |
+
+## Motion
+- None.
+`;
+
+    const res = await page.evaluate(async ([statMd, dashMd]) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const api = (window as any).LuciCapture;
+      const dashEl = document.querySelector('#dash')!;
+      const cardEl = document.querySelector('#stat-card')!;
+      const innerBtnEl = document.querySelector('#inner-btn')!;
+      const nestedBtnEl = document.querySelector('#nested-comp-btn')!;
+
+      const dashFiber = { type: function Dashboard() {}, return: null };
+      const dashHostFiber = { type: 'section', return: dashFiber };
+      const statFiber = { type: function StatCard() {}, return: dashHostFiber };
+      const statHostFiber = { type: 'article', return: statFiber };
+      const innerBtnFiber = { type: 'button', return: statHostFiber };
+      const buttonCompFiber = { type: function IconButton() {}, return: statHostFiber };
+      const nestedBtnHostFiber = { type: 'button', return: buttonCompFiber };
+
+      (dashEl as unknown as Record<string, unknown>).__reactFiber$test = dashHostFiber;
+      (cardEl as unknown as Record<string, unknown>).__reactFiber$test = statHostFiber;
+      (innerBtnEl as unknown as Record<string, unknown>).__reactFiber$test = innerBtnFiber;
+      (nestedBtnEl as unknown as Record<string, unknown>).__reactFiber$test = nestedBtnHostFiber;
+
+      const rules = [
+        {
+          file: 'figma-com.component.dashboard.design.md',
+          name: 'dashboard',
+          type: 'section',
+          origin: 'figma' as const,
+          figmaStatus: 'matched' as const,
+          figmaSelector: '#dash',
+          figmaComponent: 'Dashboard',
+          markdown: dashMd
+        },
+        {
+          file: 'figma-com.component.stat-card.design.md',
+          name: 'stat-card',
+          type: 'card',
+          origin: 'figma' as const,
+          figmaStatus: 'matched' as const,
+          figmaComponent: 'StatCard',
+          markdown: statMd
+        }
+      ];
+
+      const watcher = api.startSpecWatcher({
+        doc: document,
+        debounceMs: 50,
+        loadRules: async () => rules,
+        onVerdicts: () => {}
+      });
+
+      await watcher.run({ forceAll: true });
+      const dashVerdict = watcher.verdictForElement(dashEl);
+      const cardVerdict = watcher.verdictForElement(cardEl);
+      const innerBtnVerdict = watcher.verdictForElement(innerBtnEl);
+      const nestedBtnVerdict = watcher.verdictForElement(nestedBtnEl);
+      watcher.stop();
+
+      const snap = api.liveSnapshot(document);
+      const nestedDirect = api.matchRuleForElement(nestedBtnEl, snap.entryFor(nestedBtnEl), rules, new Map());
+      const innerDirect = api.matchRuleForElement(innerBtnEl, snap.entryFor(innerBtnEl), rules, new Map());
+      // Even without figmaSelector on Dashboard, StatCard inside Dashboard matches StatCard (not ambiguous/Dashboard)
+      const rulesNoSel = rules.map(({ figmaSelector: _s, ...rest }) => rest);
+      const cardDirect = api.matchRuleForElement(cardEl, snap.entryFor(cardEl), rulesNoSel, new Map());
+
+      return {
+        dashVerdict,
+        cardVerdict,
+        innerBtnVerdict,
+        nestedBtnVerdict,
+        innerDirectFile: innerDirect.rule?.file ?? null,
+        nestedDirectFile: nestedDirect.rule?.file ?? null,
+        cardDirectFile: cardDirect.rule?.file ?? null
+      };
+    }, [ruleTemplate, ruleTemplate.replace('name: stat-card', 'name: dashboard')] as const);
+
+    await context.close();
+
+    expect(res.dashVerdict?.ruleFile).toBe('.luci/design/figma-com.component.dashboard.design.md');
+    expect(res.cardVerdict?.ruleFile).toBe('.luci/design/figma-com.component.stat-card.design.md');
+    expect(res.innerBtnVerdict).toBeNull();
+    expect(res.nestedBtnVerdict).toBeNull();
+    expect(res.innerDirectFile).toBeNull();
+    expect(res.nestedDirectFile).toBeNull();
+    expect(res.cardDirectFile).toBe('figma-com.component.stat-card.design.md');
+  });
 });
