@@ -73,11 +73,12 @@ export const figmaCommand: Command = async (args, ctx) => {
         ctx.out(JSON.stringify(status, null, 2));
         return 0;
       }
+      const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
       ctx.out(
-        `Figma imports: ${status.filesCount} file(s), ${status.framesCount} frame(s), ${status.layersCount} layer(s), ${status.tokensCount} token(s)`
+        `Figma imports: ${plural(status.filesCount, 'file')}, ${plural(status.framesCount, 'frame')}, ${plural(status.layersCount, 'layer')}, ${plural(status.tokensCount, 'token')}`
       );
       ctx.out(
-        `Waiting: ${status.questionsCount} question(s), ${status.pendingDiffCount} diff item(s), ${status.overridesCount} local override(s), ${status.orphanedCount} need a match`
+        `Waiting: ${plural(status.questionsCount, 'question')}, ${plural(status.pendingDiffCount, 'diff item')}, ${plural(status.overridesCount, 'local override')}, ${status.orphanedCount} need a match`
       );
       for (const rule of status.matchedRules) {
         const target = rule.component || rule.selector || 'unmapped';
@@ -192,7 +193,8 @@ export const figmaCommand: Command = async (args, ctx) => {
         ctx.out('No pending Figma re-import diff.');
         return 0;
       }
-      ctx.out(`Pending Figma re-import diff (${pending.snapshot.frameLabel}, ${pending.items.length} item(s)):`);
+      const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+      ctx.out(`Pending Figma re-import diff (${pending.snapshot.frameLabel}, ${plural(pending.items.length, 'item')}):`);
       ctx.out(formatFigmaDiffSummary(pending.items));
       for (const item of pending.items) {
         const change = item.before !== undefined && item.after !== undefined
@@ -278,13 +280,13 @@ export const figmaCommand: Command = async (args, ctx) => {
       const skippedNeedsMatch = pending.items.filter(i => i.decision === 'pending' && i.group === 'needs-match').length;
       if (acceptable.length === 0) {
         if (skippedNeedsMatch > 0) {
-          ctx.err(`${skippedNeedsMatch} Needs a match item(s) cannot be accepted. Use \`rematch\`, \`manual\`, or \`remove-rule\`.`);
+          ctx.err(`${skippedNeedsMatch} Needs a match ${skippedNeedsMatch === 1 ? 'item' : 'items'} cannot be accepted. Use \`rematch\`, \`manual\`, or \`remove-rule\`.`);
           return 1;
         }
         ctx.out('No acceptable pending Figma diff items.');
         return 0;
       }
-      if (!await requireHumanConfirmation(ctx, `Accept ${acceptable.length} pending Figma diff item(s).`)) {
+      if (!await requireHumanConfirmation(ctx, `Accept ${acceptable.length} pending Figma diff ${acceptable.length === 1 ? 'item' : 'items'}.`)) {
         return 1;
       }
       let remaining = pending.items.length;
@@ -292,9 +294,9 @@ export const figmaCommand: Command = async (args, ctx) => {
         const res = store.decideDiff({ itemId: item.id, action: 'accept', role });
         remaining = res.remaining;
       }
-      ctx.out(`Accepted ${acceptable.length} diff item(s). Remaining items: ${remaining}.`);
+      ctx.out(`Accepted ${acceptable.length} diff ${acceptable.length === 1 ? 'item' : 'items'}. Remaining items: ${remaining}.`);
       if (skippedNeedsMatch > 0) {
-        ctx.out(`Skipped ${skippedNeedsMatch} Needs a match item(s); resolve them with \`rematch\`, \`manual\`, or \`remove-rule\`.`);
+        ctx.out(`Skipped ${skippedNeedsMatch} Needs a match ${skippedNeedsMatch === 1 ? 'item' : 'items'}; resolve them with \`rematch\`, \`manual\`, or \`remove-rule\`.`);
       }
       return 0;
     }

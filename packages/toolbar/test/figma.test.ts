@@ -144,6 +144,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       await page.locator('[data-tab="figma"]').click();
 
       await page.locator('[data-part="figma-diff-section"]').waitFor();
+      expect(await page.locator('[data-part="figma-summary-counts"]').textContent()).toBe('1 frame · 1 layer · 0 tokens');
       // Item 9: Section headings and diff group headings in panel have no leading icons
       expect(await page.locator('.fg-section-title svg').count()).toBe(0);
       expect(await page.locator('.fg-group-label svg').count()).toBe(0);

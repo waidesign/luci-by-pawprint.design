@@ -310,8 +310,8 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
             <Icon icon={IconImport} size="compact" />
             <span>Imported from Figma</span>
           </span>
-          <span class="os-sub">
-            {data.status.framesCount} frame(s) · {data.status.layersCount} layer(s) · {data.status.tokensCount} token(s)
+          <span class="os-sub" data-part="figma-summary-counts">
+            {data.status.framesCount} {data.status.framesCount === 1 ? 'frame' : 'frames'} · {data.status.layersCount} {data.status.layersCount === 1 ? 'layer' : 'layers'} · {data.status.tokensCount} {data.status.tokensCount === 1 ? 'token' : 'tokens'}
           </span>
         </div>
       )}
