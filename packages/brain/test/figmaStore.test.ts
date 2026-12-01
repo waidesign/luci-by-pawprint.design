@@ -694,7 +694,10 @@ describe('FigmaStore', () => {
     });
     expect(store.readLayers().layers[frame2LayerKey]?.match?.rule).toBe('figma-com.component.stat-card.design.md');
     expect(store.readLayers().layers[`node:${FILE_KEY}:30:10`]).toBeUndefined();
-    expect(new SpecStore(dir).listRulesMeta()['figma-com.component.hero-banner.design.md']?.origin).toBe('manual');
+    const displacedMeta = new SpecStore(dir).listRulesMeta()['figma-com.component.hero-banner.design.md'];
+    expect(displacedMeta?.origin).toBe('manual');
+    expect(displacedMeta?.originDetail).toContain('Stat Card');
+    expect(displacedMeta?.history.at(-1)?.note).toContain('Stat Card');
     const displacedMd = fs.readFileSync(path.join(dir, '.luci', 'design', 'figma-com.component.hero-banner.design.md'), 'utf8');
     expect(displacedMd).toMatch(/^origin:\s*manual$/m);
     expect(parseCapture(displacedMd).ok).toBe(true);

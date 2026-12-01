@@ -1358,9 +1358,9 @@ export class FigmaStore {
             this.patchRuleFrontmatterOrigin(existingTargetLayer.match.rule, 'manual');
             specStore.recordRuleCreated(existingTargetLayer.match.rule, {
               origin: 'manual',
-              originDetail: `Manual rule after ${nextLabel} replaced its Figma match`,
+              originDetail: `Manual rule after ${oldLayer.label} took its Figma match`,
               role,
-              note: `Replaced when ${oldLayer.label} matched ${newKey}`,
+              note: `Replaced when ${oldLayer.label} took the match on ${nextLabel} (${newKey})`,
               at
             });
           }
