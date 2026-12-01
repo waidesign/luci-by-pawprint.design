@@ -144,7 +144,7 @@ export function buildFigmaImportScript(options: BuildFigmaScriptOptions = {}): s
     '    }',
     '    if (node.layoutMode && (node.layoutMode === "NONE" || node.layoutMode === "HORIZONTAL" || node.layoutMode === "VERTICAL" || node.layoutMode === "GRID")) {',
     '      const l = { mode: node.layoutMode };',
-    '      if (typeof node.itemSpacing === "number" && node.itemSpacing >= 0) l.gap = node.itemSpacing;',
+    '      if (node.primaryAxisAlignItems !== "SPACE_BETWEEN" && typeof node.itemSpacing === "number" && node.itemSpacing >= 0) l.gap = node.itemSpacing;',
     '      if (typeof node.paddingTop === "number" && typeof node.paddingRight === "number" && typeof node.paddingBottom === "number" && typeof node.paddingLeft === "number") {',
     '        l.padding = [Math.max(0, node.paddingTop), Math.max(0, node.paddingRight), Math.max(0, node.paddingBottom), Math.max(0, node.paddingLeft)];',
     '      }',

@@ -803,6 +803,7 @@ describe('Figma import MCP tools (v0.8)', () => {
       width: 120,
       height: 28,
       layoutMode: 'HORIZONTAL',
+      primaryAxisAlignItems: 'SPACE_BETWEEN',
       itemSpacing: 8,
       getMainComponentAsync: async () => mockMainComponent,
       children: []
@@ -922,6 +923,9 @@ describe('Figma import MCP tools (v0.8)', () => {
       expect(validated.value.nodes.map(n => n.id)).toEqual(['30:544', '30:10', '30:11', '30:12', '30:13']);
       const compNode = validated.value.nodes.find(n => n.id === '30:12');
       expect(compNode?.type).toBe('COMPONENT');
+      const instNode = validated.value.nodes.find(n => n.id === '30:10');
+      expect(instNode?.layout?.primaryAlign).toBe('SPACE_BETWEEN');
+      expect(instNode?.layout?.gap).toBeUndefined();
       expect(compNode?.style?.strokes?.length).toBe(1);
       expect(compNode?.style?.strokeWeight).toBe(2);
       expect(compNode?.style?.effects?.[0]?.type).toBe('DROP_SHADOW');

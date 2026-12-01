@@ -258,6 +258,29 @@ describe('figma schema & normalizer', () => {
     expect(parseCapture(formatCapture(out.spacing!.capture)).ok).toBe(true);
   });
 
+  it('records justify-content space-between instead of a fixed gap when Figma uses Auto (SPACE_BETWEEN) spacing (Fix 3)', () => {
+    const payload: FigmaImportPayload = {
+      figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '10:1', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 40, primaryAlign: 'SPACE_BETWEEN' } },
+        { id: '10:2', parentId: '10:1', name: 'Header Row', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 99, primaryAlign: 'SPACE_BETWEEN', counterAlign: 'CENTER' } },
+        { id: '10:3', parentId: '10:2', name: 'Title', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } }
+      ],
+      variables: []
+    };
+    const out = normalizeFigmaPayload(payload, { date: '2026-12-01' });
+    const row = out.components.find(c => c.fileName.includes('header-row'))!;
+    const styles = row.capture.anatomy[0]!.styles;
+    expect(styles.some(s => s.property === 'justify-content' && s.value.computed === 'space-between')).toBe(true);
+    expect(styles.some(s => s.property === 'gap')).toBe(false);
+
+    const secStyles = out.section!.capture.structure[0]!.styles;
+    expect(secStyles.some(s => s.property === 'justify-content' && s.value.computed === 'space-between')).toBe(true);
+    expect(secStyles.some(s => s.property === 'gap')).toBe(false);
+    expect(out.spacing).toBeNull();
+  });
+
   it('keeps selector mandatory for non-Figma component captures', () => {
     const nonFigma = {
       meta: {

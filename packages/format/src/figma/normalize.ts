@@ -219,7 +219,7 @@ function nodeStyles(
       push('display', 'flex', []);
       push('flex-direction', node.layout.mode === 'HORIZONTAL' ? 'row' : 'column', []);
     }
-    if (typeof node.layout.gap === 'number' && node.layout.gap > 0) {
+    if (node.layout.primaryAlign !== 'SPACE_BETWEEN' && typeof node.layout.gap === 'number' && node.layout.gap > 0) {
       push('gap', `${round(node.layout.gap)}px`, ['itemSpacing']);
     }
     if (node.layout.wrap) {
@@ -344,6 +344,7 @@ function collectUsedTokens(
   for (const n of nodes) {
     if (!n.bound) continue;
     for (const [field, ids] of Object.entries(n.bound)) {
+      if (field === 'itemSpacing' && n.layout?.primaryAlign === 'SPACE_BETWEEN') continue;
       for (const id of ids) {
         const v = payload.variables.find(x => x.id === id);
         if (!v) continue;
@@ -703,7 +704,9 @@ function buildSystems(
     spacingCounts.set(rounded, entry);
   };
   for (const n of payload.nodes) {
-    if (n.layout?.gap) addSpace(n.layout.gap, resolveBoundToken(payload, n, ['itemSpacing'], tokensFile));
+    if (n.layout?.primaryAlign !== 'SPACE_BETWEEN' && n.layout?.gap) {
+      addSpace(n.layout.gap, resolveBoundToken(payload, n, ['itemSpacing'], tokensFile));
+    }
     if (n.layout?.padding) {
       for (const p of n.layout.padding) {
         addSpace(p, resolveBoundToken(payload, n, ['paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft'], tokensFile));
