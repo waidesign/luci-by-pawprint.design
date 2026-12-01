@@ -159,6 +159,7 @@ Rules: clear space equal to the height of the u; horizontal logo at least 96 px 
 - **Point at it (Figma):** Reuses the toolbar's own element picker (`IconSelect`, no new icon) when answering a layer question or changing a match. Banner: "Hover and click the matching element. Press ↑ to select the element around it. Esc cancels." Hovering shows the highlight and hover label; clicking selects the element and opens the Selected card with ↑ Wider / ↓ Narrower (and ↑ / ↓ keys). Both the hover label and Selected card show a plain-text Figma hint line below the built size (`Figma · <layer name>  W × H`, listing each distinct size for a repeated group; plain text, no colour). Saving requires pressing **Use this element** or Enter; Esc cancels.
 - **Remove rule confirmation:** Inline box inside a rule card asking "Remove this rule? Luci stops checking `<name>` against it.", with a primary **Remove rule** button and a **Cancel** button.
 - **Rule added · Undo bar:** Inline status bar (`Rule added · Undo`) shown for about 10 seconds right after adding a rule with **Add a rule?**; clicking **Undo** removes the new rule file and its history entry.
+- **Rule chooser (Figma):** Inline box inside a rule row asking "Match to which Figma rule?", listing each Figma rule by its display name with un-preselected radio choices in existing raised-surface controls, a primary **Point at it** button, and a **Cancel** button.
 
 ## 9. Approved icons
 

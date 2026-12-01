@@ -676,8 +676,16 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       await row.locator('[data-action="change-figma-match"]').click();
       const chooser = page3.locator('[data-part="choose-figma-rule-box"]');
       await chooser.waitFor();
+      const chooserText = (await chooser.textContent()) ?? '';
+      expect(chooserText).toContain('Match to which Figma rule?');
+      expect(chooserText).toContain('MetricCard');
+      expect(chooserText).not.toContain('.design.md');
+      expect(chooserText).not.toContain('figma-com.component.');
+      expect(await chooser.locator('[style]').count()).toBe(0);
       const radios = chooser.locator('[data-part="choose-figma-rule-option"]');
       expect(await radios.count()).toBeGreaterThan(0);
+      const radioBox = await radios.first().boundingBox();
+      expect(radioBox?.width ?? 999).toBeLessThanOrEqual(32);
       expect(await chooser.locator('[data-part="choose-figma-rule-option"]:checked').count()).toBe(0);
       expect(await chooser.locator('[data-action="choose-figma-rule-confirm"]').isDisabled()).toBe(true);
       await radios.first().check();

@@ -978,10 +978,10 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
 
         {isEditingThis && activeAction?.kind === 'choose-figma-rule' && figmaRules.length > 0 && (
           <div class="os-inline-box" data-part="choose-figma-rule-box">
-            <p class="os-sub">Choose a Figma rule to match this component to:</p>
-            <div class="os-role-choices" role="radiogroup" aria-label="Figma rules">
+            <p class="os-sub">Match to which Figma rule?</p>
+            <div class="os-choice-list" role="radiogroup" aria-label="Figma rules">
               {figmaRules.map(rule => (
-                <label key={rule.layerKey} class="os-sub" style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+                <label key={rule.layerKey} class="os-radio-choice">
                   <input
                     type="radio"
                     name={`choose-figma-rule-${mode}-${comp.id}`}
@@ -990,7 +990,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                     checked={chosenFigmaLayerKey === rule.layerKey}
                     onChange={() => setChosenFigmaLayerKey(rule.layerKey)}
                   />
-                  <span>{rule.label} ({rule.ruleFile})</span>
+                  <span>{(rule.component && rule.component.trim()) || rule.label.trim()}</span>
                 </label>
               ))}
             </div>

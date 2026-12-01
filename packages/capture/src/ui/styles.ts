@@ -683,7 +683,7 @@ export const ON_SPEC_CSS = `
   background: var(--luci-color-surface-sunken);
   border-radius: var(--luci-radius-md);
 }
-.os-inline-box input {
+.os-inline-box input:not([type="radio"]):not([type="checkbox"]) {
   width: 100%;
   box-sizing: border-box;
   padding: 6px var(--luci-space-8);
@@ -692,6 +692,25 @@ export const ON_SPEC_CSS = `
   background: var(--luci-color-surface-raised);
   color: var(--luci-color-ink);
   font: inherit;
+}
+.os-choice-list { display: flex; flex-direction: column; gap: var(--luci-space-4); }
+.os-radio-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--luci-space-8);
+  padding: var(--luci-space-4) var(--luci-space-8);
+  border: 1px solid var(--luci-color-stroke-subtle);
+  border-radius: var(--luci-radius-sm);
+  background: var(--luci-color-surface-raised);
+  color: var(--luci-color-ink);
+  font-size: var(--luci-type-small-size);
+  cursor: pointer;
+}
+.os-radio-choice input[type="radio"] {
+  flex: none;
+  width: auto;
+  margin: 0;
+  accent-color: var(--luci-color-primary);
 }
 .os-challenge {
   display: flex;
