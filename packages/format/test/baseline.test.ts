@@ -113,4 +113,40 @@ describe('a utility framework\'s theme', () => {
   it('gives nothing for a project without stylesheets', () => {
     expect(buildBaseline([], OPTIONS)).toMatchObject({ tokens: [], typography: null, color: null, spacing: null });
   });
+
+  it('never turns bare numeric tokens like font-weight 400 or 700 into color tokens, only real colors (Fix 7)', () => {
+    const css = `
+      :root {
+        --weight-regular: 400;
+        --weight-bold: 700;
+        --z-modal: 1000;
+        --brand: #0f62fe;
+        --surface-rgb: rgb(255, 255, 255);
+        --muted-hsl: hsl(220 14% 46%);
+        --accent-oklch: oklch(0.65 0.2 260);
+        --danger-named: crimson;
+      }
+      body { font-weight: var(--weight-regular); color: var(--brand); }
+      h1 { font-weight: var(--weight-bold); }
+    `;
+    const b = buildBaseline([{ file: 'src/tokens.css', text: css }], OPTIONS);
+    const colorTokenNames = b.color!.tokens.map(t => t.token);
+    expect(colorTokenNames).not.toContain('--weight-regular');
+    expect(colorTokenNames).not.toContain('--weight-bold');
+    expect(colorTokenNames).not.toContain('--z-modal');
+    expect(colorTokenNames).toEqual(expect.arrayContaining([
+      '--brand',
+      '--surface-rgb',
+      '--muted-hsl',
+      '--accent-oklch',
+      '--danger-named'
+    ]));
+
+    // Only bare 400 and 700 tokens without any real colors -> color system is null
+    const weightsOnly = buildBaseline([{
+      file: 'src/weights.css',
+      text: ':root { --weight-regular: 400; --weight-bold: 700; }\nbody { font-weight: var(--weight-regular); }'
+    }], OPTIONS);
+    expect(weightsOnly.color).toBeNull();
+  });
 });

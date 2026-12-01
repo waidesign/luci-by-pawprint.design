@@ -164,8 +164,11 @@ export function pxValue(computed: string): number | null {
  * custom properties), so every color read goes through here.
  */
 export function parseColor(text: string): Color | undefined {
+  const trimmed = text.trim();
+  // Reject bare hex-like numbers/words without '#' (e.g. font-weight "400" / "700" parsed as #400 / #700 by culori)
+  if (!trimmed || /^[0-9a-f]+$/i.test(trimmed)) return undefined;
   try {
-    return parse(text.trim());
+    return parse(trimmed);
   } catch {
     return undefined;
   }
