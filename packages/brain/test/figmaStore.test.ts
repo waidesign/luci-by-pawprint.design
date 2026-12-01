@@ -701,4 +701,79 @@ describe('FigmaStore', () => {
     expect(store.readTokens().tokens[`var:${FILE_KEY}:VariableID:1:1`]).toBeUndefined();
     expect(store.getStatus().orphanedCount).toBe(0);
   });
+
+  it('lists rejecting an unmapped token change (no CSS variable) only once on subsequent re-imports', () => {
+    const dir = makeProject();
+    const store = new FigmaStore(dir);
+    const makeUnmappedPayload = (pad: number): FigmaImportPayload => ({
+      figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '10:1', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } },
+        {
+          id: '30:10',
+          parentId: '10:1',
+          name: 'Stat Card',
+          type: 'FRAME',
+          layout: { mode: 'VERTICAL', gap: 8, padding: [pad, pad, pad, pad] },
+          bound: { paddingTop: ['VariableID:5:10'] }
+        },
+        { id: '30:11', parentId: '30:10', name: 'Stat Label', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } },
+        {
+          id: '30:20',
+          parentId: '10:1',
+          name: 'Summary Card',
+          type: 'FRAME',
+          layout: { mode: 'VERTICAL', gap: 8, padding: [pad, pad, pad, pad] },
+          bound: { paddingTop: ['VariableID:5:10'] }
+        },
+        { id: '30:21', parentId: '30:20', name: 'Summary Label', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } }
+      ],
+      variables: [
+        {
+          id: 'VariableID:5:10',
+          name: 'spacing/card-gap',
+          collection: 'Dimensions',
+          mode: 'Default',
+          type: 'FLOAT',
+          remote: false,
+          value: pad
+        }
+      ]
+    });
+
+    store.importFrame(makeUnmappedPayload(24), {
+      codeCandidates: [
+        { name: 'StatCard', file: 'src/StatCard.tsx' },
+        { name: 'SummaryCard', file: 'src/SummaryCard.tsx' }
+      ],
+      projectTokens: [],
+      now: '2026-12-01T10:00:00.000Z',
+      role: 'Designer'
+    });
+
+    const firstReimport = store.importFrame(makeUnmappedPayload(32), {
+      now: '2026-12-01T11:00:00.000Z',
+      role: 'Designer'
+    });
+    const tokChange = firstReimport.diffItems.find(i => i.group === 'tokens-changed');
+    expect(tokChange).toBeDefined();
+
+    store.decideDiff({
+      itemId: tokChange!.id,
+      action: 'reject',
+      reason: 'Keep compact spacing for unmapped token',
+      role: 'Designer'
+    });
+
+    const secondReimport = store.importFrame(makeUnmappedPayload(32), {
+      now: '2026-12-01T12:00:00.000Z',
+      role: 'Designer'
+    });
+    const tokenOverrideLines = secondReimport.diffItems.filter(
+      i => i.group === 'local-overrides' && i.title.includes('spacing/card-gap')
+    );
+    expect(tokenOverrideLines).toHaveLength(1);
+    expect(tokenOverrideLines[0]?.id).toMatch(/^diff:tok-ov:/);
+  });
 });

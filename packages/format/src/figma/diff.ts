@@ -76,11 +76,12 @@ export function computeFigmaReimportDiff(
   }
 
   const mappedTokenKeys = new Set(Object.keys(tokensFile.tokens));
-  const overriddenTokenNames = new Set(
-    Object.values(tokensFile.tokens)
-      .filter(t => t.override && t.code?.token)
-      .map(t => t.code!.token!)
-  );
+  const overriddenTokenProps = new Set<string>();
+  for (const t of Object.values(tokensFile.tokens)) {
+    if (!t.override) continue;
+    if (t.code?.token) overriddenTokenProps.add(t.code.token);
+    overriddenTokenProps.add(t.label);
+  }
   // 1. Tokens: changed, renamed, orphaned (needs match), new
   for (const [tk, prevEntry] of Object.entries(tokensFile.tokens)) {
     if (prevEntry.fileKey !== fileKey || prevEntry.status === 'skipped') continue;
@@ -240,7 +241,7 @@ export function computeFigmaReimportDiff(
 
     // Always list every active local override on every re-import diff (token overrides are listed once above)
     for (const ov of layer.overrides) {
-      if (ov.property.startsWith('--') && overriddenTokenNames.has(ov.property)) continue;
+      if ((ov.part === 'tokens' || ov.property.startsWith('--')) && overriddenTokenProps.has(ov.property)) continue;
       const currentVal = nextComp?.capture.anatomy.find(p => p.part === ov.part)?.styles.find(s => s.property === ov.property)?.value.computed;
       const nowMatches = currentVal === ov.localValue;
       items.push({

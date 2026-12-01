@@ -290,4 +290,108 @@ describe('figma grouping, matching & re-import diff', () => {
     expect(changed?.before).toBe(prevVal);
     expect(changed?.after).toBe(nextVal);
   });
+
+  it('lists an overridden unmapped token (no CSS variable) only once even when mirrored onto multiple layers', () => {
+    const payload: FigmaImportPayload = {
+      figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '10:1', name: 'Metrics Frame', type: 'FRAME' },
+        { id: '30:10', parentId: '10:1', name: 'Stat Card', type: 'FRAME', bound: { paddingTop: ['VariableID:8:2'] } },
+        { id: '30:11', parentId: '10:1', name: 'Badge Card', type: 'FRAME', bound: { paddingTop: ['VariableID:8:2'] } }
+      ],
+      variables: [
+        {
+          id: 'VariableID:8:2',
+          name: 'spacing/card-pad',
+          collection: 'Dimensions',
+          mode: 'Default',
+          type: 'FLOAT',
+          remote: false,
+          value: 32
+        }
+      ]
+    };
+    const prevSnap: FigmaImportSnapshot = {
+      version: 1,
+      fileKey: FILE_KEY,
+      frameNodeId: '10:1',
+      fileLabel: 'Product UI',
+      frameLabel: 'Metrics Frame',
+      importedAt: '2026-12-01T00:00:00.000Z',
+      payload
+    };
+    const tokKey = tokenIdentityKey(FILE_KEY, payload.variables[0]!);
+    const cardKey = layerIdentityKey(FILE_KEY, payload.nodes[1]!);
+    const badgeKey = layerIdentityKey(FILE_KEY, payload.nodes[2]!);
+    const ov = {
+      part: 'tokens',
+      property: 'spacing/card-pad',
+      figmaValue: '32px',
+      localValue: '24px',
+      reason: 'Keep compact density',
+      role: 'Designer' as const,
+      at: '2026-12-01T01:00:00.000Z'
+    };
+    const layersFile: FigmaLayersFile = {
+      version: 1,
+      files: { [FILE_KEY]: { label: 'Product UI', frames: { '10:1': { label: 'Metrics Frame', importedAt: '2026-12-01T00:00:00.000Z' } } } },
+      layers: {
+        [cardKey]: {
+          kind: 'node',
+          fileKey: FILE_KEY,
+          nodeId: '30:10',
+          frame: '10:1',
+          label: 'Stat Card',
+          labelHistory: [],
+          signature: 's1',
+          status: 'matched',
+          match: { how: 'asked', rule: 'figma-com.component.stat-card.design.md', confirmedByRole: 'Designer', confirmedAt: '2026-12-01T00:00:00.000Z' },
+          overrides: [ov]
+        },
+        [badgeKey]: {
+          kind: 'node',
+          fileKey: FILE_KEY,
+          nodeId: '30:11',
+          frame: '10:1',
+          label: 'Badge Card',
+          labelHistory: [],
+          signature: 's2',
+          status: 'matched',
+          match: { how: 'asked', rule: 'figma-com.component.badge-card.design.md', confirmedByRole: 'Designer', confirmedAt: '2026-12-01T00:00:00.000Z' },
+          overrides: [ov]
+        }
+      }
+    };
+    const tokensFile: FigmaTokensFile = {
+      version: 1,
+      tokens: {
+        [tokKey]: {
+          id: 'VariableID:8:2',
+          fileKey: FILE_KEY,
+          remote: false,
+          label: 'spacing/card-pad',
+          labelHistory: [],
+          collection: 'Dimensions',
+          mode: 'Default',
+          type: 'FLOAT',
+          value: '24px',
+          aliasOf: null,
+          status: 'unclear',
+          override: {
+            figmaValue: '32px',
+            localValue: '24px',
+            reason: 'Keep compact density',
+            role: 'Designer',
+            at: '2026-12-01T01:00:00.000Z'
+          }
+        }
+      }
+    };
+
+    const diff = computeFigmaReimportDiff(prevSnap, payload, layersFile, tokensFile);
+    const localOvItems = diff.items.filter(i => i.group === 'local-overrides');
+    expect(localOvItems).toHaveLength(1);
+    expect(localOvItems[0]?.id).toBe(`diff:tok-ov:${tokKey}`);
+  });
 });
