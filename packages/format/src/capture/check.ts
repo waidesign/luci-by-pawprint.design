@@ -366,9 +366,11 @@ export function checkComponent(design: ComponentSpec, built: ComponentSpec, opti
   const isFigma = design.meta.origin === 'figma';
   const builtParts = new Map(built.parts.map(p => [p.part, p]));
   const both = new Set<string>();
+  const INLINE_TEXT_RANGE_EL = /^(?:em|i|strong|b|u|s|del|ins|mark|small|sub|sup|abbr|cite|q|time)(?:\s|\(|$)/i;
   for (const want of design.parts) {
     const have = builtParts.get(want.part);
     if (!have) {
+      if (INLINE_TEXT_RANGE_EL.test(want.element)) continue;
       out.differences.push({
         kind: 'part', part: want.part, property: 'part', expected: want.element, actual: 'none',
         comment: `The design has ${article(want.part)} ${want.part} (${want.element})${want.optional ? ', optional' : ''}; the built one has none.`, priority: want.optional ? 'low' : 'medium'
@@ -386,6 +388,7 @@ export function checkComponent(design: ComponentSpec, built: ComponentSpec, opti
     compareStyles(wantForCompare, haveForCompare, options, out);
   }
   for (const extra of built.parts.filter(p => !design.parts.some(d => d.part === p.part))) {
+    if (INLINE_TEXT_RANGE_EL.test(extra.element)) continue;
     out.differences.push({
       kind: 'part', part: extra.part, property: 'part', expected: 'none', actual: extra.element,
       comment: `The built one has ${article(extra.part)} ${extra.part} (${extra.element}) that the design does not have.`, priority: 'low'

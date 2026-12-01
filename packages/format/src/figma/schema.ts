@@ -159,7 +159,8 @@ export const figmaNodeSchema = z.object({
       value: finiteDim
     }).strict().optional(),
     textCase: z.string().max(40).optional(),
-    decoration: z.string().max(40).optional()
+    decoration: z.string().max(40).optional(),
+    textAlign: z.enum(['LEFT', 'CENTER', 'RIGHT', 'JUSTIFIED']).optional()
   }).strict().optional(),
   bound: z.record(z.string().max(80), z.array(z.string().regex(figmaVariableIdRe)).max(16)).optional()
 }).strict();

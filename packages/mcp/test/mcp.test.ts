@@ -796,6 +796,8 @@ describe('Figma import MCP tools (v0.8)', () => {
       'getNodeByIdAsync',
       'getMainComponentAsync',
       'getStyleByIdAsync',
+      'getStyledTextSegments',
+      'getRangeFontName',
       'getLocalVariableCollectionsAsync',
       'getLocalVariablesAsync',
       'getVariableByIdAsync'
@@ -868,8 +870,41 @@ describe('Figma import MCP tools (v0.8)', () => {
       fontWeight: 600,
       fontSize: 16,
       lineHeight: { unit: 'PIXELS', value: 24 },
+      textAlignHorizontal: 'CENTER',
       textStyleId: 'S:heading-md',
       characters: 'Top secret copywriting that must never be read or returned',
+      children: []
+    };
+    const mockMixedTextNode = {
+      id: '30:14',
+      name: 'Hero Heading',
+      type: 'TEXT',
+      visible: true,
+      width: 480,
+      height: 56,
+      fontName: Symbol('figma.mixed'),
+      fontWeight: Symbol('figma.mixed'),
+      fontSize: 40,
+      lineHeight: { unit: 'PIXELS', value: 48 },
+      textAlignHorizontal: 'CENTER',
+      fills: Symbol('figma.mixed'),
+      getStyledTextSegments: () => [
+        {
+          fontName: { family: 'Instrument Serif', style: 'Regular' },
+          fontWeight: 400,
+          fontSize: 40,
+          lineHeight: { unit: 'PIXELS', value: 48 },
+          fills: [{ type: 'SOLID', visible: true, opacity: 1, color: { r: 0.1, g: 0.1, b: 0.1 } }]
+        },
+        {
+          fontName: { family: 'Instrument Serif', style: 'Italic' },
+          fontWeight: 400,
+          fontSize: 40,
+          lineHeight: { unit: 'PIXELS', value: 48 },
+          fills: [{ type: 'SOLID', visible: true, opacity: 1, color: { r: 0.1, g: 0.1, b: 0.1 } }]
+        }
+      ],
+      characters: 'Top secret mixed copywriting',
       children: []
     };
     const mockMainComponent = {
@@ -942,7 +977,7 @@ describe('Figma import MCP tools (v0.8)', () => {
         paddingTop: { id: 'VariableID:6:138' },
         fills: [{ id: 'VariableID:7:200' }]
       },
-      children: [mockInstance, mockTextNode, mockComponentNode, mockComponentSetNode]
+      children: [mockInstance, mockTextNode, mockComponentNode, mockComponentSetNode, mockMixedTextNode]
     };
     const mockVars = [
       {
@@ -1004,7 +1039,12 @@ describe('Figma import MCP tools (v0.8)', () => {
     const validated = validateFigmaPayload(runtimePayload);
     expect(validated.ok).toBe(true);
     if (validated.ok) {
-      expect(validated.value.nodes.map(n => n.id)).toEqual(['30:544', '30:10', '30:11', '30:12', '30:13']);
+      expect(validated.value.nodes.map(n => n.id)).toEqual(['30:544', '30:10', '30:11', '30:12', '30:13', '30:14']);
+      const mixedNode = validated.value.nodes.find(n => n.id === '30:14');
+      expect(mixedNode?.text?.fontFamily).toBe('Instrument Serif');
+      expect(mixedNode?.text?.fontWeight).toBe(400);
+      expect(mixedNode?.text?.textAlign).toBe('CENTER');
+      expect(validated.value.nodes.find(n => n.id === '30:11')?.text?.textAlign).toBe('CENTER');
       const compNode = validated.value.nodes.find(n => n.id === '30:12');
       expect(compNode?.type).toBe('COMPONENT');
       const instNode = validated.value.nodes.find(n => n.id === '30:10');

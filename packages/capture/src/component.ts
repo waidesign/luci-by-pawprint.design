@@ -20,7 +20,7 @@ const BOX: readonly SnapshotProperty[] = [
   'display', 'flex-direction', 'align-items', 'justify-content', 'row-gap', 'column-gap',
   'width', 'height', 'border-radius', 'background-color', 'background-image', 'box-shadow', 'opacity', 'cursor', 'outline-offset', 'text-align', 'transform'
 ];
-const TEXT: readonly SnapshotProperty[] = ['font-family', 'font-size', 'font-weight', 'line-height', 'letter-spacing', 'color', 'placeholder-color', 'text-transform', 'text-decoration-line'];
+const TEXT: readonly SnapshotProperty[] = ['font-family', 'font-size', 'font-weight', 'line-height', 'letter-spacing', 'color', 'placeholder-color', 'text-align', 'text-transform', 'text-decoration-line'];
 const isNothing = (prop: SnapshotProperty, v: string) => isNothingStyleValue(prop, v);
 /** A property counts as the element's own when the site set it (or, unreadable sheets, when it is not the initial value). */
 const own = (snap: PageSnapshot, el: ElementSnapshot, prop: SnapshotProperty) => {
@@ -107,7 +107,7 @@ export const textStylesOf = (el: ElementSnapshot) => textStyles(el);
 const noUrls = (v: CapturedValue): CapturedValue => ({ ...v, computed: withoutUrls(v.computed), ...(v.authored ? { authored: withoutUrls(v.authored) } : {}) });
 
 function textStyles(el: ElementSnapshot): ComponentCapture['anatomy'][number]['styles'] {
-  return TEXT.filter(p => !isNothing(p, el.styles[p] ?? '')).map(p => ({ property: p, value: valueOf(el, p) }));
+  return TEXT.filter(p => !isNothing(p, el.styles[p] ?? '') && !(p === 'text-align' && el.tag === 'button' && !el.declared?.['text-align'])).map(p => ({ property: p, value: valueOf(el, p) }));
 }
 
 /** Parts of a table, a paragraph or the page itself: styled or not, never a card or a badge on their own (B-07). */
@@ -162,7 +162,7 @@ export function componentType(el: ElementSnapshot, pageWidth?: number): string {
 /** A part's name from tag and role. */
 export function partName(el: ElementSnapshot): string {
   if (/^h[1-6]$/.test(el.tag) || el.role === 'heading') return 'heading';
-  if (['svg', 'i'].includes(el.tag) || el.role === 'img' && el.tag !== 'img') return 'icon';
+  if (el.tag === 'svg' || (el.tag === 'i' && !el.hasText) || (el.role === 'img' && el.tag !== 'img')) return 'icon';
   // "image" is an SVG <image>: a picture placed inside a drawing
   if (el.tag === 'img' || el.tag === 'picture' || el.tag === 'image') return 'image';
   if (['input', 'select', 'textarea'].includes(el.tag)) return 'field';
@@ -173,6 +173,31 @@ export function partName(el: ElementSnapshot): string {
   if (el.tag === 'p') return 'description';
   if (['code', 'pre', 'kbd'].includes(el.tag)) return 'code';
   return 'label';
+}
+
+/** Inline text-formatting tags (like an italic <em> word inside a heading) are styled text ranges, not separate component parts. */
+const INLINE_TEXT_RANGE_TAGS = new Set([
+  'em', 'i', 'strong', 'b', 'u', 's', 'del', 'ins', 'mark', 'small', 'sub', 'sup', 'abbr', 'cite', 'q', 'time'
+]);
+const TEXT_HOST_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'li', 'blockquote', 'figcaption', 'label', 'dt', 'dd']);
+
+function isInlineTextRange(el: ElementSnapshot, partIds: ReadonlySet<number>, byId: ReadonlyMap<number, ElementSnapshot>): boolean {
+  const isFormattingTag = INLINE_TEXT_RANGE_TAGS.has(el.tag) && el.hasText;
+  const isPlainInlineSpan =
+    el.tag === 'span'
+    && el.hasText
+    && (el.styles['display'] ?? 'inline') === 'inline'
+    && isTransparent(el.styles['background-color'] ?? '')
+    && (el.styles['border-top-width'] ?? '0px') === '0px'
+    && (el.styles['padding-left'] ?? '0px') === '0px'
+    && (el.styles['padding-right'] ?? '0px') === '0px';
+  if (!isFormattingTag && !isPlainInlineSpan) return false;
+  for (let p = el.parent; p !== undefined; p = byId.get(p)?.parent) {
+    const up = byId.get(p);
+    if (!up) break;
+    if (partIds.has(up.id) && (TEXT_HOST_TAGS.has(up.tag) || up.hasText)) return true;
+  }
+  return false;
 }
 
 /** Parts at most this deep, and at most this many. */
@@ -186,6 +211,8 @@ export const MAX_PARTS = 25;
 /** The component's parts with the snapshot entry behind each: the container first (as "container"). */
 export function componentParts(snap: PageSnapshot, container: ElementSnapshot, inside: (el: ElementSnapshot) => number | null): { part: string; el: ElementSnapshot }[] {
   const parts: { part: string; el: ElementSnapshot }[] = [{ part: 'container', el: container }];
+  const partIds = new Set<number>([container.id]);
+  const byId = new Map(snap.elements.map(e => [e.id, e]));
   const used = new Map<string, number>();
   for (const el of snap.elements) {
     if (parts.length >= MAX_PARTS) break;
@@ -196,9 +223,11 @@ export function componentParts(snap: PageSnapshot, container: ElementSnapshot, i
     if (depth === null || depth < 1 || depth > maxDepth || !el.visible) continue;
     const isIcon = name === 'icon' || name === 'image';
     if (!el.hasText && !isIcon && name !== 'field' && name !== 'action') continue;
+    if (!isControl && !isIcon && isInlineTextRange(el, partIds, byId)) continue;
     const n = (used.get(name) ?? (name === 'label' && container.hasText ? 1 : 0)) + 1;
     used.set(name, n);
     parts.push({ part: n > 1 ? `${name}-${n}` : name, el });
+    partIds.add(el.id);
   }
   return parts;
 }

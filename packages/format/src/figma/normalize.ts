@@ -309,6 +309,10 @@ function nodeStyles(
     else if (node.text.textCase === 'TITLE') push('text-transform', 'capitalize', []);
     if (node.text.decoration === 'UNDERLINE') push('text-decoration', 'underline', []);
     else if (node.text.decoration === 'STRIKETHROUGH') push('text-decoration', 'line-through', []);
+    if (node.text.textAlign === 'CENTER') push('text-align', 'center', []);
+    else if (node.text.textAlign === 'RIGHT') push('text-align', 'right', []);
+    else if (node.text.textAlign === 'JUSTIFIED') push('text-align', 'justify', []);
+    else if (node.text.textAlign === 'LEFT') push('text-align', 'left', []);
   }
 
   return styles;

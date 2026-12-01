@@ -945,4 +945,99 @@ None.
     expect(metricVerdicts.filter((v: { state: string }) => v.state === 'on-spec')).toHaveLength(3);
     expect(metricVerdicts.filter((v: { state: string }) => v.state === 'drift')).toHaveLength(1);
   });
+
+  it('does not report an inline styled text range (italic <em> word) as an extra or missing part and checks text-align', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    await page.setContent(`
+      <div id="intro-ok" style="padding:24px; background-color:#f4f4f5; text-align:center;">
+        <h2 style="margin:0; font-family:Georgia, serif; font-size:32px; font-weight:400; line-height:40px; color:#111111; text-align:center;">
+          Trusted by <em style="font-style:italic;">thousands</em> of teams
+        </h2>
+      </div>
+      <div id="intro-left" style="padding:24px; background-color:#f4f4f5; text-align:left;">
+        <h2 style="margin:0; font-family:Georgia, serif; font-size:32px; font-weight:400; line-height:40px; color:#111111; text-align:left;">
+          Trusted by <em style="font-style:italic;">thousands</em> of teams
+        </h2>
+      </div>
+    `);
+    await page.addScriptTag({ content: bundle });
+
+    const introRuleMd = `---
+name: intro-content
+scope: component
+type: card
+source: https://www.figma.com/design/SampleFileKey12345678901
+origin: figma
+captured: 2026-12-01
+method: imported
+---
+
+## Tokens
+None.
+
+## Anatomy
+- container — div: padding 24px, background-color #f4f4f5, text-align center
+- heading — span (text): font-family "Georgia", font-size 32px, font-weight 400, line-height 40px, color #111111, text-align center
+
+## States
+| State | Changes |
+| --- | --- |
+
+## Motion
+- None.
+`;
+
+    const res = await page.evaluate(async (md) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const api = (window as any).LuciCapture;
+      const okEl = document.querySelector('#intro-ok')!;
+      const leftEl = document.querySelector('#intro-left')!;
+      const w1 = api.startSpecWatcher({
+        doc: document,
+        debounceMs: 50,
+        loadRules: async () => [{
+          file: 'figma-com.component.intro-content.design.md',
+          name: 'intro-content',
+          type: 'card',
+          origin: 'figma' as const,
+          figmaStatus: 'matched' as const,
+          selector: '#intro-ok',
+          markdown: md
+        }],
+        onVerdicts: () => {}
+      });
+      await w1.run({ forceAll: true });
+      const okVerdict = w1.verdictForElement(okEl);
+      w1.stop();
+
+      const w2 = api.startSpecWatcher({
+        doc: document,
+        debounceMs: 50,
+        loadRules: async () => [{
+          file: 'figma-com.component.intro-content.design.md',
+          name: 'intro-content',
+          type: 'card',
+          origin: 'figma' as const,
+          figmaStatus: 'matched' as const,
+          selector: '#intro-left',
+          markdown: md
+        }],
+        onVerdicts: () => {}
+      });
+      await w2.run({ forceAll: true });
+      const leftVerdict = w2.verdictForElement(leftEl);
+      w2.stop();
+
+      return { okVerdict, leftVerdict };
+    }, introRuleMd);
+
+    await context.close();
+
+    expect(res.okVerdict?.differences).toEqual([]);
+    expect(res.okVerdict?.state).toBe('on-spec');
+    expect(res.leftVerdict?.state).toBe('drift');
+    expect(res.leftVerdict?.differences.some((d: { property: string }) => d.property === 'text-align')).toBe(true);
+    expect(res.leftVerdict?.differences.some((d: { kind: string }) => d.kind === 'part')).toBe(false);
+  });
 });
