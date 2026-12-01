@@ -109,7 +109,7 @@ export const specCommand: Command = async (args, ctx) => {
   if (sub === 'role') {
     if (rest.length === 0) {
       const profile = readUserProfile();
-      ctx.out(`Your role: ${profile.role}${profile.saved ? ' (~/.luci/profile.json)' : ' (default — not saved yet)'}`);
+      ctx.out(`Your role: ${profile.role}${profile.saved ? ' (~/.luci/profile.json)' : ' (default, not saved yet)'}`);
       ctx.out(`Valid roles: ${REVIEWER_ROLES.join(', ')}`);
       return 0;
     }
@@ -152,7 +152,7 @@ export const specCommand: Command = async (args, ctx) => {
       const installed = installAgentHooks(root, targets);
       ctx.out(`On spec agent gate enabled. ${SPEC_GATE_CLAIM}`);
       for (const r of installed.results) {
-        ctx.out(`  ${r.action === 'unchanged' ? '=' : '+'} ${r.file}${r.note ? ` — ${r.note}` : ''}`);
+        ctx.out(`  ${r.action === 'unchanged' ? '=' : '+'} ${r.file}${r.note ? `: ${r.note}` : ''}`);
       }
       return 0;
     }
@@ -172,7 +172,7 @@ export const specCommand: Command = async (args, ctx) => {
       }
       ctx.out(`Installed On spec gate hooks (${SPEC_GATE_CLAIM}):`);
       for (const r of installed.results) {
-        ctx.out(`  ${r.action === 'unchanged' ? '=' : '+'} ${r.file} (${r.action})${r.note ? ` — ${r.note}` : ''}`);
+        ctx.out(`  ${r.action === 'unchanged' ? '=' : '+'} ${r.file} (${r.action})${r.note ? `: ${r.note}` : ''}`);
       }
       return 0;
     }
@@ -206,13 +206,13 @@ export const specCommand: Command = async (args, ctx) => {
       return outcome.exitCode;
     }
     if (outcome.reason === 'disabled') {
-      ctx.out('Allowed — agent gate is off.');
+      ctx.out('Allowed: agent gate is off.');
     } else if (outcome.reason === 'limit-reached') {
-      ctx.out(`Allowed (needs you) — ${outcome.needsHumanCount} component${outcome.needsHumanCount === 1 ? '' : 's'} reached the 2-round auto-fix cap.`);
+      ctx.out(`Allowed (needs you): ${outcome.needsHumanCount} component${outcome.needsHumanCount === 1 ? '' : 's'} reached the 2-round auto-fix cap.`);
     } else if (outcome.reason === 'no-state' || state.components.length === 0) {
-      ctx.out('Allowed — no checked components yet.');
+      ctx.out('Allowed: no checked components yet.');
     } else {
-      ctx.out(`Allowed — ${formatSpecSummary(state.components)}.`);
+      ctx.out(`Allowed: ${formatSpecSummary(state.components)}.`);
     }
     return outcome.exitCode;
   }

@@ -192,14 +192,14 @@ export function accessibilitySection(a: Accessibility, s: CaptureSettings, omitE
   for (const c of a.contrast) {
     const [aa, aaa] = NEEDS[c.large ? 'large' : 'normal'];
     const result = c.overImage
-      ? 'Check by eye — text is over an image'
+      ? 'Check by eye: text is over an image'
       : c.level === 'AAA' ? 'AAA'
       : c.level === 'AA' ? `AA (AAA needs ${aaa}:1)`
       : `Fails (AA needs ${aa}:1)`;
     rows.push([
       'Text contrast', c.part ?? '',
       `${round(c.ratio, 2)}:1, ${formatColor(c.text, s)} on ${formatColor(c.background, s)}, ${c.large ? 'large' : 'normal'} text`,
-      c.overImage ? 'Check by eye — text is over an image' : `${result}${c.estimated ? '. Estimated: the background is an image, a gradient or see-through' : ''}`
+      c.overImage ? 'Check by eye: text is over an image' : `${result}${c.estimated ? '. Estimated: the background is an image, a gradient or see-through' : ''}`
     ]);
   }
   if (a.target) {

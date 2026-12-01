@@ -37,7 +37,7 @@ describe('luci start in a workspace (B16)', () => {
 
     const out = f.text();
     expect(out).toContain(`Luci start: ${root} (package: packages/cli)`);
-    expect(out).toContain('Package:      packages/cli (@scope/cli) — cli, node');
+    expect(out).toContain('Package:      packages/cli (@scope/cli): cli, node');
     expect(out).toContain('Package rules (2):');
     expect(out).toContain('  - CLI must use commander');
     expect(out).toContain('  - CLI must exit 0 on help');
@@ -55,8 +55,8 @@ describe('luci start in a workspace (B16)', () => {
     expect(out).toContain(`Luci start: ${root}`);
     expect(out).not.toContain('(package:');
     expect(out).toContain('Packages (2):');
-    expect(out).toContain('  - packages/cli (@scope/cli) — cli, node (2 rules)');
-    expect(out).toContain('  - packages/brain (@scope/brain) — library, node (1 rule)');
+    expect(out).toContain('  - packages/cli (@scope/cli): cli, node (2 rules)');
+    expect(out).toContain('  - packages/brain (@scope/brain): library, node (1 rule)');
   });
 });
 
@@ -70,7 +70,7 @@ describe('luci doctor in a workspace (B16)', () => {
     expect(code).toBe(0);
 
     const out = f.text();
-    expect(out).toContain('Package:      packages/cli (@scope/cli) — cli, node');
+    expect(out).toContain('Package:      packages/cli (@scope/cli): cli, node');
     expect(out).toContain('Package rules:2');
   });
 });

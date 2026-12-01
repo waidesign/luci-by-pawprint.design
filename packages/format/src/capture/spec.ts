@@ -437,7 +437,7 @@ export function formatSpecReport(
   const lines: string[] = [
     '# Spec report',
     '',
-    `- **Summary:** ${formatSpecSummary(state.components)} — ${verdict}`,
+    `- **Summary:** ${formatSpecSummary(state.components)} (${verdict})`,
     `- **Checked:** ${state.updatedAt} (widths: ${state.widths.map(w => `${w}px`).join(', ')})`,
     `- **Task:** ${state.taskKey}`
   ];
@@ -445,7 +445,7 @@ export function formatSpecReport(
   if (state.components.length > 0) {
     lines.push('', '| Component | State | Rule | Details |', '| --- | --- | --- | --- |');
     for (const c of state.components) {
-      const ruleName = c.ruleFile ? c.ruleFile.replace(/^\.luci\/design\//, '') : '—';
+      const ruleName = c.ruleFile ? c.ruleFile.replace(/^\.luci\/design\//, '') : 'none';
       const stateLabel = c.reason === 'width-not-checked' ? 'Not checked' : SPEC_STATE_LABELS[c.state];
       let detail = '';
       if (c.state === 'on-spec') detail = SPEC_MATCHES_PHRASE;
@@ -470,8 +470,8 @@ export function formatSpecReport(
     for (const c of drifting) {
       const ruleKey = c.ruleFile?.replace(/^\.luci\/design\//, '') ?? '';
       const meta = ruleKey && rulesMeta ? rulesMeta[ruleKey] : undefined;
-      const originNote = meta ? ` — ${formatRuleOrigin(meta)} (${meta.confirmedByRole})` : '';
-      const humanNote = c.needsHuman ? ' — needs you (2 fix rounds reached)' : '';
+      const originNote = meta ? ` (${formatRuleOrigin(meta)}, ${meta.confirmedByRole})` : '';
+      const humanNote = c.needsHuman ? ' · needs you (2 fix rounds reached)' : '';
       lines.push('', `### ${c.name} (\`${c.selector}\`)${humanNote}`);
       if (c.ruleFile) lines.push(`- Rule: \`${c.ruleFile}\`${originNote}`);
       if (c.note) lines.push(`- Note: ${c.note}`);
@@ -491,7 +491,7 @@ export function formatSpecReport(
     for (const c of excused) {
       const reason = c.excuse?.reason ?? 'No reason recorded';
       const by = c.excuse ? `${c.excuse.role}, ${c.excuse.at.slice(0, 10)}` : '';
-      lines.push(`- **${c.name}** (\`${c.selector}\`): ${reason}${by ? ` — ${by}` : ''}`);
+      lines.push(`- **${c.name}** (\`${c.selector}\`): ${reason}${by ? ` (${by})` : ''}`);
     }
   }
 
@@ -508,7 +508,7 @@ export function formatSpecReport(
     lines.push('', '## No rule');
     for (const c of unruled) {
       const action = c.note || (c.reason === 'low-confidence-match' ? SPEC_REASON_MESSAGES['low-confidence-match'] : 'Add a rule?');
-      lines.push(`- **${c.name}** (\`${c.selector}\`) — ${action}`);
+      lines.push(`- **${c.name}** (\`${c.selector}\`): ${action}`);
     }
   }
 

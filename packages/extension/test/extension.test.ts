@@ -175,7 +175,7 @@ describe.runIf(process.env['LUCI_EXTENSION_E2E'] === '1')('extension in Chromium
     await page.click('[data-action="review"]');
     await page.locator('[data-part="review-panel"]').waitFor();
     const reviewText = await page.locator('[data-part="review-text"]').inputValue();
-    expect(reviewText).toContain('Luci Review — Maya (PM)');
+    expect(reviewText).toContain('Luci Review: Maya (PM)');
     expect(reviewText).toContain('Heading feels too close to top');
     expect(reviewText).toContain('```luci-review');
     // No paste box on Reviewer side

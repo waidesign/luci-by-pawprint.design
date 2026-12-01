@@ -95,7 +95,7 @@ describe('Team Feedback anchor matching and staleness (pure + browser)', { timeo
       createdAt: '2026-11-10T10:00:00.000Z',
       notes: [{ id: '1', path: '/', note: 'Fix spacing' }]
     };
-    expect(stalenessNotice([rev], '2026-11-19T12:00:00.000Z')).toBe('This review is from 2026-11-10 — your app changed more recently.');
+    expect(stalenessNotice([rev], '2026-11-19T12:00:00.000Z')).toBe('This review is from 2026-11-10: your app changed more recently.');
     expect(stalenessNotice([rev], '2026-11-09T12:00:00.000Z')).toBeNull();
     // Offline fallback (>7 days)
     expect(stalenessNotice([rev], undefined, Date.parse('2026-11-20T10:00:00.000Z'))).toContain('more than 7 days old');

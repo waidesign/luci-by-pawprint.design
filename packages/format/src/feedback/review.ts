@@ -190,7 +190,7 @@ export function formatTeamReview(review: TeamReview): string {
   const date = datePart(review.createdAt);
 
   const lines: string[] = [
-    `Luci Review — ${name} (${role})`,
+    `Luci Review: ${name} (${role})`,
     `Site: ${site} · Date: ${date} · ${count} ${noteWord}`,
     ''
   ];

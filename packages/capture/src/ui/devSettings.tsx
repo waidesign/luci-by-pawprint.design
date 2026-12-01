@@ -560,7 +560,7 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
               >
                 {REVIEWER_ROLES.map(r => <option key={r} value={r}>{r}</option>)}
               </Select>
-              <span class="dim">Saved locally in <code>~/.luci/profile.json</code> — roles only, never personal names.</span>
+              <span class="dim">Saved locally in <code>~/.luci/profile.json</code> (roles only, never personal names).</span>
             </label>
             <div class="stack" data-part="on-spec-block-done">
               <span class="dim">Stop agent when components drift</span>

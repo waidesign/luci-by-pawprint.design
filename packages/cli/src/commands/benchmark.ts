@@ -110,7 +110,7 @@ function printMultiPageReport(report: MultiPageReport, out: (line?: string) => v
   }
   for (const entry of report.scoreSheet ?? []) {
     const status = entry.pass ? 'PASS' : 'FAIL';
-    const note = entry.note ? ` — ${entry.note}` : '';
+    const note = entry.note ? `: ${entry.note}` : '';
     out(`    - Run #${entry.run}: applied ${entry.applied}/6, reported ${entry.reported}/6 [${status}]${note}`);
   }
 }

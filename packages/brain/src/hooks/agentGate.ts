@@ -460,7 +460,7 @@ export function evaluateAgentGate(projectDir: string, options: GateEvalOptions):
       'limit-reached',
       drifting.length,
       needsHumanCount,
-      `${summary} — stop trying on components that need you (Excuse, Update rule, or Send back in the devtool).`
+      `${summary}: stop trying on components that need you (Excuse, Update rule, or Send back in the devtool).`
     );
   }
 

@@ -143,12 +143,12 @@ export function stalenessNotice(reviews: readonly TeamReview[], projectLastModif
   if (projectLastModifiedAt) {
     const modMs = Date.parse(projectLastModifiedAt);
     if (Number.isFinite(modMs) && modMs - oldest.ms > 60_000) {
-      return `This review is from ${shortDate(oldest.iso)} — your app changed more recently.`;
+      return `This review is from ${shortDate(oldest.iso)}: your app changed more recently.`;
     }
     return null;
   }
   if (nowMs - oldest.ms > SEVEN_DAYS_MS) {
-    return `This review is from ${shortDate(oldest.iso)} — it is more than 7 days old and the app may have changed.`;
+    return `This review is from ${shortDate(oldest.iso)}: it is more than 7 days old and the app may have changed.`;
   }
   return null;
 }

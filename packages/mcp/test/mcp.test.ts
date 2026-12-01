@@ -675,6 +675,7 @@ describe('On spec MCP tools (v0.7)', () => {
     expect(checks.text).toContain('## On spec verdicts');
     expect(checks.text).toContain('Pricing Card');
     expect(checks.text).toContain('Done · 1/2 on spec · 1 need you');
+    expect(checks.text).not.toContain('—');
 
     const report = await call(dir, 'get_spec_report');
     expect(report.isError).toBeUndefined();
@@ -682,6 +683,89 @@ describe('On spec MCP tools (v0.7)', () => {
     expect(report.text).toContain('# Spec report');
     expect(report.text).toContain('Matches your rules');
     expect(report.text).toContain('Done · 1/2 on spec · 1 need you');
+    expect(report.text).not.toContain('—');
+  });
+
+  it('keeps user-visible MCP verdicts free of em dashes across excused, width-not-checked, and no-rule states', async () => {
+    const dir = await initialized();
+    const { SpecStore } = await import('@luci-dev/brain');
+    new SpecStore(dir).saveVerdicts({
+      components: [
+        {
+          id: '.ok::/',
+          name: 'Ok',
+          selector: '.ok',
+          page: 'http://127.0.0.1:3000/',
+          ruleFile: '.luci/design/ok.design.md',
+          state: 'on-spec',
+          checkedAt: '2026-12-01T12:00:00.000Z',
+          widthsChecked: [375, 1440],
+          matches: 4,
+          differences: [],
+          fixRounds: 0,
+          needsHuman: false
+        },
+        {
+          id: '.exc::/',
+          name: 'Tag',
+          selector: '.exc',
+          page: 'http://127.0.0.1:3000/',
+          ruleFile: '.luci/design/tag.design.md',
+          state: 'excused',
+          checkedAt: '2026-12-01T12:00:00.000Z',
+          widthsChecked: [375, 1440],
+          matches: 3,
+          differences: [],
+          fixRounds: 0,
+          needsHuman: false,
+          excuse: { reason: 'Compact variant', role: 'Designer', at: '2026-12-01T12:00:00.000Z' }
+        },
+        {
+          id: '.blk::/',
+          name: 'LazyBox',
+          selector: '.blk',
+          page: 'http://127.0.0.1:3000/',
+          ruleFile: '.luci/design/lazy.design.md',
+          state: 'no-rule',
+          checkedAt: '2026-12-01T12:00:00.000Z',
+          widthsChecked: [],
+          matches: 0,
+          differences: [],
+          fixRounds: 0,
+          needsHuman: false,
+          reason: 'width-not-checked',
+          note: "Not checked at 375px: Luci couldn't load this width."
+        },
+        {
+          id: '.new::/',
+          name: 'Hero',
+          selector: '.new',
+          page: 'http://127.0.0.1:3000/',
+          ruleFile: null,
+          state: 'no-rule',
+          checkedAt: '2026-12-01T12:00:00.000Z',
+          widthsChecked: [],
+          matches: 0,
+          differences: [],
+          fixRounds: 0,
+          needsHuman: false,
+          reason: 'missing-rule'
+        }
+      ]
+    });
+
+    const checks = await call(dir, 'get_design_checks');
+    expect(checks.isError).toBeUndefined();
+    expect(checks.text).not.toContain('—');
+    expect(checks.text).toContain('Not checked');
+    expect(checks.text).toContain('Compact variant (Designer)');
+    expect(checks.text).toContain('Add a rule?');
+
+    const report = await call(dir, 'get_spec_report');
+    expect(report.isError).toBeUndefined();
+    expect(report.text).not.toContain('—');
+    expect(report.text).toContain('| LazyBox | Not checked |');
+    expect(report.text).toContain('| Hero | No rule | none |');
   });
 });
 

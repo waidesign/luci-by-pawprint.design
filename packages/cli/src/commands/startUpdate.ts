@@ -29,7 +29,7 @@ export const startCommand: Command = async (args, ctx) => {
     : `${PRODUCT.name} start: ${report.projectPath}`;
   ctx.out(header);
   if (report.activePackage) {
-    ctx.out(`Package:      ${report.activePackage.path} (${report.activePackage.name}) — ${report.activePackage.kind}, ${report.activePackage.framework}`);
+    ctx.out(`Package:      ${report.activePackage.path} (${report.activePackage.name}): ${report.activePackage.kind}, ${report.activePackage.framework}`);
     if (report.activePackage.rules?.length) {
       ctx.out(`Package rules (${report.activePackage.rules.length}):`);
       for (const r of report.activePackage.rules) {
@@ -40,7 +40,7 @@ export const startCommand: Command = async (args, ctx) => {
     ctx.out(`Packages (${report.packages.length}):`);
     for (const pkg of report.packages) {
       const ruleCount = pkg.rules?.length ?? 0;
-      ctx.out(`  - ${pkg.path} (${pkg.name}) — ${pkg.kind}, ${pkg.framework}${ruleCount ? ` (${ruleCount} rule${ruleCount === 1 ? '' : 's'})` : ''}`);
+      ctx.out(`  - ${pkg.path} (${pkg.name}): ${pkg.kind}, ${pkg.framework}${ruleCount ? ` (${ruleCount} rule${ruleCount === 1 ? '' : 's'})` : ''}`);
     }
   }
   if (p) {

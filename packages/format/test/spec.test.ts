@@ -295,14 +295,16 @@ describe('Spec report and summary formatting', () => {
     });
     expect(report).toContain('# Spec report');
     expect(report).toContain('Matches your rules');
+    expect(report).toContain('| Hero Banner | No rule | none | Add a rule? |');
     expect(report).toContain('## Drift');
     expect(report).toContain('[1440px] padding 14px, rule says 16px (--space-4)');
-    expect(report).toContain('Captured from https://example.com/pricing (Designer)');
+    expect(report).toContain('Captured from https://example.com/pricing, Designer');
     expect(report).toContain('## Excused');
-    expect(report).toContain('Compact table tag');
+    expect(report).toContain('Compact table tag (Designer, 2026-11-29)');
     expect(report).toContain('## No rule');
-    expect(report).toContain('Add a rule?');
+    expect(report).toContain('- **Hero Banner** (`.banner`): Add a rule?');
     expect(report).toContain('Done · 1/4 on spec · 1 need you · 1 excused · 1 no rule');
+    expect(report).not.toContain('—');
   });
 
   it('accepts optional onSpec settings in brain.json', () => {
@@ -362,5 +364,41 @@ describe('Spec report and summary formatting', () => {
     expect(report).toContain("Not checked at 375px: Luci couldn't load this width.");
     expect(report).not.toContain('No rule');
     expect(report).not.toContain('Add a rule?');
+    expect(report).not.toContain('—');
+  });
+
+  it('contains zero em dashes in user-visible UI, CLI, MCP, feedback, hook, and report code', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const { fileURLToPath } = await import('node:url');
+    const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
+    const scanDirs = [
+      'packages/capture/src/ui',
+      'packages/feedback/src/ui',
+      'packages/cli/src/commands'
+    ];
+    const scanFiles = [
+      'packages/mcp/src/tools.ts',
+      'packages/format/src/capture/spec.ts',
+      'packages/format/src/feedback/prompt.ts',
+      'packages/brain/src/hooks/agentGate.ts',
+      'packages/skills/src/trust.ts'
+    ];
+    for (const dir of scanDirs) {
+      const absDir = path.join(repoRoot, dir);
+      for (const entry of fs.readdirSync(absDir)) {
+        if (/\.(ts|tsx)$/.test(entry)) scanFiles.push(`${dir}/${entry}`);
+      }
+    }
+    const stripComments = (src: string) =>
+      src
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/(^|\s)\/\/.*$/gm, '');
+    const offenders: string[] = [];
+    for (const rel of scanFiles) {
+      const text = stripComments(fs.readFileSync(path.join(repoRoot, rel), 'utf8'));
+      if (text.includes('—')) offenders.push(rel);
+    }
+    expect(offenders).toEqual([]);
   });
 });

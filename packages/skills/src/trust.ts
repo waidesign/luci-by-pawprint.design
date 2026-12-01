@@ -37,8 +37,8 @@ export function needsCaution(skill: Pick<Skill, 'library' | 'contract'>): boolea
   return (level === 'community' || level === 'personal') && (skill.contract?.permissions ?? []).includes('shell');
 }
 
-/** "community — from GitHub, not reviewed by Luci" */
+/** "community: from GitHub, not reviewed by Luci" */
 export function describeTrust(skill: Pick<Skill, 'library' | 'contract'>): string {
   const t = TRUST_LEVELS[trustLevel(skill)];
-  return `${t.label} — ${t.note}`;
+  return `${t.label}: ${t.note}`;
 }

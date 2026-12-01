@@ -44,7 +44,7 @@ export const doctorCommand: Command = async (args, ctx) => {
     ctx.out('\nContext agents get');
     ctx.out(`  Project:      ${p.name} (${p.framework})`);
     if (p.activePackage) {
-      ctx.out(`  Package:      ${p.activePackage.path} (${p.activePackage.name}) — ${p.activePackage.kind}, ${p.activePackage.framework}`);
+      ctx.out(`  Package:      ${p.activePackage.path} (${p.activePackage.name}): ${p.activePackage.kind}, ${p.activePackage.framework}`);
     }
     ctx.out(`  Goal:         ${p.goal ? p.goal.split('\n')[0] : '(not written yet)'}`);
     ctx.out(`  Own rules:    ${p.projectRules}`);

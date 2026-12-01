@@ -1870,7 +1870,7 @@ export function Toolbar(props: ToolbarProps) {
                 : t === 'text'
                   ? 'Read font family, size, weight and line height'
                   : t === 'color'
-                    ? 'Inspect fill colour, token and contrast — or Pixel eyedropper'
+                    ? 'Inspect fill colour, token and contrast, or Pixel eyedropper'
                     : 'Measure padding, margin or drag between two elements'}
               shortcut={KEYS[t]} data-tool={t}
               aria-pressed={currentTool === t} onClick={() => pickTool(t)} />

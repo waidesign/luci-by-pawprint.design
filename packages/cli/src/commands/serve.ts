@@ -84,7 +84,7 @@ export const serveCommand: Command = async (args, ctx) => {
     const candidates = findAllToolbarTargets(ctx.cwd).length ? findAllToolbarTargets(ctx.cwd) : findAllToolbarTargets(root);
     const cmd = `${PRODUCT.command} toolbar${servedOn === DEFAULT_PORT ? '' : ` --port ${servedOn}`}`;
     if (candidates.length === 1) {
-      ctx.out(`Warning: The dev toolbar is not in ${candidates[0]!.rel} yet — nothing will appear on localhost until you add it.`);
+      ctx.out(`Warning: The dev toolbar is not in ${candidates[0]!.rel} yet. Nothing will appear on localhost until you add it.`);
       ctx.out(`Run \`${cmd}\`, or add this line by hand:`);
     } else if (candidates.length > 1) {
       ctx.out(`Warning: The dev toolbar is not in your app yet. Found multiple apps (${candidates.map(t => t.rel).join(', ')}); run \`${cmd}\` inside the app folder you want, or add this line by hand:`);

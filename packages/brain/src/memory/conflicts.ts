@@ -376,7 +376,7 @@ function winnerDescription(project: RuleEntry, other: RuleEntry): { winner: stri
 
 function buildConflict(subject: string, project: RuleEntry, other: RuleEntry): RuleConflict {
   const { winner, fix } = winnerDescription(project, other);
-  const summary = `${project.file}:${project.line} ("${shortQuote(project.text)}") contradicts ${other.file}:${other.line} ("${shortQuote(other.text)}") on ${subject} — Precedence: ${winner}.`;
+  const summary = `${project.file}:${project.line} ("${shortQuote(project.text)}") contradicts ${other.file}:${other.line} ("${shortQuote(other.text)}") on ${subject}. Precedence: ${winner}.`;
   return { subject, project, other, winner, summary, fix };
 }
 

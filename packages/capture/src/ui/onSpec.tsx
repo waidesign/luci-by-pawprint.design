@@ -682,7 +682,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           <>
             {comp.needsHuman && (
               <p class="os-sub" data-part="needs-human-note">
-                <strong>Needs you</strong> — 2 automatic fix rounds reached. Choose Excuse, Update rule, or Send back.
+                <strong>Needs you</strong>: 2 automatic fix rounds reached. Choose Excuse, Update rule, or Send back.
               </p>
             )}
             {comp.differences.length > 0 && (
@@ -774,7 +774,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
         {comp.state === 'excused' && (
           <>
             <p class="os-sub" data-part="excuse-reason">
-              {comp.excuse ? `${comp.excuse.reason} — ${comp.excuse.role}, ${comp.excuse.at.slice(0, 10)}` : 'Excused'}
+              {comp.excuse ? `${comp.excuse.reason} (${comp.excuse.role}, ${comp.excuse.at.slice(0, 10)})` : 'Excused'}
             </p>
             {comp.note && <p class="os-sub" data-part="width-not-checked-note">{comp.note}</p>}
             {comp.ruleFile && (
@@ -1160,7 +1160,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                     {meta.history.slice(-8).map((entry, idx) => (
                       <li key={idx}>
                         <strong>{entry.kind}</strong> ({entry.role}, {entry.at.slice(0, 10)})
-                        {entry.reason ? ` — ${entry.reason}` : entry.note ? ` — ${entry.note}` : ''}
+                        {entry.reason ? `: ${entry.reason}` : entry.note ? `: ${entry.note}` : ''}
                       </li>
                     ))}
                   </ul>

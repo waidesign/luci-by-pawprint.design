@@ -172,7 +172,7 @@ export const upgradeCommand: Command = async (args, ctx) => {
   });
 
   if (!status.latestVersion) {
-    ctx.out(`${PRODUCT.name} ${current || '(unknown)'} — could not reach npm to check for updates (offline or blocked).`);
+    ctx.out(`${PRODUCT.name} ${current || '(unknown)'}: could not reach npm to check for updates (offline or blocked).`);
     ctx.out(`Release notes: ${status.releaseUrl}`);
     return 0;
   }
