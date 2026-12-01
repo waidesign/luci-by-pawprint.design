@@ -454,10 +454,12 @@ ${anatomyLines.join('\n')}
     const multiRes = checkComponent(figmaMulti, builtMulti);
     const structDiff = multiRes.differences.find(d => d.kind === 'part')!;
     expect(structDiff.comment).toBe(
-      'Structure differs: the design has 1 text parts, the page has 2. ' +
-      'Structure differs: the design has 1 button parts, the page has 0. ' +
-      'Structure differs: the design has 1 list item parts, the page has 0.'
+      'Structure differs: the design has 1 text part, the page has 2. ' +
+      'Structure differs: the design has 1 button part, the page has 0. ' +
+      'Structure differs: the design has 1 list item part, the page has 0.'
     );
+    expect(structDiff.expected).toBe('1 text part, 1 button part, 1 list item part');
+    expect(structDiff.actual).toBe('2 text parts, 0 button parts, 0 list item parts');
     expect(structDiff.expected).not.toContain('none');
     expect(structDiff.actual).not.toContain('none');
     expect(structDiff.comment).not.toContain('none');

@@ -603,18 +603,20 @@ function checkComponentSingle(design: ComponentSpec, built: ComponentSpec, optio
       const designCounts = countByKind(pairs.map(x => x.want), unmatchedDesign);
       const builtCounts = countByKind(pairs.map(x => x.have), unmatchedBuilt);
       const differingKinds = PART_KIND_ORDER.filter(k => (designCounts.get(k) ?? 0) !== (builtCounts.get(k) ?? 0));
+      const partCountText = (n: number, label?: string) =>
+        `${n}${label ? ` ${label}` : ''} ${n === 1 ? 'part' : 'parts'}`;
       const sentences = differingKinds.map(k =>
-        `Structure differs: the design has ${designCounts.get(k) ?? 0} ${PLAIN_PART_KIND_LABELS[k]} parts, the page has ${builtCounts.get(k) ?? 0}.`
+        `Structure differs: the design has ${partCountText(designCounts.get(k) ?? 0, PLAIN_PART_KIND_LABELS[k])}, the page has ${builtCounts.get(k) ?? 0}.`
       );
       const formatCountList = (counts: ReadonlyMap<PartKind, number>) =>
-        differingKinds.map(k => `${counts.get(k) ?? 0} ${PLAIN_PART_KIND_LABELS[k]} parts`).join(', ');
+        differingKinds.map(k => partCountText(counts.get(k) ?? 0, PLAIN_PART_KIND_LABELS[k])).join(', ');
       out.differences.push({
         kind: 'part',
         part: 'container',
         property: 'structure',
         expected: formatCountList(designCounts) || '0 parts',
         actual: formatCountList(builtCounts) || '0 parts',
-        comment: sentences.join(' ') || `Structure differs: the design has ${pairs.length + unmatchedDesign.length} parts, the page has ${pairs.length + unmatchedBuilt.length}.`,
+        comment: sentences.join(' ') || `Structure differs: the design has ${partCountText(pairs.length + unmatchedDesign.length)}, the page has ${pairs.length + unmatchedBuilt.length}.`,
         priority: 'medium'
       });
     }
