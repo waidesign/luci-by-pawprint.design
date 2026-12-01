@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
 import { chromium, type Browser } from 'playwright';
-import { DesignStore, SpecStore, initProject, readOnSpecConfig, readUpdatePreferences, readUserRole } from '@luci-dev/brain';
+import { DesignStore, FigmaStore, SpecStore, initProject, readOnSpecConfig, readUpdatePreferences, readUserRole } from '@luci-dev/brain';
 import { SkillRegistry } from '@luci-dev/skills';
 import { startBridge } from '../../cli/src/serve/bridge.js';
 import { serveApp, type AppServer } from '../../feedback/test/app.js';
@@ -637,6 +637,97 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       const saved = specStore.readState().components.find(c => c.selector === '#client-only');
       expect(saved?.widthsChecked).toEqual([]);
       expect(saved?.reason).toBe('width-not-checked');
+    } finally {
+      await ctx.close();
+      await bridge.close();
+    }
+  });
+
+  it('Item 7: keeps row name visible with multiple badges and never scrolls popover sideways', async () => {
+    const dir = makeTempDir('luci-row-wrap-e2e-');
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'demo' }));
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+
+    const figmaStore = new FigmaStore(dir);
+    figmaStore.importFrame({
+      figma: { fileKey: 'SampleFileKey12345678901', frameNodeId: '10:1', fileLabel: 'Sample UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '10:1', name: 'Hero', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 16 } },
+        { id: '10:10', parentId: '10:1', name: 'Primary CTA', type: 'FRAME', size: { width: 320, height: 48, sizingH: 'FIXED', sizingV: 'FIXED' }, layout: { mode: 'HORIZONTAL', padding: [12, 20, 12, 20] } },
+        { id: '10:11', parentId: '10:10', name: 'Label', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } }
+      ],
+      variables: []
+    }, { now: '2026-12-01T10:00:00.000Z', role: 'Designer' });
+    const q = figmaStore.readQuestions().questions.find(x => x.kind === 'layer-match');
+    expect(q).toBeDefined();
+    figmaStore.answerQuestion({ questionId: q!.id, optionId: 'point', selector: 'main a.cta', component: 'PrimaryCta', role: 'Designer' });
+    const assignedRule = Object.values(figmaStore.readLayers().layers)[0]!.match!.rule;
+    figmaStore.applyLocalOverride({
+      ruleFile: assignedRule,
+      part: 'container',
+      property: 'padding',
+      localValue: '12px 20px',
+      reason: 'Keep tighter CTA padding locally',
+      role: 'Designer'
+    });
+
+    const bridge = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => bundle });
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await ctx.addInitScript({ content: `window.__LUCI_BRIDGE__ = ${JSON.stringify(bridge.url)};\n${bundle}` });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(8000);
+
+    try {
+      await page.goto(`${app.origin}/`, { waitUntil: 'load' });
+      await page.locator('[data-part="on-spec-pill"]').waitFor();
+      await page.locator('[data-part="on-spec-pill"]').click();
+      if (await page.locator('[data-tab="on-spec"]').count() > 0) {
+        await page.locator('[data-tab="on-spec"]').click();
+      }
+      await page.locator('[data-action="check-now"]').click();
+
+      const row = page.locator('[data-part="on-spec-row"]').first();
+      await row.waitFor();
+      await expect.poll(async () => row.locator('.fg-chip').count()).toBeGreaterThanOrEqual(2);
+
+      // In panel list: row name stays completely visible (never crushed to 0 width or clipped) with Imported from Figma + Local override + state badge
+      const panelMetrics = await row.evaluate(el => {
+        const name = el.querySelector('.os-comp-name') as HTMLElement | null;
+        const rect = name?.getBoundingClientRect();
+        return {
+          text: name?.textContent ?? '',
+          width: rect?.width ?? 0,
+          height: rect?.height ?? 0,
+          scrollWidth: name?.scrollWidth ?? 0,
+          clientWidth: name?.clientWidth ?? 0
+        };
+      });
+      expect(panelMetrics.text.length).toBeGreaterThan(0);
+      expect(panelMetrics.width).toBeGreaterThan(15);
+      expect(panelMetrics.height).toBeGreaterThan(0);
+      expect(panelMetrics.scrollWidth).toBeLessThanOrEqual(panelMetrics.clientWidth + 1);
+
+      // Open on-page pin popover -> name visible AND popover never scrolls sideways
+      await page.locator('[data-part="on-spec-pin"]').first().click();
+      const popover = page.locator('[data-part="on-spec-popover"]');
+      await popover.waitFor();
+      const popMetrics = await popover.evaluate(el => {
+        const name = el.querySelector('.os-comp-name') as HTMLElement | null;
+        const rect = name?.getBoundingClientRect();
+        return {
+          scrollWidth: el.scrollWidth,
+          clientWidth: el.clientWidth,
+          nameWidth: rect?.width ?? 0,
+          nameHeight: rect?.height ?? 0,
+          nameScrollWidth: name?.scrollWidth ?? 0,
+          nameClientWidth: name?.clientWidth ?? 0
+        };
+      });
+      expect(popMetrics.nameWidth).toBeGreaterThan(15);
+      expect(popMetrics.nameHeight).toBeGreaterThan(0);
+      expect(popMetrics.nameScrollWidth).toBeLessThanOrEqual(popMetrics.nameClientWidth + 1);
+      expect(popMetrics.scrollWidth).toBeLessThanOrEqual(popMetrics.clientWidth);
     } finally {
       await ctx.close();
       await bridge.close();
