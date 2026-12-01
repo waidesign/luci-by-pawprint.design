@@ -20,7 +20,7 @@ afterAll(async () => {
 });
 
 describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => {
-  it('extractProjectWidths reads Responsive breakpoints or defaults to [375, 1440]', () => {
+  it('extractProjectWidths uses baseline system breakpoints first, then component Responsive, else [375, 1440]', () => {
     expect(extractProjectWidths([])).toEqual([375, 1440]);
     expect(extractProjectWidths([
       {
@@ -30,6 +30,20 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
         markdown: '---\nname: card\n---\n\n## Responsive\n| Part | Property | 480px | 1280px |\n'
       }
     ])).toEqual([480, 1280]);
+    expect(extractProjectWidths([
+      {
+        file: 'app.component.card.design.md',
+        name: 'card',
+        type: 'card',
+        markdown: '---\nname: card\n---\n\n## Responsive\n| Part | Property | 480px | 1280px |\n'
+      },
+      {
+        file: 'project.system.spacing.design.md',
+        name: 'project-spacing',
+        type: 'spacing',
+        markdown: '---\nname: project-spacing\n---\n\n## Responsive\n| Part | Property | 360px | 1200px |\n'
+      }
+    ])).toEqual([360, 1200]);
   });
 
   it('detects drift, re-checks changed components on DOM edit under 2s, and never guesses on ambiguous rules', async () => {
@@ -635,6 +649,109 @@ method: imported
     expect(verdict?.state).toBe('no-rule');
     expect(verdict?.reason).toBe('low-confidence-match');
     expect(verdict?.matchedRuleFile).toBe('.luci/design/figma-com.component.cta-button.design.md');
-    expect(verdict?.note).toContain('Low-confidence match');
+    expect(verdict?.note).toBe("This element doesn't look like the Figma layer. Change match?");
+  });
+
+  it('never falls back to window width or records 375/1440 when hidden width frame cannot find an element', async () => {
+    const html = `<!doctype html><html><head><style>#static-el { padding: 12px; } @media (max-width: 600px) { #client-only { padding: 8px; } }</style></head><body>
+      <div id="static-el">Server rendered</div>
+    </body></html>`;
+    const srv = http.createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html' }).end(html);
+    });
+    await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve));
+    const origin = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+
+    const clientRuleMd = `---
+name: client-only-card
+scope: component
+type: card
+source: ${origin}/
+selector: "#client-only"
+captured: 2026-12-01
+method: measured
+---
+
+## Tokens
+None.
+
+## Anatomy
+- container — div: padding 24px
+
+## States
+| State | Changes |
+| --- | --- |
+
+## Motion
+- None.
+`;
+
+    try {
+      // 1. Browser at 1280px (matches neither 375 nor 1440) and #client-only is missing in frame -> 0 widths checked
+      const ctx1 = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+      const page1 = await ctx1.newPage();
+      await page1.goto(`${origin}/`);
+      await page1.addScriptTag({ content: bundle });
+      const res1280 = await page1.evaluate(async (md) => {
+        const dyn = document.createElement('div');
+        dyn.id = 'client-only';
+        dyn.style.padding = '24px';
+        dyn.textContent = 'Client injected';
+        document.body.appendChild(dyn);
+
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const api = (window as any).LuciCapture;
+        const watcher = api.startSpecWatcher({
+          doc: document,
+          debounceMs: 50,
+          frameTimeoutMs: 250,
+          loadRules: async () => [{ file: 'test.component.client-only-card.design.md', name: 'client-only-card', type: 'card', selector: '#client-only', markdown: md }],
+          onVerdicts: () => {}
+        });
+        await watcher.run({ forceAll: true });
+        const v = watcher.verdictForElement(dyn);
+        watcher.stop();
+        return v;
+      }, clientRuleMd);
+      await ctx1.close();
+
+      expect(res1280?.widthsChecked).toEqual([]);
+      expect(res1280?.ruleFile).toBe('.luci/design/test.component.client-only-card.design.md');
+      expect(res1280?.reason).toBe('width-not-checked');
+      expect(res1280?.note).toBe("Not checked at 375px: Luci couldn't load this width. Not checked at 1440px: Luci couldn't load this width.");
+
+      // 2. Browser at 1440px (matches 1440) and #client-only is missing in 375px frame -> [1440] only + note for 375px
+      const ctx2 = await browser.newContext({ viewport: { width: 1440, height: 800 } });
+      const page2 = await ctx2.newPage();
+      await page2.goto(`${origin}/`);
+      await page2.addScriptTag({ content: bundle });
+      const res1440 = await page2.evaluate(async (md) => {
+        const dyn = document.createElement('div');
+        dyn.id = 'client-only';
+        dyn.style.padding = '16px';
+        dyn.textContent = 'Client injected';
+        document.body.appendChild(dyn);
+
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const api = (window as any).LuciCapture;
+        const watcher = api.startSpecWatcher({
+          doc: document,
+          debounceMs: 50,
+          frameTimeoutMs: 250,
+          loadRules: async () => [{ file: 'test.component.client-only-card.design.md', name: 'client-only-card', type: 'card', selector: '#client-only', markdown: md }],
+          onVerdicts: () => {}
+        });
+        await watcher.run({ forceAll: true });
+        const v = watcher.verdictForElement(dyn);
+        watcher.stop();
+        return v;
+      }, clientRuleMd);
+      await ctx2.close();
+
+      expect(res1440?.widthsChecked).toEqual([1440]);
+      expect(res1440?.note).toBe("Not checked at 375px: Luci couldn't load this width.");
+    } finally {
+      await new Promise<void>(resolve => { srv.closeAllConnections(); srv.close(() => resolve()); });
+    }
   });
 });

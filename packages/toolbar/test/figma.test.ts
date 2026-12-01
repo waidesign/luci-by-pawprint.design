@@ -434,7 +434,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
 
       const rowText = await row.textContent();
       expect(rowText).toContain('No rule');
-      expect(rowText).toContain('Low-confidence match');
+      expect(rowText).toContain("This element doesn't look like the Figma layer. Change match?");
       expect(await row.locator('[data-action="add-rule"]').count()).toBe(0);
       await row.locator('[data-action="change-figma-match"]').waitFor();
 
@@ -443,11 +443,14 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       const h1Comp = savedSpec.components.find(c => c.selector.includes('h1'));
       expect(h1Comp?.state).toBe('no-rule');
       expect(h1Comp?.reason).toBe('low-confidence-match');
-      expect(h1Comp?.note).toContain('Low-confidence match');
+      expect(h1Comp?.note).toBe("This element doesn't look like the Figma layer. Change match?");
 
-      // Clicking "Change match" opens Point at it picker to rebind to the real button
+      // Clicking "Change match" opens Point at it picker with exact banner wording (no prefix, no em dash)
       await row.locator('[data-action="change-figma-match"]').click();
-      await page.locator('[data-part="figma-pointing-banner"]').waitFor();
+      const banner = page.locator('[data-part="figma-pointing-banner"]');
+      await banner.waitFor();
+      expect(await banner.textContent()).toContain('Hover and click the matching element. Press ↑ to select the element around it. Esc cancels.');
+      expect(await banner.textContent()).not.toContain('—');
       await page.locator('[data-part="pick-layer"]').waitFor();
 
       const btnBox = (await page.locator('main .plan button').first().boundingBox())!;

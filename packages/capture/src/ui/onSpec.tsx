@@ -19,12 +19,14 @@ import {
   formatRuleOrigin,
   formatSpecReport,
   formatSpecSummary,
+  formatWidthNotCheckedNote,
   getRuleChallengeStatus,
   type OnSpecConfig,
   type RuleMeta,
   type SpecComponent,
   type SpecStateKind,
-  type SpecTaskState
+  type SpecTaskState,
+  type SpecVerdictReason
 } from '@luci-dev/format/capture';
 import { REVIEWER_ROLES, type ReviewerRole } from '@luci-dev/format/feedback';
 import {
@@ -109,6 +111,8 @@ function StateIcon({ state, earned }: { state: SpecStateKind; earned?: boolean }
 }
 
 const normalizeRuleKey = (ruleFile: string) => ruleFile.replace(/^\.luci\/design\//, '').replace(/^\/+/, '');
+const badgeLabel = (comp: { state: SpecStateKind; reason?: SpecVerdictReason }): string =>
+  comp.reason === 'width-not-checked' ? 'Not checked' : SPEC_STATE_LABELS[comp.state];
 
 function findLiveElement(doc: Document, selector: string): Element | null {
   if (!selector) return null;
@@ -220,7 +224,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
   const [pillEarned, setPillEarned] = useState(false);
 
   // Optional hover badge state (off by default)
-  const [hoverInfo, setHoverInfo] = useState<{ state: SpecStateKind; name: string; x: number; y: number } | null>(null);
+  const [hoverInfo, setHoverInfo] = useState<{ state: SpecStateKind; reason?: SpecVerdictReason; name: string; x: number; y: number } | null>(null);
 
   useEffect(() => {
     setChosenRole(profile.role);
@@ -332,6 +336,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
       const r = target.getBoundingClientRect();
       setHoverInfo({
         state: verdict.state,
+        ...(verdict.reason ? { reason: verdict.reason } : {}),
         name: verdict.name,
         x: Math.max(8, Math.min(r.left, (win.innerWidth || 1200) - 180)),
         y: Math.max(8, r.top - 28)
@@ -575,6 +580,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           m => (candidateRuleKey && normalizeRuleKey(m.ruleFile) === candidateRuleKey) || (Boolean(m.selector) && m.selector === comp.selector)
         ) ?? null
       : null;
+    const isWidthNotChecked = comp.reason === 'width-not-checked';
     const isLowConfidenceFigma = comp.state === 'no-rule' && comp.reason === 'low-confidence-match' && figmaCandidate !== null;
     const noRuleReasonText = comp.note
       || (comp.reason && comp.reason !== 'excused' ? SPEC_REASON_MESSAGES[comp.reason] : 'No saved rule matches this component.');
@@ -621,7 +627,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
             )}
             <span class="os-badge" data-part="on-spec-state" data-state={comp.state}>
               <StateIcon state={comp.state} earned={earnedIds.has(comp.id)} />
-              <span>{SPEC_STATE_LABELS[comp.state]}</span>
+              <span>{badgeLabel(comp)}</span>
             </span>
             {mode === 'popover' && (
               <button
@@ -638,35 +644,38 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
         </div>
 
         {comp.state === 'on-spec' && (
-          <div class="os-on-spec-line">
-            <p class="os-sub">{SPEC_MATCHES_PHRASE}</p>
-            {comp.ruleFile && (
-              <div class="os-actions">
-                <button
-                  type="button"
-                  class="btn-ghost btn-sm"
-                  data-action="why-rule"
-                  title="Inspect where this saved rule came from and its decision history"
-                  aria-expanded={isWhyOpen}
-                  onClick={() => setWhyOpenId(isWhyOpen ? null : comp.id)}
-                >
-                  Why this rule?
-                </button>
-                {callbacks.onRemoveRule && (
+          <>
+            <div class="os-on-spec-line">
+              <p class="os-sub">{SPEC_MATCHES_PHRASE}</p>
+              {comp.ruleFile && (
+                <div class="os-actions">
                   <button
                     type="button"
                     class="btn-ghost btn-sm"
-                    data-action="remove-rule-open"
-                    title="Delete this rule file and its history entry"
-                    disabled={busy}
-                    onClick={() => setActiveAction({ id: comp.id, kind: 'remove' })}
+                    data-action="why-rule"
+                    title="Inspect where this saved rule came from and its decision history"
+                    aria-expanded={isWhyOpen}
+                    onClick={() => setWhyOpenId(isWhyOpen ? null : comp.id)}
                   >
-                    Remove this rule
+                    Why this rule?
                   </button>
-                )}
-              </div>
-            )}
-          </div>
+                  {callbacks.onRemoveRule && (
+                    <button
+                      type="button"
+                      class="btn-ghost btn-sm"
+                      data-action="remove-rule-open"
+                      title="Delete this rule file and its history entry"
+                      disabled={busy}
+                      onClick={() => setActiveAction({ id: comp.id, kind: 'remove' })}
+                    >
+                      Remove rule
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+            {comp.note && <p class="os-sub" data-part="width-not-checked-note">{comp.note}</p>}
+          </>
         )}
 
         {comp.state === 'drift' && (
@@ -686,6 +695,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 )}
               </ul>
             )}
+            {comp.note && <p class="os-sub" data-part="width-not-checked-note">{comp.note}</p>}
             <div class="os-actions" data-part="decision-bar">
               <button
                 type="button"
@@ -752,7 +762,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                       disabled={busy}
                       onClick={() => setActiveAction({ id: comp.id, kind: 'remove' })}
                     >
-                      Remove this rule
+                      Remove rule
                     </button>
                   )}
                 </>
@@ -766,6 +776,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
             <p class="os-sub" data-part="excuse-reason">
               {comp.excuse ? `${comp.excuse.reason} — ${comp.excuse.role}, ${comp.excuse.at.slice(0, 10)}` : 'Excused'}
             </p>
+            {comp.note && <p class="os-sub" data-part="width-not-checked-note">{comp.note}</p>}
             {comp.ruleFile && (
               <div class="os-actions">
                 <button
@@ -786,7 +797,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                     disabled={busy}
                     onClick={() => setActiveAction({ id: comp.id, kind: 'remove' })}
                   >
-                    Remove this rule
+                    Remove rule
                   </button>
                 )}
               </div>
@@ -794,7 +805,40 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           </>
         )}
 
-        {comp.state === 'no-rule' && (
+        {isWidthNotChecked && (
+          <div class="os-actions">
+            <p class="os-sub" data-part="width-not-checked-note">
+              {comp.note || formatWidthNotCheckedNote(state.widths)}
+            </p>
+            {comp.ruleFile && (
+              <>
+                <button
+                  type="button"
+                  class="btn-ghost btn-sm"
+                  data-action="why-rule"
+                  aria-expanded={isWhyOpen}
+                  onClick={() => setWhyOpenId(isWhyOpen ? null : comp.id)}
+                >
+                  Why this rule?
+                </button>
+                {callbacks.onRemoveRule && (
+                  <button
+                    type="button"
+                    class="btn-ghost btn-sm"
+                    data-action="remove-rule-open"
+                    title="Delete this rule file and its history entry"
+                    disabled={busy}
+                    onClick={() => setActiveAction({ id: comp.id, kind: 'remove' })}
+                  >
+                    Remove rule
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+        {comp.state === 'no-rule' && !isWidthNotChecked && (
           <div class="os-actions">
             <span class="os-sub" data-part="no-rule-reason">{noRuleReasonText}</span>
             {isLowConfidenceFigma && figmaCandidate ? (
@@ -1056,7 +1100,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
         {isEditingThis && activeAction?.kind === 'remove' && comp.ruleFile && (
           <div class="os-inline-box" data-part="remove-rule-confirm-box">
             <p class="os-sub">
-              Remove this rule for <strong>{comp.name}</strong>? Deletes <code>{comp.ruleFile}</code> and its history entry.
+              Remove this rule? Luci stops checking <strong>{comp.name}</strong> against it.
             </p>
             <div class="os-actions">
               <button
@@ -1077,7 +1121,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                   }
                 }}
               >
-                Confirm remove
+                Remove rule
               </button>
               <button type="button" class="btn-ghost btn-sm" onClick={() => setActiveAction(null)}>
                 Cancel
@@ -1183,7 +1227,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
         const pinTop = clamp(rect.top - 14, 8, vh - 36);
         const isSelected = selectedPinId === comp.id;
         const diffCount = comp.state === 'drift' ? comp.differences.length : 0;
-        const label = `${comp.name}${snippet && snippet.toLowerCase() !== comp.name.toLowerCase() ? ` (${snippet})` : ''}: ${SPEC_STATE_LABELS[comp.state]}`;
+        const label = `${comp.name}${snippet && snippet.toLowerCase() !== comp.name.toLowerCase() ? ` (${snippet})` : ''}: ${badgeLabel(comp)}`;
 
         return (
           <button
@@ -1239,7 +1283,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           style={{ left: `${hoverInfo.x}px`, top: `${hoverInfo.y}px` }}
         >
           <StateIcon state={hoverInfo.state} />
-          <span>{SPEC_STATE_LABELS[hoverInfo.state]}</span>
+          <span>{badgeLabel(hoverInfo)}</span>
         </div>
       )}
 
@@ -1366,7 +1410,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
             <div class="os-inline-box fg-pointing-banner" data-part="figma-pointing-banner">
               <div class="os-row-top">
                 <p class="os-sub">
-                  <strong>Matching {pointingMatch.label}</strong> — Hover and click the matching element. Press ↑ to select the element around it. Esc cancels.
+                  <strong>Hover and click the matching element. Press ↑ to select the element around it. Esc cancels.</strong>
                 </p>
                 <button
                   type="button"

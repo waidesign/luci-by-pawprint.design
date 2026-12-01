@@ -644,14 +644,17 @@ export const TOOLS: readonly LuciTool[] = [
           const rounds = c.state === 'drift'
             ? (c.needsHuman ? ' · needs you (2 fix rounds reached)' : ` · fix round ${c.fixRounds}/2`)
             : '';
+          const stateLabel = c.reason === 'width-not-checked' ? 'Not checked' : SPEC_STATE_LABELS[c.state];
           const detail = c.state === 'drift' && c.differences.length
             ? ` — ${c.differences.slice(0, 3).map(formatDriftDetail).join('; ')}`
             : c.state === 'excused' && c.excuse
               ? ` — ${c.excuse.reason} (${c.excuse.role})`
-              : c.state === 'no-rule'
-                ? ' — Add a rule?'
-                : ' — Matches your rules';
-          lines.push(`- **${c.name}** (\`${c.selector}\`): ${SPEC_STATE_LABELS[c.state]}${rounds}${origin}${ovTag}${matchTag}${detail}`);
+              : c.reason === 'width-not-checked'
+                ? ` — ${c.note || "Luci couldn't load this width."}`
+                : c.state === 'no-rule'
+                  ? ` — ${c.note || 'Add a rule?'}`
+                  : ' — Matches your rules';
+          lines.push(`- **${c.name}** (\`${c.selector}\`): ${stateLabel}${rounds}${origin}${ovTag}${matchTag}${detail}`);
         }
         lines.push('', `Suggested final line: ${formatAgentSummaryLine(specState)}`);
         sections.push(lines.join('\n'));

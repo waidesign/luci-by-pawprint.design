@@ -328,4 +328,39 @@ describe('Spec report and summary formatting', () => {
       expect(parsed.value.onSpec).toEqual({ blockDone: true, hoverBadge: false });
     }
   });
+
+  it('formats width-not-checked verdicts cleanly without No rule or Add a rule? and zero em dashes in reason messages', async () => {
+    const { SPEC_REASON_MESSAGES } = await import('../src/capture/spec.js');
+    for (const msg of Object.values(SPEC_REASON_MESSAGES)) {
+      expect(msg).not.toContain('—');
+    }
+    const comp: SpecComponent = {
+      id: '#dyn::/',
+      name: 'Dynamic Card',
+      selector: '#dyn',
+      page: 'http://127.0.0.1:3000/',
+      ruleFile: '.luci/design/card.design.md',
+      state: 'no-rule',
+      checkedAt: '2026-12-01T12:00:00.000Z',
+      widthsChecked: [],
+      matches: 0,
+      differences: [],
+      fixRounds: 0,
+      needsHuman: false,
+      reason: 'width-not-checked',
+      note: "Not checked at 375px: Luci couldn't load this width. Not checked at 1440px: Luci couldn't load this width."
+    };
+    expect(formatSpecSummary([comp])).toBe('0/1 on spec · 1 not checked');
+    const report = formatSpecReport({
+      version: 1,
+      taskKey: 'default',
+      updatedAt: '2026-12-01T12:00:00.000Z',
+      widths: [375, 1440],
+      components: [comp]
+    });
+    expect(report).toContain('Not checked');
+    expect(report).toContain("Not checked at 375px: Luci couldn't load this width.");
+    expect(report).not.toContain('No rule');
+    expect(report).not.toContain('Add a rule?');
+  });
 });

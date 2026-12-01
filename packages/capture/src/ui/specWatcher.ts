@@ -13,6 +13,7 @@ import {
   DEFAULT_SPEC_WIDTHS,
   SPEC_REASON_MESSAGES,
   evaluateSpecVerdict,
+  formatWidthNotCheckedNote,
   readComponentFile,
   type ComponentSpec,
   type SpecComponent,
@@ -89,23 +90,28 @@ const WATCH_PROPS = [
 
 export const SPEC_BASELINES_KEY = 'luci.onSpec.baselines';
 
-/** Extract project breakpoint pair [narrow, wide] from saved design files, else [375, 1440]. */
+/** Extract breakpoint pair [narrow, wide]: baseline system files first if stored, then component ## Responsive sections, else [375, 1440]. */
 export function extractProjectWidths(rules: readonly SpecRuleFile[]): [number, number] {
-  const widths = new Set<number>();
-  for (const r of rules) {
-    // Match "## Responsive" or "## Breakpoints" lines or table headers like "375px", "768px", "1280px", "1440px"
-    const resp = /##\s+(?:Responsive|Breakpoints)\b([\s\S]*?)(?:\n##\s|$)/i.exec(r.markdown)?.[1];
-    if (!resp) continue;
-    for (const m of resp.matchAll(/\b(\d{3,4})px\b/g)) {
-      const n = Number(m[1]);
-      if (n >= 320 && n <= 2560) widths.add(n);
+  const readResponsiveWidths = (list: readonly SpecRuleFile[]): [number, number] | null => {
+    const widths = new Set<number>();
+    for (const r of list) {
+      const resp = /##\s+Responsive\b([\s\S]*?)(?:\n##\s|$)/i.exec(r.markdown)?.[1];
+      if (!resp) continue;
+      for (const m of resp.matchAll(/\b(\d{3,4})px\b/g)) {
+        const n = Number(m[1]);
+        if (n >= 320 && n <= 2560) widths.add(n);
+      }
     }
-  }
-  const sorted = [...widths].sort((a, b) => a - b);
-  if (sorted.length >= 2) {
-    return [sorted[0]!, sorted[sorted.length - 1]!];
-  }
-  return [DEFAULT_SPEC_WIDTHS[0], DEFAULT_SPEC_WIDTHS[1]];
+    const sorted = [...widths].sort((a, b) => a - b);
+    return sorted.length >= 2 ? [sorted[0]!, sorted[sorted.length - 1]!] : null;
+  };
+
+  const baselineRules = rules.filter(r => r.file.includes('.system.') || /^project\.system\./.test(r.file));
+  return (
+    readResponsiveWidths(baselineRules) ??
+    readResponsiveWidths(rules) ??
+    [DEFAULT_SPEC_WIDTHS[0], DEFAULT_SPEC_WIDTHS[1]]
+  );
 }
 
 const LANDMARK_LABELS: Record<string, string> = {
@@ -787,7 +793,9 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
             combinedDiffs = [...ev.differences];
             verdictReason = ev.reason;
             if (finalState === 'no-rule' && ev.reason && ev.reason !== 'excused') {
-              note = SPEC_REASON_MESSAGES[ev.reason];
+              note = ev.reason === 'low-confidence-match' && !isFigmaRule(match.rule)
+                ? "This element doesn't look like the saved rule."
+                : SPEC_REASON_MESSAGES[ev.reason];
             }
             if (finalState !== 'no-rule') {
               widthsChecked.push(narrowWidth, wideWidth);
@@ -795,6 +803,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
           } else {
             // Check ONLY the stated project widths [narrowWidth, wideWidth], never win.innerWidth.
             const seenDiffKey = new Set<string>();
+            const uncheckedWidths: number[] = [];
             let checkedAny = false;
             let allNoRule = true;
             let firstErrMessage: string | undefined;
@@ -817,13 +826,17 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
                   }
                 }
               }
-              if (!targetLive || !targetEntry) continue;
+              if (!targetLive || !targetEntry) {
+                uncheckedWidths.push(w);
+                continue;
+              }
 
               const evalRes = await evaluateAtWidth(
                 targetLive, targetEntry, w, choice, ruleFile, match.ambiguous, prev?.excuse ?? null
               );
               if (!evalRes.ok) {
                 firstErrMessage ??= evalRes.message;
+                uncheckedWidths.push(w);
                 continue;
               }
               checkedAny = true;
@@ -841,35 +854,22 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
               }
             }
 
-            if (!checkedAny && !hasMq) {
-              // Dynamic SPA element not in warmFrame HTML and not MQ-dependent: fall back cleanly without recording window width.
-              const liveEval = await evaluateAtWidth(
-                live, entry, wideWidth, choice, ruleFile, match.ambiguous, prev?.excuse ?? null
-              );
-              if (!liveEval.ok) {
-                firstErrMessage ??= liveEval.message;
-              } else {
-                checkedAny = true;
-                const ev = liveEval.evaluated;
-                if (ev.state !== 'no-rule') allNoRule = false;
-                else firstNoRuleReason ??= ev.reason;
-                totalMatches = ev.matches;
-                combinedDiffs = [...ev.differences];
-                if (ev.state !== 'no-rule') widthsChecked.push(narrowWidth, wideWidth);
-              }
-            }
-
             if (!checkedAny) {
               finalState = 'no-rule';
-              verdictReason = 'inconclusive';
-              note = frameBlocked
-                ? `Cannot check at ${narrowWidth}px or ${wideWidth}px — frame blocked`
-                : firstErrMessage;
+              if (firstErrMessage) {
+                verdictReason = 'inconclusive';
+                note = firstErrMessage;
+              } else {
+                verdictReason = 'width-not-checked';
+                note = formatWidthNotCheckedNote(uncheckedWidths.length > 0 ? uncheckedWidths : widths);
+              }
             } else if (allNoRule) {
               finalState = 'no-rule';
               verdictReason = firstNoRuleReason ?? 'missing-rule';
               if (verdictReason !== 'excused') {
-                note = SPEC_REASON_MESSAGES[verdictReason];
+                note = verdictReason === 'low-confidence-match' && !isFigmaRule(match.rule)
+                  ? "This element doesn't look like the saved rule."
+                  : SPEC_REASON_MESSAGES[verdictReason];
               }
             } else if (combinedDiffs.length > 0) {
               finalState = prev?.excuse && prev.excuse.reason.trim().length > 0 ? 'excused' : 'drift';
@@ -878,8 +878,11 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
               finalState = 'on-spec';
             }
 
-            if (frameBlocked && widthsChecked.length > 0 && widthsChecked.length < widths.length) {
-              note = `Checked at ${widthsChecked.join('px, ')}px only — frame blocked`;
+            if (checkedAny && uncheckedWidths.length > 0) {
+              note = formatWidthNotCheckedNote(uncheckedWidths);
+            } else if (!checkedAny && frameBlocked && !firstErrMessage) {
+              verdictReason = 'width-not-checked';
+              note = formatWidthNotCheckedNote(uncheckedWidths.length > 0 ? uncheckedWidths : widths);
             }
           }
 
@@ -891,7 +894,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
             name: displayName,
             selector: entry.selector,
             page: pageUrl,
-            ruleFile: finalState === 'no-rule' ? null : ruleFile,
+            ruleFile: finalState === 'no-rule' && verdictReason !== 'width-not-checked' ? null : ruleFile,
             state: finalState,
             checkedAt,
             widthsChecked,

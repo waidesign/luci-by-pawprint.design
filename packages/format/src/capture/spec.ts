@@ -31,6 +31,7 @@ export const SPEC_VERDICT_REASONS = [
   'missing-rule',
   'ambiguous-rule',
   'low-confidence-match',
+  'width-not-checked',
   'inconclusive',
   'excused'
 ] as const;
@@ -38,10 +39,14 @@ export type SpecVerdictReason = (typeof SPEC_VERDICT_REASONS)[number];
 
 export const SPEC_REASON_MESSAGES: Record<Exclude<SpecVerdictReason, 'excused'>, string> = {
   'missing-rule': 'No saved rule matches this component.',
-  'ambiguous-rule': 'Multiple saved rules could match this component.',
-  'low-confidence-match': 'Low-confidence match — container element or parts do not fit the rule.',
-  inconclusive: 'Could not compare enough styles reliably against the saved rule.'
+  'ambiguous-rule': 'More than one saved rule could match this component.',
+  'low-confidence-match': "This element doesn't look like the Figma layer. Change match?",
+  'width-not-checked': "Luci couldn't load this width.",
+  inconclusive: "Luci couldn't compare enough styles for this component."
 };
+
+export const formatWidthNotCheckedNote = (widths: readonly number[]): string =>
+  widths.map(w => `Not checked at ${w}px: Luci couldn't load this width.`).join(' ');
 
 export const RULE_HISTORY_KINDS = [
   'created',
@@ -336,6 +341,7 @@ export interface SpecCounts {
   drift: number;
   excused: number;
   noRule: number;
+  widthNotChecked: number;
   needsHuman: number;
 }
 
@@ -344,6 +350,7 @@ export function summarizeSpecCounts(components: readonly SpecComponent[]): SpecC
   let drift = 0;
   let excused = 0;
   let noRule = 0;
+  let widthNotChecked = 0;
   let needsHuman = 0;
   for (const c of components) {
     if (c.state === 'on-spec') onSpec++;
@@ -351,6 +358,7 @@ export function summarizeSpecCounts(components: readonly SpecComponent[]): SpecC
       drift++;
       if (c.needsHuman) needsHuman++;
     } else if (c.state === 'excused') excused++;
+    else if (c.reason === 'width-not-checked') widthNotChecked++;
     else noRule++;
   }
   return {
@@ -360,6 +368,7 @@ export function summarizeSpecCounts(components: readonly SpecComponent[]): SpecC
     drift,
     excused,
     noRule,
+    widthNotChecked,
     needsHuman
   };
 }
@@ -372,6 +381,7 @@ export function formatSpecSummary(components: readonly SpecComponent[]): string 
   const autoDrift = c.drift - c.needsHuman;
   if (autoDrift > 0) parts.push(`${autoDrift} drift`);
   if (c.excused > 0) parts.push(`${c.excused} excused`);
+  if (c.widthNotChecked > 0) parts.push(`${c.widthNotChecked} not checked`);
   if (c.noRule > 0) parts.push(`${c.noRule} no rule`);
   return parts.join(' · ');
 }
@@ -436,6 +446,7 @@ export function formatSpecReport(
     lines.push('', '| Component | State | Rule | Details |', '| --- | --- | --- | --- |');
     for (const c of state.components) {
       const ruleName = c.ruleFile ? c.ruleFile.replace(/^\.luci\/design\//, '') : '—';
+      const stateLabel = c.reason === 'width-not-checked' ? 'Not checked' : SPEC_STATE_LABELS[c.state];
       let detail = '';
       if (c.state === 'on-spec') detail = SPEC_MATCHES_PHRASE;
       else if (c.state === 'drift') {
@@ -444,10 +455,12 @@ export function formatSpecReport(
         detail = `${first}${extra}${c.needsHuman ? ' · needs you' : ''}`;
       } else if (c.state === 'excused') {
         detail = c.excuse ? `${c.excuse.reason} (${c.excuse.role})` : 'Excused';
+      } else if (c.reason === 'width-not-checked') {
+        detail = c.note || SPEC_REASON_MESSAGES['width-not-checked'];
       } else {
         detail = c.note || (c.reason === 'low-confidence-match' ? SPEC_REASON_MESSAGES['low-confidence-match'] : 'Add a rule?');
       }
-      lines.push(`| ${escapeCell(c.name)} | ${SPEC_STATE_LABELS[c.state]} | ${escapeCell(ruleName)} | ${escapeCell(detail)} |`);
+      lines.push(`| ${escapeCell(c.name)} | ${stateLabel} | ${escapeCell(ruleName)} | ${escapeCell(detail)} |`);
     }
   }
 
@@ -482,7 +495,15 @@ export function formatSpecReport(
     }
   }
 
-  const unruled = state.components.filter(c => c.state === 'no-rule');
+  const widthUnchecked = state.components.filter(c => c.reason === 'width-not-checked');
+  if (widthUnchecked.length > 0) {
+    lines.push('', '## Not checked');
+    for (const c of widthUnchecked) {
+      lines.push(`- **${c.name}** (\`${c.selector}\`): ${c.note || SPEC_REASON_MESSAGES['width-not-checked']}`);
+    }
+  }
+
+  const unruled = state.components.filter(c => c.state === 'no-rule' && c.reason !== 'width-not-checked');
   if (unruled.length > 0) {
     lines.push('', '## No rule');
     for (const c of unruled) {

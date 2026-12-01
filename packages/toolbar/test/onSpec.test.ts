@@ -355,14 +355,18 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       await page.locator('[data-part="on-spec-pill"]').waitFor();
       await page.locator('[data-part="on-spec-pill"]').click();
 
-      // 1. "Remove this rule" with confirmation removes the rule file and its rules-meta entry
+      // 1. "Remove rule" with confirmation removes the rule file and its rules-meta entry
       const existingRow = page.locator('[data-part="on-spec-row"]', { hasText: 'primary-cta' }).first();
       await existingRow.waitFor();
+      expect(await existingRow.locator('[data-action="remove-rule-open"]').textContent()).toBe('Remove rule');
       await existingRow.locator('[data-action="remove-rule-open"]').click();
-      await existingRow.locator('[data-part="remove-rule-confirm-box"]').waitFor();
+      const confirmBox = existingRow.locator('[data-part="remove-rule-confirm-box"]');
+      await confirmBox.waitFor();
+      expect(await confirmBox.textContent()).toContain('Remove this rule? Luci stops checking primary-cta against it.');
+      expect(await existingRow.locator('[data-action="remove-rule-confirm"]').textContent()).toBe('Remove rule');
 
       // Cancel keeps the rule intact
-      await existingRow.locator('[data-part="remove-rule-confirm-box"] button:has-text("Cancel")').click();
+      await confirmBox.locator('button:has-text("Cancel")').click();
       expect(design.read(ruleFile)).not.toBeNull();
       expect(specStore.readRulesMetaFile().rules[ruleFile]).toBeDefined();
 
@@ -517,6 +521,57 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       for (const c of results) {
         expect(c.ratio, `${c.theme} ${c.kind}`).toBeGreaterThanOrEqual(4.5);
       }
+    } finally {
+      await ctx.close();
+      await bridge.close();
+    }
+  });
+
+  it('shows Not checked and width-not-loaded note instead of No rule or Add a rule? when hidden frame cannot find element (Re-review 4)', async () => {
+    const dir = makeTempDir('luci-width-missing-e2e-');
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'demo' }));
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+
+    const ruleFile = 'example-com.component.dynamic-card.design.md';
+    new DesignStore(dir).save(ruleFile, SAMPLE_CTA_RULE.replace('name: primary-cta', 'name: dynamic-card').replace('selector: main a.cta', 'selector: "#client-only"'));
+    const specStore = new SpecStore(dir);
+    specStore.recordRuleCreated(ruleFile, { origin: 'capture', role: 'Designer' });
+
+    const bridge = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => bundle });
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await ctx.addInitScript({ content: `window.__LUCI_BRIDGE__ = ${JSON.stringify(bridge.url)};\n${bundle}` });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(8000);
+
+    try {
+      await page.goto(`${app.origin}/`, { waitUntil: 'load' });
+      // Wait for initial mount, then inject #client-only on parent page only (hidden width frames won't have it)
+      await page.locator('main a.cta').waitFor();
+      await page.evaluate(() => {
+        const el = document.createElement('a');
+        el.id = 'client-only';
+        el.className = 'cta';
+        el.textContent = 'Client Only CTA';
+        document.querySelector('main')?.appendChild(el);
+      });
+
+      const pill = page.locator('[data-part="on-spec-pill"]');
+      await pill.waitFor();
+      await pill.click();
+
+      const row = page.locator('[data-part="on-spec-row"]', { hasText: 'dynamic-card' }).first();
+      await row.waitFor();
+      const rowText = await row.textContent();
+      expect(rowText).toContain('Not checked');
+      expect(rowText).toContain("Not checked at 375px: Luci couldn't load this width.");
+      expect(rowText).toContain("Not checked at 1440px: Luci couldn't load this width.");
+      expect(rowText).not.toContain('No rule');
+      expect(rowText).not.toContain('Add a rule?');
+      expect(await row.locator('[data-action="add-rule"]').count()).toBe(0);
+
+      const saved = specStore.readState().components.find(c => c.selector === '#client-only');
+      expect(saved?.widthsChecked).toEqual([]);
+      expect(saved?.reason).toBe('width-not-checked');
     } finally {
       await ctx.close();
       await bridge.close();
