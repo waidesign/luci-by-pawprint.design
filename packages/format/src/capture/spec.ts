@@ -27,6 +27,22 @@ export const SPEC_GATE_CLAIM = 'Enforced in Claude Code, best effort elsewhere.'
 export const DEFAULT_SPEC_WIDTHS = [375, 1440] as const;
 export const MAX_AUTO_FIX_ROUNDS = 2;
 
+export const SPEC_VERDICT_REASONS = [
+  'missing-rule',
+  'ambiguous-rule',
+  'low-confidence-match',
+  'inconclusive',
+  'excused'
+] as const;
+export type SpecVerdictReason = (typeof SPEC_VERDICT_REASONS)[number];
+
+export const SPEC_REASON_MESSAGES: Record<Exclude<SpecVerdictReason, 'excused'>, string> = {
+  'missing-rule': 'No saved rule matches this component.',
+  'ambiguous-rule': 'Multiple saved rules could match this component.',
+  'low-confidence-match': 'Low-confidence match — container element or parts do not fit the rule.',
+  inconclusive: 'Could not compare enough styles reliably against the saved rule.'
+};
+
 export const RULE_HISTORY_KINDS = [
   'created',
   'excuse',
@@ -79,6 +95,8 @@ export const specComponentSchema = z.object({
   fixRounds: z.number().int().nonnegative().default(0),
   needsHuman: z.boolean().default(false),
   lastBlockedAt: z.iso.datetime().nullable().optional(),
+  reason: z.enum(SPEC_VERDICT_REASONS).optional(),
+  matchedRuleFile: z.string().min(1).max(1000).optional(),
   note: z.string().max(500).optional(),
   excuse: specExcuseSchema.nullable().optional()
 });
@@ -171,7 +189,7 @@ export interface EvaluatedVerdict {
   matches: number;
   differences: SpecDifference[];
   filteredCount: number;
-  reason?: 'missing-rule' | 'ambiguous-rule' | 'low-confidence-match' | 'inconclusive' | 'excused';
+  reason?: SpecVerdictReason;
 }
 
 /**
@@ -427,7 +445,7 @@ export function formatSpecReport(
       } else if (c.state === 'excused') {
         detail = c.excuse ? `${c.excuse.reason} (${c.excuse.role})` : 'Excused';
       } else {
-        detail = 'Add a rule?';
+        detail = c.note || (c.reason === 'low-confidence-match' ? SPEC_REASON_MESSAGES['low-confidence-match'] : 'Add a rule?');
       }
       lines.push(`| ${escapeCell(c.name)} | ${SPEC_STATE_LABELS[c.state]} | ${escapeCell(ruleName)} | ${escapeCell(detail)} |`);
     }
@@ -468,7 +486,8 @@ export function formatSpecReport(
   if (unruled.length > 0) {
     lines.push('', '## No rule');
     for (const c of unruled) {
-      lines.push(`- **${c.name}** (\`${c.selector}\`) — Add a rule?`);
+      const action = c.note || (c.reason === 'low-confidence-match' ? SPEC_REASON_MESSAGES['low-confidence-match'] : 'Add a rule?');
+      lines.push(`- **${c.name}** (\`${c.selector}\`) — ${action}`);
     }
   }
 

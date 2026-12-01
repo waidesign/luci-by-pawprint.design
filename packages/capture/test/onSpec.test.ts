@@ -571,4 +571,70 @@ method: measured
       await new Promise<void>(resolve => { srv.closeAllConnections(); srv.close(() => resolve()); });
     }
   });
+
+  it('records low-confidence-match reason and matchedRuleFile for mismatched Figma rules', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    await page.setContent(`
+      <main>
+        <h1 id="wrong-el">Plain heading</h1>
+      </main>
+    `);
+    await page.addScriptTag({ content: bundle });
+
+    const buttonRuleMd = `---
+name: cta-button
+scope: component
+type: button
+source: https://www.figma.com/design/SampleFileKey12345678901
+origin: figma
+captured: 2026-12-01
+method: imported
+---
+
+## Tokens
+- --accent: #0f62fe
+
+## Anatomy
+- container — div: padding 12px 20px, border-radius 8px, background-color #0f62fe (\`--accent\`)
+
+## States
+| State | Changes |
+| --- | --- |
+
+## Motion
+- None.
+`;
+
+    const verdict = await page.evaluate(async (md) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const api = (window as any).LuciCapture;
+      const el = document.querySelector('#wrong-el')!;
+      const watcher = api.startSpecWatcher({
+        doc: document,
+        debounceMs: 50,
+        loadRules: async () => [{
+          file: 'figma-com.component.cta-button.design.md',
+          name: 'cta-button',
+          type: 'button',
+          origin: 'figma' as const,
+          figmaStatus: 'matched' as const,
+          figmaSelector: '#wrong-el',
+          markdown: md
+        }],
+        onVerdicts: () => {}
+      });
+      await watcher.run({ forceAll: true });
+      const v = watcher.verdictForElement(el);
+      watcher.stop();
+      return v;
+    }, buttonRuleMd);
+
+    await context.close();
+
+    expect(verdict?.state).toBe('no-rule');
+    expect(verdict?.reason).toBe('low-confidence-match');
+    expect(verdict?.matchedRuleFile).toBe('.luci/design/figma-com.component.cta-button.design.md');
+    expect(verdict?.note).toContain('Low-confidence match');
+  });
 });

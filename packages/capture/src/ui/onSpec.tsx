@@ -13,6 +13,7 @@ import { h, render } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   SPEC_MATCHES_PHRASE,
+  SPEC_REASON_MESSAGES,
   SPEC_STATE_LABELS,
   formatDriftDetail,
   formatRuleOrigin,
@@ -38,13 +39,14 @@ import {
   IconLocalOverride,
   IconOnSpec,
   IconReset,
+  IconSelect,
   IconSuccess,
   IconWarning,
   UI_CSS,
   loadFonts
 } from '@luci-dev/ui';
 import { LUCI_UI_ATTRIBUTE } from '../dom.js';
-import { FigmaPanel, type FigmaPanelCallbacks, type FigmaPanelData } from './figmaPanel.js';
+import { FigmaPanel, type FigmaMatchedRuleView, type FigmaPanelCallbacks, type FigmaPanelData } from './figmaPanel.js';
 import { ON_SPEC_CSS } from './styles.js';
 import { readUiPrefs, UI_PREFS_EVENT } from './theme.js';
 
@@ -198,6 +200,8 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
   const [overrideReason, setOverrideReason] = useState('');
   const [copiedFigmaLink, setCopiedFigmaLink] = useState(false);
   const [figmaPointing, setFigmaPointing] = useState(false);
+  const [pointingMatch, setPointingMatch] = useState<{ label: string } | null>(null);
+  const anyPointing = figmaPointing || pointingMatch !== null;
   const [pendingRole, setPendingRole] = useState<PendingRoleAction | null>(null);
   const [chosenRole, setChosenRole] = useState<ReviewerRole>(profile.role);
 
@@ -298,13 +302,13 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
     if (!selectedPinId && !open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (figmaPointing) return;
+      if (anyPointing) return;
       if (selectedPinId) { setSelectedPinId(null); return; }
       if (open) store.setOpen(false);
     };
     doc.addEventListener('keydown', onKey, true);
     return () => doc.removeEventListener('keydown', onKey, true);
-  }, [doc, selectedPinId, open, figmaPointing, store]);
+  }, [doc, selectedPinId, open, anyPointing, store]);
 
   useEffect(() => {
     if (!settings.hoverBadge || !callbacks.verdictForElement) {
@@ -483,10 +487,46 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
     ) : null
   );
 
+  const startChangeMatchPicker = (candidate: FigmaMatchedRuleView) => {
+    if (!callbacks.onStartFigmaPicker || !callbacks.onChangeFigmaMatch) return;
+    const role = profile.role;
+    const hint = figma?.layerSizes?.[candidate.layerKey];
+    const label = hint?.label ?? candidate.label;
+    const sizes = hint?.sizes ?? [];
+    setSelectedPinId(null);
+    setPointingMatch({ label });
+    callbacks.onStartFigmaPicker?.({
+      label,
+      sizes,
+      onConfirm: async (selector) => {
+        setPointingMatch(null);
+        setBusy(true);
+        setErrorMsg(null);
+        try {
+          await callbacks.onChangeFigmaMatch?.({ layerKey: candidate.layerKey, selector, role });
+        } catch (err) {
+          setErrorMsg(err instanceof Error ? err.message : String(err));
+        } finally {
+          setBusy(false);
+        }
+      },
+      onCancel: () => setPointingMatch(null)
+    });
+  };
+
   const renderComponentBody = (comp: SpecComponent, snippet: string, mode: 'list' | 'popover') => {
     const ruleKey = comp.ruleFile ? normalizeRuleKey(comp.ruleFile) : null;
     const meta = ruleKey ? rulesMeta[ruleKey] ?? null : null;
     const figmaMatched = ruleKey ? figma?.status.matchedRules.find(m => normalizeRuleKey(m.ruleFile) === ruleKey) ?? null : null;
+    const candidateRuleKey = comp.matchedRuleFile ? normalizeRuleKey(comp.matchedRuleFile) : null;
+    const figmaCandidate = !figmaMatched && figma
+      ? figma.status.matchedRules.find(
+          m => (candidateRuleKey && normalizeRuleKey(m.ruleFile) === candidateRuleKey) || (Boolean(m.selector) && m.selector === comp.selector)
+        ) ?? null
+      : null;
+    const isLowConfidenceFigma = comp.state === 'no-rule' && comp.reason === 'low-confidence-match' && figmaCandidate !== null;
+    const noRuleReasonText = comp.note
+      || (comp.reason && comp.reason !== 'excused' ? SPEC_REASON_MESSAGES[comp.reason] : 'No saved rule matches this component.');
     const challenge = getRuleChallengeStatus(meta);
     const isWhyOpen = whyOpenId === comp.id;
     const isEditingThis = activeAction?.id === comp.id;
@@ -665,20 +705,35 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
 
         {comp.state === 'no-rule' && (
           <div class="os-actions">
-            <span class="os-sub">No saved rule matches this component.</span>
-            <button
-              type="button"
-              class="btn-secondary btn-sm"
-              data-action="add-rule"
-              title="Capture this component right now as a saved rule in .luci/design/"
-              disabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                try { await callbacks.onAddRule({ component: comp }); } finally { setBusy(false); }
-              }}
-            >
-              Add a rule?
-            </button>
+            <span class="os-sub" data-part="no-rule-reason">{noRuleReasonText}</span>
+            {isLowConfidenceFigma && figmaCandidate ? (
+              <button
+                type="button"
+                class="btn-secondary btn-sm btn-with-ico"
+                data-action="change-figma-match"
+                data-layer-key={figmaCandidate.layerKey}
+                title="Pick a different matching element on the page for this Figma layer"
+                disabled={busy || !callbacks.onStartFigmaPicker || !callbacks.onChangeFigmaMatch}
+                onClick={() => startChangeMatchPicker(figmaCandidate)}
+              >
+                <Icon icon={IconSelect} size="compact" />
+                <span>Change match</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                class="btn-secondary btn-sm"
+                data-action="add-rule"
+                title="Capture this component right now as a saved rule in .luci/design/"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try { await callbacks.onAddRule({ component: comp }); } finally { setBusy(false); }
+                }}
+              >
+                Add a rule?
+              </button>
+            )}
           </div>
         )}
 
@@ -1080,8 +1135,8 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
       )}
 
       {open && (
-        <div class="os-panel" role="dialog" aria-label="On spec" data-part="on-spec-panel" data-side={side} data-pointing={figmaPointing ? 'true' : undefined}>
-          {!figmaPointing && (
+        <div class="os-panel" role="dialog" aria-label="On spec" data-part="on-spec-panel" data-side={side} data-pointing={anyPointing ? 'true' : undefined}>
+          {!anyPointing && (
             <div class="os-head">
             <h2 class="os-title">
               <Icon icon={IconOnSpec} size="content" />
@@ -1144,7 +1199,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           </div>
           )}
 
-          {!figmaPointing && hasFigmaContent && (
+          {!anyPointing && hasFigmaContent && (
             <div class="os-tabs" role="tablist" aria-label="On spec views">
               <button
                 type="button"
@@ -1171,7 +1226,26 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
             </div>
           )}
 
-          {panelTab === 'figma' && figma ? (
+          {pointingMatch ? (
+            <div class="os-inline-box fg-pointing-banner" data-part="figma-pointing-banner">
+              <div class="os-row-top">
+                <p class="os-sub">
+                  <strong>Matching {pointingMatch.label}</strong> — Hover and click the matching element. Press ↑ to select the element around it. Esc cancels.
+                </p>
+                <button
+                  type="button"
+                  class="btn-ghost btn-sm"
+                  data-action="figma-point-cancel"
+                  onClick={() => {
+                    setPointingMatch(null);
+                    callbacks.onCancelFigmaPicker?.();
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : panelTab === 'figma' && figma ? (
             <FigmaPanel
               doc={doc}
               data={figma}

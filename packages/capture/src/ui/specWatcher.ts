@@ -11,11 +11,13 @@
  */
 import {
   DEFAULT_SPEC_WIDTHS,
+  SPEC_REASON_MESSAGES,
   evaluateSpecVerdict,
   readComponentFile,
   type ComponentSpec,
   type SpecComponent,
-  type SpecDifference
+  type SpecDifference,
+  type SpecVerdictReason
 } from '@luci-dev/format/capture';
 import { componentType } from '../component.js';
 import { LUCI_UI_ATTRIBUTE } from '../dom.js';
@@ -630,6 +632,9 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
             differences: [],
             fixRounds: 0,
             needsHuman: false,
+            reason: 'missing-rule',
+            matchedRuleFile: undefined,
+            note: undefined,
             excuse: null
           });
           pruned = true;
@@ -707,6 +712,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
           const displayName = displayNameForElement(el, entry, match.rule?.name);
 
           if (!match.rule) {
+            const reason: SpecVerdictReason = match.ambiguous ? 'ambiguous-rule' : 'missing-rule';
             const verdict: SpecComponent = {
               id,
               name: displayName,
@@ -719,7 +725,9 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
               matches: 0,
               differences: [],
               fixRounds: 0,
-              needsHuman: false
+              needsHuman: false,
+              reason,
+              ...(match.ambiguous ? { note: SPEC_REASON_MESSAGES['ambiguous-rule'] } : {})
             };
             latestById.set(id, verdict);
             selectorById.set(id, entry.selector);
@@ -740,6 +748,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
           let finalState: SpecComponent['state'] = 'on-spec';
           const widthsChecked: number[] = [];
           let note: string | undefined;
+          let verdictReason: SpecVerdictReason | undefined;
 
           // 0ms fast path: no media queries apply AND either live already matches a stated width
           // or we are on a synthetic about:blank document where iframes cannot mirror parent DOM.
@@ -761,6 +770,8 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
                 differences: [],
                 fixRounds: 0,
                 needsHuman: false,
+                reason: 'inconclusive',
+                matchedRuleFile: ruleFile,
                 note: liveEval.message
               };
               latestById.set(id, verdict);
@@ -772,6 +783,10 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
             finalState = ev.state;
             totalMatches = ev.matches;
             combinedDiffs = [...ev.differences];
+            verdictReason = ev.reason;
+            if (finalState === 'no-rule' && ev.reason && ev.reason !== 'excused') {
+              note = SPEC_REASON_MESSAGES[ev.reason];
+            }
             if (finalState !== 'no-rule') {
               widthsChecked.push(narrowWidth, wideWidth);
             }
@@ -781,6 +796,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
             let checkedAny = false;
             let allNoRule = true;
             let firstErrMessage: string | undefined;
+            let firstNoRuleReason: SpecVerdictReason | undefined;
 
             for (const w of widths) {
               let targetLive: LiveSnapshot | null = null;
@@ -812,6 +828,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
               widthsChecked.push(w);
               const ev = evalRes.evaluated;
               if (ev.state !== 'no-rule') allNoRule = false;
+              else firstNoRuleReason ??= ev.reason;
               totalMatches = Math.max(totalMatches, ev.matches);
               for (const d of ev.differences) {
                 const k = `${d.part}|${d.state ?? ''}|${d.property}|${d.expected}|${d.actual}`;
@@ -833,6 +850,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
                 checkedAny = true;
                 const ev = liveEval.evaluated;
                 if (ev.state !== 'no-rule') allNoRule = false;
+                else firstNoRuleReason ??= ev.reason;
                 totalMatches = ev.matches;
                 combinedDiffs = [...ev.differences];
                 if (ev.state !== 'no-rule') widthsChecked.push(narrowWidth, wideWidth);
@@ -841,13 +859,19 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
 
             if (!checkedAny) {
               finalState = 'no-rule';
+              verdictReason = 'inconclusive';
               note = frameBlocked
                 ? `Cannot check at ${narrowWidth}px or ${wideWidth}px — frame blocked`
                 : firstErrMessage;
             } else if (allNoRule) {
               finalState = 'no-rule';
+              verdictReason = firstNoRuleReason ?? 'missing-rule';
+              if (verdictReason !== 'excused') {
+                note = SPEC_REASON_MESSAGES[verdictReason];
+              }
             } else if (combinedDiffs.length > 0) {
               finalState = prev?.excuse && prev.excuse.reason.trim().length > 0 ? 'excused' : 'drift';
+              if (finalState === 'excused') verdictReason = 'excused';
             } else {
               finalState = 'on-spec';
             }
@@ -874,6 +898,8 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
             fixRounds: finalState === 'on-spec' ? 0 : (prev?.fixRounds ?? 0),
             needsHuman: finalState === 'drift' ? Boolean(prev?.needsHuman) : false,
             lastBlockedAt: finalState === 'drift' ? (prev?.lastBlockedAt ?? null) : null,
+            ...(verdictReason ? { reason: verdictReason } : {}),
+            ...(finalState === 'no-rule' && verdictReason === 'low-confidence-match' ? { matchedRuleFile: ruleFile } : {}),
             ...(note ? { note } : {}),
             ...(finalState === 'excused' && prev?.excuse ? { excuse: prev.excuse } : {})
           };

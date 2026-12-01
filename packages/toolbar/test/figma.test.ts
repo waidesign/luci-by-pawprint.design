@@ -393,4 +393,72 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       await ctx.close();
     }
   });
+
+  it('offers Change match (Point at it) instead of Add a rule? on low-confidence Figma match and saves verdict reason in on-spec.json (Fix 5)', async () => {
+    const dir = tempProject();
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+
+    const store = new FigmaStore(dir);
+    store.importFrame({
+      figma: { fileKey: FILE_KEY, frameNodeId: '40:1', fileLabel: 'Sample UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '40:1', name: 'Hero Section', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 16 } },
+        {
+          id: '40:10',
+          parentId: '40:1',
+          name: 'CTA Button',
+          type: 'COMPONENT',
+          size: { width: 160, height: 44, sizingH: 'FIXED', sizingV: 'FIXED' },
+          layout: { mode: 'HORIZONTAL', padding: [12, 20, 12, 20], gap: 8 },
+          style: { fills: [{ type: 'SOLID', color: { r: 15 / 255, g: 98 / 255, b: 254 / 255, a: 1 } }], radius: [8, 8, 8, 8] }
+        }
+      ],
+      variables: []
+    }, { now: '2026-12-01T10:00:00.000Z', role: 'Designer' });
+
+    const [layerKey] = Object.entries(store.readLayers().layers)[0]!;
+    // Intentionally bind to the mismatched <h1> element to trigger a low-confidence-match
+    store.changeLayerMatch({ layerKey, selector: 'section > h1', role: 'Designer' });
+
+    const specStore = new SpecStore(dir);
+    const bridge = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => bundle });
+    bridges.push(bridge);
+
+    const { ctx, page } = await openWithBridge(bridge.url, bridge.figmaToken);
+    try {
+      await page.locator('[data-part="on-spec-pill"]').click();
+      await page.locator('[data-tab="on-spec"]').click();
+      const row = page.locator('[data-part="on-spec-row"][data-component-id*="h1"]').first();
+      await row.waitFor();
+
+      const rowText = await row.textContent();
+      expect(rowText).toContain('No rule');
+      expect(rowText).toContain('Low-confidence match');
+      expect(await row.locator('[data-action="add-rule"]').count()).toBe(0);
+      await row.locator('[data-action="change-figma-match"]').waitFor();
+
+      // Verify on-spec.json persisted the verdict reason and note
+      const savedSpec = specStore.readState();
+      const h1Comp = savedSpec.components.find(c => c.selector.includes('h1'));
+      expect(h1Comp?.state).toBe('no-rule');
+      expect(h1Comp?.reason).toBe('low-confidence-match');
+      expect(h1Comp?.note).toContain('Low-confidence match');
+
+      // Clicking "Change match" opens Point at it picker to rebind to the real button
+      await row.locator('[data-action="change-figma-match"]').click();
+      await page.locator('[data-part="figma-pointing-banner"]').waitFor();
+      await page.locator('[data-part="pick-layer"]').waitFor();
+
+      const btnBox = (await page.locator('main .plan button').first().boundingBox())!;
+      await page.mouse.click(btnBox.x + btnBox.width / 2, btnBox.y + btnBox.height / 2);
+      await page.locator('[data-action="figma-use-element"]').click();
+
+      await page.locator('[data-part="figma-pointing-banner"]').waitFor({ state: 'detached' });
+      const updatedLayer = store.readLayers().layers[layerKey]!;
+      expect(updatedLayer.match?.code?.selector).toContain('button');
+    } finally {
+      await ctx.close();
+    }
+  });
 });
