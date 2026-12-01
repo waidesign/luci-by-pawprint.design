@@ -44,7 +44,7 @@ Luci never drops a rule without telling you.
 
 ## Changing a rule that came from Figma
 
-Change it in Figma, then import again. If your build needs to differ, click **Keep local override** (or run `luci figma reject` / `luci figma override`) and give a reason. Every later re-import lists active **Local overrides** (token rejections appear once per token), so Figma and your build never drift apart silently.
+Change it in Figma, then import again. If your build needs to differ, click **Keep local override** (or run `luci figma reject` / `luci figma override`) and give a reason. Every later re-import lists active **Local overrides** (each rejected token appears once, whether mapped to a CSS variable or not), so Figma and your build never drift apart silently.
 
 ## Variable modes
 
@@ -58,7 +58,7 @@ Answer waiting questions and review diffs in the dev toolbar's **Figma** tab (in
 
 ## What Luci stores and shares
 
-Luci stores only design structure and matching metadata under `.luci/`:
+Luci stores only design structure and matching metadata, saved in `.luci/figma/` and `.luci/design/`, which are committed to git and shared with your team:
 
 - **Committed and shared with the team:** `.luci/design/*.design.md` (`origin: figma`), `.luci/design/rules-meta.json`, `.luci/figma/layers.json`, `.luci/figma/tokens.json`, and `.luci/figma/imports/*.json`.
 - **Names and values kept in those files:** Figma file labels, frame labels, frame URLs (`frameUrl`), layer names (`label` and `labelHistory`), variable names, collection and resolved mode names, style/layout/token values, matched code component names, source file paths, CSS selectors, and reviewer roles + timestamps + reasons on local overrides.
