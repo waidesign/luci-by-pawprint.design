@@ -757,9 +757,9 @@ export const ON_SPEC_CSS = `
 .upd-banner-result { display: flex; flex-direction: column; gap: var(--luci-space-4); font-size: var(--luci-type-small-size); color: var(--luci-color-ink-secondary); }
 .upd-notes { display: flex; flex-direction: column; gap: var(--luci-space-4); padding: var(--luci-space-8) var(--luci-space-12); border-radius: var(--luci-radius-md); background: var(--luci-color-surface-sunken); font-size: var(--luci-type-small-size); }
 .upd-notes-body { margin: 0; font: var(--luci-type-small-weight) var(--luci-type-small-size)/var(--luci-type-small-line) var(--luci-font-body); white-space: pre-wrap; word-break: break-word; color: var(--luci-color-ink); max-height: 140px; overflow-y: auto; }
-.os-tabs { display: flex; gap: var(--luci-space-4); padding-bottom: var(--luci-space-4); border-bottom: 1px solid var(--luci-color-stroke-subtle); }
-.os-tab { display: inline-flex; align-items: center; gap: var(--luci-space-4); padding: var(--luci-space-4) var(--luci-space-8); border-radius: var(--luci-radius-md); border: 1px solid transparent; background: transparent; color: var(--luci-color-ink-secondary); font: 600 var(--luci-type-small-size)/1.3 var(--luci-font-body); cursor: pointer; }
-.os-tab[aria-selected="true"] { background: var(--luci-color-surface-raised); color: var(--luci-color-ink); border-color: var(--luci-color-stroke-subtle); }
+.os-tabs { display: flex; flex-wrap: nowrap; gap: var(--luci-space-4); padding-bottom: var(--luci-space-4); border-bottom: 1px solid var(--luci-color-stroke-subtle); }
+.luci-theme button.os-tab { display: inline-flex; align-items: center; flex-wrap: nowrap; white-space: nowrap; gap: var(--luci-space-4); padding: var(--luci-space-4) var(--luci-space-8); border-radius: var(--luci-radius-md); border: 1px solid transparent; background: transparent; color: var(--luci-color-ink-secondary); font: 600 var(--luci-type-small-size)/1.3 var(--luci-font-body); cursor: pointer; }
+.luci-theme button.os-tab[aria-selected="true"] { background: var(--luci-color-surface-raised); color: var(--luci-color-ink); border-color: var(--luci-color-stroke-subtle); }
 .fg-panel { display: flex; flex-direction: column; gap: var(--luci-space-12); }
 .fg-summary-row { display: flex; align-items: center; justify-content: space-between; gap: var(--luci-space-8); flex-wrap: wrap; }
 .fg-section { display: flex; flex-direction: column; gap: var(--luci-space-8); }

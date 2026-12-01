@@ -457,6 +457,33 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       await page.locator('[data-part="figma-pointing-banner"]').waitFor({ state: 'detached' });
       const updatedLayer = store.readLayers().layers[layerKey]!;
       expect(updatedLayer.match?.code?.selector).toContain('button');
+
+      // Verify Fix 8: On spec panel tabs keep icon and label on one horizontal line
+      await page.locator('[data-tab="on-spec"]').waitFor();
+      const tabLayout = await page.evaluate(() => {
+        const root = document.querySelector('luci-on-spec')?.shadowRoot;
+        if (!root) return [];
+        return ['on-spec', 'figma'].map(t => {
+          const btn = root.querySelector(`[data-tab="${t}"]`);
+          const icon = btn?.querySelector('svg');
+          const label = btn?.querySelector(':scope > span:last-child');
+          const br = btn?.getBoundingClientRect();
+          const ir = icon?.getBoundingClientRect();
+          const lr = label?.getBoundingClientRect();
+          return {
+            tab: t,
+            display: btn ? getComputedStyle(btn).display : null,
+            sameLine: Boolean(ir && lr && Math.abs((ir.top + ir.height / 2) - (lr.top + lr.height / 2)) < 4 && ir.right <= lr.left + 1),
+            btnHeight: br ? Math.round(br.height) : 0
+          };
+        });
+      });
+      expect(tabLayout).toHaveLength(2);
+      for (const info of tabLayout) {
+        expect(['inline-flex', 'flex']).toContain(info.display);
+        expect(info.sameLine).toBe(true);
+        expect(info.btnHeight).toBeLessThanOrEqual(40);
+      }
     } finally {
       await ctx.close();
     }
