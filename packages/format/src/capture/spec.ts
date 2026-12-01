@@ -102,6 +102,7 @@ export const specComponentSchema = z.object({
   lastBlockedAt: z.iso.datetime().nullable().optional(),
   reason: z.enum(SPEC_VERDICT_REASONS).optional(),
   matchedRuleFile: z.string().min(1).max(1000).optional(),
+  hadRule: z.boolean().optional(),
   variant: z.string().min(1).max(120).optional(),
   note: z.string().max(500).optional(),
   excuse: specExcuseSchema.nullable().optional()

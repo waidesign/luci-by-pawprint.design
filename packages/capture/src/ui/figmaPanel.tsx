@@ -122,6 +122,7 @@ const GROUP_LABELS: Readonly<Record<FigmaDiffGroup, string>> = {
   'tokens-changed': 'Tokens changed',
   'components-changed': 'Components changed',
   'renamed': 'Renamed',
+  'back-in-figma': 'Back in Figma',
   'needs-match': 'Needs a match',
   'new-in-figma': 'New in Figma',
   'code-moved': 'Code component moved',
@@ -130,6 +131,7 @@ const GROUP_LABELS: Readonly<Record<FigmaDiffGroup, string>> = {
 
 function GroupIcon({ group }: { group: FigmaDiffGroup }) {
   if (group === 'renamed' || group === 'code-moved') return <Icon icon={IconRenamed} size="compact" />;
+  if (group === 'back-in-figma') return <Icon icon={IconSuccess} size="compact" />;
   if (group === 'needs-match') return <Icon icon={IconNeedsMatch} size="compact" />;
   if (group === 'new-in-figma') return <Icon icon={IconAdd} size="compact" />;
   if (group === 'local-overrides') return <Icon icon={IconLocalOverride} size="compact" />;

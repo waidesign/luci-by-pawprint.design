@@ -394,4 +394,70 @@ describe('figma grouping, matching & re-import diff', () => {
     expect(localOvItems).toHaveLength(1);
     expect(localOvItems[0]?.id).toBe(`diff:tok-ov:${tokKey}`);
   });
+
+  it('emits auto-accepted Back in Figma diff item when an orphaned layer or token returns with the same ID', () => {
+    const prevPayload = makeFramePayload();
+    const prevSnap: FigmaImportSnapshot = {
+      version: 1,
+      fileKey: FILE_KEY,
+      frameNodeId: '10:1',
+      fileLabel: 'Product UI',
+      frameLabel: 'Metrics Frame',
+      importedAt: '2026-12-01T00:00:00.000Z',
+      payload: prevPayload
+    };
+    const cardKey = layerIdentityKey(FILE_KEY, prevPayload.nodes[1]!);
+    const tokKey = tokenIdentityKey(FILE_KEY, prevPayload.variables[0]!);
+    const layersFile: FigmaLayersFile = {
+      version: 1,
+      files: { [FILE_KEY]: { label: 'Product UI', frames: { '10:1': { label: 'Metrics Frame', importedAt: '2026-12-01T00:00:00.000Z' } } } },
+      layers: {
+        [cardKey]: {
+          kind: 'node',
+          fileKey: FILE_KEY,
+          nodeId: '30:10',
+          frame: '10:1',
+          label: 'Stat Card',
+          labelHistory: [],
+          signature: 's1',
+          status: 'orphaned',
+          preOrphanStatus: 'matched',
+          match: { how: 'asked', code: { component: 'StatCard' }, rule: 'figma-com.component.stat-card.design.md', confirmedByRole: 'Designer', confirmedAt: '2026-12-01T00:00:00.000Z' },
+          overrides: []
+        }
+      }
+    };
+    const tokensFile: FigmaTokensFile = {
+      version: 1,
+      tokens: {
+        [tokKey]: {
+          id: 'VariableID:1:10',
+          key: '1'.repeat(40),
+          fileKey: FILE_KEY,
+          remote: false,
+          label: 'spacing/4',
+          labelHistory: [],
+          collection: 'Dimensions',
+          mode: 'Default',
+          type: 'FLOAT',
+          value: '24px',
+          aliasOf: null,
+          status: 'orphaned',
+          preOrphanStatus: 'mapped',
+          code: { token: '--spacing-4', how: 'name-and-value' }
+        }
+      }
+    };
+
+    const diff = computeFigmaReimportDiff(prevSnap, makeFramePayload(), layersFile, tokensFile);
+    const restoredLayer = diff.items.find(i => i.id === `diff:layer-restored:${cardKey}`);
+    expect(restoredLayer?.group).toBe('back-in-figma');
+    expect(restoredLayer?.title).toBe('Back in Figma: Stat Card (same Figma ID)');
+    expect(restoredLayer?.decision).toBe('accepted');
+
+    const restoredTok = diff.items.find(i => i.id === `diff:tok-restored:${tokKey}`);
+    expect(restoredTok?.group).toBe('back-in-figma');
+    expect(restoredTok?.title).toBe('Back in Figma: spacing/4 (same Figma ID)');
+    expect(restoredTok?.decision).toBe('accepted');
+  });
 });

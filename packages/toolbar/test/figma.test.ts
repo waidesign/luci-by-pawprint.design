@@ -743,4 +743,65 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       await ctx.close();
     }
   });
+
+  it('Item 1: restores orphaned rule when deleted layer returns with same Figma ID and never drops it from On spec', async () => {
+    const dir = tempProject();
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+
+    const store = new FigmaStore(dir);
+    store.importFrame(makePayload(24), { now: '2026-12-01T10:00:00.000Z', role: 'Designer' });
+    const layerKey = Object.keys(store.readLayers().layers)[0]!;
+    store.answerQuestion({
+      questionId: store.readQuestions().questions[0]!.id,
+      optionId: 'point',
+      selector: '.plan',
+      component: 'PlanCard',
+      role: 'Designer'
+    });
+
+    const bridge = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => bundle });
+    bridges.push(bridge);
+
+    const { ctx, page } = await openWithBridge(bridge.url, bridge.figmaToken);
+    try {
+      await page.locator('[data-part="on-spec-pill"]').click();
+      await page.locator('[data-tab="on-spec"]').click();
+      await page.locator('[data-part="on-spec-row"]').first().waitFor();
+      expect(await page.locator('[data-part="on-spec-row"]').first().getAttribute('data-spec-state')).toMatch(/on-spec|drift/);
+
+      // 1. Delete layer in Figma and re-import -> Needs a match, On spec stays visible as No rule even after Re-check
+      const deletedPayload: FigmaImportPayload = {
+        figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Sample UI' },
+        read: { script: '1', tools: ['use_figma'] },
+        nodes: [{ id: '10:1', name: 'Hero Section', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 16 } }],
+        variables: []
+      };
+      store.importFrame(deletedPayload, { now: '2026-12-01T11:00:00.000Z', role: 'Designer' });
+      expect(store.readLayers().layers[layerKey]?.status).toBe('orphaned');
+
+      await page.reload();
+      await page.locator('[data-part="on-spec-pill"]').click();
+      await page.locator('[data-tab="on-spec"]').click();
+      await page.locator('[data-part="on-spec-row"][data-spec-state="no-rule"]').first().waitFor();
+      // Clicking Re-check must NOT drop the No rule row
+      await page.locator('[data-action="check-now"]').click();
+      await page.waitForTimeout(350);
+      expect(await page.locator('[data-part="on-spec-row"][data-spec-state="no-rule"]').count()).toBeGreaterThanOrEqual(1);
+
+      // 2. Undo delete in Figma and re-import -> clears Needs a match, restores match, and checks component again
+      const restoredReport = store.importFrame(makePayload(24), { now: '2026-12-01T12:00:00.000Z', role: 'Designer' });
+      expect(restoredReport.diffItems.some(i => i.title === 'Back in Figma: Primary Button (same Figma ID)')).toBe(true);
+      expect(store.getStatus().orphanedCount).toBe(0);
+      expect(store.readLayers().layers[layerKey]?.status).toBe('matched');
+
+      await page.reload();
+      await page.locator('[data-part="on-spec-pill"]').click();
+      await page.locator('[data-tab="on-spec"]').click();
+      await page.locator('[data-part="on-spec-row"]').first().waitFor();
+      await expect.poll(async () => page.locator('[data-part="on-spec-row"]').first().getAttribute('data-spec-state')).toMatch(/on-spec|drift/);
+      expect(await page.locator('[data-part="on-spec-row"]').first().textContent()).toContain('Imported from Figma');
+    } finally {
+      await ctx.close();
+    }
+  });
 });

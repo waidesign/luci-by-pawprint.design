@@ -388,6 +388,7 @@ export const figmaLayerEntrySchema = z.object({
   group: z.string().max(120).optional(),
   signature: z.string().max(500).optional(),
   status: z.enum(FIGMA_LAYER_STATUSES),
+  preOrphanStatus: z.enum(['matched', 'unmatched', 'waiting-for-build', 'skipped']).optional(),
   match: z.object({
     how: z.enum(FIGMA_MATCH_HOW),
     code: z.object({
@@ -459,7 +460,8 @@ export const figmaTokenEntrySchema = z.object({
     confirmedAt: z.iso.datetime().optional()
   }).strict().optional(),
   override: figmaTokenOverrideSchema.optional(),
-  status: z.enum(FIGMA_TOKEN_STATUSES)
+  status: z.enum(FIGMA_TOKEN_STATUSES),
+  preOrphanStatus: z.enum(['mapped', 'unclear', 'new-pending', 'skipped']).optional()
 }).strict();
 export type FigmaTokenEntry = z.infer<typeof figmaTokenEntrySchema>;
 
@@ -528,6 +530,7 @@ export const FIGMA_DIFF_GROUPS = [
   'tokens-changed',
   'components-changed',
   'renamed',
+  'back-in-figma',
   'needs-match',
   'new-in-figma',
   'code-moved',

@@ -104,6 +104,16 @@ export function computeFigmaReimportDiff(
     }
 
     const nextLabel = sanitizeFigmaLabel(nextVar.name, 160);
+    if (prevEntry.status === 'orphaned') {
+      items.push({
+        id: `diff:tok-restored:${tk}`,
+        group: 'back-in-figma',
+        title: `Back in Figma: ${nextLabel} (same Figma ID)`,
+        detail: 'Same Figma variable ID; previous mapping restored.',
+        targetKey: tk,
+        decision: 'accepted'
+      });
+    }
     if (nextLabel !== prevEntry.label) {
       items.push({
         id: `diff:tok-rename:${tk}`,
@@ -195,6 +205,17 @@ export function computeFigmaReimportDiff(
     }
 
     const nextLabel = sanitizeFigmaLabel(nextNode.component?.name ?? nextNode.name);
+    if (layer.status === 'orphaned') {
+      items.push({
+        id: `diff:layer-restored:${lk}`,
+        group: 'back-in-figma',
+        title: `Back in Figma: ${nextLabel} (same Figma ID)`,
+        detail: 'Same Figma ID; previous rule and match restored.',
+        targetKey: lk,
+        ...(layer.match?.rule ? { ruleFile: layer.match.rule } : {}),
+        decision: 'accepted'
+      });
+    }
     if (nextLabel !== layer.label) {
       items.push({
         id: `diff:layer-rename:${lk}`,
@@ -300,6 +321,7 @@ const GROUP_HEADINGS: Readonly<Record<FigmaDiffGroup, string>> = {
   'tokens-changed': 'Tokens changed',
   'components-changed': 'Components changed',
   renamed: 'Renamed (auto-updated)',
+  'back-in-figma': 'Back in Figma (auto-updated)',
   'needs-match': 'Needs a match (No rule until confirmed)',
   'new-in-figma': 'New in Figma',
   'code-moved': 'Code moved or renamed',

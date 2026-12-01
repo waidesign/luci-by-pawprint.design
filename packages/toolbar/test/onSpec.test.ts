@@ -370,10 +370,10 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       expect(design.read(ruleFile)).not.toBeNull();
       expect(specStore.readRulesMetaFile().rules[ruleFile]).toBeDefined();
 
-      // Confirm remove deletes the file and its history entry
+      // Confirm remove deletes the file and its history entry, leaving the component visible as No rule
       await existingRow.locator('[data-action="remove-rule-open"]').click();
       await existingRow.locator('[data-action="remove-rule-confirm"]').click();
-      await existingRow.waitFor({ state: 'detached' });
+      await page.locator('[data-part="on-spec-row"][data-spec-state="no-rule"]', { hasText: 'Cta' }).first().waitFor();
       expect(design.read(ruleFile)).toBeNull();
       expect(specStore.readRulesMetaFile().rules[ruleFile]).toBeUndefined();
 

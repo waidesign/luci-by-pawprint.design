@@ -728,7 +728,7 @@ export class FigmaStore {
       if (prevSnapshot) {
         const diff = computeFigmaReimportDiff(prevSnapshot, payload, layersFile, prevTokens, { now });
 
-        // Apply automatic silent updates ONLY for Renamed (same ID, new label) and mark Orphaned -> No rule
+        // Apply automatic silent updates for Renamed and Back in Figma (same ID), and mark Orphaned -> No rule
         let layersDirty = false;
         let tokensDirty = false;
         for (const item of diff.items) {
@@ -748,13 +748,37 @@ export class FigmaStore {
                 tokensDirty = true;
               }
             }
-          } else if (item.group === 'needs-match') {
-            if (layersFile.layers[item.targetKey]) {
-              layersFile.layers[item.targetKey]!.status = 'orphaned';
+          } else if (item.group === 'back-in-figma') {
+            const le = layersFile.layers[item.targetKey];
+            if (le && le.status === 'orphaned') {
+              le.status = le.preOrphanStatus ?? (le.match?.code ? 'matched' : 'unmatched');
+              delete le.preOrphanStatus;
               layersDirty = true;
-            } else if (prevTokens.tokens[item.targetKey]) {
-              prevTokens.tokens[item.targetKey]!.status = 'orphaned';
-              tokensDirty = true;
+            } else {
+              const te = prevTokens.tokens[item.targetKey];
+              if (te && te.status === 'orphaned') {
+                te.status = te.preOrphanStatus ?? (te.code ? 'mapped' : 'unclear');
+                delete te.preOrphanStatus;
+                tokensDirty = true;
+              }
+            }
+          } else if (item.group === 'needs-match') {
+            const le = layersFile.layers[item.targetKey];
+            if (le) {
+              if (le.status !== 'orphaned') {
+                le.preOrphanStatus = le.status;
+              }
+              le.status = 'orphaned';
+              layersDirty = true;
+            } else {
+              const te = prevTokens.tokens[item.targetKey];
+              if (te) {
+                if (te.status !== 'orphaned') {
+                  te.preOrphanStatus = te.status;
+                }
+                te.status = 'orphaned';
+                tokensDirty = true;
+              }
             }
           }
         }
@@ -782,11 +806,23 @@ export class FigmaStore {
           const validQuestions = figmaQuestionsFileSchema.parse(mergedReimportQuestions);
           pendingWrites.push({ filePath: this.questionsFile, content: `${JSON.stringify(validQuestions, null, 2)}\n` });
         }
-        const validDiff = figmaPendingDiffSchema.parse(diff);
-        pendingWrites.push({ filePath: this.pendingFile, content: `${JSON.stringify(validDiff, null, 2)}\n` });
+        const remainingPending = diff.items.filter(i => i.decision === 'pending').length;
+        if (remainingPending === 0) {
+          const validSnap = figmaImportSnapshotSchema.parse(diff.snapshot);
+          pendingWrites.push({
+            filePath: this.snapshotPath(fileKey, frameId),
+            content: `${JSON.stringify(validSnap, null, 2)}\n`
+          });
+        } else {
+          const validDiff = figmaPendingDiffSchema.parse(diff);
+          pendingWrites.push({ filePath: this.pendingFile, content: `${JSON.stringify(validDiff, null, 2)}\n` });
+        }
 
         if (!dryRun) {
           this.commitAtomicWrites(pendingWrites);
+          if (remainingPending === 0) {
+            this.clearPendingDiff();
+          }
         }
 
         return {

@@ -977,4 +977,90 @@ describe('FigmaStore', () => {
     expect(entry?.match?.code?.selector).toBe('section > div > div:nth-of-type(1)');
     expect(entry?.match?.code?.component).toBeUndefined();
   });
+
+  it('Item 1: restores orphaned layer and token state/answers when the same ID returns in Figma and finalizes only when 0 pending remain', () => {
+    const dir = makeProject();
+    const store = new FigmaStore(dir);
+
+    const basePayload: FigmaImportPayload = {
+      figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '10:1', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } },
+        {
+          id: '30:10',
+          parentId: '10:1',
+          name: 'Stat Card',
+          type: 'FRAME',
+          layout: { mode: 'VERTICAL', gap: 8, padding: [24, 24, 24, 24] },
+          bound: { paddingTop: ['VariableID:1:10'] }
+        },
+        { id: '30:11', parentId: '30:10', name: 'Value', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 32 } }
+      ],
+      variables: [
+        {
+          id: 'VariableID:1:10',
+          key: '1'.repeat(40),
+          name: 'spacing/4',
+          collection: 'Dimensions',
+          mode: 'Default',
+          type: 'FLOAT',
+          remote: false,
+          value: 24,
+          codeSyntax: { WEB: 'var(--spacing-4)' }
+        }
+      ]
+    };
+
+    // 1. Initial import matches Stat Card and maps spacing/4
+    store.importFrame(basePayload, {
+      codeCandidates: [{ name: 'StatCard', file: 'src/StatCard.tsx' }],
+      now: '2026-12-01T10:00:00.000Z',
+      role: 'Designer'
+    });
+    const cardKey = `node:${FILE_KEY}:30:10`;
+    const tokKey = `var:${FILE_KEY}:VariableID:1:10`;
+    expect(store.readLayers().layers[cardKey]?.status).toBe('matched');
+    expect(store.readTokens().tokens[tokKey]?.status).toBe('mapped');
+
+    // 2. Delete Stat Card (and its bound variable) in Figma -> re-import marks both orphaned
+    const deletedPayload: FigmaImportPayload = {
+      figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [{ id: '10:1', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } }],
+      variables: []
+    };
+    const delReimport = store.importFrame(deletedPayload, { now: '2026-12-01T11:00:00.000Z', role: 'Designer' });
+    expect(delReimport.diffItems.some(i => i.group === 'needs-match')).toBe(true);
+    expect(store.readLayers().layers[cardKey]?.status).toBe('orphaned');
+    expect(store.readLayers().layers[cardKey]?.preOrphanStatus).toBe('matched');
+    expect(store.readTokens().tokens[tokKey]?.status).toBe('orphaned');
+    expect(store.readTokens().tokens[tokKey]?.preOrphanStatus).toBe('mapped');
+    expect(store.readPendingDiff()).not.toBeNull();
+
+    // 3a. Undo delete in Figma PLUS a pending component change -> restores state/answers, keeps pending item un-accepted
+    const restoredWithChange = structuredClone(basePayload);
+    restoredWithChange.nodes[1]!.layout!.padding = [32, 32, 32, 32];
+    const reimportWithChange = store.importFrame(restoredWithChange, { now: '2026-12-01T11:30:00.000Z', role: 'Designer' });
+    expect(reimportWithChange.diffItems.some(i => i.group === 'back-in-figma' && i.title === 'Back in Figma: Stat Card (same Figma ID)' && i.decision === 'accepted')).toBe(true);
+    expect(reimportWithChange.diffItems.some(i => i.group === 'back-in-figma' && i.title === 'Back in Figma: spacing/4 (same Figma ID)' && i.decision === 'accepted')).toBe(true);
+    expect(reimportWithChange.diffItems.some(i => i.group === 'components-changed' && i.decision === 'pending')).toBe(true);
+    expect(store.readLayers().layers[cardKey]?.status).toBe('matched');
+    expect(store.readLayers().layers[cardKey]?.match?.code?.component).toBe('StatCard');
+    expect(store.readTokens().tokens[tokKey]?.status).toBe('mapped');
+    expect(store.readTokens().tokens[tokKey]?.code?.token).toBe('--spacing-4');
+    // Still has pending diff because components-changed is pending
+    expect(store.readPendingDiff()?.items.some(i => i.decision === 'pending')).toBe(true);
+
+    // 3b. Re-orphan and restore cleanly with 0 pending changes -> finalizes snapshot & clears figma-pending.json
+    store.importFrame(deletedPayload, { now: '2026-12-01T12:00:00.000Z', role: 'Designer' });
+    expect(store.readLayers().layers[cardKey]?.status).toBe('orphaned');
+    const cleanRestore = store.importFrame(basePayload, { now: '2026-12-01T12:30:00.000Z', role: 'Designer' });
+    expect(cleanRestore.questionsCount).toBe(0);
+    expect(cleanRestore.diffItems.some(i => i.group === 'back-in-figma' && i.title === 'Back in Figma: Stat Card (same Figma ID)' && i.decision === 'accepted')).toBe(true);
+    expect(store.getStatus().orphanedCount).toBe(0);
+    expect(store.readLayers().layers[cardKey]?.status).toBe('matched');
+    expect(store.readLayers().layers[cardKey]?.preOrphanStatus).toBeUndefined();
+    expect(store.readPendingDiff()).toBeNull();
+  });
 });

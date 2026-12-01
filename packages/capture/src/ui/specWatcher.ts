@@ -960,6 +960,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
       const nextBaselines: Record<string, string> = { ...baselines };
       const dirty: { el: Element; entry: ElementSnapshot; id: string; match: MatchedRule; ruleWidths: number[] }[] = [];
       const matchedRuleIds = new Set<string>();
+      const matchedEls = new Set<Element>();
       const changedIds = new Set<string>();
       const hasPriorBaselines = Object.keys(baselines).length > 0;
 
@@ -972,13 +973,16 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
         const match = matchRuleForElement(el, entry, rules, explicitBindings);
         const changed = prevFp !== undefined && prevFp !== fp;
         const isFirstRun = !hasPriorBaselines || prevVerdict === undefined;
-        if (match.rule !== null) matchedRuleIds.add(id);
+        if (match.rule !== null) {
+          matchedRuleIds.add(id);
+          matchedEls.add(el);
+        }
         if (changed) changedIds.add(id);
 
         // Only evaluate elements that match a saved rule, genuinely changed on the page, or hit an ambiguous rule collision.
         // Never dump every untouched element on the page as "No rule" on initial load or Re-check.
         const shouldCheck =
-          (match.rule !== null && (Boolean(runOpts.forceAll) || changed || prevVerdict?.state === 'drift' || isFirstRun)) ||
+          (match.rule !== null && (Boolean(runOpts.forceAll) || changed || prevVerdict?.state === 'drift' || prevVerdict?.state === 'no-rule' || isFirstRun)) ||
           changed ||
           match.ambiguous;
 
@@ -988,35 +992,66 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
         }
       }
 
-      // Prune stale entries on the current page whose rule was deleted/no longer matches,
-      // or transition orphaned/unbound Figma rules into visible "No rule" rows instead of Drift.
+      // Prune stale entries on the current page whose element vanished,
+      // or transition removed/orphaned/unbound rules into visible "No rule" rows (kept while on the page).
       let pruned = false;
       const unboundFigmaFiles = new Set(
         rules.filter(r => isUnboundFigmaRule(r)).map(r => r.file)
       );
       for (const [id, prev] of Array.from(latestById.entries())) {
         if (!id.endsWith(`::${pagePath}`)) continue;
+        const staleEl = findBySelector(doc, prev.selector);
+        const stillOnPage = Boolean(staleEl);
         const prevCleanRule = prev.ruleFile ? prev.ruleFile.replace(/^\.luci\/design\//, '') : null;
         if (prevCleanRule && unboundFigmaFiles.has(prevCleanRule)) {
-          latestById.set(id, {
-            ...prev,
-            ruleFile: null,
-            state: 'no-rule',
-            matches: 0,
-            differences: [],
-            fixRounds: 0,
-            needsHuman: false,
-            reason: 'missing-rule',
-            matchedRuleFile: undefined,
-            note: undefined,
-            excuse: null
-          });
+          if (!stillOnPage || (staleEl && matchedEls.has(staleEl))) {
+            latestById.delete(id);
+            selectorById.delete(id);
+          } else {
+            latestById.set(id, {
+              ...prev,
+              ruleFile: null,
+              state: 'no-rule',
+              matches: 0,
+              differences: [],
+              fixRounds: 0,
+              needsHuman: false,
+              reason: 'missing-rule',
+              matchedRuleFile: undefined,
+              hadRule: true,
+              note: undefined,
+              excuse: null
+            });
+          }
           pruned = true;
           continue;
         }
         const staleRule = Boolean(prev.ruleFile) && !matchedRuleIds.has(id);
+        if (staleRule) {
+          if (!stillOnPage || (staleEl && matchedEls.has(staleEl))) {
+            latestById.delete(id);
+            selectorById.delete(id);
+          } else {
+            latestById.set(id, {
+              ...prev,
+              ruleFile: null,
+              state: 'no-rule',
+              matches: 0,
+              differences: [],
+              fixRounds: 0,
+              needsHuman: false,
+              reason: 'missing-rule',
+              matchedRuleFile: undefined,
+              hadRule: true,
+              note: undefined,
+              excuse: null
+            });
+          }
+          pruned = true;
+          continue;
+        }
         const staleNoRule = prev.state === 'no-rule' && !changedIds.has(id) && (Boolean(runOpts.forceAll) || !hasPriorBaselines);
-        if (staleRule || staleNoRule) {
+        if (staleNoRule && !(prev.hadRule && stillOnPage)) {
           latestById.delete(id);
           selectorById.delete(id);
           pruned = true;
