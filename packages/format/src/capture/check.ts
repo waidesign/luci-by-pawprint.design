@@ -6,8 +6,8 @@
  * is one sentence a person can pin on the element as a feedback note. Pure and browser-safe.
  */
 import { z } from 'zod';
-import { colorKey } from './values.js';
-import type { ComponentSpec, SpecChange, SpecCheck, SpecMotion, SpecPart, SpecState, ComponentStateName } from './read.js';
+import { colorKey, isNothingStyleValue } from './values.js';
+import type { ComponentSpec, SpecChange, SpecCheck, SpecMotion, SpecPart, SpecState, SpecStyle, ComponentStateName } from './read.js';
 
 export const CHECK_KINDS = ['style', 'token', 'part', 'state', 'motion', 'accessibility'] as const;
 export type CheckKind = (typeof CHECK_KINDS)[number];
@@ -174,6 +174,7 @@ export function sameValue(property: string, a: string, b: string, options: Check
   const o = { tolerancePx: options.tolerancePx ?? 0.5, rootFontSize: options.rootFontSize ?? 16 };
   if (property === 'font-family') return firstFamily(a) === firstFamily(b);
   if (property === 'box-shadow') return sameShadow(a, b, o);
+  if (isNothingStyleValue(property, a) && isNothingStyleValue(property, b)) return true;
   return sameList(tokens(a), tokens(b), o);
 }
 
@@ -183,12 +184,61 @@ const subject = (part: string, property: string) => (part === 'container' ? `its
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const article = (word: string) => (/^[aeiou]/i.test(word) ? 'an' : 'a');
 
+/** Main axis for a non-wrapping flex container (`row` or `column`), or null for grid / wrapped flex / non-flex. */
+function flexMainAxisWithoutWrap(design: SpecPart, built: SpecPart): 'row' | 'column' | null {
+  const find = (prop: string) =>
+    design.styles.find(s => s.property === prop)?.value.trim().toLowerCase()
+    ?? built.styles.find(s => s.property === prop)?.value.trim().toLowerCase();
+  const display = find('display') ?? '';
+  const flexDir = find('flex-direction');
+  const isFlex =
+    display === 'flex'
+    || display === 'inline-flex'
+    || (!display && (/\bflex\b/i.test(design.element) || /\bflex\b/i.test(built.element) || Boolean(flexDir)));
+  if (!isFlex) return null;
+  const wrap = find('flex-wrap') ?? 'nowrap';
+  if (wrap === 'wrap' || wrap === 'wrap-reverse') return null;
+  return flexDir === 'column' || flexDir === 'column-reverse' ? 'column' : 'row';
+}
+
+/** Expand `gap` into axis gaps (`row-gap`, `column-gap`) and drop cross-axis gap for non-wrapping flex. */
+function expandStylesForCompare(
+  styles: readonly SpecStyle[],
+  flexAxis: 'row' | 'column' | null
+): SpecStyle[] {
+  const out: SpecStyle[] = [];
+  const hasExplicitRowGap = styles.some(s => s.property === 'row-gap');
+  const hasExplicitColGap = styles.some(s => s.property === 'column-gap');
+  for (const s of styles) {
+    if (s.property === 'gap') {
+      const parts = tokens(s.value);
+      const rowVal = parts[0] ?? s.value;
+      const colVal = parts[1] ?? rowVal;
+      const sharedToken = parts.length <= 1 ? s.token : undefined;
+      if (!hasExplicitRowGap) out.push({ property: 'row-gap', value: rowVal, ...(sharedToken ? { token: sharedToken } : {}) });
+      if (!hasExplicitColGap) out.push({ property: 'column-gap', value: colVal, ...(sharedToken ? { token: sharedToken } : {}) });
+    } else {
+      out.push(s);
+    }
+  }
+  if (flexAxis === 'column') return out.filter(s => s.property !== 'column-gap');
+  if (flexAxis === 'row') return out.filter(s => s.property !== 'row-gap');
+  return out;
+}
+
 function compareStyles(design: SpecPart, built: SpecPart, o: CheckOptions, out: CheckResult): void {
   const known = new Set(o.knownTokens ?? []);
-  for (const want of design.styles) {
-    const have = built.styles.find(s => s.property === want.property);
+  const flexAxis = flexMainAxisWithoutWrap(design, built);
+  const designStyles = expandStylesForCompare(design.styles, flexAxis);
+  const builtStyles = expandStylesForCompare(built.styles, flexAxis);
+
+  for (const want of designStyles) {
+    const have = builtStyles.find(s => s.property === want.property);
     const label = `${design.part} ${want.property}`;
     if (!have) {
+      if (isNothingStyleValue(want.property, want.value)) {
+        continue;
+      }
       out.differences.push({
         kind: 'style', part: design.part, property: want.property, expected: withToken(want.value, want.token), actual: 'not set',
         comment: `${capital(subject(design.part, want.property))} is not set; the design says ${withToken(want.value, want.token)}.`, priority: 'medium'
@@ -212,7 +262,8 @@ function compareStyles(design: SpecPart, built: SpecPart, o: CheckOptions, out: 
     }
     out.matches.push(label);
   }
-  for (const extra of built.styles.filter(s => !design.styles.some(d => d.property === s.property))) {
+  for (const extra of builtStyles.filter(s => !designStyles.some(d => d.property === s.property))) {
+    if (isNothingStyleValue(extra.property, extra.value)) continue;
     out.differences.push({
       kind: 'style', part: design.part, property: extra.property, expected: 'not set', actual: withToken(extra.value, extra.token),
       comment: `${capital(subject(design.part, extra.property))} is ${withToken(extra.value, extra.token)}; the design does not set it.`, priority: 'low'

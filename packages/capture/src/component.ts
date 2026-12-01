@@ -3,7 +3,7 @@
  * "The whole system", the similar elements on the page grouped as variants. States come from
  * states.ts. Works on the page snapshot only, so it is the same in both toolbar shells.
  */
-import { buildLayoutTree, channelColor, colorFunctionToken, colorKey, isFrameworkPlumbing, isTransparent, round, toCaptureName, withoutUrls, type CapturedValue, type ComponentCapture, type ComponentImage, type SiteStack } from '@luci-dev/format/capture';
+import { buildLayoutTree, channelColor, colorFunctionToken, colorKey, isFrameworkPlumbing, isNothingStyleValue, isTransparent, round, toCaptureName, withoutUrls, type CapturedValue, type ComponentCapture, type ComponentImage, type SiteStack } from '@luci-dev/format/capture';
 import { componentAccessibility } from './a11y.js';
 import { isChromatic } from './color.js';
 import { imageSlot, type ImageReading } from './image.js';
@@ -21,16 +21,7 @@ const BOX: readonly SnapshotProperty[] = [
   'width', 'height', 'border-radius', 'background-color', 'background-image', 'box-shadow', 'opacity', 'cursor', 'outline-offset', 'text-align', 'transform'
 ];
 const TEXT: readonly SnapshotProperty[] = ['font-family', 'font-size', 'font-weight', 'line-height', 'letter-spacing', 'color', 'placeholder-color', 'text-transform', 'text-decoration-line'];
-/** Values that mean "nothing set" for a property. */
-const NOTHING: Partial<Record<SnapshotProperty, RegExp>> = {
-  'row-gap': /^(normal|0px)$/, 'column-gap': /^(normal|0px)$/, 'border-radius': /^0px$/, 'box-shadow': /^none$/,
-  'background-image': /^none$/, opacity: /^1$/, cursor: /^auto$/, 'outline-offset': /^0px$/, 'text-align': /^(start|left)$/,
-  'letter-spacing': /^normal$/, 'text-transform': /^none$/, 'text-decoration-line': /^none$/,
-  'flex-direction': /^row$/, 'align-items': /^normal$/, 'justify-content': /^normal$/, transform: /^none$/,
-  'grid-template-columns': /^none$/, 'flex-wrap': /^nowrap$/, 'max-width': /^none$/
-};
-
-const isNothing = (prop: SnapshotProperty, v: string) => (!v || (prop === 'background-color' || prop === 'placeholder-color' ? isTransparent(v) : NOTHING[prop]?.test(v) ?? false));
+const isNothing = (prop: SnapshotProperty, v: string) => isNothingStyleValue(prop, v);
 /** A property counts as the element's own when the site set it (or, unreadable sheets, when it is not the initial value). */
 const own = (snap: PageSnapshot, el: ElementSnapshot, prop: SnapshotProperty) => {
   const v = el.styles[prop] ?? '';

@@ -202,4 +202,118 @@ method: measured
     const result = checkComponent(spec(figmaMd), spec(builtMd));
     expect(result.differences).toEqual([]);
   });
+
+  it('expands gap by axis (main-axis only for non-wrapping flex, both axes for grid/wrapped flex)', () => {
+    const mk = (styles: string) => spec(`---
+name: box
+scope: component
+type: card
+source: http://127.0.0.1:3000/
+captured: 2026-12-01
+method: measured
+---
+
+## Tokens
+- None.
+
+## Anatomy
+- container — div: ${styles}
+
+## States
+| State | Changes |
+| --- | --- |
+
+## Motion
+- None.
+`);
+
+    // Flex column (no wrap): gap 16px matches row-gap 16px; ignores cross-axis column-gap
+    expect(checkComponent(
+      mk('display flex, flex-direction column, gap 16px'),
+      mk('display flex, flex-direction column, row-gap 16px, column-gap 8px')
+    ).differences).toEqual([]);
+    expect(checkComponent(
+      mk('display flex, flex-direction column, gap 16px'),
+      mk('display flex, flex-direction column, row-gap 12px')
+    ).differences.some(d => d.property === 'row-gap')).toBe(true);
+
+    // Flex row (no wrap, default direction): gap 16px matches column-gap 16px; ignores cross-axis row-gap
+    expect(checkComponent(
+      mk('display flex, gap 16px'),
+      mk('display flex, column-gap 16px, row-gap 4px')
+    ).differences).toEqual([]);
+    expect(checkComponent(
+      mk('display flex, gap 16px'),
+      mk('display flex, column-gap 8px')
+    ).differences.some(d => d.property === 'column-gap')).toBe(true);
+
+    // Wrapped flex and grid compare BOTH row-gap and column-gap
+    expect(checkComponent(
+      mk('display flex, flex-wrap wrap, gap 16px 24px'),
+      mk('display flex, flex-wrap wrap, row-gap 16px, column-gap 24px')
+    ).differences).toEqual([]);
+    expect(checkComponent(
+      mk('display flex, flex-wrap wrap, gap 16px'),
+      mk('display flex, flex-wrap wrap, row-gap 16px, column-gap 8px')
+    ).differences.some(d => d.property === 'column-gap')).toBe(true);
+    expect(checkComponent(
+      mk('display grid, gap 12px 20px'),
+      mk('display grid, row-gap 12px, column-gap 20px')
+    ).differences).toEqual([]);
+    expect(checkComponent(
+      mk('display grid, gap 12px'),
+      mk('display grid, row-gap 8px, column-gap 12px')
+    ).differences.some(d => d.property === 'row-gap')).toBe(true);
+  });
+
+  it('treats missing properties as CSS initial values while keeping align-items normal distinct from flex-start', () => {
+    const mk = (styles: string) => spec(`---
+name: box
+scope: component
+type: card
+source: http://127.0.0.1:3000/
+captured: 2026-12-01
+method: measured
+---
+
+## Tokens
+- None.
+
+## Anatomy
+- container — div: ${styles}
+
+## States
+| State | Changes |
+| --- | --- |
+
+## Motion
+- None.
+`);
+
+    // justify-content: normal = flex-start = start = missing
+    expect(checkComponent(mk('display flex, justify-content flex-start'), mk('display flex')).differences).toEqual([]);
+    expect(checkComponent(mk('display flex, justify-content start'), mk('display flex, justify-content normal')).differences).toEqual([]);
+    expect(checkComponent(mk('display flex'), mk('display flex, justify-content flex-start')).differences).toEqual([]);
+    expect(checkComponent(mk('display flex, justify-content space-between'), mk('display flex')).differences.some(d => d.property === 'justify-content')).toBe(true);
+
+    // row-gap / column-gap: normal = 0px = missing
+    expect(checkComponent(mk('display grid, row-gap 0px, column-gap normal'), mk('display grid')).differences).toEqual([]);
+    expect(checkComponent(mk('display grid'), mk('display grid, row-gap normal, column-gap 0px')).differences).toEqual([]);
+
+    // flex-direction: row = missing; column differs
+    expect(checkComponent(mk('display flex, flex-direction row'), mk('display flex')).differences).toEqual([]);
+    expect(checkComponent(mk('display flex'), mk('display flex, flex-direction row')).differences).toEqual([]);
+    expect(checkComponent(mk('display flex, flex-direction column'), mk('display flex')).differences.some(d => d.property === 'flex-direction')).toBe(true);
+
+    // text-align: start = left = missing; center differs
+    expect(checkComponent(mk('text-align left'), mk('color #111111')).differences.some(d => d.property === 'text-align')).toBe(false);
+    expect(checkComponent(mk('text-align start, color #111111'), mk('text-align left, color #111111')).differences).toEqual([]);
+    expect(checkComponent(mk('text-align center, color #111111'), mk('color #111111')).differences.some(d => d.property === 'text-align')).toBe(true);
+
+    // align-items: normal = missing, but flex-start MUST stay different from normal/missing
+    expect(checkComponent(mk('display flex, align-items normal'), mk('display flex')).differences).toEqual([]);
+    expect(checkComponent(mk('display flex, align-items flex-start'), mk('display flex')).differences.some(d => d.property === 'align-items')).toBe(true);
+    expect(checkComponent(mk('display flex, align-items flex-start'), mk('display flex, align-items normal')).differences.some(d => d.property === 'align-items')).toBe(true);
+    expect(sameValue('align-items', 'normal', 'flex-start')).toBe(false);
+  });
 });

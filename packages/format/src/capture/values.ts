@@ -207,3 +207,38 @@ export function colorKey(computed: string): string | null {
   if (!c) return null;
   return (c.alpha ?? 1) < 1 ? formatHex8(c) : formatHex(c);
 }
+
+/**
+ * CSS initial / "nothing set" values shared between capture filtering (`component.ts`)
+ * and style comparison (`check.ts`).
+ * `align-items: normal` stays distinct from `flex-start`.
+ */
+export const CSS_DEFAULT_NOTHING: Readonly<Record<string, RegExp>> = {
+  'row-gap': /^(normal|0px|0)$/,
+  'column-gap': /^(normal|0px|0)$/,
+  'border-radius': /^0px$/,
+  'box-shadow': /^none$/,
+  'background-image': /^none$/,
+  opacity: /^1$/,
+  cursor: /^auto$/,
+  'outline-offset': /^0px$/,
+  'text-align': /^(start|left)$/,
+  'letter-spacing': /^(normal|0px|0)$/,
+  'text-transform': /^none$/,
+  'text-decoration-line': /^none$/,
+  'flex-direction': /^row$/,
+  'align-items': /^normal$/,
+  'justify-content': /^(normal|flex-start|start)$/,
+  transform: /^none$/,
+  'grid-template-columns': /^none$/,
+  'flex-wrap': /^nowrap$/,
+  'max-width': /^none$/
+};
+
+/** True when a property's value equals its CSS initial / "nothing set" value. */
+export function isNothingStyleValue(property: string, value: string): boolean {
+  const trimmed = value.trim().toLowerCase();
+  if (!trimmed) return true;
+  if (property === 'background-color' || property === 'placeholder-color') return isTransparent(trimmed);
+  return CSS_DEFAULT_NOTHING[property]?.test(trimmed) ?? false;
+}
