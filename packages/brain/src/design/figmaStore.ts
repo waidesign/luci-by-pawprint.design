@@ -55,6 +55,7 @@ import {
   type FigmaImportSnapshot,
   type FigmaLayerEntry,
   type FigmaLayerOverride,
+  type FigmaLayerSizeHint,
   type FigmaLayerStatus,
   type FigmaLayersFile,
   type FigmaMatchHow,
@@ -364,6 +365,81 @@ export class FigmaStore {
       waitingCount: layerEntries.filter(l => l.status === 'waiting-for-build').length,
       matchedRules: this.listMatchedRules()
     };
+  }
+
+  /**
+   * Read-only size hints (`{ [layerKey]: { label, sizes[] } }`) from stored frame snapshots
+   * for active questions and matched layers (used by the toolbar picker; never triggers network calls).
+   */
+  layerSizes(): Record<string, FigmaLayerSizeHint> {
+    if (!this.available) return {};
+    const layersFile = this.readLayers();
+    const questionsFile = this.readQuestions();
+    const snapCache = new Map<string, FigmaImportSnapshot | null>();
+    const loadSnap = (fileKey: string, frameNodeId: string): FigmaImportSnapshot | null => {
+      const k = `${fileKey}::${frameNodeId}`;
+      if (!snapCache.has(k)) snapCache.set(k, this.readSnapshot(fileKey, frameNodeId));
+      return snapCache.get(k) ?? null;
+    };
+    const distinctSizes = (nodes: readonly { size?: { width: number; height: number } }[]): { width: number; height: number }[] => {
+      const seen = new Set<string>();
+      const out: { width: number; height: number }[] = [];
+      for (const n of nodes) {
+        if (!n.size) continue;
+        const width = Math.round(n.size.width);
+        const height = Math.round(n.size.height);
+        if (width <= 0 || height <= 0) continue;
+        const key = `${width}x${height}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ width, height });
+      }
+      return out;
+    };
+
+    const result: Record<string, FigmaLayerSizeHint> = {};
+
+    for (const [layerKey, entry] of Object.entries(layersFile.layers)) {
+      const snap = loadSnap(entry.fileKey, entry.frame);
+      if (!snap) continue;
+      const matchingNodes = entry.group
+        ? snap.payload.nodes.filter(n => {
+            const k = layerIdentityKey(entry.fileKey, n);
+            return k === layerKey || layersFile.layers[k]?.group === entry.group;
+          })
+        : snap.payload.nodes.filter(n => layerIdentityKey(entry.fileKey, n) === layerKey);
+      const sizes = distinctSizes(matchingNodes);
+      if (sizes.length > 0) {
+        result[layerKey] = { label: entry.label, sizes };
+      }
+    }
+
+    for (const q of questionsFile.questions) {
+      if (q.kind !== 'layer-match' && q.kind !== 'group-frames' && q.kind !== 'code-moved' && q.kind !== 'code-renamed') {
+        continue;
+      }
+      const snap = loadSnap(q.fileKey, q.frameNodeId);
+      if (!snap) continue;
+      const targetKeys = new Set(q.targetId.split(',').filter(Boolean));
+      for (const tk of [...targetKeys]) {
+        const grp = layersFile.layers[tk]?.group;
+        if (!grp) continue;
+        for (const [lk, lEntry] of Object.entries(layersFile.layers)) {
+          if (lEntry.group === grp && lEntry.fileKey === q.fileKey && lEntry.frame === q.frameNodeId) {
+            targetKeys.add(lk);
+          }
+        }
+      }
+      const matchingNodes = snap.payload.nodes.filter(n => targetKeys.has(layerIdentityKey(q.fileKey, n)));
+      const sizes = distinctSizes(matchingNodes);
+      if (sizes.length > 0) {
+        const first = matchingNodes[0];
+        const label = first ? sanitizeFigmaLabel(first.component?.name ?? first.name) : sanitizeFigmaLabel(q.prompt);
+        result[q.targetId] = { label, sizes };
+      }
+    }
+
+    return result;
   }
 
   private mergeQuestions(incoming: readonly FigmaQuestion[]): FigmaQuestionsFile {

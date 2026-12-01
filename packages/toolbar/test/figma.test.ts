@@ -28,7 +28,7 @@ function makePayload(padding = 24, buttonName = 'Primary Button'): FigmaImportPa
     read: { script: '1', tools: ['use_figma'] },
     nodes: [
       { id: '10:1', name: 'Hero Section', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 16 } },
-      { id: '10:10', parentId: '10:1', name: buttonName, type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 8, padding: [padding, padding, padding, padding] }, style: { radius: [8, 8, 8, 8] } },
+      { id: '10:10', parentId: '10:1', name: buttonName, type: 'FRAME', size: { width: 320, height: 48, sizingH: 'FIXED', sizingV: 'FIXED' }, layout: { mode: 'HORIZONTAL', gap: 8, padding: [padding, padding, padding, padding] }, style: { radius: [8, 8, 8, 8] } },
       { id: '10:11', parentId: '10:10', name: 'Label', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } }
     ],
     variables: []
@@ -93,11 +93,33 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       await page.locator('[data-part="figma-question-card"]').waitFor();
       expect(await page.locator('[data-part="figma-questions-section"]').textContent()).toContain('Question waiting for you');
 
-      // Use "Point at it" picker on the real .plan card element (built padding is 16px vs Figma 24px -> Drift)
+      // Use "Point at it" picker -> click child element selects without saving, ↑ widens to parent .plan, Use this element saves
       await page.click('[data-action="figma-point-element"]');
       await page.locator('[data-part="figma-pointing-banner"]').waitFor();
-      await page.locator('main .plan').first().click({ force: true });
+      expect(await page.locator('[data-part="figma-pointing-banner"]').textContent())
+        .toContain('Hover and click the matching element. Press ↑ to select the element around it. Esc cancels.');
+      await page.locator('[data-part="pick-layer"]').waitFor();
+
+      const childBox = (await page.locator('main .plan h2').first().boundingBox())!;
+      await page.mouse.move(childBox.x + childBox.width / 2, childBox.y + childBox.height / 2);
+      const hoverText = await page.locator('[data-part="hover-label"]').textContent();
+      expect(hoverText).toContain('Figma · Primary Button  320 × 48');
+
+      await page.mouse.click(childBox.x + childBox.width / 2, childBox.y + childBox.height / 2);
+      // Clicking selects without saving; Selected card shows Figma size line
+      expect(store.readQuestions().questions).toHaveLength(1);
+      await page.locator('[data-part="figma-selected"]').waitFor();
+      expect(await page.locator('[data-part="figma-size-hint"]').textContent()).toContain('Figma · Primary Button  320 × 48');
+      expect(await page.locator('[data-part="selected-name"]').textContent()).toContain('h2');
+
+      // ArrowUp widens to parent .plan card, then "Use this element" saves the parent selector
+      await page.keyboard.press('ArrowUp');
+      expect(await page.locator('[data-part="selected-name"]').textContent()).not.toContain('h2');
+      await page.locator('[data-action="figma-use-element"]').click();
       await page.locator('[data-part="figma-question-card"]').waitFor({ state: 'detached' });
+      const savedLayer = Object.values(store.readLayers().layers)[0];
+      expect(savedLayer?.match?.code?.selector).toBe('section > div:nth-of-type(1)');
+      expect(savedLayer?.match?.code?.selector).not.toContain('h2');
 
       // 1. Update rule on Drift opens Figma dialog cleanly (unconditional, no conditional skip)
       await page.locator('[data-tab="on-spec"]').click();
@@ -312,6 +334,61 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       await swapBox.locator('[data-action="figma-swap-confirm"]').click();
       await swapBox.waitFor({ state: 'detached' });
       expect(store.getStatus().orphanedCount).toBe(0);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it('supports Esc cancel, Enter save, and distinct group sizes in Point at it picker (Plan 02b Fix 2)', async () => {
+    const dir = tempProject();
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+
+    const store = new FigmaStore(dir);
+    const makeCard = (cardId: string, textId: string, height: number) => [
+      { id: cardId, parentId: '30:560', name: 'Metric Card', type: 'FRAME' as const, size: { width: 400, height, sizingH: 'FIXED' as const, sizingV: 'FIXED' as const }, layout: { mode: 'VERTICAL' as const, gap: 8 } },
+      { id: textId, parentId: cardId, name: 'Metric Value', type: 'TEXT' as const, text: { fontFamily: 'Inter', fontSize: 18 } }
+    ];
+    const report = store.importFrame({
+      figma: { fileKey: FILE_KEY, frameNodeId: '30:544', fileLabel: 'Sample UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '30:544', name: 'Metrics Section', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 24 } },
+        { id: '30:560', parentId: '30:544', name: 'Metrics Grid', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } },
+        ...makeCard('30:601', '30:701', 536),
+        ...makeCard('30:602', '30:702', 248)
+      ],
+      variables: []
+    }, { now: '2026-12-01T10:00:00.000Z', role: 'Designer' });
+
+    const groupQ = report.questions.find(q => q.kind === 'group-frames')!;
+    store.answerQuestion({ questionId: groupQ.id, optionId: 'one-component', role: 'Designer' });
+
+    const bridge = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => bundle });
+    bridges.push(bridge);
+
+    const { ctx, page } = await openWithBridge(bridge.url, bridge.figmaToken);
+    try {
+      await page.locator('[data-part="on-spec-pill"]').click();
+      await page.locator('[data-action="figma-point-element"]').first().click();
+      await page.locator('[data-part="pick-layer"]').waitFor();
+
+      const planBox = (await page.locator('main .plan').first().boundingBox())!;
+      await page.mouse.move(planBox.x + planBox.width / 2, planBox.y + planBox.height / 2);
+      expect(await page.locator('[data-part="hover-label"]').textContent()).toContain('Figma · Metric Card  400 × 536, 400 × 248');
+
+      // Esc cancels without saving
+      await page.keyboard.press('Escape');
+      await page.locator('[data-part="pick-layer"]').waitFor({ state: 'detached' });
+      await page.locator('[data-part="figma-question-card"]').first().waitFor();
+
+      // Re-open picker, click to select, then Enter saves
+      await page.locator('[data-action="figma-point-element"]').first().click();
+      await page.locator('[data-part="pick-layer"]').waitFor();
+      await page.mouse.click(planBox.x + planBox.width / 2, planBox.y + planBox.height / 2);
+      await page.locator('[data-part="figma-selected"]').waitFor();
+      expect(await page.locator('[data-part="figma-size-hint"]').textContent()).toContain('Figma · Metric Card  400 × 536, 400 × 248');
+      await page.keyboard.press('Enter');
+      await expect.poll(() => store.readQuestions().questions.length).toBe(1);
     } finally {
       await ctx.close();
     }

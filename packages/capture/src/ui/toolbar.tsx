@@ -77,6 +77,14 @@ import {
   type ToolId
 } from './tools.js';
 
+/** Request for picking a page element to bind to a Figma layer or question (Plan 02b Fix 2). */
+export interface FigmaPickRequest {
+  label: string;
+  sizes: { width: number; height: number }[];
+  onConfirm: (selector: string) => Promise<void>;
+  onCancel?: () => void;
+}
+
 export interface ToolbarProps {
   doc: Document;
   settings: CaptureSettings;
@@ -86,6 +94,10 @@ export interface ToolbarProps {
   onClose: () => void;
   /** Lets the shell (or a test) feed an eyedropper color in. */
   registerPixelInput?: (pick: (hex: string) => void) => void;
+  /** Lets devToolbar start or cancel Figma layer picking in the existing picker. */
+  registerFigmaPickInput?: (api: { start: (req: FigmaPickRequest) => void; cancel: () => void }) => void;
+  /** Initial Figma pick request when opening Capture specifically for Point at it. */
+  figmaPick?: FigmaPickRequest;
   /** Exact states through the browser's debugger (the extension); without it, states come from stylesheet rules. */
   readForcedStates?: ForcedStatesReader;
   /** Where the basket is kept (the extension: its storage, shared by every tab and site). */
@@ -544,6 +556,13 @@ export function Toolbar(props: ToolbarProps) {
   const [candidate, setCandidate] = useState<Element | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [picked, setPicked] = useState<Picked | null>(null);
+  const [figmaPick, setFigmaPick] = useState<FigmaPickRequest | null>(props.figmaPick ?? null);
+  const figmaPickRef = useRef<FigmaPickRequest | null>(figmaPick);
+  figmaPickRef.current = figmaPick;
+  const formatFigmaSizeHint = (req: FigmaPickRequest) =>
+    req.sizes.length > 0
+      ? `Figma · ${req.label}  ${req.sizes.map(s => `${s.width} × ${s.height}`).join(', ')}`
+      : `Figma · ${req.label}`;
   const [result, setResult] = useState<Result | null>(null);
   const [choice, setChoice] = useState(ALL_SPACING);
   const [settings, setSettings] = useState<CaptureSettings>(props.settings);
@@ -1041,15 +1060,79 @@ export function Toolbar(props: ToolbarProps) {
   useLayoutEffect(() => {
     if (!choosing) return;
     const onKey = (e: KeyboardEvent) => {
+      if (figmaPickRef.current && e.key === 'Escape') {
+        e.preventDefault();
+        const cur = figmaPickRef.current;
+        setFigmaPick(null);
+        setPicking(false);
+        setPicked(null);
+        aim(null);
+        setNotice(null);
+        cur.onCancel?.();
+        return;
+      }
       const focused = e.composedPath()[0];
       if (focused instanceof HTMLElement && /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(focused.tagName) && e.key === 'Enter') return;
       if (e.key === 'ArrowUp') { e.preventDefault(); widen(); }
       else if (e.key === 'ArrowDown') { e.preventDefault(); narrow(); }
-      else if (e.key === 'Enter' && picked?.eligibility.status === 'allowed') { e.preventDefault(); void produce(false); }
+      else if (e.key === 'Enter' && picked?.eligibility.status === 'allowed') {
+        e.preventDefault();
+        if (figmaPickRef.current) void confirmFigmaPick();
+        else void produce(false);
+      }
     };
     doc.addEventListener('keydown', onKey, true);
     return () => doc.removeEventListener('keydown', onKey, true);
-  }, [choosing, picked]);
+  }, [choosing, picked, figmaPick]);
+
+  const cancelFigmaPick = () => {
+    const cur = figmaPickRef.current;
+    setFigmaPick(null);
+    setPicking(false);
+    setPicked(null);
+    aim(null);
+    setNotice(null);
+    setTool(null);
+    cur?.onCancel?.();
+  };
+
+  const confirmFigmaPick = async () => {
+    const cur = figmaPickRef.current;
+    if (!cur || !picked || picked.eligibility.status !== 'allowed') return;
+    setBusy('Saving match…');
+    try {
+      await cur.onConfirm(picked.entry.selector);
+      setFigmaPick(null);
+      setPicked(null);
+      aim(null);
+      setTool(null);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  useEffect(() => {
+    if (props.figmaPick) startPicking('component');
+  }, []);
+
+  useEffect(() => {
+    props.registerFigmaPickInput?.({
+      start: (req) => {
+        setFigmaPick(req);
+        startPicking('component');
+      },
+      cancel: () => {
+        setFigmaPick(null);
+        setPicking(false);
+        setPicked(null);
+        aim(null);
+        setNotice(null);
+        setTool(null);
+      }
+    });
+  });
 
   useEffect(() => {
     props.registerPixelInput?.((hex: string) => {
@@ -1114,7 +1197,12 @@ export function Toolbar(props: ToolbarProps) {
   useLayoutEffect(() => {
     if (!picking || !tool) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.preventDefault(); setPicking(false); aim(null); setNotice(null); return; }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (figmaPickRef.current) { cancelFigmaPick(); }
+        else { setPicking(false); aim(null); setNotice(null); }
+        return;
+      }
       // While picking, arrows and Enter belong to the picker, wherever focus is, except in a form field
       const focused = e.composedPath()[0];
       if (focused instanceof HTMLElement && /^(INPUT|SELECT|TEXTAREA)$/.test(focused.tagName)) return;
@@ -2162,8 +2250,9 @@ export function Toolbar(props: ToolbarProps) {
               <p class="hint" data-part="hint">
                 {imageMode ? (imageBusy ? 'Reading the image…' : 'Drop a screenshot here, paste one, or choose a file. Luci estimates its colours: every value is a guess.')
                   : pixelMode ? 'Point at any spot. Click to take its colour.'
-                    : checkDesign ? `Click the component you built. Luci checks it against ${checkDesign.label}.`
-                      : `${TOOL_HINTS[tool]}${tool === 'color' && !canPickPixels ? ' This browser cannot pick pixels.' : ''}`}
+                    : figmaPick ? 'Hover and click the matching element. Press ↑ to select the element around it. Esc cancels.'
+                      : checkDesign ? `Click the component you built. Luci checks it against ${checkDesign.label}.`
+                        : `${TOOL_HINTS[tool]}${tool === 'color' && !canPickPixels ? ' This browser cannot pick pixels.' : ''}`}
               </p>
               {imageMode && (
                 <div class="row">
@@ -2232,7 +2321,41 @@ export function Toolbar(props: ToolbarProps) {
           </div>
         )}
 
-        {!settingsOpen && !picking && !basketOpen && picked && !checkDesign && !result && tool && (
+        {!settingsOpen && !picking && !basketOpen && picked && figmaPick && !result && tool && (
+          <div class="panel" role="dialog" aria-label="Match Figma layer" data-part="figma-selected">
+            <div class="selected-card">
+              <div class="selected-head">
+                <h2>Selected · <span data-part="selected-name">{elementName(picked.entry.tag, picked.entry.role)}</span></h2>
+                <span class="dim">{Math.round(picked.el.getBoundingClientRect().width)} × {Math.round(picked.el.getBoundingClientRect().height)}</span>
+              </div>
+              <div class="dim" data-part="figma-size-hint">{formatFigmaSizeHint(figmaPick)}</div>
+              <div class="row">
+                <button type="button" class="btn-secondary" data-action="widen" disabled={!widerOf(picked.el)} onClick={widen} title="Select the element around this one (↑)">↑ Wider</button>
+                <button type="button" class="btn-secondary" data-action="narrow" disabled={!narrowerOf(picked.el)} onClick={narrow} title="Select the element inside this one (↓)">↓ Narrower</button>
+                <span class="dim">or ↑ ↓</span>
+              </div>
+              {picked.eligibility.status === 'redirected' && <p class="hint">{picked.eligibility.reason}</p>}
+              {picked.eligibility.status === 'blocked' && <p class="error" data-part="notice">{picked.eligibility.reason} Go wider or narrower.</p>}
+              {busy ? <Loading text={busy} /> : (
+                <div class="row">
+                  <button
+                    type="button"
+                    class="btn-primary"
+                    data-action="figma-use-element"
+                    disabled={picked.eligibility.status !== 'allowed'}
+                    onClick={() => void confirmFigmaPick()}
+                  >
+                    Use this element
+                  </button>
+                  <button type="button" class="btn-secondary" data-action="figma-pick-again" onClick={() => startPicking('component')}>Pick again</button>
+                  <button type="button" class="btn-ghost" data-action="figma-pick-cancel" onClick={cancelFigmaPick}>Cancel</button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {!settingsOpen && !picking && !basketOpen && picked && !checkDesign && !figmaPick && !result && tool && (
           <div class="panel" role="dialog" aria-label="Capture">
             <div class="selected-card">
               <div class="selected-head">
@@ -2529,7 +2652,10 @@ export function Toolbar(props: ToolbarProps) {
         return (
           <>
             <div class={`highlight locked${picked.eligibility.status === 'blocked' ? ' blocked' : ''}`} data-part="selection" style={{ top: `${r.top}px`, left: `${r.left}px`, width: `${r.width}px`, height: `${r.height}px` }} />
-            <div class="label" style={{ top: `${Math.max(4, r.top - 28)}px`, left: `${Math.max(4, r.left)}px` }}>{hoverLabel(picked.el)}</div>
+            <div class="label" style={{ top: `${Math.max(4, r.top - 28)}px`, left: `${Math.max(4, r.left)}px` }}>
+              {hoverLabel(hovered ?? picked.el)}
+              {figmaPick && `\n${formatFigmaSizeHint(figmaPick)}`}
+            </div>
           </>
         );
       })()}
@@ -2546,6 +2672,7 @@ export function Toolbar(props: ToolbarProps) {
           <div class="label" data-part="hover-label" style={{ top: `${Math.max(4, rect.top - 28)}px`, left: `${Math.max(4, rect.left)}px` }}>
             {hoverLabel(hovered)}
             {cs && `\npadding ${cs.padding}  margin ${cs.margin}${/flex|grid/.test(cs.display) ? `  gap ${cs.rowGap} ${cs.columnGap}` : ''}`}
+            {figmaPick && `\n${formatFigmaSizeHint(figmaPick)}`}
             {hoverElig && hoverElig.status !== 'allowed' && <span class="reason">{hoverElig.reason}</span>}
           </div>
         </>

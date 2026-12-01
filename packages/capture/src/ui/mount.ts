@@ -4,7 +4,7 @@ import type { CaptureSettings, CheckRun } from '@luci-dev/format/capture';
 import { loadFonts } from '@luci-dev/ui';
 import { LUCI_UI_ATTRIBUTE } from '../dom.js';
 import { TOOLBAR_CSS } from './styles.js';
-import { Toolbar, type ProposedRule } from './toolbar.js';
+import { Toolbar, type FigmaPickRequest, type ProposedRule } from './toolbar.js';
 import type { ForcedStatesReader, Output } from './tools.js';
 import { memoryBasketStore, type BasketStore } from './basket.js';
 import type { ModeSwitchProps } from './modeSwitch.js';
@@ -79,12 +79,18 @@ export interface MountOptions {
   updates?: UpdatesBridge;
   /** Chrome Extension manifest version (extension shell only). */
   extensionVersion?: string;
+  /** Initial Figma pick request when opening Capture for Point at it. */
+  figmaPick?: FigmaPickRequest;
 }
 
 export interface ToolbarHandle {
   host: HTMLElement;
   /** Capture the color of a pixel, as the eyedropper does (e.g. "#0f62fe"). */
   pickPixel(hex: string): void;
+  /** Start Figma layer picking inside the existing picker with size hints. */
+  startFigmaPick(req: FigmaPickRequest): void;
+  /** Cancel any active Figma layer picking session. */
+  cancelFigmaPick(): void;
   destroy(): void;
 }
 
@@ -120,6 +126,7 @@ export function mountToolbar(options: MountOptions = {}): ToolbarHandle {
   root.appendChild(mountPoint);
 
   let pixelInput: ((hex: string) => void) | null = null;
+  let figmaPickApi: { start: (req: FigmaPickRequest) => void; cancel: () => void } | null = null;
   const destroy = () => {
     doc.removeEventListener(REPLACE_EVENT, destroy);
     render(null, mountPoint);
@@ -154,9 +161,17 @@ export function mountToolbar(options: MountOptions = {}): ToolbarHandle {
     ...(options.onViewOnSpec ? { onViewOnSpec: options.onViewOnSpec } : {}),
     ...(options.updates ? { updates: options.updates } : {}),
     ...(options.extensionVersion ? { extensionVersion: options.extensionVersion } : {}),
+    ...(options.figmaPick ? { figmaPick: options.figmaPick } : {}),
     onClose: () => { destroy(); options.onClose?.(); },
-    registerPixelInput: (pick: (hex: string) => void) => { pixelInput = pick; }
+    registerPixelInput: (pick: (hex: string) => void) => { pixelInput = pick; },
+    registerFigmaPickInput: (api: { start: (req: FigmaPickRequest) => void; cancel: () => void }) => { figmaPickApi = api; }
   }), mountPoint);
 
-  return { host, pickPixel: (hex: string) => pixelInput?.(hex), destroy };
+  return {
+    host,
+    pickPixel: (hex: string) => pixelInput?.(hex),
+    startFigmaPick: (req: FigmaPickRequest) => figmaPickApi?.start(req),
+    cancelFigmaPick: () => figmaPickApi?.cancel(),
+    destroy
+  };
 }

@@ -57,6 +57,8 @@ export interface OnSpecCallbacks {
   onAnswerFigmaQuestion?: FigmaPanelCallbacks['onAnswerQuestion'];
   onDecideFigmaDiff?: FigmaPanelCallbacks['onDecideDiff'];
   onChangeFigmaMatch?: FigmaPanelCallbacks['onChangeLayerMatch'];
+  onStartFigmaPicker?: FigmaPanelCallbacks['onStartPicker'];
+  onCancelFigmaPicker?: FigmaPanelCallbacks['onCancelPicker'];
   onSendBack: (input: { componentId: string; note?: string; role: ReviewerRole }) => Promise<void>;
   onMarkReviewed: (input: { ruleFile: string; role: ReviewerRole }) => Promise<void>;
   onAddRule: (input: { component: SpecComponent }) => Promise<void>;
@@ -195,6 +197,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
   const [overrideVal, setOverrideVal] = useState('');
   const [overrideReason, setOverrideReason] = useState('');
   const [copiedFigmaLink, setCopiedFigmaLink] = useState(false);
+  const [figmaPointing, setFigmaPointing] = useState(false);
   const [pendingRole, setPendingRole] = useState<PendingRoleAction | null>(null);
   const [chosenRole, setChosenRole] = useState<ReviewerRole>(profile.role);
 
@@ -295,12 +298,13 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
     if (!selectedPinId && !open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      if (figmaPointing) return;
       if (selectedPinId) { setSelectedPinId(null); return; }
       if (open) store.setOpen(false);
     };
     doc.addEventListener('keydown', onKey, true);
     return () => doc.removeEventListener('keydown', onKey, true);
-  }, [doc, selectedPinId, open, store]);
+  }, [doc, selectedPinId, open, figmaPointing, store]);
 
   useEffect(() => {
     if (!settings.hoverBadge || !callbacks.verdictForElement) {
@@ -1076,8 +1080,9 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
       )}
 
       {open && (
-        <div class="os-panel" role="dialog" aria-label="On spec" data-part="on-spec-panel" data-side={side}>
-          <div class="os-head">
+        <div class="os-panel" role="dialog" aria-label="On spec" data-part="on-spec-panel" data-side={side} data-pointing={figmaPointing ? 'true' : undefined}>
+          {!figmaPointing && (
+            <div class="os-head">
             <h2 class="os-title">
               <Icon icon={IconOnSpec} size="content" />
               <span>On spec</span>
@@ -1137,8 +1142,9 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
               </button>
             </div>
           </div>
+          )}
 
-          {hasFigmaContent && (
+          {!figmaPointing && hasFigmaContent && (
             <div class="os-tabs" role="tablist" aria-label="On spec views">
               <button
                 type="button"
@@ -1170,10 +1176,13 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
               doc={doc}
               data={figma}
               role={profile.role}
+              onPointingChange={setFigmaPointing}
               callbacks={{
                 onAnswerQuestion: callbacks.onAnswerFigmaQuestion,
                 onDecideDiff: callbacks.onDecideFigmaDiff,
-                onChangeLayerMatch: callbacks.onChangeFigmaMatch
+                onChangeLayerMatch: callbacks.onChangeFigmaMatch,
+                onStartPicker: callbacks.onStartFigmaPicker,
+                onCancelPicker: callbacks.onCancelFigmaPicker
               }}
             />
           ) : (

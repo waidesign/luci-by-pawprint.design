@@ -560,6 +560,11 @@ export const figmaPendingDiffSchema = z.object({
 }).strict();
 export type FigmaPendingDiff = z.infer<typeof figmaPendingDiffSchema>;
 
+export interface FigmaLayerSizeHint {
+  label: string;
+  sizes: { width: number; height: number }[];
+}
+
 /** Normalize component / layer names for structural and first-match comparison ("Stat Card" === "StatCard" === "stat-card"). */
 export function normalizeComponentName(raw: string): string {
   return raw

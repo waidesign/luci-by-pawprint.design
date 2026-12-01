@@ -3,7 +3,7 @@ export * from './picker.js';
 export * from './basket.js';
 export * from './zip.js';
 export { TOOLBAR_REPLACE_EVENT, TOOLBAR_TAG, mountToolbar, type MountOptions, type ToolbarHandle } from './mount.js';
-export { Toolbar, type ProposedRule, type ToolbarProps } from './toolbar.js';
+export { Toolbar, type FigmaPickRequest, type ProposedRule, type ToolbarProps } from './toolbar.js';
 export { TOOLBAR_CSS } from './styles.js';
 export { ON_SPEC_CSS, FULL_TOOLBAR_CSS } from './styles.js';
 export {

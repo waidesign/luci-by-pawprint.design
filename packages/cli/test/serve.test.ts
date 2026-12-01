@@ -517,6 +517,7 @@ describe('luci serve: the bridge (M6.3)', () => {
     expect(getRes.status).toBe(200);
     expect(getRes.text).not.toContain(toolbarToken);
     expect(getRes.json().questions.length).toBeGreaterThan(0);
+    expect(getRes.json().layerSizes).toBeTypeOf('object');
 
     const q = getRes.json().questions[0];
 

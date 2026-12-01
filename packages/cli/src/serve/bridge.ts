@@ -638,7 +638,8 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
           questions: figma.readQuestions().questions,
           pendingDiff: figma.readPendingDiff(),
           layers: figma.readLayers().layers,
-          tokens: figma.readTokens().tokens
+          tokens: figma.readTokens().tokens,
+          layerSizes: figma.layerSizes()
         });
         return;
       }
@@ -665,6 +666,7 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
           ...ans,
           questions: figma.readQuestions().questions,
           status: figma.getStatus(),
+          layerSizes: figma.layerSizes(),
           rulesMeta: spec.listRulesMeta(),
           report: spec.formatReport()
         });
@@ -692,6 +694,7 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
         send(200, {
           ...decided,
           status: figma.getStatus(),
+          layerSizes: figma.layerSizes(),
           rulesMeta: spec.listRulesMeta(),
           report: spec.formatReport()
         });

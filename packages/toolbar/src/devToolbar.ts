@@ -8,8 +8,8 @@
 import {
   LUCI_UI_ATTRIBUTE, TOOLBAR_REPLACE_EVENT, UI_PREFS_EVENT,
   captureElementRuleMarkdown, mountOnSpec, mountToolbar, mountUpdateBanner, readUiPrefs, startSpecWatcher, writeUiPrefs,
-  type BarPlace, type BasketStore, type CheckNote, type FigmaPanelData, type OnSpecHandle, type OnSpecSettingsBridge,
-  type SpecRuleFile, type SpecWatcherHandle, type UpdateBannerHandle, type UpdatesBridge
+  type BarPlace, type BasketStore, type CheckNote, type FigmaPanelData, type FigmaPickRequest, type OnSpecHandle, type OnSpecSettingsBridge,
+  type SpecRuleFile, type SpecWatcherHandle, type ToolbarHandle, type UpdateBannerHandle, type UpdatesBridge
 } from '@luci-dev/capture';
 import {
   DEFAULT_SPEC_WIDTHS,
@@ -217,6 +217,9 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
 
   let specWatcher: SpecWatcherHandle | null = null;
   let onSpecUi: OnSpecHandle | null = null;
+  let currentCapture: ToolbarHandle | null = null;
+  let pendingFigmaPick: FigmaPickRequest | null = null;
+  let figmaLayerSizes: FigmaPanelData['layerSizes'] = {};
   let updateBanner: UpdateBannerHandle | null = null;
   let onSpecState: SpecTaskState = {
     version: 1,
@@ -406,10 +409,11 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
           if (!backend.overrideFigmaRule) return;
           const res = await backend.overrideFigmaRule({ ruleFile, part, property, localValue, reason, role });
           const figmaSnap = await backend.getFigma?.().catch(() => null);
+          if (figmaSnap?.layerSizes) figmaLayerSizes = figmaSnap.layerSizes;
           ui.update({
             rulesMeta: res.rulesMeta,
             report: res.report,
-            ...(figmaSnap ? { figma: { status: figmaSnap.status, questions: figmaSnap.questions, pendingDiff: figmaSnap.pendingDiff } } : {})
+            ...(figmaSnap ? { figma: { status: figmaSnap.status, questions: figmaSnap.questions, pendingDiff: figmaSnap.pendingDiff, layerSizes: figmaLayerSizes } } : {})
           });
           await watcher.run({ forceAll: true });
         },
@@ -417,13 +421,15 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
           if (!backend.answerFigmaQuestion) return;
           const res = await backend.answerFigmaQuestion(input);
           const diffRes = await backend.getFigmaDiff?.().catch(() => null);
+          if (res.layerSizes) figmaLayerSizes = res.layerSizes;
           ui.update({
             rulesMeta: res.rulesMeta,
             report: res.report,
             figma: {
               status: res.status,
               questions: res.questions,
-              pendingDiff: diffRes?.pendingDiff ?? null
+              pendingDiff: diffRes?.pendingDiff ?? null,
+              layerSizes: figmaLayerSizes
             }
           });
           await watcher.run({ forceAll: true });
@@ -432,13 +438,15 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
           if (!backend.decideFigmaDiff) return;
           const res = await backend.decideFigmaDiff(input);
           const qRes = await backend.getFigmaQuestions?.().catch(() => null);
+          if (res.layerSizes) figmaLayerSizes = res.layerSizes;
           ui.update({
             rulesMeta: res.rulesMeta,
             report: res.report,
             figma: {
               status: res.status,
               questions: qRes?.questions ?? [],
-              pendingDiff: res.pending
+              pendingDiff: res.pending,
+              layerSizes: figmaLayerSizes
             }
           });
           await watcher.run({ forceAll: true });
@@ -447,12 +455,42 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
           if (!backend.changeFigmaMatch) return;
           const res = await backend.changeFigmaMatch(input);
           const figmaSnap = await backend.getFigma?.().catch(() => null);
+          if (figmaSnap?.layerSizes) figmaLayerSizes = figmaSnap.layerSizes;
           ui.update({
             rulesMeta: res.rulesMeta,
             report: res.report,
-            ...(figmaSnap ? { figma: { status: figmaSnap.status, questions: figmaSnap.questions, pendingDiff: figmaSnap.pendingDiff } } : {})
+            ...(figmaSnap ? { figma: { status: figmaSnap.status, questions: figmaSnap.questions, pendingDiff: figmaSnap.pendingDiff, layerSizes: figmaLayerSizes } } : {})
           });
           await watcher.run({ forceAll: true });
+        },
+        onStartFigmaPicker: (req) => {
+          const prevMode = mode;
+          const restoreMode = () => {
+            if (prevMode !== 'capture' && mode === 'capture') {
+              show(prevMode);
+            }
+          };
+          const wrapped: FigmaPickRequest = {
+            ...req,
+            onConfirm: async (selector) => {
+              await req.onConfirm(selector);
+              restoreMode();
+            },
+            onCancel: () => {
+              req.onCancel?.();
+              restoreMode();
+            }
+          };
+          if (mode !== 'capture' || !currentCapture) {
+            pendingFigmaPick = wrapped;
+            show('capture');
+          } else {
+            currentCapture.startFigmaPick(wrapped);
+          }
+        },
+        onCancelFigmaPicker: () => {
+          pendingFigmaPick = null;
+          currentCapture?.cancelFigmaPick();
         },
         verdictForElement: (el) => watcher.verdictForElement(el)
       }
@@ -470,10 +508,11 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         onSpecSettings = snap.settings;
       }
       if (prof) onSpecProfile = prof;
+      if (figmaSnap?.layerSizes) figmaLayerSizes = figmaSnap.layerSizes;
       ui.update({
         ...(snap ? { state: snap.state, rulesMeta: snap.rulesMeta, report: snap.report, settings: snap.settings } : {}),
         ...(prof ? { profile: prof } : {}),
-        ...(figmaSnap ? { figma: { status: figmaSnap.status, questions: figmaSnap.questions, pendingDiff: figmaSnap.pendingDiff } } : {})
+        ...(figmaSnap ? { figma: { status: figmaSnap.status, questions: figmaSnap.questions, pendingDiff: figmaSnap.pendingDiff, layerSizes: figmaLayerSizes } } : {})
       });
       void watcher.run();
     });
@@ -697,6 +736,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
     if (opening || !current) return;
     current.destroy();
     current = null;
+    currentCapture = null;
     showLauncher();
   };
   doc.addEventListener(TOOLBAR_REPLACE_EVENT, stepAside);
@@ -711,6 +751,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
   };
   const openMode = (next: Mode, how: { grow?: boolean }) => {
     current?.destroy();
+    currentCapture = null;
     removeLauncher();
     doc.dispatchEvent(new CustomEvent(TOOLBAR_REPLACE_EVENT));
     mode = next;
@@ -778,13 +819,16 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         onClose: () => { current = null; showLauncher(); }
       });
     } else {
-      current = mountToolbar({
+      const initFigmaPick = pendingFigmaPick;
+      pendingFigmaPick = null;
+      const cap = mountToolbar({
         doc,
         settings: readJson<CaptureSettings>(storage, KEYS.capture, {}),
         onSettingsChange: s => storage.setItem(KEYS.capture, JSON.stringify(s)),
         basket: storageBasket(storage),
         modes: modeSwitch(),
         store: storage,
+        ...(initFigmaPick ? { figmaPick: initFigmaPick } : {}),
         ...(onSpecSettingsBridge ? { onSpecSettings: onSpecSettingsBridge } : {}),
         ...(updatesBridge ? { updates: updatesBridge } : {}),
         ...(backend.saveCapture ? {
@@ -836,8 +880,10 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
             return backend.proposeRule!(fileName);
           }
         } : {}),
-        onClose: () => { current = null; showLauncher(); }
+        onClose: () => { current = null; currentCapture = null; showLauncher(); }
       });
+      currentCapture = cap;
+      current = cap;
     }
     // In the bar's place (by its button unless the person dragged it), and draggable
     applyPlace(current.host);

@@ -854,4 +854,46 @@ describe('FigmaStore', () => {
     expect(sectionMd).toContain('  - metrics-grid — div (flex):');
     expect(sectionMd).toContain('    - metric-column — div (flex):');
   });
+
+  it('layerSizes() reads distinct sizes for questions, groups, and matched layers and returns empty when snapshot is missing', () => {
+    const dir = makeProject();
+    const store = new FigmaStore(dir);
+    expect(store.layerSizes()).toEqual({});
+
+    const payload: FigmaImportPayload = {
+      figma: { fileKey: FILE_KEY, frameNodeId: '30:544', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '30:544', name: 'Metrics Section', type: 'FRAME', size: { width: 1280, height: 800, sizingH: 'FIXED', sizingV: 'FIXED' } },
+        { id: '30:601', parentId: '30:544', name: 'Metric Card', type: 'FRAME', size: { width: 400, height: 536, sizingH: 'FIXED', sizingV: 'FIXED' }, layout: { mode: 'VERTICAL', gap: 8 } },
+        { id: '30:701', parentId: '30:601', name: 'Val', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 18 } },
+        { id: '30:602', parentId: '30:544', name: 'Metric Card', type: 'FRAME', size: { width: 400, height: 248, sizingH: 'FIXED', sizingV: 'FIXED' }, layout: { mode: 'VERTICAL', gap: 8 } },
+        { id: '30:702', parentId: '30:602', name: 'Val', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 18 } },
+        { id: '30:603', parentId: '30:544', name: 'Hero Banner', type: 'FRAME', size: { width: 1200, height: 420, sizingH: 'FIXED', sizingV: 'FIXED' }, layout: { mode: 'VERTICAL', gap: 8 } },
+        { id: '30:703', parentId: '30:603', name: 'Title', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 24 } }
+      ],
+      variables: []
+    };
+    const report = store.importFrame(payload, {
+      codeCandidates: [{ name: 'MetricCard', file: 'src/MetricCard.tsx' }],
+      now: '2026-12-01T10:00:00.000Z',
+      role: 'Designer'
+    });
+    const groupQ = report.questions.find(q => q.kind === 'group-frames')!;
+    store.answerQuestion({ questionId: groupQ.id, optionId: 'one-component', role: 'Designer' });
+
+    const sizes = store.layerSizes();
+    expect(sizes[`node:${FILE_KEY}:30:601`]).toEqual({
+      label: 'Metric Card',
+      sizes: [{ width: 400, height: 536 }, { width: 400, height: 248 }]
+    });
+    expect(sizes[`node:${FILE_KEY}:30:603`]).toEqual({
+      label: 'Hero Banner',
+      sizes: [{ width: 1200, height: 420 }]
+    });
+
+    // Missing snapshot safely returns {}
+    fs.unlinkSync(path.join(dir, '.luci', 'figma', 'imports', `${FILE_KEY}-30-544.json`));
+    expect(store.layerSizes()).toEqual({});
+  });
 });

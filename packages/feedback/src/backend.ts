@@ -26,6 +26,7 @@ import type {
   FigmaDiffItem,
   FigmaLayerEntry,
   FigmaLayerOverride,
+  FigmaLayerSizeHint,
   FigmaLayerStatus,
   FigmaMatchHow,
   FigmaPendingDiff,
@@ -82,6 +83,7 @@ export interface FigmaBridgeSnapshot {
   pendingDiff: FigmaPendingDiff | null;
   layers: Record<string, FigmaLayerEntry>;
   tokens: Record<string, FigmaTokenEntry>;
+  layerSizes?: Record<string, FigmaLayerSizeHint>;
 }
 
 export type FigmaDiffAction = 'accept' | 'reject' | 'keep-override' | 'use-figma' | 'remove-override' | 'rematch' | 'manual' | 'remove-rule';
@@ -203,11 +205,11 @@ export interface FeedbackBackend {
   /** Figma import questions waiting for a human answer. */
   getFigmaQuestions?(): Promise<FigmaQuestionsFile>;
   /** Answer one Figma question as a human reviewer. */
-  answerFigmaQuestion?(input: { questionId: string; optionId: string; customValue?: string; selector?: string; component?: string; file?: string; role?: ReviewerRole }): Promise<{ remaining: number; question: FigmaQuestion; questions: FigmaQuestion[]; status: FigmaStatusInfo; rulesMeta: Record<string, RuleMeta>; report: string }>;
+  answerFigmaQuestion?(input: { questionId: string; optionId: string; customValue?: string; selector?: string; component?: string; file?: string; role?: ReviewerRole }): Promise<{ remaining: number; question: FigmaQuestion; questions: FigmaQuestion[]; status: FigmaStatusInfo; layerSizes?: Record<string, FigmaLayerSizeHint>; rulesMeta: Record<string, RuleMeta>; report: string }>;
   /** Read pending Figma re-import diff. */
   getFigmaDiff?(): Promise<{ pendingDiff: FigmaPendingDiff | null }>;
   /** Accept, reject (creates labelled local override), or resolve a pending Figma diff item or group. */
-  decideFigmaDiff?(input: { itemId?: string; group?: FigmaDiffGroup; action: FigmaDiffAction; rematchTargetKey?: string; confirmSwap?: boolean; reason?: string; role?: ReviewerRole }): Promise<{ remaining: number; pending: FigmaPendingDiff | null; status: FigmaStatusInfo; rulesMeta: Record<string, RuleMeta>; report: string }>;
+  decideFigmaDiff?(input: { itemId?: string; group?: FigmaDiffGroup; action: FigmaDiffAction; rematchTargetKey?: string; confirmSwap?: boolean; reason?: string; role?: ReviewerRole }): Promise<{ remaining: number; pending: FigmaPendingDiff | null; status: FigmaStatusInfo; layerSizes?: Record<string, FigmaLayerSizeHint>; rulesMeta: Record<string, RuleMeta>; report: string }>;
   /** Record a labelled local override directly on a Figma-sourced rule. */
   overrideFigmaRule?(input: { ruleFile: string; part: string; property: string; localValue: string; reason: string; role?: ReviewerRole }): Promise<{ override: FigmaLayerOverride; status: FigmaStatusInfo; rulesMeta: Record<string, RuleMeta>; report: string }>;
   /** Change the code component or selector matched to a Figma layer rule. */

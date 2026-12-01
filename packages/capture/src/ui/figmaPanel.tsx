@@ -11,6 +11,7 @@ import {
   type FigmaDiffGroup,
   type FigmaDiffItem,
   type FigmaLayerOverride,
+  type FigmaLayerSizeHint,
   type FigmaLayerStatus,
   type FigmaMatchHow,
   type FigmaPendingDiff,
@@ -32,6 +33,7 @@ import {
   IconWaitingBuild
 } from '@luci-dev/ui';
 import { LUCI_UI_ATTRIBUTE } from '../dom.js';
+import type { FigmaPickRequest } from './toolbar.js';
 import { liveSnapshot } from './tools.js';
 
 export interface FigmaMatchedRuleView {
@@ -65,6 +67,7 @@ export interface FigmaPanelData {
   status: FigmaStatusView;
   questions: FigmaQuestion[];
   pendingDiff: FigmaPendingDiff | null;
+  layerSizes?: Record<string, FigmaLayerSizeHint>;
 }
 
 export type FigmaDiffDecisionAction =
@@ -102,6 +105,8 @@ export interface FigmaPanelCallbacks {
     selector?: string;
     role: ReviewerRole;
   }) => Promise<void>;
+  onStartPicker?: (req: FigmaPickRequest) => void;
+  onCancelPicker?: () => void;
 }
 
 interface FigmaPanelProps {
@@ -173,7 +178,7 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
   }, [pointingQuestionId, pointingLayerKey, onPointingChange]);
 
   useEffect(() => {
-    if (!pointingQuestionId && !pointingLayerKey) return;
+    if (callbacks.onStartPicker || (!pointingQuestionId && !pointingLayerKey)) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -289,17 +294,21 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
     grouped.set(item.group, arr);
   }
 
+  const isCompactPointing = Boolean((pointingQuestionId || pointingLayerKey) && callbacks.onStartPicker);
+
   return (
     <div class="fg-panel" data-part="figma-panel">
-      <div class="fg-summary-row">
-        <span class="fg-chip" data-kind="imported">
-          <Icon icon={IconImport} size="compact" />
-          <span>Imported from Figma</span>
-        </span>
-        <span class="os-sub">
-          {data.status.framesCount} frame(s) · {data.status.layersCount} layer(s) · {data.status.tokensCount} token(s)
-        </span>
-      </div>
+      {!isCompactPointing && (
+        <div class="fg-summary-row">
+          <span class="fg-chip" data-kind="imported">
+            <Icon icon={IconImport} size="compact" />
+            <span>Imported from Figma</span>
+          </span>
+          <span class="os-sub">
+            {data.status.framesCount} frame(s) · {data.status.layersCount} layer(s) · {data.status.tokensCount} token(s)
+          </span>
+        </div>
+      )}
 
       {errMsg && <p class="os-sub" role="alert">{errMsg}</p>}
 
@@ -307,12 +316,13 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
         <div class="os-role-prompt" data-part="figma-pointing-banner">
           <div class="fg-chip-row">
             <Icon icon={IconSelect} size="compact" />
-            <strong>Click the matching element on this page (Esc to cancel)</strong>
+            <strong>Hover and click the matching element. Press ↑ to select the element around it. Esc cancels.</strong>
           </div>
           <button
             type="button"
             class="btn-ghost btn-sm"
             onClick={() => {
+              callbacks.onCancelPicker?.();
               setPointingQuestionId(null);
               setPointingLayerKey(null);
             }}
@@ -322,7 +332,7 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
         </div>
       )}
 
-      {data.questions.length > 0 && (
+      {!isCompactPointing && data.questions.length > 0 && (
         <section class="fg-section" data-part="figma-questions-section">
           <h3 class="fg-section-title">
             <Icon icon={IconFigmaQuestion} size="compact" />
@@ -358,7 +368,27 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
                       data-action="figma-point-element"
                       data-question-id={q.id}
                       disabled={busy}
-                      onClick={() => setPointingQuestionId(q.id)}
+                      onClick={() => {
+                        const hint = data.layerSizes?.[q.targetId];
+                        const label = hint?.label ?? q.prompt.replace(/^Which part of your app builds\s+"?|"?\??$/g, '').slice(0, 60);
+                        const sizes = hint?.sizes ?? [];
+                        setPointingQuestionId(q.id);
+                        callbacks.onStartPicker?.({
+                          label,
+                          sizes,
+                          onConfirm: async (selector) => {
+                            setPointingQuestionId(null);
+                            await callbacks.onAnswerQuestion?.({
+                              questionId: q.id,
+                              optionId: 'point',
+                              selector,
+                              customValue: selector,
+                              role
+                            });
+                          },
+                          onCancel: () => setPointingQuestionId(null)
+                        });
+                      }}
                     >
                       <Icon icon={IconSelect} size="compact" />
                       <span>Point at it</span>
@@ -396,7 +426,7 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
         </section>
       )}
 
-      {data.pendingDiff && data.pendingDiff.items.length > 0 && (
+      {!isCompactPointing && data.pendingDiff && data.pendingDiff.items.length > 0 && (
         <section class="fg-section" data-part="figma-diff-section">
           <div class="fg-section-head">
             <h3 class="fg-section-title">
@@ -600,7 +630,7 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
         </section>
       )}
 
-      {data.status.matchedRules.length > 0 && (
+      {!isCompactPointing && data.status.matchedRules.length > 0 && (
         <section class="fg-section" data-part="figma-rules-section">
           <h3 class="fg-section-title">
             <Icon icon={IconImport} size="compact" />
@@ -649,7 +679,23 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
                         class="btn-secondary btn-sm btn-with-ico"
                         data-action="figma-change-point"
                         disabled={busy}
-                        onClick={() => setPointingLayerKey(rule.layerKey)}
+                        onClick={() => {
+                          const hint = data.layerSizes?.[rule.layerKey];
+                          const label = hint?.label ?? rule.label;
+                          const sizes = hint?.sizes ?? [];
+                          setPointingLayerKey(rule.layerKey);
+                          callbacks.onStartPicker?.({
+                            label,
+                            sizes,
+                            onConfirm: async (selector) => {
+                              setPointingLayerKey(null);
+                              await callbacks.onChangeLayerMatch?.({ layerKey: rule.layerKey, selector, role });
+                              setChangeLayerKey(null);
+                              setChangeValue('');
+                            },
+                            onCancel: () => setPointingLayerKey(null)
+                          });
+                        }}
                       >
                         <Icon icon={IconSelect} size="compact" />
                         <span>Point at it</span>
@@ -709,7 +755,7 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
         </section>
       )}
 
-      {data.questions.length === 0 && !data.pendingDiff?.items.length && data.status.matchedRules.length === 0 && (
+      {!isCompactPointing && data.questions.length === 0 && !data.pendingDiff?.items.length && data.status.matchedRules.length === 0 && (
         <p class="os-sub">No Figma imports yet. Ask your agent to import a frame using get_figma_import_script and import_design.</p>
       )}
     </div>
