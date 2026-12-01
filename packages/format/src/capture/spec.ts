@@ -458,7 +458,7 @@ export function formatSpecReport(
       } else if (c.reason === 'width-not-checked') {
         detail = c.note || SPEC_REASON_MESSAGES['width-not-checked'];
       } else {
-        detail = c.note || (c.reason === 'low-confidence-match' ? SPEC_REASON_MESSAGES['low-confidence-match'] : 'Add a rule?');
+        detail = c.note || (c.reason && c.reason !== 'excused' && c.reason !== 'missing-rule' ? SPEC_REASON_MESSAGES[c.reason] : 'Add a rule?');
       }
       lines.push(`| ${escapeCell(c.name)} | ${stateLabel} | ${escapeCell(ruleName)} | ${escapeCell(detail)} |`);
     }
@@ -507,7 +507,7 @@ export function formatSpecReport(
   if (unruled.length > 0) {
     lines.push('', '## No rule');
     for (const c of unruled) {
-      const action = c.note || (c.reason === 'low-confidence-match' ? SPEC_REASON_MESSAGES['low-confidence-match'] : 'Add a rule?');
+      const action = c.note || (c.reason && c.reason !== 'excused' && c.reason !== 'missing-rule' ? SPEC_REASON_MESSAGES[c.reason] : 'Add a rule?');
       lines.push(`- **${c.name}** (\`${c.selector}\`): ${action}`);
     }
   }

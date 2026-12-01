@@ -575,10 +575,17 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
     const meta = ruleKey ? rulesMeta[ruleKey] ?? null : null;
     const figmaMatched = ruleKey ? figma?.status.matchedRules.find(m => normalizeRuleKey(m.ruleFile) === ruleKey) ?? null : null;
     const candidateRuleKey = comp.matchedRuleFile ? normalizeRuleKey(comp.matchedRuleFile) : null;
+    const isAmbiguous = comp.state === 'no-rule' && comp.reason === 'ambiguous-rule';
+    const hasWaitingFigmaQuestions = (figma?.questions.length ?? 0) > 0;
+    const normLabel = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
     const figmaCandidate = !figmaMatched && figma
       ? figma.status.matchedRules.find(
           m => (candidateRuleKey && normalizeRuleKey(m.ruleFile) === candidateRuleKey) || (Boolean(m.selector) && m.selector === comp.selector)
-        ) ?? null
+        ) ?? (isAmbiguous
+          ? figma.status.matchedRules.find(
+              m => normLabel(m.component ?? '') === normLabel(comp.name) || normLabel(m.label) === normLabel(comp.name)
+            ) ?? figma.status.matchedRules[0] ?? null
+          : null)
       : null;
     const isWidthNotChecked = comp.reason === 'width-not-checked';
     const isLowConfidenceFigma = comp.state === 'no-rule' && comp.reason === 'low-confidence-match' && figmaCandidate !== null;
@@ -841,7 +848,38 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
         {comp.state === 'no-rule' && !isWidthNotChecked && (
           <div class="os-actions">
             <span class="os-sub" data-part="no-rule-reason">{noRuleReasonText}</span>
-            {isLowConfidenceFigma && figmaCandidate ? (
+            {isAmbiguous ? (
+              hasWaitingFigmaQuestions ? (
+                <button
+                  type="button"
+                  class="btn-secondary btn-sm btn-with-ico"
+                  data-action="open-figma-questions"
+                  title="Review waiting Figma questions to resolve the duplicate match"
+                  disabled={busy}
+                  onClick={() => {
+                    setSelectedPinId(null);
+                    setOpen(true);
+                    setPanelTab('figma');
+                  }}
+                >
+                  <Icon icon={IconFigmaDiff} size="compact" />
+                  <span>Open Figma questions</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  class="btn-secondary btn-sm btn-with-ico"
+                  data-action="change-figma-match"
+                  {...(figmaCandidate ? { 'data-layer-key': figmaCandidate.layerKey } : {})}
+                  title="Pick a specific matching element on the page for this rule"
+                  disabled={busy || !figmaCandidate || !callbacks.onStartFigmaPicker || !callbacks.onChangeFigmaMatch}
+                  onClick={() => { if (figmaCandidate) startChangeMatchPicker(figmaCandidate); }}
+                >
+                  <Icon icon={IconSelect} size="compact" />
+                  <span>Change match</span>
+                </button>
+              )
+            ) : isLowConfidenceFigma && figmaCandidate ? (
               <button
                 type="button"
                 class="btn-secondary btn-sm btn-with-ico"

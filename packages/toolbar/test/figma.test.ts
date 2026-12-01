@@ -555,4 +555,89 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       await ctx.close();
     }
   });
+
+  it('offers Open Figma questions when ambiguous with waiting Figma questions, else Change match, and never Add a rule? (Round 2 Fix 6)', async () => {
+    const dir = tempProject();
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+
+    const store = new FigmaStore(dir);
+    const makeCard = (cardId: string, textId: string) => [
+      { id: cardId, parentId: '30:544', name: 'Metric Card', type: 'FRAME' as const, layout: { mode: 'VERTICAL' as const, gap: 8 } },
+      { id: textId, parentId: cardId, name: 'Metric Value', type: 'TEXT' as const, text: { fontFamily: 'Inter', fontSize: 18 } }
+    ];
+    const report = store.importFrame({
+      figma: { fileKey: FILE_KEY, frameNodeId: '30:544', fileLabel: 'Sample UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '30:544', name: 'Metrics Section', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 24 } },
+        ...makeCard('30:601', '30:701'),
+        ...makeCard('30:602', '30:702')
+      ],
+      variables: []
+    }, {
+      codeCandidates: [{ name: 'MetricCard', file: 'src/MetricCard.tsx' }],
+      now: '2026-12-01T10:00:00.000Z',
+      role: 'Designer'
+    });
+    expect(report.questions.some(q => q.kind === 'group-frames')).toBe(true);
+
+    // Seed an ambiguous-rule verdict matching a live element on the page
+    const specStore = new SpecStore(dir);
+    specStore.saveVerdicts({
+      components: [
+        {
+          id: 'main > .plan::/',
+          name: 'MetricCard',
+          selector: 'main > .plan',
+          page: 'http://127.0.0.1:3000/',
+          ruleFile: null,
+          state: 'no-rule',
+          checkedAt: '2026-12-01T10:05:00.000Z',
+          widthsChecked: [],
+          matches: 0,
+          differences: [],
+          fixRounds: 0,
+          needsHuman: false,
+          reason: 'ambiguous-rule',
+          note: 'More than one saved rule could match this component.'
+        }
+      ]
+    });
+
+    const bridge = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => bundle });
+    bridges.push(bridge);
+
+    // Case 1: Figma questions waiting -> offers "Open Figma questions" (never "Add a rule?") and switches to Figma tab
+    const { ctx: ctx1, page: page1 } = await openWithBridge(bridge.url, bridge.figmaToken);
+    try {
+      await page1.locator('[data-part="on-spec-pill"]').click();
+      await page1.locator('[data-tab="on-spec"]').click();
+      const row = page1.locator('[data-part="on-spec-row"]').first();
+      await row.waitFor();
+      expect(await row.locator('[data-action="add-rule"]').count()).toBe(0);
+      const openBtn = row.locator('[data-action="open-figma-questions"]');
+      await openBtn.waitFor();
+      expect(await openBtn.textContent()).toContain('Open Figma questions');
+      await openBtn.click();
+      await page1.locator('[data-tab="figma"][aria-selected="true"]').waitFor();
+    } finally {
+      await ctx1.close();
+    }
+
+    // Case 2: Clear waiting Figma questions -> offers "Change match" instead of "Add a rule?" or "Open Figma questions"
+    store.writeQuestions({ version: 1, questions: [] });
+    const { ctx: ctx2, page: page2 } = await openWithBridge(bridge.url, bridge.figmaToken);
+    try {
+      await page2.locator('[data-part="on-spec-pill"]').click();
+      const row = page2.locator('[data-part="on-spec-row"]').first();
+      await row.waitFor();
+      expect(await row.locator('[data-action="add-rule"]').count()).toBe(0);
+      expect(await row.locator('[data-action="open-figma-questions"]').count()).toBe(0);
+      const changeBtn = row.locator('[data-action="change-figma-match"]');
+      await changeBtn.waitFor();
+      expect(await changeBtn.textContent()).toContain('Change match');
+    } finally {
+      await ctx2.close();
+    }
+  });
 });
