@@ -208,4 +208,95 @@ describe('Team Feedback anchor matching and staleness (pure + browser)', { timeo
     expect(inlineStyle).toEqual({ top: '', left: '' });
     await page.close();
   });
+
+  it('uses singular/plural confirmation copy in Feedback and "Clear this review?" / "Clear" in Reviewer', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    await page.setContent(`<main><button id="cta">Buy now</button></main>`);
+    await page.addScriptTag({ content: bundle });
+
+    const out = await page.evaluate(async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const L = (window as any).LuciFeedback;
+      const waitFor = async (root: ShadowRoot, sel: string) => {
+        for (let i = 0; i < 30; i++) {
+          const el = root.querySelector(sel) as HTMLElement | null;
+          if (el) return el;
+          await new Promise(r => setTimeout(r, 30));
+        }
+        throw new Error(`Missing selector: ${sel}`);
+      };
+
+      let revNotes: any[] = [];
+      const rStore = {
+        loadIdentity: async () => ({ name: 'Tester', role: 'PM' }),
+        saveIdentity: async () => {},
+        loadSimpleMode: async () => false,
+        saveSimpleMode: async () => {},
+        loadNotes: async () => revNotes,
+        saveNotes: async (_origin: string, next: any[]) => { revNotes = next; }
+      };
+      const rHandle = L.mountReviewer({ doc: document, store: rStore });
+      const rShadow = (rHandle.host as HTMLElement).shadowRoot!;
+      (await waitFor(rShadow, '[data-action="annotate"]:not([disabled])')).click();
+      const pickLayer = await waitFor(rShadow, '[data-part="pick-layer"]');
+      const cta = document.getElementById('cta')!;
+      const rect = cta.getBoundingClientRect();
+      pickLayer.dispatchEvent(new MouseEvent('click', { clientX: rect.left + 5, clientY: rect.top + 5, bubbles: true }));
+      const comment = await waitFor(rShadow, '[data-part="reviewer-comment"]') as HTMLTextAreaElement;
+      comment.value = 'Contrast is weak';
+      comment.dispatchEvent(new Event('input', { bubbles: true }));
+      (await waitFor(rShadow, '[data-action="save-review-note"]:not([disabled])')).click();
+      (await waitFor(rShadow, '[data-action="review"]:not([disabled])')).click();
+      (await waitFor(rShadow, '[data-action="clear-review"]')).click();
+      const reviewConfirmText = (await waitFor(rShadow, '[data-part="clear-review-confirm-box"] p')).textContent?.trim();
+      const reviewConfirmBtn = (await waitFor(rShadow, '[data-action="clear-review-confirm"]')).textContent?.trim();
+      (await waitFor(rShadow, '[data-action="settings"]')).click();
+      (await waitFor(rShadow, '[data-action="settings-clear"]')).click();
+      const settingsConfirmText = (await waitFor(rShadow, '[data-part="settings-clear-confirm-box"] p')).textContent?.trim();
+      const settingsConfirmBtn = (await waitFor(rShadow, '[data-action="settings-clear-confirm"]')).textContent?.trim();
+      rHandle.destroy();
+
+      const map = new Map<string, string>();
+      const backend = L.browserBackend({ getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => { map.set(k, v); } });
+      await backend.add({
+        page: { url: 'http://localhost:5173/' },
+        target: { kind: 'element', selector: '#cta', element: 'button', text: 'Buy now' },
+        comment: 'First',
+        intent: 'fix',
+        priority: 'medium'
+      });
+      const f1 = L.mountFeedback({ doc: document, backend });
+      const fs1 = (f1.host as HTMLElement).shadowRoot!;
+      (await waitFor(fs1, '[data-action="settings"]')).click();
+      (await waitFor(fs1, '[data-action="clear-all"]:not([disabled])')).click();
+      const feedbackOneText = (await waitFor(fs1, '[data-part="clear-all-confirm-box"] p')).textContent?.trim();
+      f1.destroy();
+
+      await backend.add({
+        page: { url: 'http://localhost:5173/' },
+        target: { kind: 'element', selector: '#cta', element: 'button', text: 'Buy now' },
+        comment: 'Second',
+        intent: 'fix',
+        priority: 'medium'
+      });
+      const f2 = L.mountFeedback({ doc: document, backend });
+      const fs2 = (f2.host as HTMLElement).shadowRoot!;
+      (await waitFor(fs2, '[data-action="settings"]')).click();
+      (await waitFor(fs2, '[data-action="clear-all"]:not([disabled])')).click();
+      const feedbackTwoText = (await waitFor(fs2, '[data-part="clear-all-confirm-box"] p')).textContent?.trim();
+      f2.destroy();
+
+      return { reviewConfirmText, reviewConfirmBtn, settingsConfirmText, settingsConfirmBtn, feedbackOneText, feedbackTwoText };
+    });
+
+    expect(out).toEqual({
+      reviewConfirmText: 'Clear this review?',
+      reviewConfirmBtn: 'Clear',
+      settingsConfirmText: 'Clear this review?',
+      settingsConfirmBtn: 'Clear',
+      feedbackOneText: 'Delete 1 note?',
+      feedbackTwoText: 'Delete all 2 notes?'
+    });
+    await page.close();
+  });
 });

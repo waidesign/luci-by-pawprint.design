@@ -2224,7 +2224,7 @@ export function Toolbar(props: ToolbarProps) {
                 </div>
                 {basket.length > 0 && confirmClear && (
                   <div class="confirm-card" data-part="clear-basket-confirm-box">
-                    <p class="dim" style={{ margin: 0 }}>Remove all {basket.length} items from the basket?</p>
+                    <p class="dim" style={{ margin: 0 }}>{basket.length === 1 ? 'Remove 1 item from the basket?' : `Remove all ${basket.length} items from the basket?`}</p>
                     <div class="row">
                       <button type="button" class="btn-danger btn-sm" data-action="clear-basket-confirm" onClick={() => { saveBasket([]); setConfirmClear(false); }}>Remove</button>
                       <button type="button" class="btn-ghost btn-sm" onClick={() => setConfirmClear(false)}>Cancel</button>

@@ -1503,7 +1503,7 @@ function SettingsPanel(props: { settings: FeedbackSettings; onChange: (s: Feedba
       </div>
       {confirm ? (
         <div class="confirm-card" data-part="clear-all-confirm-box">
-          <p class="dim" style={{ margin: 0 }}>Delete all {props.count} notes?</p>
+          <p class="dim" style={{ margin: 0 }}>{props.count === 1 ? 'Delete 1 note?' : `Delete all ${props.count} notes?`}</p>
           <div class="row">
             <button class="btn-danger btn-sm" type="button" data-action="clear-all-confirm" onClick={() => { setConfirm(false); props.onClearAll(); }}>Delete</button>
             <button class="btn-ghost btn-sm" type="button" onClick={() => setConfirm(false)}>Cancel</button>

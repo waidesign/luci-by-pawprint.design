@@ -139,6 +139,12 @@ describe('items from two sites export as one file (M5 Done when)', () => {
     expect(await b.locator('[data-item]').count()).toBe(2);
     expect(stored.map(i => i.name)).toEqual(['Signup button', 'Text heading 1']);
     await b.click('[data-action="clear-basket"]');
+    expect(await b.locator('[data-part="clear-basket-confirm-box"]').innerText()).toContain('Remove all 2 items from the basket?');
+    await b.locator('[data-part="clear-basket-confirm-box"] button', { hasText: 'Cancel' }).click();
+    await b.locator('[data-item-remove]').last().click();
+    expect(await b.locator('[data-item]').count()).toBe(1);
+    await b.click('[data-action="clear-basket"]');
+    expect(await b.locator('[data-part="clear-basket-confirm-box"]').innerText()).toContain('Remove 1 item from the basket?');
     await b.click('[data-action="clear-basket-confirm"]');
     expect(stored).toEqual([]);
     await b.context().close();

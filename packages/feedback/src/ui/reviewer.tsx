@@ -624,10 +624,10 @@ export function Reviewer(props: ReviewerProps) {
               </div>
               {confirmClear && (
                 <div class="confirm-card" data-part="clear-review-confirm-box">
-                  <p class="dim" style={{ margin: 0 }}>Clear all {notes.length} notes?</p>
+                  <p class="dim" style={{ margin: 0 }}>Clear this review?</p>
                   <div class="row">
                     <button type="button" class="btn-danger btn-sm" data-action="clear-review-confirm" onClick={clearReview}>
-                      Delete
+                      Clear
                     </button>
                     <button type="button" class="btn-ghost btn-sm" onClick={() => setConfirmClear(false)}>Cancel</button>
                   </div>
@@ -674,10 +674,10 @@ export function Reviewer(props: ReviewerProps) {
               <hr class="settings-divider" />
               {confirmClear ? (
                 <div class="confirm-card" data-part="settings-clear-confirm-box">
-                  <p class="dim" style={{ margin: 0 }}>Clear all {notes.length} notes?</p>
+                  <p class="dim" style={{ margin: 0 }}>Clear this review?</p>
                   <div class="row">
                     <button type="button" class="btn-danger btn-sm" data-action="settings-clear-confirm" onClick={clearReview}>
-                      Delete
+                      Clear
                     </button>
                     <button type="button" class="btn-ghost btn-sm" onClick={() => setConfirmClear(false)}>Cancel</button>
                   </div>
