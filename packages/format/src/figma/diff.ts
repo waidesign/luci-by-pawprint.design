@@ -76,6 +76,8 @@ export function computeFigmaReimportDiff(
   }
 
   const mappedTokenKeys = new Set(Object.keys(tokensFile.tokens));
+  const existingVarIds = nextPayload.existingVariableIds ? new Set(nextPayload.existingVariableIds) : null;
+  const missingVarIds = nextPayload.missingVariableIds ? new Set(nextPayload.missingVariableIds) : null;
   const overriddenTokenProps = new Set<string>();
   for (const t of Object.values(tokensFile.tokens)) {
     if (!t.override) continue;
@@ -87,7 +89,12 @@ export function computeFigmaReimportDiff(
     if (prevEntry.fileKey !== fileKey || prevEntry.status === 'skipped') continue;
     const nextVar = nextVarByKey.get(tk);
     if (!nextVar) {
-      if (prevVarByKey.has(tk)) {
+      // Only flag a variable as missing if Figma says it no longer exists;
+      // a variable that is merely unused in this frame (present in existingVariableIds) is not missing.
+      const figmaSaysMissing = missingVarIds !== null || existingVarIds !== null
+        ? Boolean(missingVarIds?.has(prevEntry.id) || (existingVarIds !== null && !existingVarIds.has(prevEntry.id)))
+        : prevVarByKey.has(tk);
+      if (figmaSaysMissing) {
         const suggestions = scoreClosestOrphanTokens(prevEntry, nextPayload, mappedTokenKeys);
         items.push({
           id: `diff:tok-orphan:${tk}`,
@@ -98,6 +105,15 @@ export function computeFigmaReimportDiff(
           before: prevEntry.value,
           suggestions,
           decision: 'pending'
+        });
+      } else if (prevEntry.status === 'orphaned' && existingVarIds?.has(prevEntry.id)) {
+        items.push({
+          id: `diff:tok-restored:${tk}`,
+          group: 'back-in-figma',
+          title: `Back in Figma: ${sanitizeFigmaLabel(prevEntry.label, 160)} (same Figma ID)`,
+          detail: 'Same Figma variable ID; previous mapping restored.',
+          targetKey: tk,
+          decision: 'accepted'
         });
       }
       continue;

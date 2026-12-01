@@ -13,6 +13,8 @@ export interface BuildFigmaScriptOptions {
   frameNodeId?: string;
   /** Optional Figma file key fallback if `figma.fileKey` is undefined in the host runtime. */
   fileKey?: string;
+  /** Previously imported Figma variable IDs to verify against Figma even when unused in this frame. */
+  knownVariableIds?: readonly string[];
 }
 
 /**
@@ -22,6 +24,7 @@ export interface BuildFigmaScriptOptions {
 export function buildFigmaImportScript(options: BuildFigmaScriptOptions = {}): string {
   const targetNodeId = options.frameNodeId ? normalizeFrameNodeId(options.frameNodeId) : '';
   const fallbackFileKey = (options.fileKey ?? '').trim();
+  const knownVarIds = [...new Set((options.knownVariableIds ?? []).filter(id => /^VariableID:[\w:/-]+$/.test(id)))].slice(0, FIGMA_MAX_VARIABLES);
 
   return [
     `// Luci read-only Figma inspect script v${FIGMA_IMPORT_SCRIPT_VERSION}`,
@@ -30,6 +33,7 @@ export function buildFigmaImportScript(options: BuildFigmaScriptOptions = {}): s
     `  const MAX_VARS = ${FIGMA_MAX_VARIABLES};`,
     `  const TARGET_ID = ${JSON.stringify(targetNodeId)};`,
     `  const FALLBACK_FILE_KEY = ${JSON.stringify(fallbackFileKey)};`,
+    `  const KNOWN_VAR_IDS = ${JSON.stringify(knownVarIds)};`,
     '  const KNOWN_TYPES = {',
     '    FRAME: true, GROUP: true, SECTION: true, COMPONENT: true, COMPONENT_SET: true,',
     '    INSTANCE: true, TEXT: true, RECTANGLE: true, ELLIPSE: true, VECTOR: true,',
@@ -252,13 +256,20 @@ export function buildFigmaImportScript(options: BuildFigmaScriptOptions = {}): s
     '  await walk(rootNode, undefined);',
     '',
     '  const variables = [];',
+    '  const existingVarMap = {};',
+    '  const missingVariableIds = [];',
+    '  let hasVariableApi = false;',
     '  if (figma.variables) {',
+    '    hasVariableApi = true;',
     '    const colls = typeof figma.variables.getLocalVariableCollectionsAsync === "function" ? await figma.variables.getLocalVariableCollectionsAsync() : [];',
     '    const vars = typeof figma.variables.getLocalVariablesAsync === "function" ? await figma.variables.getLocalVariablesAsync() : [];',
     '    const collById = {};',
     '    for (const c of colls || []) collById[c.id] = c;',
     '    const byId = {};',
-    '    for (const v of vars || []) byId[v.id] = v;',
+    '    for (const v of vars || []) {',
+    '      byId[v.id] = v;',
+    '      existingVarMap[v.id] = true;',
+    '    }',
     '    const seenVar = {};',
     '    const enqueueVar = async (id, depth) => {',
     '      if (!id || hasOwn.call(seenVar, id) || variables.length >= MAX_VARS || depth > 16) return;',
@@ -268,6 +279,7 @@ export function buildFigmaImportScript(options: BuildFigmaScriptOptions = {}): s
     '        try { v = await figma.variables.getVariableByIdAsync(id); } catch {}',
     '      }',
     '      if (!v) return;',
+    '      existingVarMap[v.id] = true;',
     '      const coll = hasOwn.call(collById, v.variableCollectionId) ? collById[v.variableCollectionId] : undefined;',
     '      const nodeModes = hasOwn.call(preferredModesByVarId, id) ? preferredModesByVarId[id] : undefined;',
     '      const resolvedModeId = (nodeModes && hasOwn.call(nodeModes, v.variableCollectionId) ? nodeModes[v.variableCollectionId] : undefined)',
@@ -309,8 +321,18 @@ export function buildFigmaImportScript(options: BuildFigmaScriptOptions = {}): s
     '    for (const id of Object.keys(usedVarIds)) {',
     '      await enqueueVar(id, 0);',
     '    }',
+    '    for (const knownId of KNOWN_VAR_IDS) {',
+    '      if (hasOwn.call(existingVarMap, knownId)) continue;',
+    '      if (typeof figma.variables.getVariableByIdAsync === "function") {',
+    '        let kv = null;',
+    '        try { kv = await figma.variables.getVariableByIdAsync(knownId); } catch { kv = null; }',
+    '        if (kv) existingVarMap[knownId] = true;',
+    '        else missingVariableIds.push(knownId);',
+    '      }',
+    '    }',
     '  }',
     '',
+    '  const existingVariableIds = Object.keys(existingVarMap).slice(0, 5000);',
     '  const frameDash = String(rootNode.id).replace(/^I/, "").split(";")[0].replace(/:/g, "-");',
     '  return {',
     '    figma: {',
@@ -321,7 +343,9 @@ export function buildFigmaImportScript(options: BuildFigmaScriptOptions = {}): s
     '    },',
     '    read: { script: "1", tools: ["use_figma"] },',
     '    nodes,',
-    '    variables',
+    '    variables,',
+    '    ...(hasVariableApi ? { existingVariableIds } : {}),',
+    '    ...(missingVariableIds.length ? { missingVariableIds } : {})',
     '  };',
     '})()'
   ].join('\n');

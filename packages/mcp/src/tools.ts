@@ -688,14 +688,20 @@ export const TOOLS: readonly LuciTool[] = [
       fileKey: z.string().min(1).optional().describe('Optional Figma file key fallback when figma.fileKey is unavailable.'),
       projectPath
     }, READ,
-    args => json({
-      scriptVersion: FIGMA_IMPORT_SCRIPT_VERSION,
-      requiredTool: 'use_figma',
-      missingToolMessage: FIGMA_MISSING_USE_FIGMA_MESSAGE,
-      nextTool: 'import_design',
-      note: "Execute `script` through Figma's MCP `use_figma` tool, then pass its JSON result directly to Luci's `import_design` tool. Never answer Luci's Figma questions yourself.",
-      script: buildFigmaImportScript({ frameNodeId: args.frameNodeId, fileKey: args.fileKey })
-    })),
+    (args, deps) => {
+      const figmaStore = new FigmaStore(targetRoot(args, deps));
+      const knownVariableIds = figmaStore.available
+        ? [...new Set(Object.values(figmaStore.readTokens().tokens).map(t => t.id))]
+        : [];
+      return json({
+        scriptVersion: FIGMA_IMPORT_SCRIPT_VERSION,
+        requiredTool: 'use_figma',
+        missingToolMessage: FIGMA_MISSING_USE_FIGMA_MESSAGE,
+        nextTool: 'import_design',
+        note: "Execute `script` through Figma's MCP `use_figma` tool, then pass its JSON result directly to Luci's `import_design` tool. Never answer Luci's Figma questions yourself.",
+        script: buildFigmaImportScript({ frameNodeId: args.frameNodeId, fileKey: args.fileKey, knownVariableIds })
+      });
+    }),
 
   tool('import_design',
     `Import a JSON payload produced by Luci's read-only script inside Figma's \`use_figma\` MCP tool into ${PRODUCT.projectDir}/design/ and ${PRODUCT.projectDir}/figma/ (works with Figma's MCP server; Luci makes zero network calls). Rejects payloads without \`use_figma\`. First import saves matched rules with origin "figma"; re-imports hold diffs for the human to review. Never answer Luci's Figma questions yourself; tell the user to answer in the Luci toolbar or with \`${PRODUCT.command} figma\`.`,

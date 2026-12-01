@@ -1150,6 +1150,34 @@ describe('Figma import MCP tools (v0.8)', () => {
     expect(selViolations).toEqual([]);
     expect(validateFigmaPayload(selPayload).ok).toBe(true);
     expect(selPayload.figma.frameNodeId).toBe('44:1');
+
+    // Item 2: when a layer using a variable is deleted in Figma, unused local variables remain in existingVariableIds
+    // and only variables Figma says are gone (getVariableByIdAsync -> null) appear in missingVariableIds
+    const unusedScriptRes = await call(dir, 'get_figma_import_script', { frameNodeId: '30:544', fileKey: 'AbCdEfGhIjKlMnOpQrStUv12' });
+    const unusedScriptParsed = JSON.parse(unusedScriptRes.text);
+    const unusedViolations: string[] = [];
+    const wrapUnused = makeReadOnlyProxy(unusedViolations, ASYNC_READ_ALLOWLIST);
+    const remainingLocalVars = mockVars.filter(v => v.id === 'VariableID:6:138');
+    const unusedPayload = await new Function('figma', `return (${unusedScriptParsed.script})`)(wrapUnused({
+      fileKey: 'AbCdEfGhIjKlMnOpQrStUv12',
+      root: { name: 'Product Design System' },
+      getNodeByIdAsync: async () => ({ id: '30:544', name: 'Empty Frame', type: 'FRAME', visible: true, children: [] }),
+      variables: {
+        getLocalVariableCollectionsAsync: async () => mockColls,
+        getLocalVariablesAsync: async () => remainingLocalVars,
+        getVariableByIdAsync: async (id: string) => remainingLocalVars.find(v => v.id === id) ?? null
+      }
+    }, 'figma'));
+    expect(unusedViolations).toEqual([]);
+    expect(validateFigmaPayload(unusedPayload).ok).toBe(true);
+    expect(unusedPayload.existingVariableIds).toContain('VariableID:6:138');
+    expect(unusedPayload.missingVariableIds).toContain('VariableID:7:200');
+    expect(unusedPayload.missingVariableIds).not.toContain('VariableID:6:138');
+
+    const reimportAfterLayerDelete = await call(dir, 'import_design', { payload: unusedPayload });
+    expect(reimportAfterLayerDelete.isError).toBeUndefined();
+    expect(reimportAfterLayerDelete.text).not.toContain('spacing/4');
+    expect(reimportAfterLayerDelete.text).toContain('color/text/primary');
   });
 
   it('import_design rejects missing use_figma, forbids agent answers, and feeds list_captures, get_design_checks, and get_spec_report', async () => {

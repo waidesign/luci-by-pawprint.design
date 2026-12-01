@@ -202,7 +202,9 @@ export const figmaImportPayloadSchema = z.object({
     tools: z.array(z.string().min(1).max(80)).min(1).max(20)
   }).strict(),
   nodes: z.array(figmaNodeSchema).min(1).max(FIGMA_MAX_NODES),
-  variables: z.array(figmaVariableSchema).max(FIGMA_MAX_VARIABLES)
+  variables: z.array(figmaVariableSchema).max(FIGMA_MAX_VARIABLES),
+  existingVariableIds: z.array(z.string().regex(figmaVariableIdRe)).max(5000).optional(),
+  missingVariableIds: z.array(z.string().regex(figmaVariableIdRe)).max(FIGMA_MAX_VARIABLES).optional()
 }).strict();
 export type FigmaImportPayload = z.infer<typeof figmaImportPayloadSchema>;
 

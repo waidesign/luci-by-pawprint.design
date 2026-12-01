@@ -460,4 +460,90 @@ describe('figma grouping, matching & re-import diff', () => {
     expect(restoredTok?.title).toBe('Back in Figma: spacing/4 (same Figma ID)');
     expect(restoredTok?.decision).toBe('accepted');
   });
+
+  it('Item 2: never flags an unused variable as missing when Figma reports it still exists; flags only when missing in Figma', () => {
+    const prevPayload = makeFramePayload();
+    prevPayload.variables.push({
+      id: 'VariableID:1:20',
+      name: 'line-height/4xl',
+      collection: 'Typography',
+      mode: 'Default',
+      type: 'FLOAT',
+      remote: false,
+      value: 48
+    });
+    const prevSnap: FigmaImportSnapshot = {
+      version: 1,
+      fileKey: FILE_KEY,
+      frameNodeId: '10:1',
+      fileLabel: 'Product UI',
+      frameLabel: 'Metrics Frame',
+      importedAt: '2026-12-01T00:00:00.000Z',
+      payload: prevPayload
+    };
+    const tokKey1 = tokenIdentityKey(FILE_KEY, prevPayload.variables[0]!);
+    const tokKey2 = tokenIdentityKey(FILE_KEY, prevPayload.variables[1]!);
+    const layersFile: FigmaLayersFile = {
+      version: 1,
+      files: { [FILE_KEY]: { label: 'Product UI', frames: { '10:1': { label: 'Metrics Frame', importedAt: '2026-12-01T00:00:00.000Z' } } } },
+      layers: {}
+    };
+    const tokensFile: FigmaTokensFile = {
+      version: 1,
+      tokens: {
+        [tokKey1]: {
+          id: 'VariableID:1:10',
+          key: '1'.repeat(40),
+          fileKey: FILE_KEY,
+          remote: false,
+          label: 'spacing/4',
+          labelHistory: [],
+          collection: 'Dimensions',
+          mode: 'Default',
+          type: 'FLOAT',
+          value: '24px',
+          aliasOf: null,
+          status: 'mapped',
+          code: { token: '--spacing-4', how: 'name-and-value' }
+        },
+        [tokKey2]: {
+          id: 'VariableID:1:20',
+          fileKey: FILE_KEY,
+          remote: false,
+          label: 'line-height/4xl',
+          labelHistory: [],
+          collection: 'Typography',
+          mode: 'Default',
+          type: 'FLOAT',
+          value: '48px',
+          aliasOf: null,
+          status: 'unclear'
+        }
+      }
+    };
+
+    // Layer using both variables was deleted, so variables[] is empty, but Figma confirms both still exist
+    const unusedPayload: FigmaImportPayload = {
+      figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [{ id: '10:1', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } }],
+      variables: [],
+      existingVariableIds: ['VariableID:1:10', 'VariableID:1:20']
+    };
+    const unusedDiff = computeFigmaReimportDiff(prevSnap, unusedPayload, layersFile, tokensFile);
+    expect(unusedDiff.items.filter(i => i.id.startsWith('diff:tok-orphan:'))).toEqual([]);
+
+    // Now Figma says VariableID:1:20 no longer exists, while VariableID:1:10 still exists
+    const deletedVarPayload: FigmaImportPayload = {
+      figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [{ id: '10:1', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } }],
+      variables: [],
+      existingVariableIds: ['VariableID:1:10'],
+      missingVariableIds: ['VariableID:1:20']
+    };
+    const deletedDiff = computeFigmaReimportDiff(prevSnap, deletedVarPayload, layersFile, tokensFile);
+    const orphanIds = deletedDiff.items.filter(i => i.id.startsWith('diff:tok-orphan:')).map(i => i.targetKey);
+    expect(orphanIds).toEqual([tokKey2]);
+  });
 });
