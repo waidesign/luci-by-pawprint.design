@@ -1609,7 +1609,6 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 aria-selected={panelTab === 'on-spec'}
                 onClick={() => setPanelTab('on-spec')}
               >
-                <Icon icon={IconOnSpec} size="compact" />
                 <span>On spec</span>
               </button>
               <button
@@ -1620,7 +1619,6 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 aria-selected={panelTab === 'figma'}
                 onClick={() => setPanelTab('figma')}
               >
-                <Icon icon={IconFigmaDiff} size="compact" />
                 <span>Figma{figmaReviewCount > 0 ? ` (${figmaReviewCount})` : ''}</span>
               </button>
             </div>
