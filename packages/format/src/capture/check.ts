@@ -628,6 +628,38 @@ function checkComponentSingle(design: ComponentSpec, built: ComponentSpec, optio
   return out;
 }
 
+export function summarizeVariantDifferences(
+  items: readonly { part?: string; property: string; value: string; token?: string }[]
+): string {
+  if (items.length === 0) return 'the base design';
+  const formatted: string[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    const cleanPart = item.part && item.part !== 'container' ? `${item.part} ` : '';
+    const piece = item.token
+      ? item.token.replace(/^--/, '').replace(/^color-/, '')
+      : `${cleanPart}${item.property} ${item.value}`;
+    if (!seen.has(piece)) {
+      seen.add(piece);
+      formatted.push(piece);
+    }
+  }
+  if (formatted.length <= 3) return formatted.join(', ');
+  return `${formatted.slice(0, 3).join(', ')}, +${formatted.length - 3} more`;
+}
+
+export function formatVariantCheckLabel(v: SpecVariant): string {
+  const trimmed = v.name.trim();
+  const isPlaceholder = /^variant-\d+$/i.test(trimmed) || /^base$/i.test(trimmed);
+  if (v.styles.length === 0 && (isPlaceholder || /^the base design$/i.test(trimmed))) {
+    return 'the base design';
+  }
+  if (isPlaceholder) {
+    return summarizeVariantDifferences(v.styles);
+  }
+  return trimmed;
+}
+
 /** Compare a built component (its file, read) with its design file (read). */
 export function checkComponent(design: ComponentSpec, built: ComponentSpec, options: CheckOptions = {}): CheckResult {
   const isFigma = design.meta.origin === 'figma';
@@ -641,7 +673,7 @@ export function checkComponent(design: ComponentSpec, built: ComponentSpec, opti
     if (bound) {
       return {
         ...checkComponentSingle(applyVariantToSpec(design, bound), built, options),
-        variant: bound.name
+        variant: formatVariantCheckLabel(bound)
       };
     }
   }
@@ -662,7 +694,7 @@ export function checkComponent(design: ComponentSpec, built: ComponentSpec, opti
 
   return {
     ...bestRes,
-    variant: variants[bestIdx]!.name
+    variant: formatVariantCheckLabel(variants[bestIdx]!)
   };
 }
 

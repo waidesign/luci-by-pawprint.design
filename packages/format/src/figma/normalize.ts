@@ -14,7 +14,7 @@ import {
   type TypographySystem
 } from '../capture/schema.js';
 import { toCaptureName } from '../capture/format.js';
-import { pairPartsByPositionAndKind } from '../capture/check.js';
+import { pairPartsByPositionAndKind, summarizeVariantDifferences } from '../capture/check.js';
 import { formatColor, isNothingStyleValue, round } from '../capture/values.js';
 import {
   computeStructureSignature,
@@ -429,24 +429,20 @@ function buildComponentCapture(
   // If multiple sibling frames/instances were grouped as one component, capture container & child-part differences as Variants
   let variants: ComponentCapture['variants'];
   if (variantNodes.length > 1) {
-    const rawNames = variantNodes.map(vn => sanitizeFigmaLabel(vn.name));
-    const namesDiffer = new Set(rawNames).size > 1;
-    const variantPropsNames = variantNodes.map(vn =>
-      vn.component?.variant ? Object.values(vn.component.variant).filter(Boolean).join(', ') : ''
-    );
-    const propsDiffer = new Set(variantPropsNames).size > 1 && variantPropsNames.every(Boolean);
-    const usedVariantNames = new Set<string>();
-    const pickVariantName = (idx: number): string => {
-      const raw = namesDiffer ? rawNames[idx]! : propsDiffer ? variantPropsNames[idx]! : `variant-${idx + 1}`;
-      const base = toCaptureName(raw);
-      let candidate = base;
-      let n = 2;
-      while (usedVariantNames.has(candidate)) candidate = `${base}-${n++}`;
-      usedVariantNames.add(candidate);
-      return candidate;
+    const formatVariantProps = (vn: FigmaNode): string => {
+      if (!vn.component?.variant) return '';
+      return Object.entries(vn.component.variant)
+        .filter(([k, v]) => k.trim() && String(v).trim())
+        .map(([k, v]) => `${sanitizeFigmaLabel(k, 60)}=${sanitizeFigmaLabel(String(v), 60)}`)
+        .join(', ');
     };
+    const variantPropsNames = variantNodes.map(formatVariantProps);
+    const propsDiffer = variantPropsNames.every(Boolean) && new Set(variantPropsNames).size > 1;
+    const rawNames = variantNodes.map(vn => sanitizeFigmaLabel(vn.name, 80));
+    const namesDiffer = new Set(rawNames).size > 1;
+    const usedVariantNames = new Set<string>();
 
-    variants = variantNodes.map((vn, idx) => {
+    const computedDiffs = variantNodes.map(vn => {
       const { anatomy: vnAnatomy } = buildNodeAnatomy(vn);
       const { pairs } = pairPartsByPositionAndKind(anatomy, vnAnatomy);
       const differences: { property: string; value: { computed: string; token?: string } }[] = [];
@@ -469,8 +465,28 @@ function buildComponentCapture(
           }
         }
       }
+      return differences;
+    });
+
+    const pickVariantName = (idx: number, diffs: { property: string; value: { computed: string; token?: string } }[]): string => {
+      // Label order: Figma variant properties ("Tone=Moss, Layout=Compact"); else layer names if they differ;
+      // else differing values (token names where they exist, up to 3 then +N more) or "the base design".
+      const raw = propsDiffer
+        ? variantPropsNames[idx]!
+        : namesDiffer
+          ? rawNames[idx]!
+          : summarizeVariantDifferences(diffs.map(d => ({ property: d.property, value: d.value.computed, token: d.value.token })));
+      let candidate = raw;
+      let n = 2;
+      while (usedVariantNames.has(candidate)) candidate = `${raw} (${n++})`;
+      usedVariantNames.add(candidate);
+      return candidate;
+    };
+
+    variants = variantNodes.map((vn, idx) => {
+      const differences = computedDiffs[idx]!;
       return {
-        name: pickVariantName(idx),
+        name: pickVariantName(idx, differences),
         count: 1,
         selector: figmaNodeUrl(payload.figma.fileKey, vn.id),
         differences

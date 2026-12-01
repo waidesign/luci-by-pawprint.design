@@ -486,8 +486,8 @@ ${anatomyLines.join('\n')}
     }, { date: '2026-12-01' });
 
     const cardItem = normalized.components.find(c => c.layerKey.includes('30:100'))!;
-    // Distinct layer names become variant row slugs instead of variant-2, and child-part color override is recorded
-    expect(cardItem.capture.variants?.map(v => v.name)).toEqual(['tall-forest', 'compact-moss', 'tall-slate']);
+    // Distinct layer names become human variant labels instead of variant-2, and child-part color override is recorded
+    expect(cardItem.capture.variants?.map(v => v.name)).toEqual(['Tall Forest', 'Compact Moss', 'Tall Slate']);
     const md = formatCapture(cardItem.capture, { units: 'px', colors: 'hex' });
     expect(md).toContain('metric-value color #14532d');
     const designSpec = spec(md);
@@ -519,20 +519,122 @@ method: measured
     // 1. Unbound Compact Moss card (including child-part text color change) matches Compact Moss with 0 diffs
     const builtMoss = mkBuilt('display flex, flex-direction column, gap 40px, justify-content flex-start, align-items flex-start, padding 32px, background-color #ebf0e3, border-radius 24px', '#14532d');
     const resMoss = checkComponent(designSpec, builtMoss);
-    expect(resMoss.variant).toBe('compact-moss');
+    expect(resMoss.variant).toBe('Compact Moss');
     expect(resMoss.differences).toEqual([]);
 
     // 2. Real difference on an unbound card is never hidden by switching to another variant
     const builtBadBg = mkBuilt('display flex, flex-direction column, justify-content space-between, align-items flex-start, padding 32px, background-color #ffffff, border-radius 24px', '#26372c');
     const resTie = checkComponent(designSpec, builtBadBg);
-    expect(resTie.variant).toBe('tall-forest'); // tie between tall-forest (1 diff) and tall-slate (1 diff) -> base row wins
+    expect(resTie.variant).toBe('Tall Forest'); // tie between Tall Forest (1 diff) and Tall Slate (1 diff) -> base row wins
     expect(resTie.differences.some(d => d.property === 'background-color')).toBe(true);
 
     // 3. Bound to a specific Figma layer (30:15 Compact Moss) checks against that row strictly
     const builtWrongVariant = mkBuilt('display flex, flex-direction column, justify-content space-between, align-items flex-start, padding 32px, background-color #e1eae4, border-radius 24px', '#26372c');
     const resBound = checkComponent(designSpec, builtWrongVariant, { variantLayer: { fileKey: FILE_KEY, nodeId: '30:15' } });
-    expect(resBound.variant).toBe('compact-moss');
+    expect(resBound.variant).toBe('Compact Moss');
     expect(resBound.differences.length).toBeGreaterThan(0);
+  });
+
+  it('orders variant labels: Figma properties > layer names > differing values with tokens (+N more) > the base design', async () => {
+    const { normalizeFigmaPayload } = await import('../src/figma/normalize.js');
+    const { tokenIdentityKey } = await import('../src/figma/schema.js');
+    const FILE_KEY = 'AbCdEfGhIjKlMnOpQrStUv12';
+    // 1. Figma variant properties take priority even if layer names also differ
+    const propsPayload = normalizeFigmaPayload({
+      figma: { fileKey: FILE_KEY, frameNodeId: '1:1', fileLabel: 'UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '1:1', name: 'Section', type: 'FRAME' },
+        {
+          id: '1:10',
+          parentId: '1:1',
+          name: 'Layer A',
+          type: 'INSTANCE',
+          component: { id: '1:100', name: 'Metric Card', remote: false, variant: { Tone: 'Forest', Layout: 'Tall' } },
+          layout: { mode: 'VERTICAL', primaryAlign: 'SPACE_BETWEEN' },
+          style: { fills: [{ type: 'SOLID', color: { r: 225 / 255, g: 234 / 255, b: 228 / 255, a: 1 } }] }
+        },
+        {
+          id: '1:11',
+          parentId: '1:1',
+          name: 'Layer B',
+          type: 'INSTANCE',
+          component: { id: '1:100', name: 'Metric Card', remote: false, variant: { Tone: 'Moss', Layout: 'Compact' } },
+          layout: { mode: 'VERTICAL', gap: 40, primaryAlign: 'MIN' },
+          style: { fills: [{ type: 'SOLID', color: { r: 235 / 255, g: 240 / 255, b: 227 / 255, a: 1 } }] }
+        }
+      ],
+      variables: []
+    }, { date: '2026-12-01' });
+    const propCard = propsPayload.components.find(c => c.capture.meta.name === 'metric-card')!;
+    expect(propCard.capture.variants?.map(v => v.name)).toEqual([
+      'Tone=Forest, Layout=Tall',
+      'Tone=Moss, Layout=Compact'
+    ]);
+
+    // 2. Identical layer names & no variant properties -> "the base design" for base row,
+    // token names where they exist ("moss-100, gap 40px, ..."), capped at 3 + "+N more"
+    const v1 = { id: 'VariableID:1:2', name: 'color/moss-100', collection: 'Color', mode: 'Default', type: 'COLOR' as const, remote: false, value: { r: 235 / 255, g: 240 / 255, b: 227 / 255, a: 1 } };
+    const tokensFile = {
+      version: 1 as const,
+      tokens: {
+        [tokenIdentityKey(FILE_KEY, v1)]: {
+          id: 'VariableID:1:2',
+          fileKey: FILE_KEY,
+          remote: false,
+          label: 'color/moss-100',
+          labelHistory: [],
+          collection: 'Color',
+          mode: 'Default',
+          type: 'COLOR' as const,
+          value: '#ebf0e3',
+          aliasOf: null,
+          status: 'mapped' as const,
+          code: { token: '--color-moss-100', how: 'name-and-value' as const }
+        }
+      }
+    };
+    const nodeBase = {
+      id: '2:10',
+      parentId: '2:1',
+      name: 'Metric Card',
+      type: 'FRAME' as const,
+      layout: { mode: 'VERTICAL' as const, primaryAlign: 'SPACE_BETWEEN' as const, padding: [32, 32, 32, 32] as [number, number, number, number] },
+      style: { fills: [{ type: 'SOLID' as const, color: { r: 225 / 255, g: 234 / 255, b: 228 / 255, a: 1 } }] }
+    };
+    const nodeMoss = {
+      id: '2:11',
+      parentId: '2:1',
+      name: 'Metric Card',
+      type: 'FRAME' as const,
+      layout: { mode: 'VERTICAL' as const, gap: 40, primaryAlign: 'MIN' as const, counterAlign: 'CENTER' as const, padding: [32, 32, 32, 32] as [number, number, number, number] },
+      style: { fills: [{ type: 'SOLID' as const, color: { r: 235 / 255, g: 240 / 255, b: 227 / 255, a: 1 } }] },
+      bound: { fills: ['VariableID:1:2'] }
+    };
+    const valuePayload = normalizeFigmaPayload({
+      figma: { fileKey: FILE_KEY, frameNodeId: '2:1', fileLabel: 'UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '2:1', name: 'Section', type: 'FRAME' },
+        nodeBase,
+        { id: '2:101', parentId: '2:10', name: 'Label', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } },
+        nodeMoss,
+        { id: '2:111', parentId: '2:11', name: 'Label', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } }
+      ],
+      variables: [v1]
+    }, { date: '2026-12-01', tokensFile, groups: new Map([['metric-card', [nodeBase, nodeMoss]]]) });
+    const valCard = valuePayload.components.find(c => c.capture.meta.name === 'metric-card')!;
+    expect(valCard.capture.variants?.[0]?.name).toBe('the base design');
+    expect(valCard.capture.variants?.[1]?.name).toBe('gap 40px, justify-content flex-start, align-items center, +1 more');
+    // Check token-first label directly (when tokenized background is within first 3 diffs)
+    const tokenSummary = (await import('../src/capture/check.js')).summarizeVariantDifferences([
+      { part: 'container', property: 'background-color', value: '#ebf0e3', token: '--color-moss-100' },
+      { part: 'container', property: 'gap', value: '40px' }
+    ]);
+    expect(tokenSummary).toBe('moss-100, gap 40px');
+    const roundTripped = spec(formatCapture(valCard.capture, { units: 'px', colors: 'hex' }));
+    expect(roundTripped.variants?.[0]?.name).toBe('the base design');
+    expect(roundTripped.variants?.[1]?.name).toBe('gap 40px, justify-content flex-start, align-items center, +1 more');
   });
 
   it('infers container text-align from shared text parts and skips inherited text-align on parts when the rule omits it', () => {

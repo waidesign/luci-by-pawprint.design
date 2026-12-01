@@ -457,7 +457,7 @@ export const componentSchema = z.object({
   responsive: responsiveSchema.optional(),
   /** "The whole system": similar elements on the page, grouped by how they differ from this one. */
   variants: z.array(z.object({
-    name: slug,
+    name: z.string().trim().min(1).max(200),
     count: z.number().int().positive(),
     selector: z.string().min(1),
     differences: z.array(styleEntrySchema)

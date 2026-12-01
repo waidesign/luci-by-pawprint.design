@@ -441,7 +441,12 @@ describe('MetricsSection Figma import regression (round 2)', { timeout: 90_000 }
       expect(metricRows).toHaveLength(4);
       expect(metricRows.every(r => r.name === 'MetricCard' && r.state === 'on-spec' && r.differences.length === 0)).toBe(true);
       expect(metricRows.every(r => r.widthsChecked.length === 1 && r.widthsChecked[0] === 1440)).toBe(true);
-      expect(metricRows.map(r => r.variant).sort()).toEqual(['variant-1', 'variant-2', 'variant-3', 'variant-4']);
+      expect(metricRows.map(r => r.variant).sort()).toEqual([
+        'background-color #f8fafc',
+        'gap 40px, justify-content flex-start, background-color #ebf0e3',
+        'gap 40px, justify-content flex-start, background-color #edf1ee',
+        'the base design'
+      ]);
 
       expect(introRows).toHaveLength(1);
       expect(introRows[0]?.name).toBe('intro-content');
@@ -453,8 +458,8 @@ describe('MetricsSection Figma import regression (round 2)', { timeout: 90_000 }
       const rowText = (await page.locator('[data-part="on-spec-row"]').allTextContents()).join('\n');
       expect(rowText).toContain('MetricCard');
       expect(rowText).toContain('intro-content');
-      expect(rowText).toContain('Checked as variant-1');
-      expect(rowText).toContain('Checked as variant-2');
+      expect(rowText).toContain('Checked as the base design');
+      expect(rowText).toContain('Checked as gap 40px, justify-content flex-start, background-color #ebf0e3');
       expect(rowText).toContain('Checked at 1440px');
       expect(rowText).not.toContain('375px');
 
