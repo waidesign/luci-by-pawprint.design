@@ -422,7 +422,7 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       await page.locator('[data-part="on-spec-pill"]').waitFor();
       await page.locator('[data-part="on-spec-pill"]').click();
 
-      const results = await page.evaluate(() => {
+      const measure = async (themes: string[], labelPrefix = '') => page.evaluate(([list, prefix]) => {
         const root = document.querySelector('luci-on-spec')?.shadowRoot;
         const themeEl = root?.querySelector('.luci-theme') as HTMLElement | null;
         const panel = root?.querySelector('[data-part="on-spec-panel"]') as HTMLElement | null;
@@ -460,9 +460,10 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
 
         const cases: { theme: string; kind: string; ratio: number }[] = [];
         try {
-          for (const theme of ['light', 'dark']) {
+          for (const theme of list) {
             themeEl.setAttribute('data-theme', theme);
             const rowBg = parseRgba(getComputedStyle(container).backgroundColor);
+            const themeLabel = prefix ? `${theme}${prefix}` : theme;
 
             for (const state of ['on-spec', 'drift', 'no-rule', 'excused']) {
               const badge = document.createElement('span');
@@ -473,7 +474,7 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
               const bs = getComputedStyle(badge);
               const bg = blend(parseRgba(bs.backgroundColor), rowBg);
               const fg = parseRgba(bs.color);
-              cases.push({ theme, kind: `os-badge[${state}]`, ratio: Number(ratio(fg, bg).toFixed(2)) });
+              cases.push({ theme: themeLabel, kind: `os-badge[${state}]`, ratio: Number(ratio(fg, bg).toFixed(2)) });
 
               const pin = document.createElement('button');
               pin.className = 'os-pin';
@@ -483,28 +484,36 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
               const ps = getComputedStyle(pin);
               const pbg = blend(parseRgba(ps.backgroundColor), rowBg);
               const pfg = parseRgba(ps.color);
-              cases.push({ theme, kind: `os-pin[${state}]`, ratio: Number(ratio(pfg, pbg).toFixed(2)) });
+              cases.push({ theme: themeLabel, kind: `os-pin[${state}]`, ratio: Number(ratio(pfg, pbg).toFixed(2)) });
             }
 
-            for (const kind of ['imported', 'local-override', 'needs-match']) {
+            for (const kind of ['', 'imported', 'local-override', 'needs-match']) {
               const chip = document.createElement('span');
               chip.className = 'fg-chip';
-              chip.setAttribute('data-kind', kind);
-              chip.textContent = kind;
+              if (kind) chip.setAttribute('data-kind', kind);
+              chip.textContent = kind || 'plain';
               container.appendChild(chip);
               const cs = getComputedStyle(chip);
               const cbg = blend(parseRgba(cs.backgroundColor), rowBg);
               const cfg = parseRgba(cs.color);
-              cases.push({ theme, kind: `fg-chip[${kind}]`, ratio: Number(ratio(cfg, cbg).toFixed(2)) });
+              cases.push({ theme: themeLabel, kind: `fg-chip[${kind || 'plain'}]`, ratio: Number(ratio(cfg, cbg).toFixed(2)) });
             }
           }
         } finally {
           container.remove();
         }
         return cases;
-      });
+      }, [themes, labelPrefix] as const);
+
+      const lightDark = await measure(['light', 'dark']);
+      await page.emulateMedia({ colorScheme: 'dark' });
+      const systemDarkOs = await measure(['system'], '+dark-os');
+      const results = [...lightDark, ...systemDarkOs];
 
       expect(results.length).toBeGreaterThan(0);
+      expect(systemDarkOs.some(c => c.kind === 'os-badge[no-rule]' && c.ratio >= 4.5)).toBe(true);
+      expect(systemDarkOs.some(c => c.kind === 'fg-chip[imported]' && c.ratio >= 4.5)).toBe(true);
+      expect(systemDarkOs.some(c => c.kind === 'fg-chip[plain]' && c.ratio >= 4.5)).toBe(true);
       for (const c of results) {
         expect(c.ratio, `${c.theme} ${c.kind}`).toBeGreaterThanOrEqual(4.5);
       }
