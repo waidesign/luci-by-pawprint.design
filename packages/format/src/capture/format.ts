@@ -472,16 +472,16 @@ export const RESPONSIVE_NOTE = '- Read at each width with the page\'s own styles
 /** How it changes by width: one row per part and property that differs, then the media queries. */
 export function responsiveSection(r: Responsive, s: CaptureSettings, origin?: CaptureMeta['origin']): string[] {
   const widths = r.widths.map(w => `${w}px`);
-  if (r.widths.length === 1 && !r.changes.length) {
-    const note = r.source === 'figma-frame' || origin === 'figma'
-      ? `- Checked at ${widths[0]} (this width came from the Figma frame).`
-      : `- Captured at ${widths[0]}.`;
-    return ['## Responsive', note, ...(r.queries.length ? [`- Media queries that style it: ${r.queries.map(q => code(q)).join(', ')}.`] : [])];
+  if (r.widths.length === 1 && !r.changes.length && (r.source === 'figma-frame' || origin === 'figma')) {
+    return ['## Responsive', `- Checked at ${widths[0]} (this width came from the Figma frame).`, ...(r.queries.length ? [`- Media queries that style it: ${r.queries.map(q => code(q)).join(', ')}.`] : [])];
   }
   const queries = r.queries.length
     ? `- Media queries that style it: ${r.queries.map(q => code(q)).join(', ')}.`
     : '- No media query in the site\'s stylesheets styles it; the widths are common ones.';
-  if (!r.changes.length) return ['## Responsive', `- Nothing in it changes at ${widths.slice(0, -1).join(', ')} and ${widths[widths.length - 1]}.`, queries];
+  if (!r.changes.length) {
+    const widthList = widths.length === 1 ? widths[0] : `${widths.slice(0, -1).join(', ')} and ${widths[widths.length - 1]}`;
+    return ['## Responsive', `- Nothing in it changes at ${widthList}.`, queries];
+  }
   const value = (property: string, v: string | null) => (v === null ? '–' : property === 'shown' ? v : show({ computed: v }, kindOf(property), s));
   return [
     '## Responsive',

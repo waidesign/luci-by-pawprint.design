@@ -36,6 +36,7 @@ const METRICS_CSS = `
   --font-size-5xl: 48px;
   --line-height-md: 24px;
   --line-height-2xl: 32px;
+  --line-height-4xl: 48px;
   --line-height-5xl: 56px;
 
   --spacing-1: 8px;
