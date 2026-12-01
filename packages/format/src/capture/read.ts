@@ -73,8 +73,16 @@ export const STYLE_PROPERTIES: ReadonlySet<string> = new Set([
   'animation', 'animation-name', 'animation-duration', 'animation-timing-function', 'animation-iteration-count'
 ]);
 
-/** A property name: strictly one of the known CSS properties the format writes (never font keywords like sans-serif or system-ui). */
-export const isProperty = (word: string) => STYLE_PROPERTIES.has(word);
+const FONT_FAMILY_KEYWORDS = new Set(['sans-serif', 'serif', 'monospace', 'system-ui', 'cursive', 'fantasy']);
+
+/**
+ * A property name: known single-word CSS properties or any hyphenated property name
+ * (like `text-shadow` or `vertical-align`), excluding font-family keywords so font stacks never split.
+ */
+export const isProperty = (word: string) =>
+  !FONT_FAMILY_KEYWORDS.has(word)
+  && !word.startsWith('ui-')
+  && (STYLE_PROPERTIES.has(word) || /^[a-z]+-[a-z-]+$/.test(word));
 
 /** Split at `sep` where it is outside parentheses and backticks. */
 export function splitTop(text: string, sep: string): string[] {
@@ -210,9 +218,11 @@ function readVariantStyles(text: string, parts: ReadonlySet<string>): SpecVarian
     const trimmed = piece.trim();
     const two = /^([a-z0-9-]+)\s+([a-z][a-z-]*)\s+\S/i.exec(trimmed);
     const one = /^([a-z][a-z-]*)\s+\S/.exec(trimmed);
-    if (one && isProperty(one[1]!)) {
+    if (two && parts.has(two[1]!) && isProperty(two[2]!)) {
+      entries.push({ part: two[1]!, raw: trimmed.slice(two[1]!.length).trim() });
+    } else if (one && isProperty(one[1]!)) {
       entries.push({ part: 'container', raw: trimmed });
-    } else if (two && (parts.has(two[1]!) || !isProperty(two[1]!)) && isProperty(two[2]!)) {
+    } else if (two && !isProperty(two[1]!) && isProperty(two[2]!)) {
       entries.push({ part: two[1]!, raw: trimmed.slice(two[1]!.length).trim() });
     } else if (entries.length > 0) {
       entries[entries.length - 1]!.raw += `, ${piece}`;

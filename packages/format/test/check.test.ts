@@ -337,6 +337,25 @@ method: measured
       { property: 'font-family', value: 'Inter, sans-serif, system-ui', token: '--font-body' },
       { property: 'line-height', value: '24px' }
     ]);
+
+    // Item 6: hyphenated properties like text-shadow / vertical-align split cleanly while font family keywords stay grouped
+    expect(readStyles('display flex, text-shadow 0 1px 2px #000000, vertical-align middle, color #111111')).toEqual([
+      { property: 'display', value: 'flex' },
+      { property: 'text-shadow', value: '0 1px 2px #000000' },
+      { property: 'vertical-align', value: 'middle' },
+      { property: 'color', value: '#111111' }
+    ]);
+    expect(readStyles('font-family Inter, system-ui, sans-serif (--font-family-body)')).toHaveLength(1);
+    expect(readStyles('font-family Inter, system-ui, sans-serif (`--font-family-body`)')).toEqual([
+      { property: 'font-family', value: 'Inter, system-ui, sans-serif', token: '--font-family-body' }
+    ]);
+    expect(isProperty('serif')).toBe(false);
+    expect(isProperty('monospace')).toBe(false);
+    expect(isProperty('cursive')).toBe(false);
+    expect(isProperty('fantasy')).toBe(false);
+    expect(isProperty('ui-monospace')).toBe(false);
+    expect(isProperty('text-shadow')).toBe(true);
+    expect(isProperty('vertical-align')).toBe(true);
   });
 
   it('pairs Figma parts by position and kind, skips unstyled wrapper divs, flags visible unmatched wrappers or count mismatches as one Structure differs', () => {
