@@ -397,6 +397,20 @@ const VISIBLE_WRAPPER_STYLE_RE = /^(?:background|background-color|background-ima
 
 export type PartKind = 'container' | 'text' | 'icon' | 'image' | 'field' | 'action' | 'link' | 'item' | 'other';
 
+const PLAIN_PART_KIND_LABELS: Readonly<Record<PartKind, string>> = {
+  text: 'text',
+  container: 'container',
+  image: 'image',
+  icon: 'icon',
+  field: 'field',
+  action: 'button',
+  link: 'link',
+  item: 'list item',
+  other: 'other'
+};
+
+const PART_KIND_ORDER: readonly PartKind[] = ['container', 'text', 'image', 'icon', 'field', 'action', 'link', 'item', 'other'];
+
 export interface PartLike {
   part: string;
   element: string;
@@ -567,15 +581,29 @@ function checkComponentSingle(design: ComponentSpec, built: ComponentSpec, optio
   if (isFigma) {
     const { pairs, unmatchedDesign, unmatchedBuilt } = pairPartsByPositionAndKind(design.parts, built.parts);
     if (unmatchedDesign.length > 0 || unmatchedBuilt.length > 0) {
-      const describeParts = (list: readonly SpecPart[]) =>
-        list.map(p => `${p.part} (${classifyPartKind(p)})`).join(', ') || 'none';
+      const countByKind = (paired: readonly PartLike[], unmatched: readonly PartLike[]) => {
+        const counts = new Map<PartKind, number>();
+        for (const p of [...paired, ...unmatched]) {
+          const k = classifyPartKind(p);
+          counts.set(k, (counts.get(k) ?? 0) + 1);
+        }
+        return counts;
+      };
+      const designCounts = countByKind(pairs.map(x => x.want), unmatchedDesign);
+      const builtCounts = countByKind(pairs.map(x => x.have), unmatchedBuilt);
+      const differingKinds = PART_KIND_ORDER.filter(k => (designCounts.get(k) ?? 0) !== (builtCounts.get(k) ?? 0));
+      const sentences = differingKinds.map(k =>
+        `Structure differs: the design has ${designCounts.get(k) ?? 0} ${PLAIN_PART_KIND_LABELS[k]} parts, the page has ${builtCounts.get(k) ?? 0}.`
+      );
+      const formatCountList = (counts: ReadonlyMap<PartKind, number>) =>
+        differingKinds.map(k => `${counts.get(k) ?? 0} ${PLAIN_PART_KIND_LABELS[k]} parts`).join(', ');
       out.differences.push({
         kind: 'part',
         part: 'container',
         property: 'structure',
-        expected: unmatchedDesign.length > 0 ? describeParts(unmatchedDesign) : 'none',
-        actual: unmatchedBuilt.length > 0 ? describeParts(unmatchedBuilt) : 'none',
-        comment: `Structure differs: design has extra ${describeParts(unmatchedDesign)}; built has extra ${describeParts(unmatchedBuilt)}.`,
+        expected: formatCountList(designCounts) || '0 parts',
+        actual: formatCountList(builtCounts) || '0 parts',
+        comment: sentences.join(' ') || `Structure differs: the design has ${pairs.length + unmatchedDesign.length} parts, the page has ${pairs.length + unmatchedBuilt.length}.`,
         priority: 'medium'
       });
     }

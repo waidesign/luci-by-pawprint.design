@@ -410,7 +410,9 @@ ${anatomyLines.join('\n')}
     ]);
     const styledRes = checkComponent(figmaWithStyledWrapper, builtOneText);
     expect(styledRes.differences.filter(d => d.kind === 'part')).toHaveLength(1);
-    expect(styledRes.differences[0]?.comment).toContain('Structure differs');
+    expect(styledRes.differences[0]?.comment).toBe('Structure differs: the design has 2 container parts, the page has 1.');
+    expect(styledRes.differences[0]?.comment).not.toContain('none');
+    expect(styledRes.differences[0]?.comment).not.toMatch(/\([^)]+\)/);
 
     // 3. Matching wrapper present on both sides pairs and compares styles normally
     const builtWithStyledWrapper = mkCard('measured', [
@@ -432,8 +434,32 @@ ${anatomyLines.join('\n')}
     ]);
     const mismatchRes = checkComponent(figmaWithUnstyledWrapper, builtExtraAndDrift);
     expect(mismatchRes.differences.filter(d => d.kind === 'part')).toHaveLength(1);
-    expect(mismatchRes.differences.find(d => d.kind === 'part')?.comment).toContain('Structure differs');
+    expect(mismatchRes.differences.find(d => d.kind === 'part')?.comment).toBe('Structure differs: the design has 0 icon parts, the page has 1.');
     expect(mismatchRes.differences.some(d => d.part === 'metric-value' && d.property === 'color')).toBe(true);
+
+    // Multiple differing kinds produce one plain sentence per kind (button, list item, text), never "none" or bracketed labels
+    const figmaMulti = mkCard('figma', [
+      '- container — div (flex): padding 32px',
+      '- title — span (text): color #26372c',
+      '- action — button: padding 8px',
+      '- item — li: color #1e1e1e'
+    ]);
+    const builtMulti = mkCard('measured', [
+      '- container — div: padding 32px',
+      '- title — span: color #26372c',
+      '- note — p: color #404040'
+    ]);
+    const multiRes = checkComponent(figmaMulti, builtMulti);
+    const structDiff = multiRes.differences.find(d => d.kind === 'part')!;
+    expect(structDiff.comment).toBe(
+      'Structure differs: the design has 1 text parts, the page has 2. ' +
+      'Structure differs: the design has 1 button parts, the page has 0. ' +
+      'Structure differs: the design has 1 list item parts, the page has 0.'
+    );
+    expect(structDiff.expected).not.toContain('none');
+    expect(structDiff.actual).not.toContain('none');
+    expect(structDiff.comment).not.toContain('none');
+    expect(structDiff.comment).not.toMatch(/\([^)]+\)/);
 
     // 5. Non-Figma captured rules keep strict name matching
     const capturedRule = mkCard('measured', [
