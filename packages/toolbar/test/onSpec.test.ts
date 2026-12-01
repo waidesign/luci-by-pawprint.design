@@ -495,7 +495,7 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
         container.className = 'os-row';
         panel.appendChild(container);
 
-        const cases: { theme: string; kind: string; ratio: number }[] = [];
+        const cases: { theme: string; kind: string; ratio: number; differsFromRow?: boolean; borderNone?: boolean }[] = [];
         try {
           for (const theme of list) {
             themeEl.setAttribute('data-theme', theme);
@@ -563,7 +563,11 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
             const ccs = getComputedStyle(confirmCard);
             const ccbg = blend(parseRgba(ccs.backgroundColor), rowBg);
             const ccfg = parseRgba(getComputedStyle(confirmMsg).color);
-            cases.push({ theme: themeLabel, kind: 'confirm-card', ratio: Number(ratio(ccfg, ccbg).toFixed(2)) });
+            const differsFromRow = Math.round(ccbg[0]) !== Math.round(rowBg[0])
+              || Math.round(ccbg[1]) !== Math.round(rowBg[1])
+              || Math.round(ccbg[2]) !== Math.round(rowBg[2]);
+            const borderNone = ccs.borderTopStyle === 'none' && ccs.borderTopWidth === '0px';
+            cases.push({ theme: themeLabel, kind: 'confirm-card', ratio: Number(ratio(ccfg, ccbg).toFixed(2)), differsFromRow, borderNone });
           }
         } finally {
           container.remove();
@@ -586,9 +590,9 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       expect(results.some(c => c.theme === 'light' && c.kind === 'btn-danger-text' && c.ratio >= 4.5)).toBe(true);
       expect(results.some(c => c.theme === 'dark' && c.kind === 'btn-danger-text' && c.ratio >= 4.5)).toBe(true);
       expect(results.some(c => c.theme === 'system+dark-os' && c.kind === 'btn-danger-text' && c.ratio >= 4.5)).toBe(true);
-      expect(results.some(c => c.theme === 'light' && c.kind === 'confirm-card' && c.ratio >= 4.5)).toBe(true);
-      expect(results.some(c => c.theme === 'dark' && c.kind === 'confirm-card' && c.ratio >= 4.5)).toBe(true);
-      expect(results.some(c => c.theme === 'system+dark-os' && c.kind === 'confirm-card' && c.ratio >= 4.5)).toBe(true);
+      expect(results.some(c => c.theme === 'light' && c.kind === 'confirm-card' && c.ratio >= 4.5 && c.differsFromRow && c.borderNone)).toBe(true);
+      expect(results.some(c => c.theme === 'dark' && c.kind === 'confirm-card' && c.ratio >= 4.5 && c.differsFromRow && c.borderNone)).toBe(true);
+      expect(results.some(c => c.theme === 'system+dark-os' && c.kind === 'confirm-card' && c.ratio >= 4.5 && c.differsFromRow && c.borderNone)).toBe(true);
       for (const c of results) {
         expect(c.ratio, `${c.theme} ${c.kind}`).toBeGreaterThanOrEqual(4.5);
       }

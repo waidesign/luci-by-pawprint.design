@@ -134,9 +134,9 @@ export const COMPONENTS_CSS = `
   padding: var(--luci-space-12);
   border-radius: var(--luci-radius-md);
   background: var(--luci-color-surface-sunken);
-  border: 1px solid var(--luci-color-stroke-subtle);
+  border: none;
 }
-[data-theme="dark"] .luci-theme .confirm-card { background: var(--luci-color-surface); }
+.luci-theme[data-theme="dark"] .confirm-card { background: var(--luci-color-surface); }
 @media (prefers-color-scheme: dark) {
   .luci-theme:not([data-theme="light"]) .confirm-card { background: var(--luci-color-surface); }
 }
