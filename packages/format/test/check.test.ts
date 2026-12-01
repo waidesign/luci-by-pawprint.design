@@ -316,4 +316,26 @@ method: measured
     expect(checkComponent(mk('display flex, align-items flex-start'), mk('display flex, align-items normal')).differences.some(d => d.property === 'align-items')).toBe(true);
     expect(sameValue('align-items', 'normal', 'flex-start')).toBe(false);
   });
+
+  it('isProperty uses known CSS properties so unquoted font stacks with tokens are not split at sans-serif or system-ui', async () => {
+    const { isProperty, readStyles } = await import('../src/capture/read.js');
+    expect(isProperty('sans-serif')).toBe(false);
+    expect(isProperty('system-ui')).toBe(false);
+    expect(isProperty('ui-sans-serif')).toBe(false);
+    expect(isProperty('font-family')).toBe(true);
+    expect(isProperty('placeholder-color')).toBe(true);
+
+    const parsed = readStyles('font-family Inter, system-ui, sans-serif (`--font-sans`), font-size 16px (`--text-base`), color #111111');
+    expect(parsed).toEqual([
+      { property: 'font-family', value: 'Inter, system-ui, sans-serif', token: '--font-sans' },
+      { property: 'font-size', value: '16px', token: '--text-base' },
+      { property: 'color', value: '#111111' }
+    ]);
+
+    const parsedReversed = readStyles('font-family Inter, sans-serif, system-ui (`--font-body`), line-height 24px');
+    expect(parsedReversed).toEqual([
+      { property: 'font-family', value: 'Inter, sans-serif, system-ui', token: '--font-body' },
+      { property: 'line-height', value: '24px' }
+    ]);
+  });
 });

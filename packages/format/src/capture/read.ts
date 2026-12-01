@@ -40,19 +40,31 @@ export interface ComponentSpec {
  * a list of shadows) is told apart from the comma between two properties by the name that follows.
  */
 export const STYLE_PROPERTIES: ReadonlySet<string> = new Set([
-  'display', 'flex-direction', 'flex-wrap', 'align-items', 'justify-content', 'align-self', 'row-gap', 'column-gap', 'gap', 'grid-template-columns',
-  'width', 'height', 'min-width', 'max-width', 'min-height', 'max-height',
+  'display', 'visibility', 'flex', 'flex-direction', 'flex-wrap', 'flex-grow', 'flex-shrink', 'flex-basis', 'order',
+  'align-items', 'align-self', 'align-content', 'justify-content', 'justify-items', 'justify-self', 'place-items', 'place-content',
+  'row-gap', 'column-gap', 'gap', 'grid-template-columns', 'grid-template-rows', 'grid-auto-flow', 'grid-column', 'grid-row',
+  'width', 'height', 'min-width', 'max-width', 'min-height', 'max-height', 'box-sizing',
   'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
   'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
-  'border', 'border-top', 'border-right', 'border-bottom', 'border-left', 'border-color', 'border-width', 'border-style', 'border-radius',
+  'border', 'border-top', 'border-right', 'border-bottom', 'border-left',
+  'border-color', 'border-width', 'border-style',
+  'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width',
+  'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style',
+  'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color',
+  'border-radius', 'border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius',
   'background', 'background-color', 'background-image', 'background-size', 'background-position', 'box-shadow', 'opacity', 'cursor',
-  'outline', 'outline-offset', 'text-align', 'transform', 'filter', 'overflow', 'position', 'top', 'right', 'bottom', 'left', 'z-index',
-  'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'color', 'text-transform', 'text-decoration', 'text-decoration-line', 'white-space',
-  'fill', 'stroke', 'object-fit', 'object-position', 'aspect-ratio', 'mix-blend-mode', 'clip-path', 'mask-image'
+  'outline', 'outline-width', 'outline-style', 'outline-color', 'outline-offset',
+  'text-align', 'text-overflow', 'word-break', 'overflow-wrap',
+  'transform', 'scale', 'translate', 'rotate', 'filter', 'backdrop-filter', 'overflow', 'position', 'top', 'right', 'bottom', 'left', 'z-index',
+  'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'color', 'placeholder-color',
+  'text-transform', 'text-decoration', 'text-decoration-line', 'text-decoration-color', 'white-space',
+  'fill', 'stroke', 'stroke-width', 'object-fit', 'object-position', 'aspect-ratio', 'mix-blend-mode', 'clip-path', 'mask-image',
+  'transition', 'transition-property', 'transition-duration', 'transition-timing-function', 'transition-delay',
+  'animation', 'animation-name', 'animation-duration', 'animation-timing-function', 'animation-iteration-count'
 ]);
 
-/** A property name: one the format writes, or any lowercase hyphenated name (a value word never is one followed by a value). */
-export const isProperty = (word: string) => STYLE_PROPERTIES.has(word) || /^[a-z]+(-[a-z]+)+$/.test(word);
+/** A property name: strictly one of the known CSS properties the format writes (never font keywords like sans-serif or system-ui). */
+export const isProperty = (word: string) => STYLE_PROPERTIES.has(word);
 
 /** Split at `sep` where it is outside parentheses and backticks. */
 export function splitTop(text: string, sep: string): string[] {
