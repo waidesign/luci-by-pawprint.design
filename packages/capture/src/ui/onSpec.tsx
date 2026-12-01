@@ -781,7 +781,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                   {callbacks.onRemoveRule && (
                     <button
                       type="button"
-                      class="btn-ghost btn-sm"
+                      class="btn-danger-text btn-sm"
                       data-action="remove-rule-open"
                       title="Delete this rule file and its history entry"
                       disabled={busy}
@@ -883,7 +883,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                   {callbacks.onRemoveRule && (
                     <button
                       type="button"
-                      class="btn-ghost btn-sm"
+                      class="btn-danger-text btn-sm"
                       data-action="remove-rule-open"
                       title="Delete this rule file and its history entry"
                       disabled={busy}
@@ -922,7 +922,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 {callbacks.onRemoveRule && (
                   <button
                     type="button"
-                    class="btn-ghost btn-sm"
+                    class="btn-danger-text btn-sm"
                     data-action="remove-rule-open"
                     title="Delete this rule file and its history entry"
                     disabled={busy}
@@ -955,7 +955,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 {callbacks.onRemoveRule && (
                   <button
                     type="button"
-                    class="btn-ghost btn-sm"
+                    class="btn-danger-text btn-sm"
                     data-action="remove-rule-open"
                     title="Delete this rule file and its history entry"
                     disabled={busy}
@@ -1311,7 +1311,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
         )}
 
         {isEditingThis && activeAction?.kind === 'remove' && comp.ruleFile && (
-          <div class="os-inline-box" data-part="remove-rule-confirm-box">
+          <div class="confirm-card" data-part="remove-rule-confirm-box">
             <p class="os-sub">
               Remove this rule? Luci stops checking <strong>{comp.name}</strong> against it.
             </p>
@@ -1340,7 +1340,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                   }
                 }}
               >
-                Remove rule
+                Remove
               </button>
               <button type="button" class="btn-ghost btn-sm" onClick={() => setActiveAction(null)}>
                 Cancel

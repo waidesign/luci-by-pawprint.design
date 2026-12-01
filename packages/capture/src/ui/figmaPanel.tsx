@@ -537,7 +537,7 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
                         </button>
                         <button
                           type="button"
-                          class="btn-secondary btn-sm btn-with-ico"
+                          class="btn-danger-text btn-sm btn-with-ico"
                           data-action="figma-remove-rule-open"
                           data-item-id={item.id}
                           disabled={busy}
@@ -549,7 +549,7 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
                       </div>
                     )}
                     {removeConfirmId === item.id && (
-                      <div class="os-inline-box" data-part="figma-remove-confirm-box">
+                      <div class="confirm-card" data-part="figma-remove-confirm-box">
                         <p class="os-sub">Remove this rule file and forget this Figma layer?</p>
                         <div class="os-actions">
                           <button
@@ -560,7 +560,7 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
                             disabled={busy}
                             onClick={() => void decide(item, 'remove-rule')}
                           >
-                            Confirm remove
+                            Remove
                           </button>
                           <button type="button" class="btn-ghost btn-sm" onClick={() => setRemoveConfirmId(null)}>
                             Cancel

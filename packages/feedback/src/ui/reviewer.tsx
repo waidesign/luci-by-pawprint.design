@@ -616,19 +616,23 @@ export function Reviewer(props: ReviewerProps) {
                 <Button variant="primary" icon={copied ? IconSuccess : IconCopy} data-action="copy-review" onClick={() => void copyReview()}>
                   {copied ? 'Copied review' : 'Copy review'}
                 </Button>
-                {confirmClear ? (
-                  <>
-                    <button type="button" class="btn-danger" data-action="clear-review-confirm" onClick={clearReview}>
-                      Clear all {notes.length} notes?
-                    </button>
-                    <button type="button" onClick={() => setConfirmClear(false)}>Cancel</button>
-                  </>
-                ) : (
-                  <button type="button" class="btn-danger" data-action="clear-review" onClick={() => setConfirmClear(true)}>
+                {!confirmClear && (
+                  <button type="button" class="btn-danger-text btn-sm" data-action="clear-review" onClick={() => setConfirmClear(true)}>
                     Clear review
                   </button>
                 )}
               </div>
+              {confirmClear && (
+                <div class="confirm-card" data-part="clear-review-confirm-box">
+                  <p class="dim" style={{ margin: 0 }}>Clear all {notes.length} notes?</p>
+                  <div class="row">
+                    <button type="button" class="btn-danger btn-sm" data-action="clear-review-confirm" onClick={clearReview}>
+                      Delete
+                    </button>
+                    <button type="button" class="btn-ghost btn-sm" onClick={() => setConfirmClear(false)}>Cancel</button>
+                  </div>
+                </div>
+              )}
               <p class="dim" style={{ margin: 0 }}>
                 Notes stay saved for this site. On another page, click Luci&apos;s icon to keep adding to this review.
               </p>
@@ -668,20 +672,23 @@ export function Reviewer(props: ReviewerProps) {
           {notes.length > 0 && (
             <>
               <hr class="settings-divider" />
-              <div class="row">
-                {confirmClear ? (
-                  <>
-                    <button type="button" class="btn-danger" data-action="settings-clear-confirm" onClick={clearReview}>
-                      Clear all {notes.length} notes?
+              {confirmClear ? (
+                <div class="confirm-card" data-part="settings-clear-confirm-box">
+                  <p class="dim" style={{ margin: 0 }}>Clear all {notes.length} notes?</p>
+                  <div class="row">
+                    <button type="button" class="btn-danger btn-sm" data-action="settings-clear-confirm" onClick={clearReview}>
+                      Delete
                     </button>
-                    <button type="button" onClick={() => setConfirmClear(false)}>Cancel</button>
-                  </>
-                ) : (
-                  <button type="button" class="btn-danger" data-action="settings-clear" onClick={() => setConfirmClear(true)}>
+                    <button type="button" class="btn-ghost btn-sm" onClick={() => setConfirmClear(false)}>Cancel</button>
+                  </div>
+                </div>
+              ) : (
+                <div class="row">
+                  <button type="button" class="btn-danger-text btn-sm" data-action="settings-clear" onClick={() => setConfirmClear(true)}>
                     Clear review ({notes.length})
                   </button>
-                )}
-              </div>
+                </div>
+              )}
             </>
           )}
         </div>

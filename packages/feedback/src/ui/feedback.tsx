@@ -1501,11 +1501,19 @@ function SettingsPanel(props: { settings: FeedbackSettings; onChange: (s: Feedba
           <span class="dim">Sent only when you press Send to webhook.</span>
         </div>
       </div>
-      <div class="row danger">
-        {confirm
-          ? <button class="btn-danger" type="button" data-action="clear-all-confirm" onClick={() => { setConfirm(false); props.onClearAll(); }}>Yes, delete all {props.count} notes</button>
-          : <button class="btn-danger" type="button" data-action="clear-all" disabled={!props.count} onClick={() => setConfirm(true)}>Delete all notes…</button>}
-      </div>
+      {confirm ? (
+        <div class="confirm-card" data-part="clear-all-confirm-box">
+          <p class="dim" style={{ margin: 0 }}>Delete all {props.count} notes?</p>
+          <div class="row">
+            <button class="btn-danger btn-sm" type="button" data-action="clear-all-confirm" onClick={() => { setConfirm(false); props.onClearAll(); }}>Delete</button>
+            <button class="btn-ghost btn-sm" type="button" onClick={() => setConfirm(false)}>Cancel</button>
+          </div>
+        </div>
+      ) : (
+        <div class="row danger">
+          <button class="btn-danger-text btn-sm" type="button" data-action="clear-all" disabled={!props.count} onClick={() => setConfirm(true)}>Delete all notes…</button>
+        </div>
+      )}
     </div>
   );
 }

@@ -127,6 +127,19 @@ export const COMPONENTS_CSS = `
 .luci-theme .btn-danger-text { background: transparent; color: var(--luci-color-danger); }
 .luci-theme .btn-danger-text:hover:not(:disabled) { background: var(--luci-color-danger-bg); }
 .luci-theme .btn-danger-text:disabled { background: transparent; color: var(--luci-color-ink-disabled); }
+.luci-theme .confirm-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--luci-space-8);
+  padding: var(--luci-space-12);
+  border-radius: var(--luci-radius-md);
+  background: var(--luci-color-surface-sunken);
+  border: 1px solid var(--luci-color-stroke-subtle);
+}
+[data-theme="dark"] .luci-theme .confirm-card { background: var(--luci-color-surface); }
+@media (prefers-color-scheme: dark) {
+  .luci-theme:not([data-theme="light"]) .confirm-card { background: var(--luci-color-surface); }
+}
 .luci-theme .btn-link { min-height: 0; padding: 0; border-radius: var(--luci-radius-sm); background: transparent; color: var(--luci-color-link);
   font-weight: 500; text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 3px;
   transition: text-decoration-color var(--luci-motion-fast); }

@@ -355,15 +355,20 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       await page.locator('[data-part="on-spec-pill"]').waitFor();
       await page.locator('[data-part="on-spec-pill"]').click();
 
-      // 1. "Remove rule" with confirmation removes the rule file and its rules-meta entry
+      // 1. "Remove rule" uses red danger text trigger and nested confirm card with red "Remove" button
       const existingRow = page.locator('[data-part="on-spec-row"]', { hasText: 'Cta' }).first();
       await existingRow.waitFor();
-      expect(await existingRow.locator('[data-action="remove-rule-open"]').textContent()).toBe('Remove rule');
-      await existingRow.locator('[data-action="remove-rule-open"]').click();
+      const removeOpen = existingRow.locator('[data-action="remove-rule-open"]');
+      expect(await removeOpen.textContent()).toBe('Remove rule');
+      expect(await removeOpen.getAttribute('class')).toContain('btn-danger-text');
+      await removeOpen.click();
       const confirmBox = existingRow.locator('[data-part="remove-rule-confirm-box"]');
       await confirmBox.waitFor();
+      expect(await confirmBox.getAttribute('class')).toContain('confirm-card');
       expect(await confirmBox.textContent()).toContain('Remove this rule? Luci stops checking Cta against it.');
-      expect(await existingRow.locator('[data-action="remove-rule-confirm"]').textContent()).toBe('Remove rule');
+      const confirmBtn = existingRow.locator('[data-action="remove-rule-confirm"]');
+      expect(await confirmBtn.textContent()).toBe('Remove');
+      expect(await confirmBtn.getAttribute('class')).toContain('btn-danger');
 
       // Cancel keeps the rule intact
       await confirmBox.locator('button:has-text("Cancel")').click();
@@ -541,6 +546,18 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
             const dts = getComputedStyle(dangerText);
             const dtfg = parseRgba(dts.color);
             cases.push({ theme: themeLabel, kind: 'btn-danger-text', ratio: Number(ratio(dtfg, rowBg).toFixed(2)) });
+
+            const confirmCard = document.createElement('div');
+            confirmCard.className = 'confirm-card';
+            const confirmMsg = document.createElement('p');
+            confirmMsg.className = 'os-sub';
+            confirmMsg.textContent = 'Remove this rule? Luci stops checking CTA against it.';
+            confirmCard.appendChild(confirmMsg);
+            container.appendChild(confirmCard);
+            const ccs = getComputedStyle(confirmCard);
+            const ccbg = blend(parseRgba(ccs.backgroundColor), rowBg);
+            const ccfg = parseRgba(getComputedStyle(confirmMsg).color);
+            cases.push({ theme: themeLabel, kind: 'confirm-card', ratio: Number(ratio(ccfg, ccbg).toFixed(2)) });
           }
         } finally {
           container.remove();
@@ -563,6 +580,9 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       expect(results.some(c => c.theme === 'light' && c.kind === 'btn-danger-text' && c.ratio >= 4.5)).toBe(true);
       expect(results.some(c => c.theme === 'dark' && c.kind === 'btn-danger-text' && c.ratio >= 4.5)).toBe(true);
       expect(results.some(c => c.theme === 'system+dark-os' && c.kind === 'btn-danger-text' && c.ratio >= 4.5)).toBe(true);
+      expect(results.some(c => c.theme === 'light' && c.kind === 'confirm-card' && c.ratio >= 4.5)).toBe(true);
+      expect(results.some(c => c.theme === 'dark' && c.kind === 'confirm-card' && c.ratio >= 4.5)).toBe(true);
+      expect(results.some(c => c.theme === 'system+dark-os' && c.kind === 'confirm-card' && c.ratio >= 4.5)).toBe(true);
       for (const c of results) {
         expect(c.ratio, `${c.theme} ${c.kind}`).toBeGreaterThanOrEqual(4.5);
       }

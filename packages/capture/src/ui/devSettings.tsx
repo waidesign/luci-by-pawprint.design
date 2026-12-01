@@ -746,22 +746,37 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
             </div>
           </div>
           {props.onClearAllFeedbackNotes && (
-            <div class="row danger">
-              <button
-                class="btn-danger"
-                type="button"
-                data-action="clear-all"
-                disabled={!props.feedbackNotesCount}
-                onClick={() => {
-                  if (!confirmClear) { setConfirmClear(true); return; }
-                  props.onClearAllFeedbackNotes?.();
-                  setConfirmClear(false);
-                }}
-              >
-                {confirmClear ? 'Delete every note on every page?' : 'Clear all notes'}
-              </button>
-              {confirmClear && <button type="button" onClick={() => setConfirmClear(false)}>Cancel</button>}
-            </div>
+            confirmClear ? (
+              <div class="confirm-card" data-part="clear-all-confirm-box">
+                <p class="dim" style={{ margin: 0 }}>Delete every note on every page?</p>
+                <div class="row">
+                  <button
+                    class="btn-danger btn-sm"
+                    type="button"
+                    data-action="clear-all"
+                    onClick={() => {
+                      props.onClearAllFeedbackNotes?.();
+                      setConfirmClear(false);
+                    }}
+                  >
+                    Delete
+                  </button>
+                  <button type="button" class="btn-ghost btn-sm" onClick={() => setConfirmClear(false)}>Cancel</button>
+                </div>
+              </div>
+            ) : (
+              <div class="row danger">
+                <button
+                  class="btn-danger-text btn-sm"
+                  type="button"
+                  data-action="clear-all"
+                  disabled={!props.feedbackNotesCount}
+                  onClick={() => setConfirmClear(true)}
+                >
+                  Clear all notes
+                </button>
+              </div>
+            )
           )}
         </div>
       )}

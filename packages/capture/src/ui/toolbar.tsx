@@ -237,7 +237,7 @@ function SaveButton(props: {
           {props.unsave && !state.confirmRemove && (
             <button
               type="button"
-              class="btn-danger btn-sm"
+              class="btn-danger-text btn-sm"
               data-action="unsave-from-project"
               disabled={state.busy || state.removing}
               onClick={(e) => { e.stopPropagation(); void runUnsave(); }}
@@ -246,24 +246,27 @@ function SaveButton(props: {
             </button>
           )}
           {props.unsave && state.confirmRemove && (
-            <>
-              <button
-                type="button"
-                class="btn-danger btn-sm"
-                data-action="confirm-unsave"
-                disabled={state.removing}
-                onClick={(e) => { e.stopPropagation(); void runUnsave(); }}
-              >
-                Confirm remove
-              </button>
-              <button
-                type="button"
-                class="btn-ghost btn-sm"
-                onClick={(e) => { e.stopPropagation(); setState(prev => ({ ...prev, confirmRemove: false })); }}
-              >
-                Cancel
-              </button>
-            </>
+            <div class="confirm-card" data-part="unsave-confirm-box">
+              <span class="dim">Remove this saved file from your project?</span>
+              <span class="row" style={{ gap: '6px', alignItems: 'center' }}>
+                <button
+                  type="button"
+                  class="btn-danger btn-sm"
+                  data-action="confirm-unsave"
+                  disabled={state.removing}
+                  onClick={(e) => { e.stopPropagation(); void runUnsave(); }}
+                >
+                  Remove
+                </button>
+                <button
+                  type="button"
+                  class="btn-ghost btn-sm"
+                  onClick={(e) => { e.stopPropagation(); setState(prev => ({ ...prev, confirmRemove: false })); }}
+                >
+                  Cancel
+                </button>
+              </span>
+            </div>
           )}
         </span>
       )}
@@ -376,7 +379,7 @@ function ProjectActions(props: {
         {saveState.done && props.unsave && !saveState.confirmRemove && (
           <button
             type="button"
-            class="btn-danger btn-sm"
+            class="btn-danger-text btn-sm"
             data-action="unsave-from-project"
             disabled={saveState.busy || saveState.removing}
             onClick={(e) => { e.stopPropagation(); void runUnsave(); }}
@@ -385,24 +388,27 @@ function ProjectActions(props: {
           </button>
         )}
         {saveState.done && props.unsave && saveState.confirmRemove && (
-          <>
-            <button
-              type="button"
-              class="btn-danger btn-sm"
-              data-action="confirm-unsave"
-              disabled={saveState.removing}
-              onClick={(e) => { e.stopPropagation(); void runUnsave(); }}
-            >
-              Confirm remove
-            </button>
-            <button
-              type="button"
-              class="btn-ghost btn-sm"
-              onClick={(e) => { e.stopPropagation(); setSaveState(prev => ({ ...prev, confirmRemove: false })); }}
-            >
-              Cancel
-            </button>
-          </>
+          <div class="confirm-card" data-part="unsave-confirm-box">
+            <span class="dim">Remove this saved file from your project?</span>
+            <span class="row" style={{ gap: '6px', alignItems: 'center' }}>
+              <button
+                type="button"
+                class="btn-danger btn-sm"
+                data-action="confirm-unsave"
+                disabled={saveState.removing}
+                onClick={(e) => { e.stopPropagation(); void runUnsave(); }}
+              >
+                Remove
+              </button>
+              <button
+                type="button"
+                class="btn-ghost btn-sm"
+                onClick={(e) => { e.stopPropagation(); setSaveState(prev => ({ ...prev, confirmRemove: false })); }}
+              >
+                Cancel
+              </button>
+            </span>
+          </div>
         )}
         {props.makeRule && (
           <button
@@ -2181,7 +2187,7 @@ export function Toolbar(props: ToolbarProps) {
                               {itemSent[item.id]?.error ? 'Failed' : itemSent[item.id] ? 'Saved' : 'Send to project'}
                             </button>
                           )}
-                          <button class="btn-danger" type="button" data-item-remove aria-label={`Remove ${item.name}`} onClick={() => saveBasket(removeFromBasket(basket, item.id))}>Remove</button>
+                          <button class="btn-danger-text btn-sm" type="button" data-item-remove aria-label={`Remove ${item.name}`} onClick={() => saveBasket(removeFromBasket(basket, item.id))}>Remove</button>
                         </span>
                         <textarea data-item-note aria-label={`Note for your agent about ${item.name}`} placeholder="Note for your agent (optional). What to use it for, what to change." value={item.capture.instructions ?? ''}
                           onChange={e => saveBasket(noteInBasket(basket, item.id, (e.currentTarget as HTMLTextAreaElement).value))} />
@@ -2212,10 +2218,19 @@ export function Toolbar(props: ToolbarProps) {
                       {basketSending ? <><ButtonSpinner />Sending…</> : 'Send all to project'}
                     </button>
                   )}
-                  {basket.length > 0 && (confirmClear
-                    ? <button type="button" class="btn-danger" data-action="clear-basket-confirm" onClick={() => { saveBasket([]); setConfirmClear(false); }}>Yes, empty the basket</button>
-                    : <button type="button" class="btn-danger" data-action="clear-basket" onClick={() => setConfirmClear(true)}>Empty basket</button>)}
+                  {basket.length > 0 && !confirmClear && (
+                    <button type="button" class="btn-danger-text btn-sm" data-action="clear-basket" onClick={() => setConfirmClear(true)}>Empty basket</button>
+                  )}
                 </div>
+                {basket.length > 0 && confirmClear && (
+                  <div class="confirm-card" data-part="clear-basket-confirm-box">
+                    <p class="dim" style={{ margin: 0 }}>Remove all {basket.length} items from the basket?</p>
+                    <div class="row">
+                      <button type="button" class="btn-danger btn-sm" data-action="clear-basket-confirm" onClick={() => { saveBasket([]); setConfirmClear(false); }}>Remove</button>
+                      <button type="button" class="btn-ghost btn-sm" onClick={() => setConfirmClear(false)}>Cancel</button>
+                    </div>
+                  </div>
+                )}
                 {basketStatus && (
                   <div class="row" data-part="basket-status">
                     <p class={basketStatus.error ? 'error' : 'hint'} style={{ margin: 0 }}>{basketStatus.text}</p>
