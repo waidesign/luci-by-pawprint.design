@@ -175,7 +175,12 @@ describe('figma token matcher', () => {
 
     // 4) Questions: font-weight-table, field-mismatch (fontSize -> line-height/4xl), value-only / new-token
     expect(res.questions.some(q => q.kind === 'font-weight-table')).toBe(true);
-    expect(res.questions.some(q => q.kind === 'field-mismatch' && q.prompt.includes('line-height/4xl'))).toBe(true);
+    const mismatchQ = res.questions.find(q => q.kind === 'field-mismatch');
+    expect(mismatchQ).toBeDefined();
+    expect(mismatchQ?.prompt).toContain("Heading's font size uses");
+    expect(mismatchQ?.prompt).toContain('line-height/4xl');
+    expect(mismatchQ?.prompt).not.toContain('fontSize');
+    expect(mismatchQ?.prompt).not.toContain(`"Heading"`);
     expect(res.questions.some(q => q.kind === 'token-map' || q.kind === 'new-token')).toBe(true);
   });
 

@@ -265,6 +265,25 @@ export function matchFigmaTokens(
     const mismatchedUse = directUses.find(u => detectFieldMismatch(u.field, v.name));
     if (mismatchedUse && directlyBoundIds.has(v.id)) {
       const nodeLabel = sanitizeFigmaLabel(mismatchedUse.node.name, 80);
+      const FIELD_LABELS: Readonly<Record<string, string>> = {
+        fontSize: 'font size',
+        lineHeight: 'line height',
+        fontFamily: 'font family',
+        fontWeight: 'font weight',
+        fontStyle: 'font style',
+        letterSpacing: 'letter spacing',
+        paddingTop: 'top padding',
+        paddingRight: 'right padding',
+        paddingBottom: 'bottom padding',
+        paddingLeft: 'left padding',
+        itemSpacing: 'gap',
+        topLeftRadius: 'corner radius',
+        topRightRadius: 'corner radius',
+        bottomRightRadius: 'corner radius',
+        bottomLeftRadius: 'corner radius'
+      };
+      const fieldLabel = FIELD_LABELS[mismatchedUse.field] ?? mismatchedUse.field;
+      const cleanVal = sanitizeFigmaLabel(resolvedVal, 120);
       tokens[key] = baseEntry;
       unclearCount++;
       questions.push({
@@ -273,7 +292,7 @@ export function matchFigmaTokens(
         fileKey: payload.figma.fileKey,
         frameNodeId: payload.figma.frameNodeId,
         targetId: key,
-        prompt: `${quoteFigmaText(nodeLabel, 80)}'s ${mismatchedUse.field} uses the variable ${quoteFigmaText(label, 160)} (${quoteFigmaText(resolvedVal, 120)}). Keep ${quoteFigmaText(resolvedVal, 120)} as the ${mismatchedUse.field} rule?`,
+        prompt: `${nodeLabel}'s ${fieldLabel} uses the variable ${quoteFigmaText(label, 160)} (${cleanVal}). Keep ${cleanVal} as the ${fieldLabel} rule?`,
         options: [
           { id: 'keep-value', label: 'Keep the value without a token', value: resolvedVal },
           { id: 'map-token', label: 'Map to a matching code token' },
