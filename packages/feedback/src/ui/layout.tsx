@@ -12,6 +12,7 @@ import { Button, IconAdd, IconClose, IconCopy, IconNewPage, IconRedo, IconReset,
 /** Layout's single-key shortcuts (in each tooltip); Undo and Redo keep Ctrl+Z and Ctrl+Shift+Z. */
 export const LAYOUT_KEYS = { select: 'S', insert: 'I', newPage: 'N' } as const;
 import { AppearanceControls, ButtonSpinner, DevSettingsPanel, Loading, LuciLogo, ModeSwitch, elementAt, isLuciUi, parentOf, scrollableAncestor, selectorFor, touchScreen, useUiPrefs, type ModeSwitchProps, type OnSpecSettingsBridge, type StorageLike, type UpdatesBridge } from '@luci-dev/capture';
+import { normalizeFlowAlignment } from '@luci-dev/format/capture';
 import { formatLayoutPrompt, layoutChangeText, routeOf, type LayoutPromptElement, type Part } from '@luci-dev/format/feedback';
 import type { FeedbackBackend } from '../backend.js';
 import { startSize } from '../layout/catalog.js';
@@ -450,7 +451,7 @@ export function Layout(props: LayoutProps) {
     </div>
   );
   const selectRow = (el: Element, label: string, prop: LayoutProperty, options: readonly string[]) => {
-    const v = p.value(el, prop);
+    const v = normalizeFlowAlignment(prop, p.value(el, prop));
     return (
       <label class="lrow" data-prop={prop} key={prop}>
         <span class="lname">{label}</span>

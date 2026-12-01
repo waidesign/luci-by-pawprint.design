@@ -6,6 +6,8 @@ import {
   checkComponent,
   formatCapture,
   formatCheckReport,
+  isNothingStyleValue,
+  normalizeFlowAlignment,
   readComponentFile,
   readStyles,
   readValue,
@@ -717,5 +719,52 @@ ${lines.join('\n')}
     expect(checkComponent(olderRule, builtIntro, { inheritedTextAlignParts: ['heading', 'description'] }).differences).toEqual([]);
     // Explicitly declared child text-align (not inherited) is still flagged
     expect(checkComponent(olderRule, builtIntro, { inheritedTextAlignParts: [] }).differences.some(d => d.part === 'heading' && d.property === 'text-align')).toBe(true);
+  });
+
+  it('treats Chrome 158 flow-start and flow-end alignment aliases as flex-start and flex-end', () => {
+    const mk = (styles: string) => spec(`---
+name: box
+scope: component
+type: card
+source: http://127.0.0.1:3000/
+captured: 2026-12-01
+method: measured
+---
+
+## Tokens
+- None.
+
+## Anatomy
+- container — div: ${styles}
+
+## States
+| State | Changes |
+| --- | --- |
+
+## Motion
+- None.
+`);
+
+    // 1. flex-start vs flow-start -> no difference
+    expect(normalizeFlowAlignment('align-items', 'safe flow-end')).toBe('safe flex-end');
+    expect(sameValue('align-items', 'flex-start', 'flow-start')).toBe(true);
+    expect(checkComponent(mk('display flex, align-items flex-start'), mk('display flex, align-items flow-start')).differences).toEqual([]);
+    expect(checkComponent(mk('display flex, justify-content flex-start'), mk('display flex, justify-content flow-start')).differences).toEqual([]);
+
+    // 2. flex-end vs "safe flow-end" -> no difference
+    expect(sameValue('justify-content', 'flex-end', 'safe flow-end')).toBe(true);
+    expect(checkComponent(mk('display flex, justify-content flex-end'), mk('display flex, justify-content safe flow-end')).differences).toEqual([]);
+    expect(checkComponent(mk('display flex, align-items flex-end'), mk('display flex, align-items safe flow-end')).differences).toEqual([]);
+
+    // 3. justify-content flow-start counts as default (same as missing / normal)
+    expect(isNothingStyleValue('justify-content', 'flow-start')).toBe(true);
+    expect(checkComponent(mk('display flex, justify-content flow-start'), mk('display flex')).differences).toEqual([]);
+    expect(checkComponent(mk('display flex, justify-content flow-start'), mk('display flex, justify-content normal')).differences).toEqual([]);
+
+    // 4. align-items flex-start (or flow-start) vs normal is still 1 difference
+    expect(sameValue('align-items', 'flex-start', 'normal')).toBe(false);
+    const alignDiffs = checkComponent(mk('display flex, align-items flex-start'), mk('display flex, align-items normal')).differences;
+    expect(alignDiffs).toHaveLength(1);
+    expect(alignDiffs[0]?.property).toBe('align-items');
   });
 });

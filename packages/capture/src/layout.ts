@@ -33,7 +33,7 @@ export function computeElementLayout(el: ElementSnapshot, parentEl?: ElementSnap
     const wrap = el.styles['flex-wrap'];
     if (wrap && wrap !== 'nowrap') layout.wrap = wrap as any;
     const justify = el.styles['justify-content'];
-    if (justify && justify !== 'normal' && justify !== 'start' && justify !== 'flex-start') layout.justifyContent = justify;
+    if (justify && justify !== 'normal' && justify !== 'start' && justify !== 'flex-start' && justify !== 'flow-start') layout.justifyContent = justify;
     const align = el.styles['align-items'];
     if (align && align !== 'normal' && align !== 'stretch') layout.alignItems = align;
     const alignContent = el.styles['align-content'];

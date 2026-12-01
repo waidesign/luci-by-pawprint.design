@@ -6,7 +6,7 @@
  * is one sentence a person can pin on the element as a feedback note. Pure and browser-safe.
  */
 import { z } from 'zod';
-import { colorKey, isNothingStyleValue } from './values.js';
+import { colorKey, isFlowAlignmentProperty, isNothingStyleValue, normalizeFlowAlignment } from './values.js';
 import type { ComponentSpec, SpecChange, SpecCheck, SpecMotion, SpecPart, SpecState, SpecStyle, SpecVariant, ComponentStateName } from './read.js';
 
 export const CHECK_KINDS = ['style', 'token', 'part', 'state', 'motion', 'accessibility'] as const;
@@ -175,13 +175,24 @@ function sameShadow(a: string, b: string, o: Required<Pick<CheckOptions, 'tolera
 /** The first font in a family list, as people name it: "Inter" for `"Inter", system-ui, sans-serif`. */
 const firstFamily = (value: string) => (value.split(',')[0] ?? '').trim().replace(/^["']|["']$/g, '').toLowerCase();
 
-/** Do two written values mean the same? Font families compare by their first font. */
+/** Do two written values mean the same? Font families compare by their first font; alignment flow-* matches flex-*. */
 export function sameValue(property: string, a: string, b: string, options: CheckOptions = {}): boolean {
   const o = { tolerancePx: options.tolerancePx ?? 0.5, rootFontSize: options.rootFontSize ?? 16 };
   if (property === 'font-family') return firstFamily(a) === firstFamily(b);
   if (property === 'box-shadow') return sameShadow(a, b, o);
-  if (isNothingStyleValue(property, a) && isNothingStyleValue(property, b)) return true;
-  return sameList(tokens(a), tokens(b), o);
+  let na = normalizeFlowAlignment(property, a.trim());
+  let nb = normalizeFlowAlignment(property, b.trim());
+  if (isFlowAlignmentProperty(property)) {
+    const modRx = /^(safe|unsafe)\s+/i;
+    const ma = modRx.exec(na);
+    const mb = modRx.exec(nb);
+    if (!ma || !mb || ma[1]!.toLowerCase() === mb[1]!.toLowerCase()) {
+      na = na.replace(modRx, '');
+      nb = nb.replace(modRx, '');
+    }
+  }
+  if (isNothingStyleValue(property, na) && isNothingStyleValue(property, nb)) return true;
+  return sameList(tokens(na), tokens(nb), o);
 }
 
 const withToken = (value: string, token?: string) => (token ? `${value} (${token})` : value);

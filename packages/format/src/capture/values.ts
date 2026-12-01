@@ -231,12 +231,29 @@ export const CSS_DEFAULT_NOTHING: Readonly<Record<string, RegExp>> = {
   'text-decoration-line': /^none$/,
   'flex-direction': /^row$/,
   'align-items': /^normal$/,
-  'justify-content': /^(normal|flex-start|start)$/,
+  'justify-content': /^(normal|flex-start|flow-start|start)$/,
   transform: /^none$/,
   'grid-template-columns': /^none$/,
   'flex-wrap': /^nowrap$/,
   'max-width': /^none$/
 };
+
+const FLOW_ALIGNMENT_PROPERTIES: ReadonlySet<string> = new Set([
+  'align-items',
+  'align-self',
+  'align-content',
+  'justify-content',
+  'justify-items',
+  'justify-self'
+]);
+
+/** Convert CSSWG flow-start/flow-end computed alignment keywords back to flex-start/flex-end, preserving safe/unsafe. */
+export function normalizeFlowAlignment(property: string, value: string): string {
+  if (!FLOW_ALIGNMENT_PROPERTIES.has(property)) return value;
+  return value.replace(/\bflow-(start|end)\b/gi, (_, side: string) => `flex-${side.toLowerCase()}`);
+}
+
+export const isFlowAlignmentProperty = (property: string): boolean => FLOW_ALIGNMENT_PROPERTIES.has(property);
 
 /** True when a property's value equals its CSS initial / "nothing set" value. */
 export function isNothingStyleValue(property: string, value: string): boolean {

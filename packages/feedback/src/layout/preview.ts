@@ -7,6 +7,7 @@
  * make room, and its parent grown when it stacks top to bottom.
  */
 import { snapshotPage, spacingSystem } from '@luci-dev/capture';
+import { normalizeFlowAlignment } from '@luci-dev/format/capture';
 import { LAYOUT_PROPERTIES, type LayoutChange, type Part } from '@luci-dev/format/feedback';
 
 export type LayoutProperty = (typeof LAYOUT_PROPERTIES)[number];
@@ -69,7 +70,7 @@ export function currentValue(el: Element, prop: LayoutProperty): string {
     const total = parseFloat(v) + extra;
     return parseFloat(v) === 0 ? v : `${Math.round(total * 100) / 100}px`;
   }
-  return v;
+  return normalizeFlowAlignment(prop, v);
 }
 
 /** Sizes measured as rendered (border and padding included); the preview sets them with border-box. */

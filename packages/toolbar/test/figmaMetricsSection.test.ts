@@ -362,7 +362,8 @@ beforeAll(async () => {
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  [browser, bundle] = await Promise.all([chromium.launch(), built.then(r => r.outputFiles[0]!.text)]);
+  const channel = process.env.LUCI_TEST_CHANNEL?.trim();
+  [browser, bundle] = await Promise.all([chromium.launch(channel ? { channel } : {}), built.then(r => r.outputFiles[0]!.text)]);
 }, 60_000);
 
 afterAll(async () => {

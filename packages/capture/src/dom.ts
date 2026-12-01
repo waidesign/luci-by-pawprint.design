@@ -3,7 +3,7 @@
  * (both toolbar shells). Values come from getComputedStyle; authored values (var(), clamp(), em...)
  * come from the stylesheet rules that match each element, where the page lets us read them.
  */
-import { plumbingOnly } from '@luci-dev/format/capture';
+import { normalizeFlowAlignment, plumbingOnly } from '@luci-dev/format/capture';
 import { SNAPSHOT_PROPERTIES, type ElementSnapshot, type PageSnapshot, type SnapshotProperty } from './model.js';
 import { implicitRole } from './naming.js';
 import { hasRules, isDocument, isMediaRule, isShadowRoot, isStyleRule, isSupportsRule, mediaMatches, windowOf } from './realm.js';
@@ -308,7 +308,7 @@ export function snapshotPage(doc: Document = document, options: SnapshotOptions 
       const cs = win.getComputedStyle(el);
       const box = el.getBoundingClientRect();
       const styles: ElementSnapshot['styles'] = {};
-      for (const p of SNAPSHOT_PROPERTIES) styles[p] = cs.getPropertyValue(p).trim();
+      for (const p of SNAPSHOT_PROPERTIES) styles[p] = normalizeFlowAlignment(p, cs.getPropertyValue(p).trim());
       if (tag === 'input' || tag === 'textarea') {
         try {
           const pcs = win.getComputedStyle(el, '::placeholder');
@@ -331,7 +331,7 @@ export function snapshotPage(doc: Document = document, options: SnapshotOptions 
         if (value && value !== styles[p]) authored[p] = value;
         if (!value && BOX_PROPERTIES.includes(p) && !authoredValue(el, p, own)) {
           // No declaration: the value is the browser's, if every sheet could be read or it equals the blank-document default
-          if (state.allReadable || browserDefaultOf(tag).getPropertyValue(p).trim() === styles[p]) browserDefault[p] = true;
+          if (state.allReadable || normalizeFlowAlignment(p, browserDefaultOf(tag).getPropertyValue(p).trim()) === styles[p]) browserDefault[p] = true;
         }
       }
       const hasBox = SVG_SHAPE_TAGS.has(tag) ? box.width > 0 || box.height > 0 : box.width > 0 && box.height > 0;

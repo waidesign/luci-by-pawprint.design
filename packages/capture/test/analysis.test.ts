@@ -8,12 +8,14 @@ import {
   colorSystem,
   colorToken,
   componentColorSet,
+  computeElementLayout,
   distanceBetween,
   distanceToken,
   elementName,
   eligibility,
   findBaseUnit,
   implicitRole,
+  snapshotPage,
   spacingSystem,
   spacingToken,
   spacingUses,
@@ -241,5 +243,92 @@ describe('Spacing tool (FR15, FR16)', () => {
     const token = distanceToken(page([a, b]), a, b, CAPTURED);
     expect(token).toMatchObject({ meta: { name: 'spacing-h1-to-p' }, kind: 'distance', label: 'measured', value: { computed: '24px' } });
     roundTrips(token);
+  });
+
+  it('normalizes Chrome 158 flow-start/flow-end alignment values on read while keeping safe/unsafe and treats justify-content flow-start as default', () => {
+    const styleValues: Record<string, string> = {
+      display: 'flex',
+      visibility: 'visible',
+      opacity: '1',
+      'font-family': 'flow-start',
+      'font-size': '16px',
+      'align-items': 'flow-start',
+      'align-self': 'safe flow-end',
+      'align-content': 'unsafe flow-start',
+      'justify-content': 'flow-end',
+      'justify-items': 'flow-start',
+      'justify-self': 'safe flow-start'
+    };
+    const mkCss = (values: Record<string, string>) => ({
+      fontSize: '16px',
+      display: values.display ?? 'block',
+      visibility: 'visible',
+      opacity: '1',
+      overflow: 'visible',
+      clip: 'auto',
+      clipPath: 'none',
+      getPropertyValue: (prop: string) => values[prop] ?? ''
+    });
+    const fakeStyleAttr = { length: 0, getPropertyValue: () => '', getPropertyPriority: () => '' };
+    let docRef!: Document;
+    const mkFakeEl = (tagName: string, extra: Record<string, unknown> = {}) => ({
+      tagName,
+      id: '',
+      children: [],
+      style: fakeStyleAttr,
+      childNodes: [],
+      parentElement: null,
+      shadowRoot: null,
+      attributes: [],
+      classList: [],
+      hasAttribute: () => false,
+      getAttribute: () => null,
+      getBoundingClientRect: () => ({ x: 0, y: 0, left: 0, top: 0, width: 200, height: 100 }),
+      matches: () => false,
+      closest: () => null,
+      getRootNode: () => docRef,
+      get ownerDocument() { return docRef; },
+      ...extra
+    }) as unknown as Element;
+    const fakeCard = mkFakeEl('DIV', {
+      attributes: [{ name: 'class', value: 'card' }],
+      classList: ['card'],
+      getAttribute: (name: string) => (name === 'class' ? 'card' : null)
+    });
+    const fakeRoot = mkFakeEl('HTML', {
+      children: [fakeCard],
+      getBoundingClientRect: () => ({ x: 0, y: 0, left: 0, top: 0, width: 1440, height: 900 })
+    });
+    Object.assign(fakeCard, { parentElement: fakeRoot });
+
+    const fakeWin = {
+      scrollX: 0,
+      scrollY: 0,
+      innerWidth: 1440,
+      innerHeight: 900,
+      getComputedStyle: (node: Element) => (node === fakeCard ? mkCss(styleValues) : mkCss({ display: 'block', 'font-size': '16px' }))
+    };
+    const fakeDoc = {
+      nodeType: 9,
+      location: { href: 'https://example.com/' },
+      styleSheets: [],
+      documentElement: fakeRoot,
+      defaultView: fakeWin,
+      querySelectorAll: () => [fakeCard]
+    } as unknown as Document;
+    docRef = fakeDoc;
+
+    const snap = snapshotPage(fakeDoc, { shadow: false });
+    const readCard = snap.elements.find(e => e.tag === 'div')!;
+    expect(readCard.styles['align-items']).toBe('flex-start');
+    expect(readCard.styles['align-self']).toBe('safe flex-end');
+    expect(readCard.styles['align-content']).toBe('unsafe flex-start');
+    expect(readCard.styles['justify-content']).toBe('flex-end');
+    expect(readCard.styles['justify-items']).toBe('flex-start');
+    expect(readCard.styles['justify-self']).toBe('safe flex-start');
+    expect(readCard.styles['font-family']).toBe('flow-start');
+
+    const flowDefaultLayout = computeElementLayout(el('div', { display: 'flex', 'justify-content': 'flow-start' }));
+    expect(flowDefaultLayout?.justifyContent).toBeUndefined();
   });
 });
