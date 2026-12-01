@@ -688,12 +688,14 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 </div>
               )}
             </div>
+            {comp.variant && <p class="os-sub" data-part="variant-checked-as">Checked as {comp.variant}</p>}
             {comp.note && <p class="os-sub" data-part="width-not-checked-note">{comp.note}</p>}
           </>
         )}
 
         {comp.state === 'drift' && (
           <>
+            {comp.variant && <p class="os-sub" data-part="variant-checked-as">Checked as {comp.variant}</p>}
             {comp.needsHuman && (
               <p class="os-sub" data-part="needs-human-note">
                 <strong>Needs you</strong>: 2 automatic fix rounds reached. Choose Excuse, Update rule, or Send back.
@@ -790,6 +792,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
             <p class="os-sub" data-part="excuse-reason">
               {comp.excuse ? `${comp.excuse.reason} (${comp.excuse.role}, ${comp.excuse.at.slice(0, 10)})` : 'Excused'}
             </p>
+            {comp.variant && <p class="os-sub" data-part="variant-checked-as">Checked as {comp.variant}</p>}
             {comp.note && <p class="os-sub" data-part="width-not-checked-note">{comp.note}</p>}
             {comp.ruleFile && (
               <div class="os-actions">

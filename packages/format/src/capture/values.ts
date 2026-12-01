@@ -214,8 +214,10 @@ export function colorKey(computed: string): string | null {
  * `align-items: normal` stays distinct from `flex-start`.
  */
 export const CSS_DEFAULT_NOTHING: Readonly<Record<string, RegExp>> = {
+  gap: /^(normal|0px|0)$/,
   'row-gap': /^(normal|0px|0)$/,
   'column-gap': /^(normal|0px|0)$/,
+  border: /^none$/,
   'border-radius': /^0px$/,
   'box-shadow': /^none$/,
   'background-image': /^none$/,
@@ -225,6 +227,7 @@ export const CSS_DEFAULT_NOTHING: Readonly<Record<string, RegExp>> = {
   'text-align': /^(start|left)$/,
   'letter-spacing': /^(normal|0px|0)$/,
   'text-transform': /^none$/,
+  'text-decoration': /^none$/,
   'text-decoration-line': /^none$/,
   'flex-direction': /^row$/,
   'align-items': /^normal$/,

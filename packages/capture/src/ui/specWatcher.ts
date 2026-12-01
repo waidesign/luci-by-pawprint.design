@@ -45,6 +45,7 @@ export interface SpecRuleFile {
   figmaStatus?: 'matched' | 'unmatched' | 'waiting-for-build' | 'skipped' | 'orphaned';
   figmaSelector?: string;
   figmaComponent?: string;
+  variantBindings?: readonly { fileKey: string; nodeId: string; selector: string }[];
   unconfirmedTokens?: readonly string[];
 }
 
@@ -1031,9 +1032,16 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
           choice: DesignChoice,
           ruleFile: string,
           ambiguousRule: boolean,
-          excuse: SpecComponent['excuse']
+          excuse: SpecComponent['excuse'],
+          variantLayer?: { fileKey?: string; nodeId: string }
         ) => {
-          const checkRes = await checkAgainst(targetLive, targetEntry, choice);
+          const checkRes = await checkAgainst(
+            targetLive,
+            targetEntry,
+            choice,
+            undefined,
+            variantLayer ? { variantLayer } : undefined
+          );
           if (!checkRes.ok) return { ok: false as const, message: checkRes.message };
           const builtSpec = readBuiltSpec(targetLive, targetEntry);
           const evaluated = evaluateSpecVerdict({
@@ -1046,7 +1054,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
             excuse,
             width: w
           });
-          return { ok: true as const, evaluated };
+          return { ok: true as const, evaluated, variant: checkRes.result.variant };
         };
 
         for (const item of dirty) {
@@ -1084,12 +1092,20 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
             file: ruleFile,
             markdown: match.rule.markdown
           };
+          const matchingLayerBindings = (match.rule.variantBindings ?? []).filter(b => {
+            if (b.selector === entry.selector) return true;
+            try { return el.matches(b.selector); } catch { return false; }
+          });
+          const boundVariantLayer = matchingLayerBindings.length === 1
+            ? { fileKey: matchingLayerBindings[0]!.fileKey, nodeId: matchingLayerBindings[0]!.nodeId }
+            : undefined;
           const hasMq = mediaQueriesFor(el).length > 0;
 
           let combinedDiffs: SpecDifference[] = [];
           let totalMatches = 0;
           let finalState: SpecComponent['state'] = 'on-spec';
           const widthsChecked: number[] = [];
+          let checkedVariant: string | undefined;
           let note: string | undefined;
           let verdictReason: SpecVerdictReason | undefined;
 
@@ -1097,7 +1113,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
           // and count a width as checked only when live actually matches that stated width.
           if (!isRealOrigin) {
             const liveEval = await evaluateAtWidth(
-              live, entry, liveMatchesWidth ?? wideWidth, choice, ruleFile, match.ambiguous, prev?.excuse ?? null
+              live, entry, liveMatchesWidth ?? wideWidth, choice, ruleFile, match.ambiguous, prev?.excuse ?? null, boundVariantLayer
             );
             if (!liveEval.ok) {
               const verdict: SpecComponent = {
@@ -1123,6 +1139,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
               continue;
             }
             const ev = liveEval.evaluated;
+            checkedVariant = liveEval.variant;
             finalState = ev.state;
             totalMatches = ev.matches;
             combinedDiffs = [...ev.differences];
@@ -1167,7 +1184,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
               }
 
               const evalRes = await evaluateAtWidth(
-                targetLive, targetEntry, w, choice, ruleFile, match.ambiguous, prev?.excuse ?? null
+                targetLive, targetEntry, w, choice, ruleFile, match.ambiguous, prev?.excuse ?? null, boundVariantLayer
               );
               if (!evalRes.ok) {
                 firstErrMessage ??= evalRes.message;
@@ -1176,6 +1193,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
               }
               checkedAny = true;
               widthsChecked.push(w);
+              if (evalRes.variant) checkedVariant ??= evalRes.variant;
               const ev = evalRes.evaluated;
               if (ev.state !== 'no-rule') allNoRule = false;
               else firstNoRuleReason ??= ev.reason;
@@ -1239,6 +1257,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
             needsHuman: finalState === 'drift' ? Boolean(prev?.needsHuman) : false,
             lastBlockedAt: finalState === 'drift' ? (prev?.lastBlockedAt ?? null) : null,
             ...(verdictReason ? { reason: verdictReason } : {}),
+            ...(finalState !== 'no-rule' && checkedVariant ? { variant: checkedVariant } : {}),
             ...(finalState === 'no-rule' && verdictReason === 'low-confidence-match' ? { matchedRuleFile: ruleFile } : {}),
             ...(note ? { note } : {}),
             ...(finalState === 'excused' && prev?.excuse ? { excuse: prev.excuse } : {})

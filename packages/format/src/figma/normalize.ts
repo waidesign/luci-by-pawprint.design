@@ -14,7 +14,8 @@ import {
   type TypographySystem
 } from '../capture/schema.js';
 import { toCaptureName } from '../capture/format.js';
-import { formatColor, round } from '../capture/values.js';
+import { pairPartsByPositionAndKind } from '../capture/check.js';
+import { formatColor, isNothingStyleValue, round } from '../capture/values.js';
 import {
   computeStructureSignature,
   figmaNodeUrl,
@@ -367,6 +368,24 @@ function collectUsedTokens(
   }));
 }
 
+const INITIAL_UNSET_VALUE: Readonly<Record<string, string>> = {
+  gap: '0px',
+  'row-gap': '0px',
+  'column-gap': '0px',
+  'flex-wrap': 'nowrap',
+  'justify-content': 'normal',
+  'align-items': 'normal',
+  'flex-direction': 'row',
+  'background-color': 'transparent',
+  border: 'none',
+  'border-radius': '0px',
+  opacity: '1',
+  'box-shadow': 'none',
+  'text-decoration': 'none',
+  'text-align': 'start',
+  'text-transform': 'none'
+};
+
 function buildComponentCapture(
   payload: FigmaImportPayload,
   representative: FigmaNode,
@@ -376,45 +395,87 @@ function buildComponentCapture(
   selector: string | undefined,
   tokensFile?: FigmaTokensFile
 ): ComponentCapture {
-  const descendants = collectDescendants(payload.nodes, representative.id);
-  const usedNames = new Set<string>(['container']);
-  const partName = (label: string) => {
-    let base = toCaptureName(sanitizeFigmaLabel(label));
-    if (base === 'container') base = 'container-inner';
-    let candidate = base;
-    let n = 2;
-    while (usedNames.has(candidate)) {
-      candidate = `${base}-${n++}`;
-    }
-    usedNames.add(candidate);
-    return candidate;
+  const buildNodeAnatomy = (rootNode: FigmaNode) => {
+    const desc = collectDescendants(payload.nodes, rootNode.id);
+    const usedNames = new Set<string>(['container']);
+    const partName = (label: string) => {
+      let base = toCaptureName(sanitizeFigmaLabel(label));
+      if (base === 'container') base = 'container-inner';
+      let candidate = base;
+      let n = 2;
+      while (usedNames.has(candidate)) {
+        candidate = `${base}-${n++}`;
+      }
+      usedNames.add(candidate);
+      return candidate;
+    };
+    const partForNode = (n: FigmaNode, isRoot: boolean) => ({
+      part: isRoot ? 'container' : partName(n.name),
+      element: nodeElementLabel(n),
+      styles: nodeStyles(n, payload, tokensFile)
+    });
+    return {
+      descendants: desc,
+      anatomy: [
+        partForNode(rootNode, true),
+        ...desc.slice(0, 24).map(d => partForNode(d, false))
+      ]
+    };
   };
 
-  const partForNode = (n: FigmaNode, isRoot: boolean) => ({
-    part: isRoot ? 'container' : partName(n.name),
-    element: nodeElementLabel(n),
-    styles: nodeStyles(n, payload, tokensFile)
-  });
+  const { descendants, anatomy } = buildNodeAnatomy(representative);
 
-  const anatomy = [
-    partForNode(representative, true),
-    ...descendants.slice(0, 24).map(d => partForNode(d, false))
-  ];
+  // If multiple sibling frames/instances were grouped as one component, capture container & child-part differences as Variants
+  let variants: ComponentCapture['variants'];
+  if (variantNodes.length > 1) {
+    const rawNames = variantNodes.map(vn => sanitizeFigmaLabel(vn.name));
+    const namesDiffer = new Set(rawNames).size > 1;
+    const variantPropsNames = variantNodes.map(vn =>
+      vn.component?.variant ? Object.values(vn.component.variant).filter(Boolean).join(', ') : ''
+    );
+    const propsDiffer = new Set(variantPropsNames).size > 1 && variantPropsNames.every(Boolean);
+    const usedVariantNames = new Set<string>();
+    const pickVariantName = (idx: number): string => {
+      const raw = namesDiffer ? rawNames[idx]! : propsDiffer ? variantPropsNames[idx]! : `variant-${idx + 1}`;
+      const base = toCaptureName(raw);
+      let candidate = base;
+      let n = 2;
+      while (usedVariantNames.has(candidate)) candidate = `${base}-${n++}`;
+      usedVariantNames.add(candidate);
+      return candidate;
+    };
 
-  // If multiple sibling frames were grouped as one component, capture property differences as Variants
-  const baseStyles = new Map(anatomy[0]!.styles.map(s => [s.property, s.value.computed]));
-  const variants = variantNodes.length > 1
-    ? variantNodes.map((vn, idx) => {
-        const vnStyles = nodeStyles(vn, payload, tokensFile);
-        const differences = vnStyles.filter(s => baseStyles.get(s.property) !== s.value.computed);
-        return {
-          name: `variant-${idx + 1}`,
-          count: 1,
-          selector: figmaNodeUrl(payload.figma.fileKey, vn.id),
-          differences
-        };
-      })
-    : undefined;
+    variants = variantNodes.map((vn, idx) => {
+      const { anatomy: vnAnatomy } = buildNodeAnatomy(vn);
+      const { pairs } = pairPartsByPositionAndKind(anatomy, vnAnatomy);
+      const differences: { property: string; value: { computed: string; token?: string } }[] = [];
+      for (const { want: basePart, have: vnPart } of pairs) {
+        const prefix = basePart.part === 'container' ? '' : `${basePart.part} `;
+        const baseMap = new Map(basePart.styles.map(s => [s.property, s.value.computed]));
+        for (const s of vnPart.styles) {
+          if (s.property === 'width' || s.property === 'height') continue;
+          if (baseMap.get(s.property) !== s.value.computed) {
+            differences.push({ property: `${prefix}${s.property}`, value: s.value });
+          }
+        }
+        for (const bs of basePart.styles) {
+          if (bs.property === 'width' || bs.property === 'height') continue;
+          if (!vnPart.styles.some(x => x.property === bs.property) && !isNothingStyleValue(bs.property, bs.value.computed)) {
+            differences.push({
+              property: `${prefix}${bs.property}`,
+              value: { computed: INITIAL_UNSET_VALUE[bs.property] ?? 'none' }
+            });
+          }
+        }
+      }
+      return {
+        name: pickVariantName(idx),
+        count: 1,
+        selector: figmaNodeUrl(payload.figma.fileKey, vn.id),
+        differences
+      };
+    });
+  }
 
   return {
     meta: {

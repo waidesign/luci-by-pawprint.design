@@ -102,6 +102,7 @@ export const specComponentSchema = z.object({
   lastBlockedAt: z.iso.datetime().nullable().optional(),
   reason: z.enum(SPEC_VERDICT_REASONS).optional(),
   matchedRuleFile: z.string().min(1).max(1000).optional(),
+  variant: z.string().min(1).max(120).optional(),
   note: z.string().max(500).optional(),
   excuse: specExcuseSchema.nullable().optional()
 });
@@ -457,11 +458,14 @@ export function formatSpecReport(
       const ruleName = c.ruleFile ? c.ruleFile.replace(/^\.luci\/design\//, '') : 'none';
       const stateLabel = c.reason === 'width-not-checked' ? 'Not checked' : SPEC_STATE_LABELS[c.state];
       let detail = '';
-      if (c.state === 'on-spec') detail = c.note ? `${SPEC_MATCHES_PHRASE} (${c.note})` : SPEC_MATCHES_PHRASE;
-      else if (c.state === 'drift') {
+      if (c.state === 'on-spec') {
+        const extra = [c.variant ? `Checked as ${c.variant}` : '', c.note ?? ''].filter(Boolean).join('; ');
+        detail = extra ? `${SPEC_MATCHES_PHRASE} (${extra})` : SPEC_MATCHES_PHRASE;
+      } else if (c.state === 'drift') {
         const first = c.differences[0] ? formatDriftDetail(c.differences[0]) : 'Differs from rule';
         const extra = c.differences.length > 1 ? ` (+${c.differences.length - 1} more)` : '';
-        detail = `${first}${extra}${c.needsHuman ? ' · needs you' : ''}`;
+        const variantNote = c.variant ? `Checked as ${c.variant}; ` : '';
+        detail = `${variantNote}${first}${extra}${c.needsHuman ? ' · needs you' : ''}`;
       } else if (c.state === 'excused') {
         detail = c.excuse ? `${c.excuse.reason} (${c.excuse.role})` : 'Excused';
       } else if (c.reason === 'width-not-checked') {
@@ -483,6 +487,7 @@ export function formatSpecReport(
       const humanNote = c.needsHuman ? ' · needs you (2 fix rounds reached)' : '';
       lines.push('', `### ${c.name} (\`${c.selector}\`)${humanNote}`);
       if (c.ruleFile) lines.push(`- Rule: \`${c.ruleFile}\`${originNote}`);
+      if (c.variant) lines.push(`- Variant: Checked as ${c.variant}`);
       if (c.note) lines.push(`- Note: ${c.note}`);
       for (const d of c.differences) {
         lines.push(`- ${formatDriftDetail(d)}`);

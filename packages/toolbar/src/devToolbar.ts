@@ -301,6 +301,15 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         const figmaMatch = figmaByRule.get(f.file);
         const mdOrigin = /^origin:\s*([a-z-]+)\b/m.exec(markdown)?.[1];
         const isFigma = Boolean(figmaMatch) || mdOrigin === 'figma' || (!mdOrigin && /^figma-com\./i.test(f.file));
+        const variantBindings = isFigma
+          ? Object.values(figmaSnap?.layers ?? {})
+              .filter(l => l.match?.rule === f.file && l.status === 'matched' && l.match.code?.selector)
+              .map(l => ({
+                fileKey: l.fileKey,
+                nodeId: l.nodeId,
+                selector: l.match!.code!.selector!
+              }))
+          : [];
         out.push({
           file: f.file,
           name: f.name || f.file,
@@ -313,6 +322,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
               ...(figmaMatch.selector ? { figmaSelector: figmaMatch.selector } : {}),
               ...(figmaMatch.component && !/^[.#\[]|[>+~:]|\s/.test(figmaMatch.component) ? { figmaComponent: figmaMatch.component } : {})
             } : {}),
+            ...(variantBindings.length ? { variantBindings } : {}),
             ...(unconfirmedTokens.length ? { unconfirmedTokens } : {})
           } : mdOrigin ? { origin: mdOrigin as SpecRuleFile['origin'] } : {})
         });

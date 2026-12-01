@@ -425,4 +425,94 @@ ${anatomyLines.join('\n')}
     expect(capturedRes.differences.some(d => d.property === 'part' && d.part === 'title')).toBe(true);
     expect(capturedRes.differences.some(d => d.comment.includes('Structure differs'))).toBe(false);
   });
+
+  it('checks Figma Variants by bound layer or fewest differences (base row wins ties), includes child-part overrides, and names rows from distinct layer names', async () => {
+    const { normalizeFigmaPayload } = await import('../src/figma/normalize.js');
+    const FILE_KEY = 'AbCdEfGhIjKlMnOpQrStUv12';
+    const makeCardNode = (id: string, name: string, bg: { r: number; g: number; b: number; a: number }, textHex: { r: number; g: number; b: number; a: number }, compact = false) => ([
+      {
+        id,
+        parentId: '30:1',
+        name,
+        type: 'INSTANCE' as const,
+        component: { id: '30:100', name: 'Metric Card', remote: false },
+        layout: {
+          mode: 'VERTICAL' as const,
+          gap: compact ? 40 : 0,
+          primaryAlign: compact ? 'MIN' : 'SPACE_BETWEEN',
+          counterAlign: 'MIN',
+          padding: [32, 32, 32, 32] as [number, number, number, number]
+        },
+        style: { fills: [{ type: 'SOLID' as const, color: bg }], radius: [24, 24, 24, 24] as [number, number, number, number] }
+      },
+      {
+        id: `${id}01`,
+        parentId: id,
+        name: 'Metric Value',
+        type: 'TEXT' as const,
+        style: { fills: [{ type: 'SOLID' as const, color: textHex }] },
+        text: { fontFamily: 'Source Serif Pro', fontSize: 48, fontWeight: 400 }
+      }
+    ]);
+    const normalized = normalizeFigmaPayload({
+      figma: { fileKey: FILE_KEY, frameNodeId: '30:1', fileLabel: 'Metrics UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '30:1', name: 'Metrics', type: 'FRAME' },
+        ...makeCardNode('30:9', 'Tall Forest', { r: 225 / 255, g: 234 / 255, b: 228 / 255, a: 1 }, { r: 38 / 255, g: 55 / 255, b: 44 / 255, a: 1 }, false),
+        ...makeCardNode('30:15', 'Compact Moss', { r: 235 / 255, g: 240 / 255, b: 227 / 255, a: 1 }, { r: 20 / 255, g: 83 / 255, b: 45 / 255, a: 1 }, true),
+        ...makeCardNode('30:20', 'Tall Slate', { r: 248 / 255, g: 250 / 255, b: 252 / 255, a: 1 }, { r: 38 / 255, g: 55 / 255, b: 44 / 255, a: 1 }, false)
+      ],
+      variables: []
+    }, { date: '2026-12-01' });
+
+    const cardItem = normalized.components.find(c => c.layerKey.includes('30:100'))!;
+    // Distinct layer names become variant row slugs instead of variant-2, and child-part color override is recorded
+    expect(cardItem.capture.variants?.map(v => v.name)).toEqual(['tall-forest', 'compact-moss', 'tall-slate']);
+    const md = formatCapture(cardItem.capture, { units: 'px', colors: 'hex' });
+    expect(md).toContain('metric-value color #14532d');
+    const designSpec = spec(md);
+
+    const mkBuilt = (styles: string, valColor: string) => spec(`---
+name: metric-card
+scope: component
+type: card
+source: http://127.0.0.1:3000/
+captured: 2026-12-01
+method: measured
+---
+
+## Tokens
+- None.
+
+## Anatomy
+- container — article: ${styles}
+- description — p: color ${valColor}, font-family "Source Serif Pro", font-size 48px, font-weight 400
+
+## States
+| State | Changes |
+| --- | --- |
+
+## Motion
+- None.
+`);
+
+    // 1. Unbound Compact Moss card (including child-part text color change) matches Compact Moss with 0 diffs
+    const builtMoss = mkBuilt('display flex, flex-direction column, gap 40px, justify-content flex-start, align-items flex-start, padding 32px, background-color #ebf0e3, border-radius 24px', '#14532d');
+    const resMoss = checkComponent(designSpec, builtMoss);
+    expect(resMoss.variant).toBe('compact-moss');
+    expect(resMoss.differences).toEqual([]);
+
+    // 2. Real difference on an unbound card is never hidden by switching to another variant
+    const builtBadBg = mkBuilt('display flex, flex-direction column, justify-content space-between, align-items flex-start, padding 32px, background-color #ffffff, border-radius 24px', '#26372c');
+    const resTie = checkComponent(designSpec, builtBadBg);
+    expect(resTie.variant).toBe('tall-forest'); // tie between tall-forest (1 diff) and tall-slate (1 diff) -> base row wins
+    expect(resTie.differences.some(d => d.property === 'background-color')).toBe(true);
+
+    // 3. Bound to a specific Figma layer (30:15 Compact Moss) checks against that row strictly
+    const builtWrongVariant = mkBuilt('display flex, flex-direction column, justify-content space-between, align-items flex-start, padding 32px, background-color #e1eae4, border-radius 24px', '#26372c');
+    const resBound = checkComponent(designSpec, builtWrongVariant, { variantLayer: { fileKey: FILE_KEY, nodeId: '30:15' } });
+    expect(resBound.variant).toBe('compact-moss');
+    expect(resBound.differences.length).toBeGreaterThan(0);
+  });
 });

@@ -314,11 +314,21 @@ function spacingSystem(c: SpacingSystem, s: CaptureSettings): string[] {
   ];
 }
 
-/** Colors by property name; every other value goes through the length formatter (keywords pass unchanged). */
-const kindOf = (property: string): Kind =>
-  (/color$|^fill$|^stroke$/.test(property) ? 'color' : property === 'transform' ? 'transform' : property === 'box-shadow' ? 'shadow' : 'length');
-const styleText = (property: string, v: CapturedValue, s: CaptureSettings) =>
-  `${property} ${show(v, kindOf(property), s, property)}${v.token ? ` (${code(v.token)})` : v.authored && v.authored !== v.computed && v.authored !== show(v, kindOf(property), s, property) ? ` (${code(withoutUrls(v.authored))})` : ''}`;
+/** Colors by property name (with optional part prefix); every other value goes through the length formatter (keywords pass unchanged). */
+const kindOf = (property: string): Kind => {
+  const baseProp = property.includes(' ') ? property.slice(property.lastIndexOf(' ') + 1) : property;
+  return /color$|^fill$|^stroke$/.test(baseProp)
+    ? 'color'
+    : baseProp === 'transform'
+      ? 'transform'
+      : baseProp === 'box-shadow'
+        ? 'shadow'
+        : 'length';
+};
+const styleText = (property: string, v: CapturedValue, s: CaptureSettings) => {
+  const baseProp = property.includes(' ') ? property.slice(property.lastIndexOf(' ') + 1) : property;
+  return `${property} ${show(v, kindOf(property), s, baseProp)}${v.token ? ` (${code(v.token)})` : v.authored && v.authored !== v.computed && v.authored !== show(v, kindOf(property), s, baseProp) ? ` (${code(withoutUrls(v.authored))})` : ''}`;
+};
 
 const STATE_SOURCE: Readonly<Record<string, string>> = {
   forced: 'browser, state forced', rules: 'stylesheet rules', attribute: 'disabled attribute', pointer: 'browser, pointer moved onto it', manual: 'captured by hand'

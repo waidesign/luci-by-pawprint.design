@@ -12,6 +12,15 @@ export type ComponentStateName = (typeof COMPONENT_STATES)[number];
 
 /** One property of a part as the file writes it: the value with the user's unit and color settings, and its token. */
 export interface SpecStyle { property: string; value: string; token?: string }
+export interface SpecVariantStyle extends SpecStyle { part: string }
+export interface SpecVariant {
+  name: string;
+  count: number;
+  styles: SpecVariantStyle[];
+  fileKey?: string;
+  nodeId?: string;
+  example?: string;
+}
 export interface SpecPart { part: string; element: string; optional: boolean; styles: SpecStyle[] }
 export interface SpecChange { part: string; property: string; from: string; to: string; token?: string }
 /**
@@ -33,6 +42,7 @@ export interface ComponentSpec {
   states: SpecState[];
   motion: SpecMotion[];
   accessibility: SpecCheck[];
+  variants?: SpecVariant[];
 }
 
 /**
@@ -192,6 +202,52 @@ function readAccessibility(section: string | undefined): SpecCheck[] {
   });
 }
 
+function readVariantStyles(text: string, parts: ReadonlySet<string>): SpecVariantStyle[] {
+  const clean = text.trim();
+  if (!clean || /^same styles$/i.test(clean)) return [];
+  const entries: { part: string; raw: string }[] = [];
+  for (const piece of splitTop(clean, ', ')) {
+    const trimmed = piece.trim();
+    const two = /^([a-z0-9-]+)\s+([a-z][a-z-]*)\s+\S/i.exec(trimmed);
+    const one = /^([a-z][a-z-]*)\s+\S/.exec(trimmed);
+    if (one && isProperty(one[1]!)) {
+      entries.push({ part: 'container', raw: trimmed });
+    } else if (two && (parts.has(two[1]!) || !isProperty(two[1]!)) && isProperty(two[2]!)) {
+      entries.push({ part: two[1]!, raw: trimmed.slice(two[1]!.length).trim() });
+    } else if (entries.length > 0) {
+      entries[entries.length - 1]!.raw += `, ${piece}`;
+    }
+  }
+  return entries.flatMap(({ part, raw }) => {
+    const m = /^([a-z][a-z-]*) (.*)$/.exec(raw);
+    return m ? [{ part, property: m[1]!, ...readValue(m[2]!) }] : [];
+  });
+}
+
+function readVariants(section: string | undefined, parts: ReadonlySet<string>): SpecVariant[] | undefined {
+  if (!section) return undefined;
+  const rows = tableRows(section);
+  if (rows.length === 0) return undefined;
+  const out: SpecVariant[] = [];
+  for (const [name = '', uses = '1', diffText = '', exampleCell = ''] of rows) {
+    if (!name.trim()) continue;
+    const example = unquote(exampleCell.trim()) || undefined;
+    const figmaLink = example ? /https:\/\/www\.figma\.com\/design\/([^/?#]+)\?[^#]*\bnode-id=([^&#]+)/i.exec(example) : null;
+    const fileKey = figmaLink?.[1];
+    const nodeId = figmaLink?.[2] ? decodeURIComponent(figmaLink[2]).replace(/-/g, ':') : undefined;
+    const count = parseInt(uses, 10);
+    out.push({
+      name: name.trim(),
+      count: Number.isFinite(count) && count > 0 ? count : 1,
+      styles: readVariantStyles(diffText, parts),
+      ...(fileKey ? { fileKey } : {}),
+      ...(nodeId ? { nodeId } : {}),
+      ...(example ? { example } : {})
+    });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 /** Read a component file (scope component). Other scopes say what to pick instead. */
 export function readComponentFile(text: string): ParseResult<ComponentSpec> {
   const parsed = parseCapture(text.replace(/^﻿/, '').replace(/\r\n/g, '\n'));
@@ -204,6 +260,7 @@ export function readComponentFile(text: string): ParseResult<ComponentSpec> {
   if (!parts.length) return fail(`"${meta.name}" has no parts under Anatomy.`);
   const names = new Set(parts.map(p => p.part));
   const tokens = tableRows(sections['Tokens'] ?? '').flatMap(([token = '', value = '']) => (/^`--[\w-]+`$/.test(token) ? [{ token: unquote(token), value }] : []));
+  const variants = readVariants(sections['Variants'], names);
   return ok({
     meta: meta as ComponentSpec['meta'],
     ...(sections['Your instructions'] ? { instructions: sections['Your instructions'] } : {}),
@@ -211,6 +268,7 @@ export function readComponentFile(text: string): ParseResult<ComponentSpec> {
     parts,
     states: readStates(sections['States'] ?? '', names),
     motion: readMotion(sections['Motion'] ?? ''),
-    accessibility: readAccessibility(sections['Accessibility'])
+    accessibility: readAccessibility(sections['Accessibility']),
+    ...(variants ? { variants } : {})
   });
 }

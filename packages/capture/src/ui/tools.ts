@@ -198,7 +198,13 @@ export type CheckOutcome =
  * included), write it as a file, read both files back and compare them. The built side is written
  * in px and hex; the design can use any unit and color setting.
  */
-export async function checkAgainst(live: LiveSnapshot, entry: ElementSnapshot, design: DesignChoice, readForced?: ForcedStatesReader): Promise<CheckOutcome> {
+export async function checkAgainst(
+  live: LiveSnapshot,
+  entry: ElementSnapshot,
+  design: DesignChoice,
+  readForced?: ForcedStatesReader,
+  options?: { variantLayer?: { fileKey?: string; nodeId: string } }
+): Promise<CheckOutcome> {
   const want = readComponentFile(design.markdown);
   if (!want.ok) return { ok: false, message: want.error };
   const { states, note } = await readComponentStates(live, entry, readForced);
@@ -207,7 +213,11 @@ export async function checkAgainst(live: LiveSnapshot, entry: ElementSnapshot, d
   const have = readComponentFile(r.output.markdown);
   if (!have.ok) return { ok: false, message: `Luci could not read its own capture of the built component: ${have.error}` };
   // rem in the design file means rem on this page (B-27)
-  const result = checkComponent(want.value, have.value, { knownTokens: Object.keys(live.snapshot.customProperties), rootFontSize: live.snapshot.rootFontSize || 16 });
+  const result = checkComponent(want.value, have.value, {
+    knownTokens: Object.keys(live.snapshot.customProperties),
+    rootFontSize: live.snapshot.rootFontSize || 16,
+    ...(options?.variantLayer ? { variantLayer: options.variantLayer } : {})
+  });
   return { ok: true, result, design: want.value, built: r.output, note };
 }
 

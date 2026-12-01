@@ -7,7 +7,7 @@
  */
 import { z } from 'zod';
 import { colorKey, isNothingStyleValue } from './values.js';
-import type { ComponentSpec, SpecChange, SpecCheck, SpecMotion, SpecPart, SpecState, SpecStyle, ComponentStateName } from './read.js';
+import type { ComponentSpec, SpecChange, SpecCheck, SpecMotion, SpecPart, SpecState, SpecStyle, SpecVariant, ComponentStateName } from './read.js';
 
 export const CHECK_KINDS = ['style', 'token', 'part', 'state', 'motion', 'accessibility'] as const;
 export type CheckKind = (typeof CHECK_KINDS)[number];
@@ -33,6 +33,8 @@ export interface CheckDifference {
 export interface CheckResult {
   /** The design's name and source, as its file says. */
   design: { name: string; type: string; source: string };
+  /** Variant row label from `## Variants` that this component was checked against, if any. */
+  variant?: string;
   /** Every value compared that matched ("container background-color", "hover: container background-color"). */
   matches: string[];
   differences: CheckDifference[];
@@ -50,6 +52,8 @@ export interface CheckOptions {
   knownTokens?: readonly string[];
   /** When true, accessibility levels are compared strictly symmetrically (for compareComponentFiles). */
   symmetricAccessibility?: boolean;
+  /** Bound Figma layer `{ fileKey, nodeId }` to match its exact `## Variants` row when checking one instance. */
+  variantLayer?: { fileKey?: string; nodeId: string };
 }
 
 /** Tokens of a value at the top level: words and commas, with function calls kept whole. */
@@ -476,8 +480,38 @@ export function pairPartsByPositionAndKind<D extends PartLike, B extends PartLik
   return { pairs, unmatchedDesign, unmatchedBuilt };
 }
 
-/** Compare a built component (its file, read) with its design file (read). */
-export function checkComponent(design: ComponentSpec, built: ComponentSpec, options: CheckOptions = {}): CheckResult {
+function applyVariantToSpec(design: ComponentSpec, variant: SpecVariant): ComponentSpec {
+  if (variant.styles.length === 0) return design;
+  const parts = design.parts.map(p => ({ ...p, styles: p.styles.map(s => ({ ...s })) }));
+  for (const override of variant.styles) {
+    const target = parts.find(p => p.part === override.part);
+    if (!target) continue;
+    const idx = target.styles.findIndex(s => s.property === override.property);
+    const nextStyle: SpecStyle = {
+      property: override.property,
+      value: override.value,
+      ...(override.token ? { token: override.token } : {})
+    };
+    if (idx >= 0) target.styles[idx] = nextStyle;
+    else target.styles.push(nextStyle);
+  }
+  return { ...design, parts };
+}
+
+function normFigmaNodeId(id: string): string {
+  const m = /^I([^;]+);(.*)$/.exec(id.trim());
+  const clean = m ? m[1]! : id.trim();
+  return clean.replace(/-/g, ':');
+}
+
+function variantMatchesLayer(variant: SpecVariant, layer: { fileKey?: string; nodeId: string }): boolean {
+  if (!variant.nodeId) return false;
+  if (layer.fileKey && variant.fileKey && variant.fileKey !== layer.fileKey) return false;
+  return normFigmaNodeId(variant.nodeId) === normFigmaNodeId(layer.nodeId)
+    || variant.nodeId.replace(/-/g, ':') === layer.nodeId.replace(/-/g, ':');
+}
+
+function checkComponentSingle(design: ComponentSpec, built: ComponentSpec, options: CheckOptions = {}): CheckResult {
   const out: CheckResult = { design: { name: design.meta.name, type: design.meta.type, source: design.meta.source }, matches: [], differences: [] };
   const isFigma = design.meta.origin === 'figma';
   const both = new Set<string>();
@@ -529,8 +563,45 @@ export function checkComponent(design: ComponentSpec, built: ComponentSpec, opti
   for (const want of design.states) compareState(want, built.states.find(s => s.state === want.state), both, options, out);
   compareMotion(design.motion, built.motion, both, options, out);
   compareAccessibility(design.accessibility, built.accessibility, out, options.symmetricAccessibility);
-  // Note: "## Variants" sections on imported Figma rules are intentionally left unchecked in v0.8.
   return out;
+}
+
+/** Compare a built component (its file, read) with its design file (read). */
+export function checkComponent(design: ComponentSpec, built: ComponentSpec, options: CheckOptions = {}): CheckResult {
+  const isFigma = design.meta.origin === 'figma';
+  const variants = isFigma ? design.variants : undefined;
+  if (!variants || variants.length === 0) {
+    return checkComponentSingle(design, built, options);
+  }
+
+  if (options.variantLayer) {
+    const bound = variants.find(v => variantMatchesLayer(v, options.variantLayer!));
+    if (bound) {
+      return {
+        ...checkComponentSingle(applyVariantToSpec(design, bound), built, options),
+        variant: bound.name
+      };
+    }
+  }
+
+  const baseIdx = Math.max(0, variants.findIndex(v => v.styles.length === 0));
+  let bestIdx = baseIdx;
+  let bestRes = checkComponentSingle(applyVariantToSpec(design, variants[baseIdx]!), built, options);
+
+  for (let i = 0; i < variants.length; i++) {
+    if (i === baseIdx) continue;
+    const res = checkComponentSingle(applyVariantToSpec(design, variants[i]!), built, options);
+    // Strict fewer differences wins; on a tie, the base row wins (closest match, never hide real differences)
+    if (res.differences.length < bestRes.differences.length) {
+      bestIdx = i;
+      bestRes = res;
+    }
+  }
+
+  return {
+    ...bestRes,
+    variant: variants[bestIdx]!.name
+  };
 }
 
 /**
