@@ -1074,6 +1074,11 @@ None.
         <section class="footer-notes">
           <div class="card">Footer card</div>
         </section>
+        <section class="metrics-section">
+          <div class="metrics-section__intro">Intro BEM</div>
+          <article class="metric-card metric-card--tall metric-card--forest">Metric 1</article>
+          <article class="metric-card metric-card--compact metric-card--moss">Metric 2</article>
+        </section>
       </main>
     `);
     await page.addScriptTag({ content: bundle });
@@ -1094,6 +1099,10 @@ None.
       const semClassEl = document.querySelector('.intro-content')!;
       const scopedCardEl = document.querySelector('.pricing .card')!;
       const bareEl = document.querySelector('.Card_root__d3e4f')!;
+      const bemIntroEl = document.querySelector('.metrics-section__intro')!;
+      const metric1El = document.querySelector('.metric-card--forest')!;
+      function MetricCard() {}
+      (metric1El as unknown as Record<string, unknown>).__reactFiber$test = { type: 'article', return: { type: MetricCard, return: null } };
 
       const picks = {
         dataComp: api.stableMatchForElement(dataCompEl, document),
@@ -1101,7 +1110,9 @@ None.
         semClass: api.stableMatchForElement(semClassEl, document),
         reactUtility: api.stableMatchForElement(reactEl, document),
         scopedCard: api.stableMatchForElement(scopedCardEl, document),
-        bareFallback: api.stableMatchForElement(bareEl, document)
+        bareFallback: api.stableMatchForElement(bareEl, document),
+        bemIntro: api.stableMatchForElement(bemIntroEl, document),
+        metricCardShared: api.stableMatchForElement(metric1El, document)
       };
 
       // Reorder siblings inside .pricing: move testIdEl, semClassEl, and reactEl to the top & prepend a new <div>
@@ -1162,6 +1173,8 @@ None.
     expect(out.picks.reactUtility).toEqual({ component: 'UtilityCard' });
     expect(out.picks.scopedCard).toEqual({ selector: '.pricing .card' });
     expect(out.picks.bareFallback.selector).toContain('nth-of-type');
+    expect(out.picks.bemIntro).toEqual({ selector: '.metrics-section__intro' });
+    expect(out.picks.metricCardShared).toEqual({ component: 'MetricCard', selector: '.metric-card' });
 
     expect(out.afterReorder.testId).toBe('figma-com.component.intro.design.md');
     expect(out.afterReorder.semClass).toBe('figma-com.component.intro-content.design.md');

@@ -331,10 +331,22 @@ const LANDMARK_TAGS = new Set(['header', 'footer', 'nav', 'main', 'aside']);
 const GENERIC_CONTAINER_TAGS = new Set(['div', 'span']);
 
 function looksHashedToken(value: string): boolean {
-  if (/(?:__[A-Za-z0-9_-]{4,}|_[a-z0-9]{5,}$|^(?:css|sc|emotion|svelte|astro|jsx|styled)-[a-z0-9_-]+$)/i.test(value)) {
+  if (/^(?:css|sc|emotion|svelte|astro|jsx|styled)-[a-z0-9_-]+$/i.test(value)) {
     return true;
   }
   if (/^[0-9a-f]{7,}$/i.test(value)) return true;
+  // CSS-module suffixes like Card_root__a1b2c or foo_bar_a1b2c (not BEM block__element like metrics-section__intro)
+  const dunderAt = value.lastIndexOf('__');
+  if (dunderAt > 0) {
+    const tail = value.slice(dunderAt + 2);
+    const hasDigitOrMixed = /\d/.test(tail) || (/[a-z]/.test(tail) && /[A-Z]/.test(tail));
+    const headLooksCssModule = /^[A-Z][A-Za-z0-9]*_[A-Za-z0-9_]+$/.test(value.slice(0, dunderAt));
+    if (tail.length >= 4 && (hasDigitOrMixed || headLooksCssModule)) return true;
+    return false;
+  }
+  if (/_(?=[A-Za-z0-9]{5,}$)(?=.*\d|.*[A-Z].*[a-z])[A-Za-z0-9]{5,}$/.test(value)) {
+    return true;
+  }
   return /\d{3,}|[a-z]+[A-Z0-9][a-zA-Z0-9]{4,}/.test(value) && /\d/.test(value);
 }
 
@@ -405,7 +417,7 @@ function stableAncestorTokens(el: Element, root: Document | ShadowRoot): string[
 function stableSelectorInner(
   el: Element,
   root: Document | ShadowRoot,
-  opts: { allowAncestorTag: boolean }
+  opts: { allowAncestorTag: boolean; componentName?: string }
 ): { selector?: string; isStable: boolean } {
   const isUnique = (sel: string) => {
     const found = queryMatches(root, sel);
@@ -450,17 +462,37 @@ function stableSelectorInner(
   const classes = Array.from(el.classList).filter(isSemanticClass);
   const tag = el.tagName.toLowerCase();
   if (classes.length > 0) {
-    for (const cls of classes) {
+    const normComp = opts.componentName ? normalizeName(opts.componentName).replace(/\s+/g, '') : '';
+    const isModifier = (cls: string) => cls.includes('--');
+    const matchesAllCopies = (cls: string) => {
+      const m = queryMatches(root, `.${cls}`);
+      return m.length > 1 && m.includes(el);
+    };
+    if (opts.componentName) {
+      const sharedNonModifiers = classes.filter(c => !isModifier(c) && matchesAllCopies(c));
+      if (sharedNonModifiers.length > 0) {
+        const compMatch = normComp
+          ? sharedNonModifiers.find(c => normalizeName(c).replace(/\s+/g, '') === normComp)
+          : undefined;
+        return { selector: `.${compMatch ?? sharedNonModifiers[0]}`, isStable: true };
+      }
+    }
+
+    const preferredOrder = [
+      ...classes.filter(c => !isModifier(c)),
+      ...classes.filter(isModifier)
+    ];
+    for (const cls of preferredOrder) {
       if (isUnique(`.${cls}`)) return { selector: `.${cls}`, isStable: true };
     }
-    if (classes.length >= 2) {
-      const combo = `.${classes[0]}.${classes[1]}`;
+    if (preferredOrder.length >= 2) {
+      const combo = `.${preferredOrder[0]}.${preferredOrder[1]}`;
       if (isUnique(combo)) return { selector: combo, isStable: true };
     }
-    for (const cls of classes) {
+    for (const cls of preferredOrder) {
       if (isUnique(`${tag}.${cls}`)) return { selector: `${tag}.${cls}`, isStable: true };
     }
-    const base = `.${classes[0]}`;
+    const base = `.${preferredOrder[0]}`;
     const baseFound = queryMatches(root, base);
     if (baseFound.includes(el)) {
       let best = base;
@@ -507,7 +539,7 @@ export function stableMatchForElement(
   if (root !== elRoot && elRoot !== el.ownerDocument && 'host' in elRoot && elRoot.host) {
     const host = elRoot.host as Element;
     const hostMatch = stableMatchForElement(host, root);
-    const innerSel = stableSelectorInner(el, elRoot as ShadowRoot, { allowAncestorTag: !component });
+    const innerSel = stableSelectorInner(el, elRoot as ShadowRoot, { allowAncestorTag: !component, componentName: component });
     if (innerSel.isStable && innerSel.selector) {
       const hostPart = hostMatch.selector ?? selectorFor(host, root);
       return {
@@ -519,7 +551,7 @@ export function stableMatchForElement(
     return { selector: selectorFor(el, root) };
   }
 
-  const selRes = stableSelectorInner(el, root, { allowAncestorTag: !component });
+  const selRes = stableSelectorInner(el, root, { allowAncestorTag: !component, componentName: component });
   if (selRes.isStable && selRes.selector) {
     return {
       ...(component ? { component } : {}),
