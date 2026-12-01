@@ -356,13 +356,13 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       await page.locator('[data-part="on-spec-pill"]').click();
 
       // 1. "Remove rule" with confirmation removes the rule file and its rules-meta entry
-      const existingRow = page.locator('[data-part="on-spec-row"]', { hasText: 'primary-cta' }).first();
+      const existingRow = page.locator('[data-part="on-spec-row"]', { hasText: 'Cta' }).first();
       await existingRow.waitFor();
       expect(await existingRow.locator('[data-action="remove-rule-open"]').textContent()).toBe('Remove rule');
       await existingRow.locator('[data-action="remove-rule-open"]').click();
       const confirmBox = existingRow.locator('[data-part="remove-rule-confirm-box"]');
       await confirmBox.waitFor();
-      expect(await confirmBox.textContent()).toContain('Remove this rule? Luci stops checking primary-cta against it.');
+      expect(await confirmBox.textContent()).toContain('Remove this rule? Luci stops checking Cta against it.');
       expect(await existingRow.locator('[data-action="remove-rule-confirm"]').textContent()).toBe('Remove rule');
 
       // Cancel keeps the rule intact

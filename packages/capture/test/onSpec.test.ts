@@ -149,22 +149,33 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
     await page.setContent(`
       <header><a href="/">Luci</a><nav aria-label="Main navigation"><a>Devtool</a><a>Docs</a></nav><button>Get started</button></header>
       <a class="card"><h3>On spec &amp; agent gate</h3><p>Long body description here</p><span>See On spec</span></a>
+      <article id="react-metric"><h3>99.9%</h3><p>Uptime this quarter</p></article>
+      <article id="attr-card" data-component="PricingCard"><h3>Pro</h3><p>$29/mo</p></article>
       <footer><p>Get local-first design control experience</p><a>Privacy</a></footer>
     `);
     await page.addScriptTag({ content: bundle });
     const names = await page.evaluate(() => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const api = (window as any).LuciCapture;
+      function MetricCard() {}
+      const reactMetric = document.querySelector('#react-metric')!;
+      (reactMetric as unknown as Record<string, unknown>).__reactFiber$test = {
+        type: 'article',
+        return: { type: MetricCard, return: null }
+      };
       const live = api.liveSnapshot(document);
-      const forSel = (sel: string) => {
+      const forSel = (sel: string, ruleName: string | null = null, figmaComp: string | null = null) => {
         const el = document.querySelector(sel)!;
         const entry = live.entryFor(el);
-        return api.displayNameForElement(el, entry, null);
+        return api.displayNameForElement(el, entry, ruleName, figmaComp);
       };
       return {
         header: forSel('header'),
         nav: forSel('nav'),
         card: forSel('a.card'),
+        reactMetric: forSel('#react-metric'),
+        reactMetricWithRuleSlug: forSel('#react-metric', 'metric-card', 'MetricCard'),
+        attrCard: forSel('#attr-card', 'pricing-card'),
         footer: forSel('footer')
       };
     });
@@ -173,6 +184,9 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
       header: 'Header',
       nav: 'Main navigation',
       card: 'On spec & agent gate',
+      reactMetric: 'MetricCard',
+      reactMetricWithRuleSlug: 'MetricCard',
+      attrCard: 'PricingCard',
       footer: 'Footer'
     });
   });
@@ -938,6 +952,7 @@ None.
 
     const metricVerdicts = verdicts.filter((v: { ruleFile: string | null }) => v.ruleFile === '.luci/design/figma-com.component.metric-card.design.md');
     expect(metricVerdicts).toHaveLength(4);
+    expect(metricVerdicts.every((v: { name: string }) => v.name === 'MetricCard')).toBe(true);
     expect(verdicts.some((v: { reason?: string; note?: string }) =>
       v.reason === 'ambiguous-rule' || v.note?.includes('More than one saved rule could match')
     )).toBe(false);

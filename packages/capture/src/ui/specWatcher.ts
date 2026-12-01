@@ -124,18 +124,24 @@ const LANDMARK_LABELS: Record<string, string> = {
 
 /**
  * Clean human-readable label for a live component in On spec lists and Spec reports.
- * Prefers saved rule name, explicit data-component / aria-label / aria-labelledby, then
- * landmark names (avoiding mashed-together child textContent on header/footer/nav),
- * then clean visible text (innerText when available, falling back to textContent).
+ * Prefers the component name (data-component, React/Vue component name, matched Figma
+ * component, or saved rule name), then aria-label / aria-labelledby / landmark names,
+ * falling back to heading or visible text only when there is no component name.
  */
 export function displayNameForElement(
   el: Element,
   entry: ElementSnapshot,
-  ruleName?: string | null
+  ruleName?: string | null,
+  figmaComponent?: string | null
 ): string {
+  const dataComp = el.getAttribute('data-component')?.trim();
+  if (dataComp) return dataComp;
+  const fwName = readNearestFrameworkComponentName(el)[0]?.trim();
+  if (fwName) return fwName;
+  if (figmaComponent?.trim()) return figmaComponent.trim();
   if (ruleName?.trim()) return ruleName.trim();
-  const explicit = el.getAttribute('data-component') || el.getAttribute('aria-label');
-  if (explicit?.trim()) return explicit.trim();
+  const ariaLabel = el.getAttribute('aria-label')?.trim();
+  if (ariaLabel) return ariaLabel;
   const labelledBy = el.getAttribute('aria-labelledby');
   if (labelledBy && el.ownerDocument) {
     const labelText = labelledBy
@@ -764,7 +770,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
         for (const item of dirty) {
           const { el, entry, id, match } = item;
           const prev = latestById.get(id);
-          const displayName = displayNameForElement(el, entry, match.rule?.name);
+          const displayName = displayNameForElement(el, entry, match.rule?.name, match.rule?.figmaComponent);
 
           if (!match.rule) {
             const reason: SpecVerdictReason = match.ambiguous ? 'ambiguous-rule' : 'missing-rule';
