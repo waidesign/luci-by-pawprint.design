@@ -122,11 +122,12 @@ const LANDMARK_LABELS: Record<string, string> = {
   aside: 'Aside'
 };
 
+const looksLikeSelector = (value: string): boolean => /^[.#\[]|[>+~:]|\s/.test(value.trim());
+
 /**
  * Clean human-readable label for a live component in On spec lists and Spec reports.
- * Prefers the component name (data-component, React/Vue component name, matched Figma
- * component, or saved rule name), then aria-label / aria-labelledby / landmark names,
- * falling back to heading or visible text only when there is no component name.
+ * Order: component name (data-component, React/Vue root, non-selector Figma component),
+ * then rule name, then aria-label / landmark / heading / text, then CSS selector.
  */
 export function displayNameForElement(
   el: Element,
@@ -138,7 +139,8 @@ export function displayNameForElement(
   if (dataComp) return dataComp;
   const fwName = readNearestFrameworkComponentName(el)[0]?.trim();
   if (fwName) return fwName;
-  if (figmaComponent?.trim()) return figmaComponent.trim();
+  const cleanFigmaComp = figmaComponent?.trim();
+  if (cleanFigmaComp && !looksLikeSelector(cleanFigmaComp)) return cleanFigmaComp;
   if (ruleName?.trim()) return ruleName.trim();
   const ariaLabel = el.getAttribute('aria-label')?.trim();
   if (ariaLabel) return ariaLabel;
@@ -163,7 +165,7 @@ export function displayNameForElement(
     : ((el as HTMLElement).innerText || el.textContent || '')
   ).trim().replace(/\s+/g, ' ');
   if (rawText) return rawText.slice(0, 40);
-  return componentType(entry);
+  return entry.selector || componentType(entry);
 }
 
 const normalizeName = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();

@@ -151,6 +151,8 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
       <a class="card"><h3>On spec &amp; agent gate</h3><p>Long body description here</p><span>See On spec</span></a>
       <article id="react-metric"><h3>99.9%</h3><p>Uptime this quarter</p></article>
       <article id="attr-card" data-component="PricingCard"><h3>Pro</h3><p>$29/mo</p></article>
+      <div id="intro-content"><h2>Trusted by teams</h2><p>Built cleanly.</p></div>
+      <div id="bare-div"></div>
       <footer><p>Get local-first design control experience</p><a>Privacy</a></footer>
     `);
     await page.addScriptTag({ content: bundle });
@@ -176,6 +178,8 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
         reactMetric: forSel('#react-metric'),
         reactMetricWithRuleSlug: forSel('#react-metric', 'metric-card', 'MetricCard'),
         attrCard: forSel('#attr-card', 'pricing-card'),
+        introRuleOverSelector: forSel('#intro-content', 'intro-content', 'section > div > div:nth-of-type(1)'),
+        bareFallbackSelector: forSel('#bare-div'),
         footer: forSel('footer')
       };
     });
@@ -187,6 +191,8 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
       reactMetric: 'MetricCard',
       reactMetricWithRuleSlug: 'MetricCard',
       attrCard: 'PricingCard',
+      introRuleOverSelector: 'intro-content',
+      bareFallbackSelector: '#bare-div',
       footer: 'Footer'
     });
   });

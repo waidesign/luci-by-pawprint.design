@@ -940,4 +940,41 @@ describe('FigmaStore', () => {
     fs.unlinkSync(path.join(dir, '.luci', 'figma', 'imports', `${FILE_KEY}-30-544.json`));
     expect(store.layerSizes()).toEqual({});
   });
+
+  it('never saves a CSS selector as code.component when answering Point at it or changing match', () => {
+    const dir = makeProject();
+    const store = new FigmaStore(dir);
+    const report = store.importFrame({
+      figma: { fileKey: FILE_KEY, frameNodeId: '30:1', fileLabel: 'Metrics UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '30:1', name: 'Metrics Section', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 24 } },
+        { id: '30:5', parentId: '30:1', name: 'Intro Content', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 12 } },
+        { id: '30:6', parentId: '30:5', name: 'Heading', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 32 } }
+      ],
+      variables: []
+    }, { now: '2026-12-01T10:00:00.000Z', role: 'Designer' });
+
+    const q = report.questions.find(x => x.kind === 'layer-match')!;
+    store.answerQuestion({
+      questionId: q.id,
+      optionId: 'point',
+      selector: '.metrics-section__intro',
+      customValue: '.metrics-section__intro',
+      role: 'Designer'
+    });
+    let entry = store.readLayers().layers[`node:${FILE_KEY}:30:5`];
+    expect(entry?.match?.code?.selector).toBe('.metrics-section__intro');
+    expect(entry?.match?.code?.component).toBeUndefined();
+
+    // Changing match to another CSS selector also leaves code.component undefined
+    store.changeLayerMatch({
+      layerKey: `node:${FILE_KEY}:30:5`,
+      selector: 'section > div > div:nth-of-type(1)',
+      role: 'Designer'
+    });
+    entry = store.readLayers().layers[`node:${FILE_KEY}:30:5`];
+    expect(entry?.match?.code?.selector).toBe('section > div > div:nth-of-type(1)');
+    expect(entry?.match?.code?.component).toBeUndefined();
+  });
 });

@@ -311,7 +311,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
             ...(figmaMatch ? {
               figmaStatus: figmaMatch.status,
               ...(figmaMatch.selector ? { figmaSelector: figmaMatch.selector } : {}),
-              ...(figmaMatch.component ? { figmaComponent: figmaMatch.component } : {})
+              ...(figmaMatch.component && !/^[.#\[]|[>+~:]|\s/.test(figmaMatch.component) ? { figmaComponent: figmaMatch.component } : {})
             } : {}),
             ...(unconfirmedTokens.length ? { unconfirmedTokens } : {})
           } : mdOrigin ? { origin: mdOrigin as SpecRuleFile['origin'] } : {})

@@ -1010,17 +1010,37 @@ export class FigmaStore {
           }
         } else {
           const opt = q.options.find(o => o.id === input.optionId);
-          const component = input.component ?? input.customValue ?? input.selector ?? opt?.value ?? opt?.label;
-          if (!component?.trim()) throw new FigmaError('Choose a component, selector, Not built yet, or Skip.');
+          const looksLikeSel = (s: string) => /^[.#\[]|[>+~:]|\s/.test(s);
+          const rawCustom = input.customValue?.trim();
+          const rawComp = input.component?.trim();
+          let resolvedSelector = input.selector?.trim();
+          let resolvedComponent = rawComp && !looksLikeSel(rawComp)
+            ? rawComp
+            : (rawComp && looksLikeSel(rawComp) && !resolvedSelector ? (resolvedSelector = rawComp, undefined) : undefined);
+          if (!resolvedComponent && rawCustom && input.optionId !== 'point') {
+            if (looksLikeSel(rawCustom)) {
+              resolvedSelector ??= rawCustom;
+            } else {
+              resolvedComponent = rawCustom;
+            }
+          }
+          if (!resolvedComponent && !resolvedSelector && opt) {
+            const optVal = (opt.value ?? opt.label).trim();
+            if (optVal && looksLikeSel(optVal)) resolvedSelector = optVal;
+            else if (optVal) resolvedComponent = optVal;
+          }
+          if (!resolvedComponent && !resolvedSelector) {
+            throw new FigmaError('Choose a component, selector, Not built yet, or Skip.');
+          }
           const sharedRule = layer.match?.rule ?? figmaCaptureFileName('component', 'component');
           for (const [mk, member] of groupMembers) {
             member.status = 'matched';
             member.match = {
               how: 'asked',
               code: {
-                component: component.trim(),
+                ...(resolvedComponent ? { component: resolvedComponent } : {}),
                 ...(input.file ? { file: input.file } : opt?.detail ? { file: opt.detail } : {}),
-                ...(input.selector ? { selector: input.selector } : {})
+                ...(resolvedSelector ? { selector: resolvedSelector } : {})
               },
               rule: sharedRule,
               confirmedByRole: role,
@@ -1030,9 +1050,9 @@ export class FigmaStore {
           }
           // Write selector into the design file when user pointed on page, or clear stale selector on component-only match
           if (sharedRule) {
-            if (input.selector) {
-              this.patchRuleFrontmatterSelector(sharedRule, input.selector);
-            } else if (input.component) {
+            if (resolvedSelector) {
+              this.patchRuleFrontmatterSelector(sharedRule, resolvedSelector);
+            } else if (resolvedComponent) {
               this.removeRuleFrontmatterSelector(sharedRule);
             }
           }
@@ -1229,8 +1249,12 @@ export class FigmaStore {
     const layersFile = this.readLayers();
     const layer = layersFile.layers[input.layerKey];
     if (!layer) throw new FigmaError(`Unknown Figma layer: ${input.layerKey}`);
-    const component = (input.component ?? layer.match?.code?.component ?? layer.label).trim();
-    const selector = input.selector?.trim();
+    const looksLikeSel = (s: string) => /^[.#\[]|[>+~:]|\s/.test(s);
+    const rawComp = input.component?.trim();
+    let selector = input.selector?.trim();
+    const component = rawComp
+      ? (looksLikeSel(rawComp) ? (selector ??= rawComp, undefined) : rawComp)
+      : (selector ? undefined : layer.match?.code?.component?.trim());
     const file = input.file?.trim();
     if (!component && !selector) {
       throw new FigmaError('Provide a component name or CSS selector.');
@@ -1246,7 +1270,7 @@ export class FigmaStore {
       member.match = {
         how: 'asked',
         code: {
-          component: component || selector!,
+          ...(component ? { component } : {}),
           ...(file ? { file } : (layer.match?.code?.file ? { file: layer.match.code.file } : {})),
           ...(selector ? { selector } : {})
         },
@@ -1258,7 +1282,7 @@ export class FigmaStore {
     this.writeLayers(layersFile);
     if (selector) {
       this.patchRuleFrontmatterSelector(ruleFile, selector);
-    } else if (input.component) {
+    } else if (component) {
       this.removeRuleFrontmatterSelector(ruleFile);
     }
     return layer;

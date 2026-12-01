@@ -216,7 +216,7 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
             optionId: 'point',
             ...(selector ? { selector } : {}),
             ...(component ? { component } : {}),
-            customValue: component || selector || '',
+            ...(component ? { customValue: component } : {}),
             role
           })
         : lKey
@@ -403,8 +403,7 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
                               questionId: q.id,
                               optionId: 'point',
                               ...(sel ? { selector: sel } : {}),
-                              ...(comp ? { component: comp } : {}),
-                              customValue: comp || sel || '',
+                              ...(comp ? { component: comp, customValue: comp } : {}),
                               role
                             });
                           },

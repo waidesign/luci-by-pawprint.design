@@ -391,10 +391,12 @@ export const figmaLayerEntrySchema = z.object({
   match: z.object({
     how: z.enum(FIGMA_MATCH_HOW),
     code: z.object({
-      component: z.string().min(1).max(200),
+      component: z.string().min(1).max(200).optional(),
       file: z.string().max(400).optional(),
       selector: z.string().max(500).optional()
-    }).strict().optional(),
+    }).strict().refine(v => Boolean(v.component || v.selector), {
+      message: 'Matched code requires a component name or CSS selector.'
+    }).optional(),
     rule: z.string().min(1).max(260),
     variant: z.string().max(120).optional(),
     confirmedByRole: z.enum(REVIEWER_ROLES),
