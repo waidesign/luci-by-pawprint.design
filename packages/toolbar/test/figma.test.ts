@@ -145,6 +145,13 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
 
       await page.locator('[data-part="figma-diff-section"]').waitFor();
       expect(await page.locator('[data-part="figma-summary-counts"]').textContent()).toBe('1 frame · 1 layer · 0 tokens');
+      // Diff cards show the change once (no repeated .fg-diff-values grey line), without quotes around values, and state affected components
+      expect(await page.locator('.fg-diff-values').count()).toBe(0);
+      const compChangeCard = page.locator('[data-group="components-changed"] [data-part="figma-diff-item"]').first();
+      const compChangeText = (await compChangeCard.textContent()) ?? '';
+      expect(compChangeText).toContain('24px -> 32px');
+      expect(compChangeText).not.toContain('"24px"');
+      expect(compChangeText).toContain('1 component affected');
       // Item 9: Section headings and diff group headings in panel have no leading icons
       expect(await page.locator('.fg-section-title svg').count()).toBe(0);
       expect(await page.locator('.fg-group-label svg').count()).toBe(0);

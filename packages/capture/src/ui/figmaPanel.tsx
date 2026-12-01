@@ -486,11 +486,6 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
                       )}
                     </div>
                     <p class="os-sub">{item.detail}</p>
-                    {item.before !== undefined && item.after !== undefined && (
-                      <p class="fg-diff-values">
-                        <code>{item.before}</code> -&gt; <code>{item.after}</code>
-                      </p>
-                    )}
                     {item.decision === 'pending' && item.group === 'needs-match' && (
                       <div class="os-actions" data-part="figma-needs-match-actions">
                         {(item.suggestions ?? []).map(s => (

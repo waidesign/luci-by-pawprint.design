@@ -7,7 +7,6 @@ import { formatVariableValue, normalizeFigmaPayload, selectComponentNodes } from
 import { scoreClosestOrphanLayers, scoreClosestOrphanTokens } from './match.js';
 import {
   layerIdentityKey,
-  quoteFigmaText,
   sanitizeFigmaLabel,
   tokenIdentityKey,
   type FigmaDiffGroup,
@@ -172,8 +171,8 @@ export function computeFigmaReimportDiff(
         items.push({
           id: `diff:tok-orphan:${tk}`,
           group: 'needs-match',
-          title: `Variable ${quoteFigmaText(prevEntry.label, 160)} is missing in Figma`,
-          detail: `${quoteFigmaText(prevEntry.label, 160)} (${quoteFigmaText(prevEntry.value, 120)}) was deleted or recreated in another collection. Components use the value only until matched.`,
+          title: `Variable ${sanitizeFigmaLabel(prevEntry.label, 160)} is missing in Figma`,
+          detail: `${sanitizeFigmaLabel(prevEntry.label, 160)} (${sanitizeFigmaLabel(prevEntry.value, 120)}) was deleted or recreated in another collection. Components use the value only until matched.`,
           targetKey: tk,
           before: prevEntry.value,
           suggestions,
@@ -207,7 +206,7 @@ export function computeFigmaReimportDiff(
       items.push({
         id: `diff:tok-rename:${tk}`,
         group: 'renamed',
-        title: `Renamed variable: ${quoteFigmaText(prevEntry.label, 160)} -> ${quoteFigmaText(nextLabel, 160)}`,
+        title: `Renamed variable: ${sanitizeFigmaLabel(prevEntry.label, 160)} -> ${nextLabel}`,
         detail: 'Same Figma variable ID; label updated without re-asking.',
         targetKey: tk,
         before: prevEntry.label,
@@ -224,8 +223,8 @@ export function computeFigmaReimportDiff(
         id: `diff:tok-ov:${tk}`,
         group: 'local-overrides',
         title: nowMatches
-          ? `Token ${quoteFigmaText(nextLabel, 160)}: Figma now matches your override (${quoteFigmaText(prevEntry.override.localValue, 120)}). Remove the label?`
-          : `Local override on token ${quoteFigmaText(nextLabel, 160)}: ${quoteFigmaText(prevEntry.override.localValue, 120)} (Figma: ${quoteFigmaText(nextVal, 120)})`,
+          ? `Token ${nextLabel}: Figma now matches your override (${sanitizeFigmaLabel(prevEntry.override.localValue, 120)}). Remove the label?`
+          : `Local override on token ${nextLabel}: ${sanitizeFigmaLabel(prevEntry.override.localValue, 120)} (Figma: ${sanitizeFigmaLabel(nextVal, 120)})`,
         detail: `${sanitizeFigmaLabel(prevEntry.override.reason, 400)} (${prevEntry.override.role}, ${prevEntry.override.at.slice(0, 10)})`,
         targetKey: tk,
         before: nextVal,
@@ -238,10 +237,10 @@ export function computeFigmaReimportDiff(
       items.push({
         id: `diff:tok-change:${tk}`,
         group: 'tokens-changed',
-        title: `${quoteFigmaText(nextLabel, 160)} ${quoteFigmaText(prevEntry.value, 120)} -> ${quoteFigmaText(nextVal, 120)}`,
+        title: `${nextLabel} ${sanitizeFigmaLabel(prevEntry.value, 120)} -> ${sanitizeFigmaLabel(nextVal, 120)}`,
         detail: affected.length
           ? `${affected.length} component${affected.length === 1 ? '' : 's'} affected (${affected.join(', ')}).`
-          : 'Token value updated in Figma.',
+          : '0 components affected.',
         targetKey: tk,
         before: prevEntry.value,
         after: nextVal,
@@ -259,8 +258,8 @@ export function computeFigmaReimportDiff(
       items.push({
         id: `diff:tok-new:${tk}`,
         group: 'new-in-figma',
-        title: `New variable: ${quoteFigmaText(label, 160)} (${quoteFigmaText(val, 120)})`,
-        detail: `New ${nextVar.type.toLowerCase()} variable in ${quoteFigmaText(collection, 160)}.`,
+        title: `New variable: ${label} (${sanitizeFigmaLabel(val, 120)})`,
+        detail: `New ${nextVar.type.toLowerCase()} variable in ${collection}.`,
         targetKey: tk,
         after: val,
         decision: 'pending'
@@ -285,7 +284,7 @@ export function computeFigmaReimportDiff(
       items.push({
         id: `diff:layer-orphan:${lk}`,
         group: 'needs-match',
-        title: `Needs a match: ${quoteFigmaText(layer.label)}`,
+        title: `Needs a match: ${sanitizeFigmaLabel(layer.label)}`,
         detail: 'Layer ID is no longer in this frame (deleted, duplicated, or detached). On spec shows No rule until confirmed.',
         targetKey: lk,
         ...(layer.match?.rule ? { ruleFile: layer.match.rule } : {}),
@@ -311,7 +310,7 @@ export function computeFigmaReimportDiff(
       items.push({
         id: `diff:layer-rename:${lk}`,
         group: 'renamed',
-        title: `Renamed: ${quoteFigmaText(layer.label)} -> ${quoteFigmaText(nextLabel)}`,
+        title: `Renamed: ${sanitizeFigmaLabel(layer.label)} -> ${nextLabel}`,
         detail: 'Same Figma ID; checks continue using the same rule.',
         targetKey: lk,
         ...(layer.match?.rule ? { ruleFile: layer.match.rule } : {}),
@@ -327,6 +326,7 @@ export function computeFigmaReimportDiff(
       const prevMap = new Map(prevComp.capture.anatomy[0]!.styles.map(s => [s.property, s.value.computed]));
       const nextMap = new Map(nextComp.capture.anatomy[0]!.styles.map(s => [s.property, s.value.computed]));
       const allProps = new Set([...prevMap.keys(), ...nextMap.keys()]);
+      const affectedName = layer.match?.code?.component ?? layer.match?.rule ?? nextLabel;
       for (const prop of allProps) {
         if (prop === 'width' || prop === 'height') continue;
         const before = prevMap.get(prop);
@@ -337,8 +337,8 @@ export function computeFigmaReimportDiff(
           items.push({
             id: `diff:comp:${lk}:${prop}`,
             group: 'components-changed',
-            title: `${quoteFigmaText(nextLabel)} ${prop} ${before ?? 'unset'} -> ${after ?? 'unset'}`,
-            detail: `Property changed in Figma frame ${quoteFigmaText(prevSnapshot.frameLabel)}.`,
+            title: `${nextLabel} ${prop} ${before ?? 'unset'} -> ${after ?? 'unset'}`,
+            detail: `1 component affected (${affectedName}). Changed in Figma frame ${sanitizeFigmaLabel(prevSnapshot.frameLabel)}.`,
             targetKey: lk,
             ...(layer.match?.rule ? { ruleFile: layer.match.rule } : {}),
             part: 'container',
@@ -360,8 +360,8 @@ export function computeFigmaReimportDiff(
         id: `diff:ov:${lk}:${ov.part}:${ov.property}`,
         group: 'local-overrides',
         title: nowMatches
-          ? `${quoteFigmaText(layer.label)} ${ov.property}: Figma now matches your override (${quoteFigmaText(ov.localValue, 120)}). Remove the label?`
-          : `Local override on ${quoteFigmaText(layer.label)}: ${ov.property} = ${quoteFigmaText(ov.localValue, 120)} (Figma: ${quoteFigmaText(currentVal ?? ov.figmaValue, 120)})`,
+          ? `${sanitizeFigmaLabel(layer.label)} ${ov.property}: Figma now matches your override (${sanitizeFigmaLabel(ov.localValue, 120)}). Remove the label?`
+          : `Local override on ${sanitizeFigmaLabel(layer.label)}: ${ov.property} = ${sanitizeFigmaLabel(ov.localValue, 120)} (Figma: ${sanitizeFigmaLabel(currentVal ?? ov.figmaValue, 120)})`,
         detail: `${sanitizeFigmaLabel(ov.reason, 400)} (${ov.role}, ${ov.at.slice(0, 10)})`,
         targetKey: lk,
         ...(layer.match?.rule ? { ruleFile: layer.match.rule } : {}),
@@ -419,7 +419,7 @@ export function computeFigmaReimportDiff(
       items.push({
         id: `diff:layer-new:${lk}`,
         group: 'new-in-figma',
-        title: `New layer: ${quoteFigmaText(label)}`,
+        title: `New layer: ${label}`,
         detail: 'Add this component as a Figma design rule?',
         targetKey: lk,
         decision: 'pending'

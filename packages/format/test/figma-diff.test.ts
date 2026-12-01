@@ -677,4 +677,69 @@ describe('figma grouping, matching & re-import diff', () => {
     const diffReoffered = computeFigmaReimportDiff(prevSnap, changedPayload, layersFile, { version: 1, tokens: {} });
     expect(diffReoffered.items.some(i => i.group === 'removed-in-luci' && i.title === 'Removed in Luci: Stat Card')).toBe(true);
   });
+
+  it('Wording: formats diff titles/details without quotes around values and includes affected component counts', () => {
+    const prevPayload = makeFramePayload();
+    const prevSnap: FigmaImportSnapshot = {
+      version: 1,
+      fileKey: FILE_KEY,
+      frameNodeId: '10:1',
+      fileLabel: 'Product UI',
+      frameLabel: 'Metrics Frame',
+      importedAt: '2026-12-01T00:00:00.000Z',
+      payload: prevPayload
+    };
+    const nextPayload = makeFramePayload();
+    nextPayload.variables[0]!.value = 32;
+    nextPayload.nodes[1]!.layout!.gap = 12;
+
+    const cardKey = layerIdentityKey(FILE_KEY, prevPayload.nodes[1]!);
+    const tokKey = tokenIdentityKey(FILE_KEY, prevPayload.variables[0]!);
+    const layersFile: FigmaLayersFile = {
+      version: 1,
+      files: { [FILE_KEY]: { label: 'Product UI', frames: { '10:1': { label: 'Metrics Frame', importedAt: '2026-12-01T00:00:00.000Z' } } } },
+      layers: {
+        [cardKey]: {
+          kind: 'node',
+          fileKey: FILE_KEY,
+          nodeId: '30:10',
+          frame: '10:1',
+          label: 'Stat Card',
+          labelHistory: [],
+          signature: computeStructureSignature(prevPayload.nodes, '30:10'),
+          status: 'matched',
+          match: { how: 'asked', code: { component: 'StatCard' }, rule: 'figma-com.component.stat-card.design.md', confirmedByRole: 'Designer', confirmedAt: '2026-12-01T00:00:00.000Z' },
+          overrides: []
+        }
+      }
+    };
+    const tokensFile: FigmaTokensFile = {
+      version: 1,
+      tokens: {
+        [tokKey]: {
+          id: 'VariableID:1:10',
+          key: '1'.repeat(40),
+          fileKey: FILE_KEY,
+          remote: false,
+          label: 'spacing/4',
+          labelHistory: [],
+          collection: 'Dimensions',
+          mode: 'Default',
+          type: 'FLOAT',
+          value: '24px',
+          aliasOf: null,
+          status: 'mapped',
+          code: { token: '--spacing-4', how: 'name-and-value' }
+        }
+      }
+    };
+
+    const diff = computeFigmaReimportDiff(prevSnap, nextPayload, layersFile, tokensFile);
+    const tokItem = diff.items.find(i => i.group === 'tokens-changed');
+    expect(tokItem?.title).toBe('spacing/4 24px -> 32px');
+    expect(tokItem?.detail).toContain('1 component affected');
+    const compItem = diff.items.find(i => i.group === 'components-changed' && i.property === 'gap');
+    expect(compItem?.title).toBe('Stat Card gap 8px -> 12px');
+    expect(compItem?.detail).toContain('1 component affected');
+  });
 });
