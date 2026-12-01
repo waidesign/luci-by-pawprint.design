@@ -489,8 +489,11 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
         } catch {
           throw new HttpError(400, `Malformed URI encoding in design file path: ${designFile}`);
         }
-        const removed = design.remove(file);
-        if (!removed) throw new HttpError(404, `No design file ${file} in ${PRODUCT.projectDir}/design/.`);
+        const res = spec.removeRule(file);
+        figma.removeRuleBinding(file);
+        if (!res.removedFile && !res.removedMeta) {
+          throw new HttpError(404, `No design file ${file} in ${PRODUCT.projectDir}/design/.`);
+        }
         send(200, { removed: true, file });
         return;
       }

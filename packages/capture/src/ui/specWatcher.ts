@@ -68,6 +68,8 @@ export interface SpecWatcherHandle {
   run(options?: { forceAll?: boolean }): Promise<SpecComponent[]>;
   /** Remember an explicit selector -> ruleFile binding on this route. */
   bindRule(selector: string, ruleFile: string): void;
+  /** Forget an explicit selector or ruleFile binding when a rule is deleted or undone. */
+  unbindRule(selector?: string, ruleFile?: string): void;
   /** Look up the latest evaluated verdict for a live element (used by optional hover badge). */
   verdictForElement(el: Element): SpecComponent | null;
   /** Stop observers and remove any warm hidden iframe. */
@@ -960,6 +962,17 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
     run: (runOpts) => evaluateBatch(runOpts),
     bindRule(selector: string, ruleFile: string) {
       explicitBindings.set(selector, ruleFile);
+    },
+    unbindRule(selector?: string, ruleFile?: string) {
+      if (selector) explicitBindings.delete(selector);
+      if (ruleFile) {
+        const norm = ruleFile.replace(/^\.luci\/design\//, '');
+        for (const [sel, bound] of Array.from(explicitBindings.entries())) {
+          if (bound.replace(/^\.luci\/design\//, '') === norm) {
+            explicitBindings.delete(sel);
+          }
+        }
+      }
     },
     verdictForElement(el: Element): SpecComponent | null {
       for (const [id, sel] of selectorById.entries()) {

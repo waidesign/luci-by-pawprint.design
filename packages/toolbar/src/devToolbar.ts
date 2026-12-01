@@ -395,6 +395,28 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
           const saved = await backend.saveCapture(fileName, markdown);
           watcher.bindRule(component.selector, saved.path);
           await watcher.run({ forceAll: true });
+          return { ruleFile: saved.path };
+        },
+        onRemoveRule: async ({ ruleFile, selector }) => {
+          if (!backend.deleteCapture) return;
+          const fileName = ruleFile.replace(/^\.luci\/design\//, '');
+          await backend.deleteCapture(fileName);
+          watcher.unbindRule(selector, ruleFile);
+          const figmaSnap = await backend.getFigma?.().catch(() => null);
+          if (figmaSnap?.layerSizes) figmaLayerSizes = figmaSnap.layerSizes;
+          await watcher.run({ forceAll: true });
+          const latestSpec = await backend.getSpec?.().catch(() => null);
+          if (latestSpec) {
+            onSpecState = latestSpec.state;
+            onSpecSettings = latestSpec.settings;
+          }
+          ui.update({
+            state: latestSpec?.state ?? onSpecState,
+            ...(latestSpec?.rulesMeta ? { rulesMeta: latestSpec.rulesMeta } : {}),
+            ...(latestSpec?.report !== undefined ? { report: latestSpec.report } : {}),
+            ...(latestSpec?.settings ? { settings: latestSpec.settings } : {}),
+            ...(figmaSnap ? { figma: { status: figmaSnap.status, questions: figmaSnap.questions, pendingDiff: figmaSnap.pendingDiff, layerSizes: figmaLayerSizes } } : {})
+          });
         },
         onCheckNow: async () => {
           await watcher.run({ forceAll: true });
@@ -845,6 +867,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         ...(backend.deleteCapture ? {
           unsaveFromProject: async (fileName: string) => {
             const removed = await backend.deleteCapture!(fileName);
+            specWatcher?.unbindRule(undefined, fileName);
             void specWatcher?.run({ forceAll: true });
             return removed;
           }

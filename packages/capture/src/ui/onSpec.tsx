@@ -63,7 +63,8 @@ export interface OnSpecCallbacks {
   onCancelFigmaPicker?: FigmaPanelCallbacks['onCancelPicker'];
   onSendBack: (input: { componentId: string; note?: string; role: ReviewerRole }) => Promise<void>;
   onMarkReviewed: (input: { ruleFile: string; role: ReviewerRole }) => Promise<void>;
-  onAddRule: (input: { component: SpecComponent }) => Promise<void>;
+  onAddRule: (input: { component: SpecComponent }) => Promise<{ ruleFile: string } | void>;
+  onRemoveRule?: (input: { ruleFile: string; selector?: string }) => Promise<void>;
   onCheckNow: () => Promise<void>;
   onSaveRole: (role: ReviewerRole) => Promise<void>;
   verdictForElement?: (el: Element) => SpecComponent | null;
@@ -190,7 +191,9 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
   const checkDoneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [whyOpenId, setWhyOpenId] = useState<string | null>(null);
-  const [activeAction, setActiveAction] = useState<{ id: string; kind: 'excuse' | 'update' | 'send-back' } | null>(null);
+  const [activeAction, setActiveAction] = useState<{ id: string; kind: 'excuse' | 'update' | 'send-back' | 'remove' } | null>(null);
+  const [addedUndo, setAddedUndo] = useState<{ id: string; selector: string; ruleFile: string } | null>(null);
+  const addedUndoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [excuseReason, setExcuseReason] = useState('');
   const [sendBackNote, setSendBackNote] = useState('');
   const [overrideMode, setOverrideMode] = useState(false);
@@ -395,7 +398,55 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
 
   useEffect(() => () => {
     if (checkDoneTimerRef.current) clearTimeout(checkDoneTimerRef.current);
+    if (addedUndoTimerRef.current) clearTimeout(addedUndoTimerRef.current);
   }, []);
+
+  const showRuleAddedUndo = (id: string, selector: string, ruleFile: string) => {
+    if (addedUndoTimerRef.current) clearTimeout(addedUndoTimerRef.current);
+    setAddedUndo({ id, selector, ruleFile });
+    addedUndoTimerRef.current = setTimeout(() => {
+      addedUndoTimerRef.current = null;
+      setAddedUndo(null);
+    }, 10_000);
+  };
+
+  const undoAddedRule = async () => {
+    if (!addedUndo || !callbacks.onRemoveRule) return;
+    if (addedUndoTimerRef.current) {
+      clearTimeout(addedUndoTimerRef.current);
+      addedUndoTimerRef.current = null;
+    }
+    const target = addedUndo;
+    setAddedUndo(null);
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      await callbacks.onRemoveRule({ ruleFile: target.ruleFile, selector: target.selector });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const renderAddedUndoBanner = () => (
+    addedUndo ? (
+      <div class="os-inline-box" data-part="rule-added-undo" role="status">
+        <div class="os-on-spec-line">
+          <span class="os-sub"><strong>Rule added</strong> ·</span>
+          <button
+            type="button"
+            class="btn-ghost btn-sm"
+            data-action="undo-added-rule"
+            disabled={busy || !callbacks.onRemoveRule}
+            onClick={() => void undoAddedRule()}
+          >
+            Undo
+          </button>
+        </div>
+      </div>
+    ) : null
+  );
 
   const runCheckNow = async () => {
     if (busy || checkState === 'checking') return;
@@ -590,16 +641,30 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           <div class="os-on-spec-line">
             <p class="os-sub">{SPEC_MATCHES_PHRASE}</p>
             {comp.ruleFile && (
-              <button
-                type="button"
-                class="btn-ghost btn-sm"
-                data-action="why-rule"
-                title="Inspect where this saved rule came from and its decision history"
-                aria-expanded={isWhyOpen}
-                onClick={() => setWhyOpenId(isWhyOpen ? null : comp.id)}
-              >
-                Why this rule?
-              </button>
+              <div class="os-actions">
+                <button
+                  type="button"
+                  class="btn-ghost btn-sm"
+                  data-action="why-rule"
+                  title="Inspect where this saved rule came from and its decision history"
+                  aria-expanded={isWhyOpen}
+                  onClick={() => setWhyOpenId(isWhyOpen ? null : comp.id)}
+                >
+                  Why this rule?
+                </button>
+                {callbacks.onRemoveRule && (
+                  <button
+                    type="button"
+                    class="btn-ghost btn-sm"
+                    data-action="remove-rule-open"
+                    title="Delete this rule file and its history entry"
+                    disabled={busy}
+                    onClick={() => setActiveAction({ id: comp.id, kind: 'remove' })}
+                  >
+                    Remove this rule
+                  </button>
+                )}
+              </div>
             )}
           </div>
         )}
@@ -667,16 +732,30 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 Send back
               </button>
               {comp.ruleFile && (
-                <button
-                  type="button"
-                  class="btn-ghost btn-sm"
-                  data-action="why-rule"
-                  title="Inspect where this saved rule came from and its decision history"
-                  aria-expanded={isWhyOpen}
-                  onClick={() => setWhyOpenId(isWhyOpen ? null : comp.id)}
-                >
-                  Why this rule?
-                </button>
+                <>
+                  <button
+                    type="button"
+                    class="btn-ghost btn-sm"
+                    data-action="why-rule"
+                    title="Inspect where this saved rule came from and its decision history"
+                    aria-expanded={isWhyOpen}
+                    onClick={() => setWhyOpenId(isWhyOpen ? null : comp.id)}
+                  >
+                    Why this rule?
+                  </button>
+                  {callbacks.onRemoveRule && (
+                    <button
+                      type="button"
+                      class="btn-ghost btn-sm"
+                      data-action="remove-rule-open"
+                      title="Delete this rule file and its history entry"
+                      disabled={busy}
+                      onClick={() => setActiveAction({ id: comp.id, kind: 'remove' })}
+                    >
+                      Remove this rule
+                    </button>
+                  )}
+                </>
               )}
             </div>
           </>
@@ -698,6 +777,18 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 >
                   Why this rule?
                 </button>
+                {callbacks.onRemoveRule && (
+                  <button
+                    type="button"
+                    class="btn-ghost btn-sm"
+                    data-action="remove-rule-open"
+                    title="Delete this rule file and its history entry"
+                    disabled={busy}
+                    onClick={() => setActiveAction({ id: comp.id, kind: 'remove' })}
+                  >
+                    Remove this rule
+                  </button>
+                )}
               </div>
             )}
           </>
@@ -728,7 +819,18 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 disabled={busy}
                 onClick={async () => {
                   setBusy(true);
-                  try { await callbacks.onAddRule({ component: comp }); } finally { setBusy(false); }
+                  setErrorMsg(null);
+                  try {
+                    const added = await callbacks.onAddRule({ component: comp });
+                    const addedRuleFile = added && typeof added === 'object' && 'ruleFile' in added
+                      ? added.ruleFile
+                      : (store.get().data.state.components.find(c => c.id === comp.id || c.selector === comp.selector)?.ruleFile ?? null);
+                    if (addedRuleFile) showRuleAddedUndo(comp.id, comp.selector, addedRuleFile);
+                  } catch (err) {
+                    setErrorMsg(err instanceof Error ? err.message : String(err));
+                  } finally {
+                    setBusy(false);
+                  }
                 }}
               >
                 Add a rule?
@@ -951,6 +1053,39 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           </div>
         )}
 
+        {isEditingThis && activeAction?.kind === 'remove' && comp.ruleFile && (
+          <div class="os-inline-box" data-part="remove-rule-confirm-box">
+            <p class="os-sub">
+              Remove this rule for <strong>{comp.name}</strong>? Deletes <code>{comp.ruleFile}</code> and its history entry.
+            </p>
+            <div class="os-actions">
+              <button
+                type="button"
+                class="btn-primary btn-sm"
+                data-action="remove-rule-confirm"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  setErrorMsg(null);
+                  try {
+                    await callbacks.onRemoveRule?.({ ruleFile: comp.ruleFile!, selector: comp.selector });
+                    setActiveAction(null);
+                  } catch (err) {
+                    setErrorMsg(err instanceof Error ? err.message : String(err));
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                Confirm remove
+              </button>
+              <button type="button" class="btn-ghost btn-sm" onClick={() => setActiveAction(null)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+
         {isWhyOpen && comp.ruleFile && (
           <div class="os-why" data-part="why-rule-card">
             <strong>Why this rule? (Saved history)</strong>
@@ -1090,6 +1225,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           style={popoverStyle}
         >
           {errorMsg && <p class="os-sub" role="alert">{errorMsg}</p>}
+          {addedUndo && (addedUndo.id === selectedPin.comp.id || addedUndo.selector === selectedPin.comp.selector) && renderAddedUndoBanner()}
           {renderRolePrompt()}
           {renderComponentBody(selectedPin.comp, selectedPin.snippet, 'popover')}
         </div>
@@ -1272,6 +1408,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
               </p>
 
               {errorMsg && <p class="os-sub" role="alert">{errorMsg}</p>}
+              {renderAddedUndoBanner()}
               {renderRolePrompt()}
 
               {components.length > 0 && (

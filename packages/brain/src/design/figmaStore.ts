@@ -1522,7 +1522,10 @@ export class FigmaStore {
       } else if (input.action === 'remove-rule') {
         item.decision = 'removed';
         const oldLayer = layersFile.layers[item.targetKey];
-        if (oldLayer?.match?.rule) designStore.remove(oldLayer.match.rule);
+        if (oldLayer?.match?.rule) {
+          designStore.remove(oldLayer.match.rule);
+          new SpecStore(this.projectDir).removeRuleMeta(oldLayer.match.rule);
+        }
         delete layersFile.layers[item.targetKey];
         delete tokensFile.tokens[item.targetKey];
       }
@@ -1647,6 +1650,27 @@ export class FigmaStore {
     });
 
     return override;
+  }
+
+  /** Clean up any Figma layer bindings & open questions referencing a deleted rule file. */
+  removeRuleBinding(ruleFile: string): void {
+    if (!this.available) return;
+    const key = ruleFile.replace(/^\.luci\/design\//, '').replace(/^\/+/, '');
+    const layersFile = this.readLayers();
+    const removedLayerKeys = new Set<string>();
+    for (const [layerKey, layer] of Object.entries(layersFile.layers)) {
+      if (layer.match?.rule === key) {
+        delete layersFile.layers[layerKey];
+        removedLayerKeys.add(layerKey);
+      }
+    }
+    if (removedLayerKeys.size === 0) return;
+    this.writeLayers(layersFile);
+    const questionsFile = this.readQuestions();
+    const nextQuestions = questionsFile.questions.filter(q => !removedLayerKeys.has(q.targetId));
+    if (nextQuestions.length !== questionsFile.questions.length) {
+      this.writeQuestions({ ...questionsFile, questions: nextQuestions });
+    }
   }
 }
 

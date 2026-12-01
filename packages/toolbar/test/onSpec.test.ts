@@ -329,4 +329,79 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       await bridge.close();
     }
   });
+
+  it('supports Remove this rule with confirmation for any rule and Rule added · Undo after Add a rule? (Fix 6)', async () => {
+    const fakeHome = makeTempDir('luci-home-fix6-');
+    process.env['LUCI_HOME'] = fakeHome;
+
+    const dir = makeTempDir('luci-fix6-e2e-');
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'demo' }));
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+
+    const ruleFile = 'example-com.component.primary-cta.design.md';
+    const design = new DesignStore(dir);
+    design.save(ruleFile, SAMPLE_CTA_RULE);
+    const specStore = new SpecStore(dir);
+    specStore.recordRuleCreated(ruleFile, { origin: 'capture', originDetail: 'https://example.com', role: 'Designer' });
+
+    const bridge = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => bundle });
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await ctx.addInitScript({ content: `window.__LUCI_BRIDGE__ = ${JSON.stringify(bridge.url)};\n${bundle}` });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(8000);
+
+    try {
+      await page.goto(`${app.origin}/`, { waitUntil: 'load' });
+      await page.locator('[data-part="on-spec-pill"]').waitFor();
+      await page.locator('[data-part="on-spec-pill"]').click();
+
+      // 1. "Remove this rule" with confirmation removes the rule file and its rules-meta entry
+      const existingRow = page.locator('[data-part="on-spec-row"]', { hasText: 'primary-cta' }).first();
+      await existingRow.waitFor();
+      await existingRow.locator('[data-action="remove-rule-open"]').click();
+      await existingRow.locator('[data-part="remove-rule-confirm-box"]').waitFor();
+
+      // Cancel keeps the rule intact
+      await existingRow.locator('[data-part="remove-rule-confirm-box"] button:has-text("Cancel")').click();
+      expect(design.read(ruleFile)).not.toBeNull();
+      expect(specStore.readRulesMetaFile().rules[ruleFile]).toBeDefined();
+
+      // Confirm remove deletes the file and its history entry
+      await existingRow.locator('[data-action="remove-rule-open"]').click();
+      await existingRow.locator('[data-action="remove-rule-confirm"]').click();
+      await existingRow.waitFor({ state: 'detached' });
+      expect(design.read(ruleFile)).toBeNull();
+      expect(specStore.readRulesMetaFile().rules[ruleFile]).toBeUndefined();
+
+      // 2. "Add a rule?" shows "Rule added · Undo"; Undo removes the new rule file and its history entry
+      // Mutate main a.cta so the watcher detects an unruled component change and shows "Add a rule?"
+      await page.evaluate(() => {
+        const cta = document.querySelector('main a.cta') as HTMLElement;
+        cta.style.padding = '14px 22px';
+      });
+      const noRuleRow = page.locator('[data-part="on-spec-row"][data-spec-state="no-rule"]').first();
+      await noRuleRow.waitFor({ timeout: 5000 });
+      await noRuleRow.locator('[data-action="add-rule"]').click();
+
+      const undoBanner = page.locator('[data-part="rule-added-undo"]');
+      await undoBanner.waitFor();
+      expect(await undoBanner.textContent()).toContain('Rule added');
+      expect(await undoBanner.textContent()).toContain('Undo');
+
+      const addedFiles = design.list().filter(f => f.scope === 'component');
+      expect(addedFiles).toHaveLength(1);
+      const addedFileName = addedFiles[0]!.file;
+      expect(specStore.readRulesMetaFile().rules[addedFileName]).toBeDefined();
+
+      // Click Undo -> removes the new rule file and its rules-meta history entry
+      await undoBanner.locator('[data-action="undo-added-rule"]').click();
+      await undoBanner.waitFor({ state: 'detached' });
+      await page.waitForTimeout(200);
+      expect(design.read(addedFileName)).toBeNull();
+      expect(specStore.readRulesMetaFile().rules[addedFileName]).toBeUndefined();
+    } finally {
+      await ctx.close();
+      await bridge.close();
+    }
+  });
 });

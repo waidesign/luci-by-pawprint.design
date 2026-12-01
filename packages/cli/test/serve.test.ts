@@ -411,6 +411,14 @@ describe('luci serve: the bridge (M6.3)', () => {
       expect(fs.existsSync(path.join(dir, '.luci', 'design', 'rules-meta.json'))).toBe(true);
       expect(fs.existsSync(path.join(dir, '.luci', '.ignore'))).toBe(true);
       expect(fs.readFileSync(path.join(dir, '.luci', '.ignore'), 'utf8')).toContain('*');
+
+      // DELETE /design/:file removes both the rule file and its rules-meta.json history entry
+      const del = await request(bridge, 'DELETE', '/design/example-com.component.card.design.md');
+      expect(del.status).toBe(200);
+      expect(del.json().removed).toBe(true);
+      expect(fs.existsSync(path.join(dir, '.luci', 'design', 'example-com.component.card.design.md'))).toBe(false);
+      const afterMeta = JSON.parse(fs.readFileSync(path.join(dir, '.luci', 'design', 'rules-meta.json'), 'utf8')) as { rules: Record<string, unknown> };
+      expect(afterMeta.rules['example-com.component.card.design.md']).toBeUndefined();
     } finally {
       if (origHome === undefined) delete process.env['LUCI_HOME'];
       else process.env['LUCI_HOME'] = origHome;

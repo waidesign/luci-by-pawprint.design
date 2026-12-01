@@ -576,6 +576,48 @@ export class SpecStore {
     return { state: savedState, feedbackRef };
   }
 
+  /** Remove one rule's history entry from `.luci/design/rules-meta.json`. */
+  removeRuleMeta(ruleFile: string): boolean {
+    const key = normalizeRuleKey(ruleFile);
+    const fileData = this.readRulesMetaFile();
+    if (!(key in fileData.rules)) return false;
+    delete fileData.rules[key];
+    this.writeRulesMetaFile(fileData);
+    return true;
+  }
+
+  /** Delete a saved rule file, its `rules-meta.json` history entry, and any On spec verdict pointing at it. */
+  removeRule(ruleFile: string): {
+    removedFile: boolean;
+    removedMeta: boolean;
+    state: SpecTaskState;
+    rulesMeta: Record<string, RuleMeta>;
+    report: string;
+  } {
+    const key = normalizeRuleKey(ruleFile);
+    const removedFile = new DesignStore(this.projectDir).remove(key);
+    const removedMeta = this.removeRuleMeta(key);
+
+    const state = this.readState();
+    const filtered = state.components.filter(c => {
+      const cf = c.ruleFile ? normalizeRuleKey(c.ruleFile) : null;
+      const mf = c.matchedRuleFile ? normalizeRuleKey(c.matchedRuleFile) : null;
+      return cf !== key && mf !== key;
+    });
+    let savedState = state;
+    if (filtered.length !== state.components.length || fs.existsSync(this.stateFile)) {
+      savedState = this.writeState({ ...state, updatedAt: nowIso(), components: filtered });
+    }
+    const rulesMeta = this.listRulesMeta();
+    return {
+      removedFile,
+      removedMeta,
+      state: savedState,
+      rulesMeta,
+      report: formatSpecReport(savedState, rulesMeta)
+    };
+  }
+
   /** Format the current Spec report markdown on demand. */
   formatReport(): string {
     return formatSpecReport(this.readState(), this.listRulesMeta());

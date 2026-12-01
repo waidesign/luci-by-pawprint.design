@@ -243,4 +243,25 @@ describe('SpecStore', () => {
       platformSpy.mockRestore();
     }
   });
+
+  it('removeRule deletes the .design.md file, its rules-meta.json history entry, and referencing verdicts', () => {
+    const dir = makeProject();
+    const ruleFile = 'example-com.component.pricing-card.design.md';
+    const design = new DesignStore(dir);
+    design.save(ruleFile, SAMPLE_CARD_MD);
+    const store = new SpecStore(dir);
+    store.recordRuleCreated(ruleFile, { origin: 'capture', role: 'Designer' });
+    store.saveVerdicts({ components: [makeDriftingCard()] });
+
+    expect(design.read(ruleFile)).not.toBeNull();
+    expect(store.readRulesMetaFile().rules[ruleFile]).toBeDefined();
+    expect(store.readState().components).toHaveLength(1);
+
+    const res = store.removeRule(`.luci/design/${ruleFile}`);
+    expect(res.removedFile).toBe(true);
+    expect(res.removedMeta).toBe(true);
+    expect(design.read(ruleFile)).toBeNull();
+    expect(store.readRulesMetaFile().rules[ruleFile]).toBeUndefined();
+    expect(store.readState().components).toHaveLength(0);
+  });
 });
