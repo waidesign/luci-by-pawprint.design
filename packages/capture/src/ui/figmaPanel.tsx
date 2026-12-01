@@ -554,7 +554,7 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
                         <div class="os-actions">
                           <button
                             type="button"
-                            class="btn-primary btn-sm"
+                            class="btn-danger btn-sm"
                             data-action="figma-remove-rule-confirm"
                             data-item-id={item.id}
                             disabled={busy}

@@ -1318,7 +1318,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
             <div class="os-actions">
               <button
                 type="button"
-                class="btn-primary btn-sm"
+                class="btn-danger btn-sm"
                 data-action="remove-rule-confirm"
                 disabled={busy}
                 onClick={async () => {

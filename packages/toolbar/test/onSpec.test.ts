@@ -524,6 +524,23 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
               const cfg = parseRgba(cs.color);
               cases.push({ theme: themeLabel, kind: `fg-chip[${kind || 'plain'}]`, ratio: Number(ratio(cfg, cbg).toFixed(2)) });
             }
+
+            const dangerBtn = document.createElement('button');
+            dangerBtn.className = 'btn-danger btn-sm';
+            dangerBtn.textContent = 'Remove';
+            container.appendChild(dangerBtn);
+            const ds = getComputedStyle(dangerBtn);
+            const dbg = blend(parseRgba(ds.backgroundColor), rowBg);
+            const dfg = parseRgba(ds.color);
+            cases.push({ theme: themeLabel, kind: 'btn-danger', ratio: Number(ratio(dfg, dbg).toFixed(2)) });
+
+            const dangerText = document.createElement('button');
+            dangerText.className = 'btn-danger-text btn-sm';
+            dangerText.textContent = 'Remove rule';
+            container.appendChild(dangerText);
+            const dts = getComputedStyle(dangerText);
+            const dtfg = parseRgba(dts.color);
+            cases.push({ theme: themeLabel, kind: 'btn-danger-text', ratio: Number(ratio(dtfg, rowBg).toFixed(2)) });
           }
         } finally {
           container.remove();
@@ -540,6 +557,12 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       expect(systemDarkOs.some(c => c.kind === 'os-badge[no-rule]' && c.ratio >= 4.5)).toBe(true);
       expect(systemDarkOs.some(c => c.kind === 'fg-chip[imported]' && c.ratio >= 4.5)).toBe(true);
       expect(systemDarkOs.some(c => c.kind === 'fg-chip[plain]' && c.ratio >= 4.5)).toBe(true);
+      expect(results.some(c => c.theme === 'light' && c.kind === 'btn-danger' && c.ratio >= 4.5)).toBe(true);
+      expect(results.some(c => c.theme === 'dark' && c.kind === 'btn-danger' && c.ratio >= 4.5)).toBe(true);
+      expect(results.some(c => c.theme === 'system+dark-os' && c.kind === 'btn-danger' && c.ratio >= 4.5)).toBe(true);
+      expect(results.some(c => c.theme === 'light' && c.kind === 'btn-danger-text' && c.ratio >= 4.5)).toBe(true);
+      expect(results.some(c => c.theme === 'dark' && c.kind === 'btn-danger-text' && c.ratio >= 4.5)).toBe(true);
+      expect(results.some(c => c.theme === 'system+dark-os' && c.kind === 'btn-danger-text' && c.ratio >= 4.5)).toBe(true);
       for (const c of results) {
         expect(c.ratio, `${c.theme} ${c.kind}`).toBeGreaterThanOrEqual(4.5);
       }
