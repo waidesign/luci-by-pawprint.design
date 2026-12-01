@@ -111,8 +111,8 @@ describe('B-68: WCAG AA contrast & valid tokens', () => {
       return Math.round(((Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)) * 100) / 100;
     };
 
-    // Dark-mode danger is nose-pink-300 (#F5B9B4)
-    const dangerDark = '#F5B9B4';
+    // Dark-mode danger is danger-300 (#FF8F85)
+    const dangerDark = '#FF8F85';
     const darkSurfaces = {
       surface: '#2B2B2B', // muzzle-900
       'surface-raised': '#3B3A39', // muzzle-800

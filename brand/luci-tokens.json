@@ -6,6 +6,7 @@
       "textSecondary": "#656360",
       "primary": "#EC862B",
       "onPrimary": "#2B2B2B",
+      "onDanger": "#FDF9F6",
       "link": "#AD4F1A",
       "accent": "#B4D43C"
     },
@@ -50,6 +51,7 @@
     },
     "danger": {
       "100": "#FFE3DF",
+      "300": "#FF8F85",
       "700": "#C5372F"
     },
     "info": {
