@@ -546,4 +546,65 @@ describe('figma grouping, matching & re-import diff', () => {
     const orphanIds = deletedDiff.items.filter(i => i.id.startsWith('diff:tok-orphan:')).map(i => i.targetKey);
     expect(orphanIds).toEqual([tokKey2]);
   });
+
+  it('Item 4: never suggests a parent or ancestor frame of a deleted layer and suggests nothing when no good match exists', () => {
+    const prevPayload: FigmaImportPayload = {
+      figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '10:1', name: 'Metrics Section', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 24 } },
+        { id: '10:2', parentId: '10:1', name: 'Metrics Grid', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 16 } },
+        { id: '10:3', parentId: '10:2', name: 'Metric Column', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 16 } },
+        { id: '10:10', parentId: '10:3', name: 'Metric Card', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 8 } },
+        { id: '10:11', parentId: '10:10', name: 'Metric Value', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 32 } }
+      ],
+      variables: []
+    };
+    const prevSnap: FigmaImportSnapshot = {
+      version: 1,
+      fileKey: FILE_KEY,
+      frameNodeId: '10:1',
+      fileLabel: 'Product UI',
+      frameLabel: 'Metrics Section',
+      importedAt: '2026-12-01T00:00:00.000Z',
+      payload: prevPayload
+    };
+    const cardKey = layerIdentityKey(FILE_KEY, prevPayload.nodes[3]!);
+    const layersFile: FigmaLayersFile = {
+      version: 1,
+      files: { [FILE_KEY]: { label: 'Product UI', frames: { '10:1': { label: 'Metrics Section', importedAt: '2026-12-01T00:00:00.000Z' } } } },
+      layers: {
+        [cardKey]: {
+          kind: 'node',
+          fileKey: FILE_KEY,
+          nodeId: '10:10',
+          frame: '10:1',
+          label: 'Metric Card',
+          labelHistory: [],
+          signature: computeStructureSignature(prevPayload.nodes, '10:10'),
+          status: 'matched',
+          match: { how: 'asked', code: { component: 'MetricCard' }, rule: 'figma-com.component.metric-card.design.md', confirmedByRole: 'Designer', confirmedAt: '2026-12-01T00:00:00.000Z' },
+          overrides: []
+        }
+      }
+    };
+
+    // Delete Metric Card (10:10) while keeping its ancestors (Metrics Grid, Metric Column) and an unrelated Divider
+    const nextPayload: FigmaImportPayload = {
+      figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '10:1', name: 'Metrics Section', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 24 } },
+        { id: '10:2', parentId: '10:1', name: 'Metrics Grid', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 16 } },
+        { id: '10:3', parentId: '10:2', name: 'Metric Column', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 16 } },
+        { id: '10:99', parentId: '10:1', name: 'Unrelated Banner', type: 'RECTANGLE', size: { width: 800, height: 4 } }
+      ],
+      variables: []
+    };
+
+    const diff = computeFigmaReimportDiff(prevSnap, nextPayload, layersFile, { version: 1, tokens: {} });
+    const orphan = diff.items.find(i => i.id === `diff:layer-orphan:${cardKey}`);
+    expect(orphan).toBeDefined();
+    expect(orphan?.suggestions).toEqual([]);
+  });
 });

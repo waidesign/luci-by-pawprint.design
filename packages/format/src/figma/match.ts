@@ -252,24 +252,35 @@ export function matchLayersFirstPass(
 
 /**
  * Score candidate replacement nodes for an orphaned layer (deleted, replaced, duplicated, or detached).
- * `detachedFrom` matching the orphan's component/node ID is the strongest signal; otherwise weighted
- * sum of structure signature (0.4), label similarity (0.3), same parent (0.2), and size ratio (0.1).
+ * Never suggests a parent or ancestor frame of the deleted layer, and returns [] when nothing is a good match.
  */
 export function scoreClosestOrphanLayers(
   orphan: FigmaLayerEntry,
   payload: FigmaImportPayload,
-  alreadyMappedKeys: ReadonlySet<string>
+  alreadyMappedKeys: ReadonlySet<string>,
+  options: { prevNodes?: readonly FigmaNode[] } = {}
 ): FigmaQuestionOption[] {
+  const ancestorIds = new Set<string>();
+  if (options.prevNodes?.length) {
+    const prevById = new Map(options.prevNodes.map(n => [n.id, n]));
+    let currId = prevById.get(orphan.nodeId)?.parentId;
+    while (currId && !ancestorIds.has(currId)) {
+      ancestorIds.add(currId);
+      currId = prevById.get(currId)?.parentId;
+    }
+  }
   const orphanSig = signatureTokens(orphan.signature ?? '');
   const scored: { score: number; option: FigmaQuestionOption }[] = [];
 
   for (const node of payload.nodes) {
     if (node.id === payload.figma.frameNodeId) continue;
+    if (ancestorIds.has(node.id)) continue;
     const key = layerIdentityKey(payload.figma.fileKey, node);
     if (alreadyMappedKeys.has(key)) continue;
 
     const reasons: string[] = [];
     let score = 0;
+    let hasMatchSignal = false;
 
     if (node.detachedFrom) {
       if (
@@ -277,6 +288,7 @@ export function scoreClosestOrphanLayers(
         (node.detachedFrom.type === 'local' && node.detachedFrom.componentId === orphan.nodeId)
       ) {
         score += 1.0;
+        hasMatchSignal = true;
         reasons.push(`detached from ${orphan.label}`);
       }
     }
@@ -285,12 +297,14 @@ export function scoreClosestOrphanLayers(
     const sigScore = jaccard(orphanSig, candSig);
     if (sigScore > 0.25) {
       score += sigScore * 0.4;
+      hasMatchSignal = true;
       reasons.push('matching structure');
     }
 
     const lblScore = labelSimilarity(orphan.label, node.name);
     if (lblScore > 0.25) {
       score += lblScore * 0.3;
+      hasMatchSignal = true;
       reasons.push('similar name');
     }
 
@@ -303,7 +317,7 @@ export function scoreClosestOrphanLayers(
       score += 0.05;
     }
 
-    if (score >= 0.2) {
+    if (hasMatchSignal && score >= 0.35) {
       const label = sanitizeFigmaLabel(node.name);
       scored.push({
         score,

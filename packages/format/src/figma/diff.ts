@@ -206,7 +206,9 @@ export function computeFigmaReimportDiff(
     if (layer.fileKey !== fileKey || layer.frame !== frameId || layer.status === 'skipped') continue;
     const nextNode = nextNodeByIdentity.get(lk);
     if (!nextNode) {
-      const suggestions = scoreClosestOrphanLayers(layer, nextPayload, mappedLayerKeys);
+      const suggestions = scoreClosestOrphanLayers(layer, nextPayload, mappedLayerKeys, {
+        prevNodes: prevSnapshot.payload.nodes
+      });
       items.push({
         id: `diff:layer-orphan:${lk}`,
         group: 'needs-match',
