@@ -4,13 +4,13 @@ Luci imports Figma frames without contacting Figma itself: the user's coding age
 
 ## Design rules written into `.luci/design/`
 
-Every imported frame produces standard Luci capture files (`DESIGN.md` format) saved with `method: imported` and `origin: figma`:
+Every imported frame produces standard Luci capture files (`DESIGN.md` format) saved with `method: imported` and `origin: figma` (rule files converted from Figma by "Keep as a manual rule" or a swap can also say `origin: manual`):
 
 - `figma-com.component.<name>.design.md` (`scope: component`)
 - `figma-com.section.<frame-name>.design.md` (`scope: section`)
 - `figma-com.system.{typography,color,spacing}.design.md` (`scope: system`)
 
-Figma files are the only case where `selector` is optional on a component or section file; until matched to a built component, On spec treats it as **Waiting for a build** (`No rule`, never `Drift`). Layer copy (`characters`) is never included in the schema or written to files.
+Imported files with `origin: figma` or `origin: manual` (rules converted from Figma by "Keep as a manual rule" or a swap) do not require a `selector` on a component or section file; until matched to a built component, On spec treats an unmatched Figma rule as **Waiting for a build** (`No rule`, never `Drift`). Layer copy (`characters`) is never included in the schema or written to files.
 
 ## Identity & mappings in `.luci/figma/`
 
