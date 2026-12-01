@@ -404,4 +404,113 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       await bridge.close();
     }
   });
+
+  it('meets >= 4.5:1 badge text contrast in every state in both light and dark themes (Fix 10)', async () => {
+    const dir = makeTempDir('luci-contrast-e2e-');
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'demo' }));
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+    new DesignStore(dir).save('example-com.component.primary-cta.design.md', SAMPLE_CTA_RULE);
+
+    const bridge = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => bundle });
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await ctx.addInitScript({ content: `window.__LUCI_BRIDGE__ = ${JSON.stringify(bridge.url)};\n${bundle}` });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(8000);
+
+    try {
+      await page.goto(`${app.origin}/`, { waitUntil: 'load' });
+      await page.locator('[data-part="on-spec-pill"]').waitFor();
+      await page.locator('[data-part="on-spec-pill"]').click();
+
+      const results = await page.evaluate(() => {
+        const root = document.querySelector('luci-on-spec')?.shadowRoot;
+        const themeEl = root?.querySelector('.luci-theme') as HTMLElement | null;
+        const panel = root?.querySelector('[data-part="on-spec-panel"]') as HTMLElement | null;
+        if (!root || !themeEl || !panel) return [];
+
+        const parseRgba = (s: string): [number, number, number, number] => {
+          const srgb = /color\(\s*srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\s*\)/i.exec(s);
+          if (srgb) return [Number(srgb[1]) * 255, Number(srgb[2]) * 255, Number(srgb[3]) * 255, srgb[4] === undefined ? 1 : Number(srgb[4])];
+          const m = /rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+))?\s*\)/i.exec(s);
+          if (!m) throw new Error(`Unexpected color: ${s}`);
+          return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+        };
+        const blend = (fg: [number, number, number, number], bg: [number, number, number, number]): [number, number, number, number] => {
+          const a = fg[3];
+          return [
+            fg[0] * a + bg[0] * (1 - a),
+            fg[1] * a + bg[1] * (1 - a),
+            fg[2] * a + bg[2] * (1 - a),
+            1
+          ];
+        };
+        const lum = (c: [number, number, number, number]) => {
+          const toLin = (v: number) => { const n = v / 255; return n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4; };
+          return 0.2126 * toLin(c[0]) + 0.7152 * toLin(c[1]) + 0.0722 * toLin(c[2]);
+        };
+        const ratio = (fg: [number, number, number, number], bg: [number, number, number, number]) => {
+          const l1 = lum(fg);
+          const l2 = lum(bg);
+          return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        };
+
+        const container = document.createElement('div');
+        container.className = 'os-row';
+        panel.appendChild(container);
+
+        const cases: { theme: string; kind: string; ratio: number }[] = [];
+        try {
+          for (const theme of ['light', 'dark']) {
+            themeEl.setAttribute('data-theme', theme);
+            const rowBg = parseRgba(getComputedStyle(container).backgroundColor);
+
+            for (const state of ['on-spec', 'drift', 'no-rule', 'excused']) {
+              const badge = document.createElement('span');
+              badge.className = 'os-badge';
+              badge.setAttribute('data-state', state);
+              badge.textContent = state;
+              container.appendChild(badge);
+              const bs = getComputedStyle(badge);
+              const bg = blend(parseRgba(bs.backgroundColor), rowBg);
+              const fg = parseRgba(bs.color);
+              cases.push({ theme, kind: `os-badge[${state}]`, ratio: Number(ratio(fg, bg).toFixed(2)) });
+
+              const pin = document.createElement('button');
+              pin.className = 'os-pin';
+              pin.setAttribute('data-spec-state', state);
+              pin.textContent = '1';
+              container.appendChild(pin);
+              const ps = getComputedStyle(pin);
+              const pbg = blend(parseRgba(ps.backgroundColor), rowBg);
+              const pfg = parseRgba(ps.color);
+              cases.push({ theme, kind: `os-pin[${state}]`, ratio: Number(ratio(pfg, pbg).toFixed(2)) });
+            }
+
+            for (const kind of ['imported', 'local-override', 'needs-match']) {
+              const chip = document.createElement('span');
+              chip.className = 'fg-chip';
+              chip.setAttribute('data-kind', kind);
+              chip.textContent = kind;
+              container.appendChild(chip);
+              const cs = getComputedStyle(chip);
+              const cbg = blend(parseRgba(cs.backgroundColor), rowBg);
+              const cfg = parseRgba(cs.color);
+              cases.push({ theme, kind: `fg-chip[${kind}]`, ratio: Number(ratio(cfg, cbg).toFixed(2)) });
+            }
+          }
+        } finally {
+          container.remove();
+        }
+        return cases;
+      });
+
+      expect(results.length).toBeGreaterThan(0);
+      for (const c of results) {
+        expect(c.ratio, `${c.theme} ${c.kind}`).toBeGreaterThanOrEqual(4.5);
+      }
+    } finally {
+      await ctx.close();
+      await bridge.close();
+    }
+  });
 });

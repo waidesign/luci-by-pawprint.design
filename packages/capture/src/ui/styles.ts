@@ -565,8 +565,8 @@ export const ON_SPEC_CSS = `
   transition: transform var(--luci-motion-fast), background-color var(--luci-motion-fast);
 }
 .luci-theme button.os-pin::before { inset: -8px; }
-.luci-theme button.os-pin[data-spec-state="on-spec"] { background: var(--luci-color-success-bg); color: var(--luci-color-success); }
-.luci-theme button.os-pin[data-spec-state="drift"] { background: var(--luci-color-warning-bg); color: var(--luci-color-warning); }
+.luci-theme button.os-pin[data-spec-state="on-spec"] { background: var(--luci-color-success-bg); color: color-mix(in srgb, var(--luci-color-success) 60%, var(--luci-color-muzzle-900)); }
+.luci-theme button.os-pin[data-spec-state="drift"] { background: var(--luci-color-warning-bg); color: color-mix(in srgb, var(--luci-color-warning) 60%, var(--luci-color-muzzle-900)); }
 .luci-theme button.os-pin[data-spec-state="excused"] { background: var(--luci-color-surface-raised); color: var(--luci-color-ink); }
 .luci-theme button.os-pin[data-spec-state="no-rule"] { background: var(--luci-color-bar); color: var(--luci-color-bar-ink); }
 .luci-theme button.os-pin:hover:not(:disabled) { transform: scale(1.06); }
@@ -664,9 +664,10 @@ export const ON_SPEC_CSS = `
   font-weight: 600;
   white-space: nowrap;
 }
-.os-badge[data-state="on-spec"] { background: var(--luci-color-success-bg); color: var(--luci-color-success); }
-.os-badge[data-state="drift"] { background: var(--luci-color-warning-bg); color: var(--luci-color-warning); }
-.os-badge[data-state="no-rule"] { background: var(--luci-color-surface-sunken); color: var(--luci-color-ink-secondary); }
+.os-badge[data-state="on-spec"] { background: var(--luci-color-success-bg); color: color-mix(in srgb, var(--luci-color-success) 60%, var(--luci-color-muzzle-900)); }
+.os-badge[data-state="drift"] { background: var(--luci-color-warning-bg); color: color-mix(in srgb, var(--luci-color-warning) 60%, var(--luci-color-muzzle-900)); }
+.os-badge[data-state="no-rule"] { background: var(--luci-color-surface-sunken); color: var(--luci-color-muzzle-700); }
+[data-theme="dark"] .os-badge[data-state="no-rule"] { color: var(--luci-color-ink-secondary); }
 .os-badge[data-state="excused"] { background: var(--luci-color-surface-sunken); color: var(--luci-color-ink); }
 .os-sub { margin: 0; color: var(--luci-color-ink-secondary); font-size: var(--luci-type-small-size); line-height: var(--luci-type-small-line); }
 .os-diffs { margin: 0; padding-left: var(--luci-space-16); display: flex; flex-direction: column; gap: var(--luci-space-4); font-size: var(--luci-type-small-size); color: var(--luci-color-ink); }
@@ -695,7 +696,7 @@ export const ON_SPEC_CSS = `
   gap: var(--luci-space-8);
   padding: var(--luci-space-12);
   background: var(--luci-color-warning-bg);
-  color: var(--luci-color-ink);
+  color: var(--luci-color-muzzle-900);
   border-radius: var(--luci-radius-md);
   font-size: var(--luci-type-small-size);
 }
@@ -769,9 +770,10 @@ export const ON_SPEC_CSS = `
 .fg-group-label { display: inline-flex; align-items: center; gap: var(--luci-space-4); font-size: var(--luci-type-micro-size); font-weight: 600; color: var(--luci-color-ink-secondary); }
 .fg-diff-group { display: flex; flex-direction: column; gap: var(--luci-space-4); }
 .fg-chip-row { display: inline-flex; align-items: center; gap: var(--luci-space-4); flex-wrap: wrap; }
-.fg-chip { display: inline-flex; align-items: center; gap: var(--luci-space-4); padding: 2px var(--luci-space-8); border-radius: var(--luci-radius-full); background: var(--luci-color-surface-sunken); color: var(--luci-color-ink-secondary); font: 600 var(--luci-type-micro-size)/1.3 var(--luci-font-body); }
+.fg-chip { display: inline-flex; align-items: center; gap: var(--luci-space-4); padding: 2px var(--luci-space-8); border-radius: var(--luci-radius-full); background: var(--luci-color-surface-sunken); color: var(--luci-color-muzzle-700); font: 600 var(--luci-type-micro-size)/1.3 var(--luci-font-body); }
+[data-theme="dark"] .fg-chip { color: var(--luci-color-ink-secondary); }
 .fg-chip[data-kind="local-override"] { background: var(--luci-color-primary-soft); color: var(--luci-color-ink); }
-.fg-chip[data-kind="needs-match"] { background: var(--luci-color-warning-bg); color: var(--luci-color-ink); }
+.fg-chip[data-kind="needs-match"] { background: var(--luci-color-warning-bg); color: var(--luci-color-muzzle-900); }
 .fg-prompt { margin: 0; font-size: var(--luci-type-small-size); color: var(--luci-color-ink); }
 .fg-options { display: flex; flex-wrap: wrap; gap: var(--luci-space-4); min-width: 0; max-width: 100%; }
 .luci-theme button.fg-option-btn { display: inline-flex; align-items: center; gap: var(--luci-space-4); max-width: 100%; min-width: 0; overflow: hidden; white-space: nowrap; text-align: left; }
