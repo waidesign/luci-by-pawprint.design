@@ -410,18 +410,19 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
           const res = await backend.overrideFigmaRule({ ruleFile, part, property, localValue, reason, role });
           const figmaSnap = await backend.getFigma?.().catch(() => null);
           if (figmaSnap?.layerSizes) figmaLayerSizes = figmaSnap.layerSizes;
+          await watcher.run({ forceAll: true });
           ui.update({
             rulesMeta: res.rulesMeta,
             report: res.report,
             ...(figmaSnap ? { figma: { status: figmaSnap.status, questions: figmaSnap.questions, pendingDiff: figmaSnap.pendingDiff, layerSizes: figmaLayerSizes } } : {})
           });
-          await watcher.run({ forceAll: true });
         },
         onAnswerFigmaQuestion: async (input) => {
           if (!backend.answerFigmaQuestion) return;
           const res = await backend.answerFigmaQuestion(input);
           const diffRes = await backend.getFigmaDiff?.().catch(() => null);
           if (res.layerSizes) figmaLayerSizes = res.layerSizes;
+          await watcher.run({ forceAll: true });
           ui.update({
             rulesMeta: res.rulesMeta,
             report: res.report,
@@ -432,13 +433,13 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
               layerSizes: figmaLayerSizes
             }
           });
-          await watcher.run({ forceAll: true });
         },
         onDecideFigmaDiff: async (input) => {
           if (!backend.decideFigmaDiff) return;
           const res = await backend.decideFigmaDiff(input);
           const qRes = await backend.getFigmaQuestions?.().catch(() => null);
           if (res.layerSizes) figmaLayerSizes = res.layerSizes;
+          await watcher.run({ forceAll: true });
           ui.update({
             rulesMeta: res.rulesMeta,
             report: res.report,
@@ -449,19 +450,18 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
               layerSizes: figmaLayerSizes
             }
           });
-          await watcher.run({ forceAll: true });
         },
         onChangeFigmaMatch: async (input) => {
           if (!backend.changeFigmaMatch) return;
           const res = await backend.changeFigmaMatch(input);
           const figmaSnap = await backend.getFigma?.().catch(() => null);
           if (figmaSnap?.layerSizes) figmaLayerSizes = figmaSnap.layerSizes;
+          await watcher.run({ forceAll: true });
           ui.update({
             rulesMeta: res.rulesMeta,
             report: res.report,
             ...(figmaSnap ? { figma: { status: figmaSnap.status, questions: figmaSnap.questions, pendingDiff: figmaSnap.pendingDiff, layerSizes: figmaLayerSizes } } : {})
           });
-          await watcher.run({ forceAll: true });
         },
         onStartFigmaPicker: (req) => {
           const prevMode = mode;

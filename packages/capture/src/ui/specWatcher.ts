@@ -89,8 +89,8 @@ export const SPEC_BASELINES_KEY = 'luci.onSpec.baselines';
 export function extractProjectWidths(rules: readonly SpecRuleFile[]): [number, number] {
   const widths = new Set<number>();
   for (const r of rules) {
-    // Match "## Responsive" widths lines or table headers like "375px", "768px", "1280px", "1440px"
-    const resp = /##\s+Responsive\b([\s\S]*?)(?:\n##\s|$)/i.exec(r.markdown)?.[1];
+    // Match "## Responsive" or "## Breakpoints" lines or table headers like "375px", "768px", "1280px", "1440px"
+    const resp = /##\s+(?:Responsive|Breakpoints)\b([\s\S]*?)(?:\n##\s|$)/i.exec(r.markdown)?.[1];
     if (!resp) continue;
     for (const m of resp.matchAll(/\b(\d{3,4})px\b/g)) {
       const n = Number(m[1]);
@@ -456,7 +456,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
   };
 
   /** Lazily create or resize one hidden same-origin iframe to avoid full page reloads per HMR. */
-  async function getWarmFrameDoc(width: number): Promise<Document | null> {
+  async function getWarmFrameDoc(width: number, waitSelector?: string): Promise<Document | null> {
     if (warmFrameBlocked || stopped) return null;
     const url = win.location.href;
     if (!warmFrame || warmFrameUrl !== url) {
@@ -501,14 +501,23 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
     if (!warmFrame || !warmFrameReady) return null;
     warmFrame.style.width = `${width}px`;
     const fwin = warmFrame.contentWindow;
-    if (fwin) await waitFrames(fwin, 2);
+    let fdoc: Document | null = null;
     try {
-      return warmFrame.contentDocument;
+      fdoc = warmFrame.contentDocument;
     } catch {
       warmFrameBlocked = true;
       destroyWarmFrame();
       return null;
     }
+    if (!fdoc) return null;
+    if (waitSelector && !findBySelector(fdoc, waitSelector)) {
+      const deadline = Date.now() + frameTimeoutMs;
+      while (!stopped && Date.now() < deadline && !findBySelector(fdoc, waitSelector)) {
+        await new Promise(r => setTimeout(r, 40));
+      }
+    }
+    if (fwin) await waitFrames(fwin, 2);
+    return fdoc;
   }
 
   async function evaluateBatch(runOpts: { forceAll?: boolean } = {}): Promise<SpecComponent[]> {
@@ -532,8 +541,10 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
       const live = liveSnapshot(doc);
       const pageUrl = win.location.href;
       const pagePath = (() => { try { return new URL(pageUrl).pathname; } catch { return '/'; } })();
-      const liveWidth = Math.round(win.innerWidth || widths[1]);
-      const otherWidth = Math.abs(liveWidth - widths[0]) < Math.abs(liveWidth - widths[1]) ? widths[1] : widths[0];
+      const [narrowWidth, wideWidth] = widths;
+      const curWidth = Math.round(win.innerWidth || 0);
+      const isRealOrigin = win.location.protocol === 'http:' || win.location.protocol === 'https:';
+      const liveMatchesWidth = curWidth === narrowWidth || curWidth === wideWidth ? curWidth : null;
 
       // Discover candidate elements: explicitly bound selectors + saved rule selectors + pageComponents()
       const seenEls = new Set<Element>();
@@ -641,24 +652,54 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
         return [...latestById.values()];
       }
 
-      // Check which dirty ruled elements actually have media queries targeting them
-      const needsSecondWidth = dirty.filter(d => d.match.rule !== null && mediaQueriesFor(d.el).length > 0);
-      let frameDoc: Document | null = null;
-      let frameLive: LiveSnapshot | null = null;
-      let frameBlockedNote: string | undefined;
+      // Evaluate ruled components at the stated project widths ([narrow, wide]), NEVER at win.innerWidth.
+      const needsWarmFrames = dirty.some(d =>
+        d.match.rule !== null && (mediaQueriesFor(d.el).length > 0 || (isRealOrigin && liveMatchesWidth === null))
+      );
+      const missingWidths = needsWarmFrames ? widths.filter(w => w !== liveMatchesWidth) : [];
+      const frameByWidth = new Map<number, { doc: Document; live: LiveSnapshot }>();
+      let frameBlocked = false;
 
       const updated: SpecComponent[] = [];
       await withMutedObserver(async () => {
-        if (needsSecondWidth.length > 0) {
-          frameDoc = await getWarmFrameDoc(otherWidth);
-          if (frameDoc) {
-            frameLive = liveSnapshot(frameDoc);
-          } else {
-            frameBlockedNote = `Checked at ${liveWidth}px only — frame blocked`;
+        if (missingWidths.length > 0) {
+          const sampleSelector = dirty.find(d => d.match.rule !== null)?.entry.selector;
+          for (const w of missingWidths) {
+            const fdoc = await getWarmFrameDoc(w, sampleSelector);
+            if (fdoc) {
+              frameByWidth.set(w, { doc: fdoc, live: liveSnapshot(fdoc) });
+            } else {
+              frameBlocked = true;
+            }
           }
         }
 
         const checkedAt = new Date().toISOString();
+
+        const evaluateAtWidth = async (
+          targetLive: LiveSnapshot,
+          targetEntry: ElementSnapshot,
+          w: number,
+          choice: DesignChoice,
+          ruleFile: string,
+          ambiguousRule: boolean,
+          excuse: SpecComponent['excuse']
+        ) => {
+          const checkRes = await checkAgainst(targetLive, targetEntry, choice);
+          if (!checkRes.ok) return { ok: false as const, message: checkRes.message };
+          const builtSpec = readBuiltSpec(targetLive, targetEntry);
+          const evaluated = evaluateSpecVerdict({
+            ruleFile,
+            ambiguousRule,
+            design: checkRes.design,
+            built: builtSpec,
+            result: checkRes.result,
+            stylesReadable: targetLive.snapshot.stylesReadable,
+            excuse,
+            width: w
+          });
+          return { ok: true as const, evaluated };
+        };
 
         for (const item of dirty) {
           const { el, entry, id, match } = item;
@@ -674,7 +715,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
               ruleFile: null,
               state: 'no-rule',
               checkedAt,
-              widthsChecked: [liveWidth],
+              widthsChecked: [],
               matches: 0,
               differences: [],
               fixRounds: 0,
@@ -692,84 +733,128 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
             file: ruleFile,
             markdown: match.rule.markdown
           };
-          const liveCheck = await checkAgainst(live, entry, choice);
-          if (!liveCheck.ok) {
-            const verdict: SpecComponent = {
-              id,
-              name: displayName,
-              selector: entry.selector,
-              page: pageUrl,
-              ruleFile: null,
-              state: 'no-rule',
-              checkedAt,
-              widthsChecked: [liveWidth],
-              matches: 0,
-              differences: [],
-              fixRounds: 0,
-              needsHuman: false,
-              note: liveCheck.message
-            };
-            latestById.set(id, verdict);
-            selectorById.set(id, entry.selector);
-            updated.push(verdict);
-            continue;
-          }
+          const hasMq = mediaQueriesFor(el).length > 0;
 
-          const builtSpec = readBuiltSpec(live, entry);
-          const primary = evaluateSpecVerdict({
-            ruleFile,
-            ambiguousRule: match.ambiguous,
-            design: liveCheck.design,
-            built: builtSpec,
-            result: liveCheck.result,
-            stylesReadable: live.snapshot.stylesReadable,
-            excuse: prev?.excuse ?? null,
-            width: liveWidth
-          });
-
-          let combinedDiffs: SpecDifference[] = [...primary.differences];
-          let totalMatches = primary.matches;
-          let finalState = primary.state;
-          const widthsChecked: number[] = [liveWidth];
+          let combinedDiffs: SpecDifference[] = [];
+          let totalMatches = 0;
+          let finalState: SpecComponent['state'] = 'on-spec';
+          const widthsChecked: number[] = [];
           let note: string | undefined;
 
-          const hasMq = mediaQueriesFor(el).length > 0;
-          if (!hasMq) {
-            // No media queries apply to this element -> styles are identical across both widths (0ms fast path).
-            if (!widthsChecked.includes(otherWidth)) widthsChecked.push(otherWidth);
-          } else if (frameDoc && frameLive && finalState !== 'no-rule') {
-            const otherEl = findBySelector(frameDoc, entry.selector);
-            const otherEntry = otherEl ? frameLive.entryFor(otherEl) : null;
-            if (otherEl && otherEntry) {
-              const otherCheck = await checkAgainst(frameLive, otherEntry, choice);
-              if (otherCheck.ok) {
-                const otherBuilt = readBuiltSpec(frameLive, otherEntry);
-                const secondary = evaluateSpecVerdict({
-                  ruleFile,
-                  design: otherCheck.design,
-                  built: otherBuilt,
-                  result: otherCheck.result,
-                  stylesReadable: frameLive.snapshot.stylesReadable,
-                  excuse: prev?.excuse ?? null,
-                  width: otherWidth
-                });
-                widthsChecked.push(otherWidth);
-                totalMatches = Math.max(totalMatches, secondary.matches);
-                const seenDiffKey = new Set(combinedDiffs.map(d => `${d.part}|${d.state ?? ''}|${d.property}|${d.expected}|${d.actual}`));
-                for (const d of secondary.differences) {
-                  const k = `${d.part}|${d.state ?? ''}|${d.property}|${d.expected}|${d.actual}`;
-                  if (!seenDiffKey.has(k)) {
-                    seenDiffKey.add(k);
-                    combinedDiffs.push(d);
+          // 0ms fast path: no media queries apply AND either live already matches a stated width
+          // or we are on a synthetic about:blank document where iframes cannot mirror parent DOM.
+          if (!hasMq && (liveMatchesWidth !== null || !isRealOrigin)) {
+            const liveEval = await evaluateAtWidth(
+              live, entry, liveMatchesWidth ?? wideWidth, choice, ruleFile, match.ambiguous, prev?.excuse ?? null
+            );
+            if (!liveEval.ok) {
+              const verdict: SpecComponent = {
+                id,
+                name: displayName,
+                selector: entry.selector,
+                page: pageUrl,
+                ruleFile: null,
+                state: 'no-rule',
+                checkedAt,
+                widthsChecked: [],
+                matches: 0,
+                differences: [],
+                fixRounds: 0,
+                needsHuman: false,
+                note: liveEval.message
+              };
+              latestById.set(id, verdict);
+              selectorById.set(id, entry.selector);
+              updated.push(verdict);
+              continue;
+            }
+            const ev = liveEval.evaluated;
+            finalState = ev.state;
+            totalMatches = ev.matches;
+            combinedDiffs = [...ev.differences];
+            if (finalState !== 'no-rule') {
+              widthsChecked.push(narrowWidth, wideWidth);
+            }
+          } else {
+            // Check ONLY the stated project widths [narrowWidth, wideWidth], never win.innerWidth.
+            const seenDiffKey = new Set<string>();
+            let checkedAny = false;
+            let allNoRule = true;
+            let firstErrMessage: string | undefined;
+
+            for (const w of widths) {
+              let targetLive: LiveSnapshot | null = null;
+              let targetEntry: ElementSnapshot | null = null;
+              if (w === liveMatchesWidth) {
+                targetLive = live;
+                targetEntry = entry;
+              } else {
+                const frame = frameByWidth.get(w);
+                if (frame) {
+                  const frameEl = findBySelector(frame.doc, entry.selector);
+                  const fe = frameEl ? frame.live.entryFor(frameEl) : null;
+                  if (frameEl && fe) {
+                    targetLive = frame.live;
+                    targetEntry = fe;
                   }
                 }
-                if (combinedDiffs.length > 0 && finalState === 'on-spec') {
-                  finalState = prev?.excuse ? 'excused' : 'drift';
+              }
+              if (!targetLive || !targetEntry) continue;
+
+              const evalRes = await evaluateAtWidth(
+                targetLive, targetEntry, w, choice, ruleFile, match.ambiguous, prev?.excuse ?? null
+              );
+              if (!evalRes.ok) {
+                firstErrMessage ??= evalRes.message;
+                continue;
+              }
+              checkedAny = true;
+              widthsChecked.push(w);
+              const ev = evalRes.evaluated;
+              if (ev.state !== 'no-rule') allNoRule = false;
+              totalMatches = Math.max(totalMatches, ev.matches);
+              for (const d of ev.differences) {
+                const k = `${d.part}|${d.state ?? ''}|${d.property}|${d.expected}|${d.actual}`;
+                if (!seenDiffKey.has(k)) {
+                  seenDiffKey.add(k);
+                  combinedDiffs.push(d);
                 }
               }
             }
-          } else if (hasMq && frameBlockedNote) {
-            note = frameBlockedNote;
+
+            if (!checkedAny && !hasMq) {
+              // Dynamic SPA element not in warmFrame HTML and not MQ-dependent: fall back cleanly without recording window width.
+              const liveEval = await evaluateAtWidth(
+                live, entry, wideWidth, choice, ruleFile, match.ambiguous, prev?.excuse ?? null
+              );
+              if (!liveEval.ok) {
+                firstErrMessage ??= liveEval.message;
+              } else {
+                checkedAny = true;
+                const ev = liveEval.evaluated;
+                if (ev.state !== 'no-rule') allNoRule = false;
+                totalMatches = ev.matches;
+                combinedDiffs = [...ev.differences];
+                if (ev.state !== 'no-rule') widthsChecked.push(narrowWidth, wideWidth);
+              }
+            }
+
+            if (!checkedAny) {
+              finalState = 'no-rule';
+              note = frameBlocked
+                ? `Cannot check at ${narrowWidth}px or ${wideWidth}px — frame blocked`
+                : firstErrMessage;
+            } else if (allNoRule) {
+              finalState = 'no-rule';
+            } else if (combinedDiffs.length > 0) {
+              finalState = prev?.excuse && prev.excuse.reason.trim().length > 0 ? 'excused' : 'drift';
+            } else {
+              finalState = 'on-spec';
+            }
+
+            if (frameBlocked && widthsChecked.length > 0 && widthsChecked.length < widths.length) {
+              note = `Checked at ${widthsChecked.join('px, ')}px only — frame blocked`;
+            }
           }
 
           widthsChecked.sort((a, b) => a - b);

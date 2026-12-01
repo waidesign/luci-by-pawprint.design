@@ -1,4 +1,6 @@
 /// <reference lib="dom" />
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Browser } from 'playwright';
 import { extractProjectWidths } from '../src/ui/specWatcher.js';
@@ -452,5 +454,121 @@ origin: manual
     const padDiff = verdict?.differences.find((d: { property: string }) => d.property === 'padding');
     expect(padDiff).toBeDefined();
     expect(padDiff?.comment).not.toContain('Figma rule');
+  });
+
+  it('specWatcher checks at stated widths (375/1440 or design.md breakpoints), never the browser window width', async () => {
+    const html = `<!doctype html><html><head><style>
+      #mq-card {
+        display: block;
+        width: 320px;
+        padding: 24px;
+        background-color: rgb(255, 255, 255);
+        color: rgb(17, 17, 17);
+        border-radius: 12px;
+      }
+      /* Drifts ONLY at 1440px (not 1280px window width) and 375px (not 1280px) */
+      @media (min-width: 1360px) {
+        #mq-card { background-color: rgb(220, 38, 38); }
+      }
+      @media (max-width: 600px) {
+        #mq-card { padding: 8px; }
+      }
+    </style></head><body>
+      <article id="mq-card">Responsive Card</article>
+    </body></html>`;
+
+    const srv = http.createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html' }).end(html);
+    });
+    await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve));
+    const origin = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+
+    try {
+      const ruleBase = `---
+name: mq-card
+scope: component
+type: card
+source: http://127.0.0.1/
+selector: "#mq-card"
+captured: 2026-12-01
+method: measured
+---
+
+## Tokens
+- --surface: #ffffff
+
+## Anatomy
+- container — article: padding 24px, background-color #ffffff, color #111111, border-radius 12px
+
+## States
+| State | Changes |
+| --- | --- |
+
+## Motion
+- None.
+`;
+      // Case 1: browser window width is 1280px, no Responsive breakpoints -> checks [375, 1440], never 1280
+      const ctx1 = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+      const page1 = await ctx1.newPage();
+      await page1.goto(`${origin}/`);
+      await page1.addScriptTag({ content: bundle });
+      const resDefault = await page1.evaluate(async (md) => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const api = (window as any).LuciCapture;
+        const el = document.querySelector('#mq-card')!;
+        let reportedWidths: number[] = [];
+        const watcher = api.startSpecWatcher({
+          doc: document,
+          debounceMs: 50,
+          loadRules: async () => [{ file: 'test.component.mq-card.design.md', name: 'mq-card', type: 'card', selector: '#mq-card', markdown: md }],
+          onVerdicts: (_v: unknown, widths: number[]) => { reportedWidths = widths; }
+        });
+        await watcher.run({ forceAll: true });
+        const verdict = watcher.verdictForElement(el);
+        watcher.stop();
+        return { verdict, reportedWidths };
+      }, ruleBase);
+      await ctx1.close();
+
+      expect(resDefault.reportedWidths).toEqual([375, 1440]);
+      expect(resDefault.verdict?.note).toBeUndefined();
+      expect(resDefault.verdict?.widthsChecked).toEqual([375, 1440]);
+      expect(resDefault.verdict?.widthsChecked).not.toContain(1280);
+      expect(resDefault.verdict?.state).toBe('drift');
+      expect(resDefault.verdict?.differences.some((d: { width?: number }) => d.width === 1280)).toBe(false);
+      expect(resDefault.verdict?.differences.some((d: { property: string; width?: number }) => d.property === 'background-color' && d.width === 1440)).toBe(true);
+      expect(resDefault.verdict?.differences.some((d: { property: string; width?: number }) => d.property === 'padding' && d.width === 375)).toBe(true);
+
+      // Case 2: browser window width is 1024px, design.md states [480, 1280] -> checks [480, 1280], never 1024
+      const customRule = `${ruleBase}\n## Responsive\n| Part | Property | 480px | 1280px |\n`;
+      const ctx2 = await browser.newContext({ viewport: { width: 1024, height: 800 } });
+      const page2 = await ctx2.newPage();
+      await page2.goto(`${origin}/`);
+      await page2.addScriptTag({ content: bundle });
+      const resCustom = await page2.evaluate(async (md) => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const api = (window as any).LuciCapture;
+        const el = document.querySelector('#mq-card')!;
+        let reportedWidths: number[] = [];
+        const watcher = api.startSpecWatcher({
+          doc: document,
+          debounceMs: 50,
+          loadRules: async () => [{ file: 'test.component.mq-card.design.md', name: 'mq-card', type: 'card', selector: '#mq-card', markdown: md }],
+          onVerdicts: (_v: unknown, widths: number[]) => { reportedWidths = widths; }
+        });
+        await watcher.run({ forceAll: true });
+        const verdict = watcher.verdictForElement(el);
+        watcher.stop();
+        return { verdict, reportedWidths };
+      }, customRule);
+      await ctx2.close();
+
+      expect(resCustom.reportedWidths).toEqual([480, 1280]);
+      expect(resCustom.verdict?.widthsChecked).toEqual([480, 1280]);
+      expect(resCustom.verdict?.widthsChecked).not.toContain(1024);
+      expect(resCustom.verdict?.differences.some((d: { property: string; width?: number }) => d.property === 'padding' && d.width === 480)).toBe(true);
+    } finally {
+      await new Promise<void>(resolve => { srv.closeAllConnections(); srv.close(() => resolve()); });
+    }
   });
 });
