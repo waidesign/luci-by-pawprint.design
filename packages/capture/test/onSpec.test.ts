@@ -63,6 +63,37 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
       type: 'button',
       markdown: '---\nname: button\n---\n'
     }, [390, 1280])).toEqual([390, 1280]);
+
+    // Captured rule table with pixel values inside cells (480px, 600px, 960px) and media query (768px):
+    // reads ONLY table column widths (375, 1280), never cell values or media queries.
+    const capturedWithTable = [
+      '---',
+      'name: card',
+      '---',
+      '',
+      '## Responsive',
+      '| Part | Property | 375px | 1280px |',
+      '| --- | --- | --- | --- |',
+      '| container | max-width | 480px | 600px |',
+      '| container | width | 350px | 960px |',
+      '',
+      '- Media queries that style it: `@media (max-width: 768px)`, `(min-width: 1024px)`.',
+      ''
+    ].join('\n');
+    expect(extractRuleWidths({
+      file: 'app.component.card.design.md',
+      name: 'card',
+      type: 'card',
+      markdown: capturedWithTable
+    })).toEqual([375, 1280]);
+
+    // Figma frame note + media query line reads ONLY the Figma frame width
+    expect(extractRuleWidths({
+      file: 'figma-com.component.hero-card.design.md',
+      name: 'hero-card',
+      type: 'card',
+      markdown: '---\nname: hero-card\n---\n\n## Responsive\n- Checked at 1440px (this width came from the Figma frame).\n- Media queries that style it: `(max-width: 768px)`.\n'
+    })).toEqual([1440]);
   });
 
   it('detects drift, re-checks changed components on DOM edit under 2s, and never guesses on ambiguous rules', async () => {

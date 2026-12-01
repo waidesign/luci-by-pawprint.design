@@ -97,9 +97,33 @@ function readRuleResponsiveWidths(markdown: string): number[] | null {
   const resp = /##\s+Responsive\b([\s\S]*?)(?:\n##\s|$)/i.exec(markdown)?.[1];
   if (!resp) return null;
   const widths = new Set<number>();
-  for (const m of resp.matchAll(/\b(\d{3,4})px\b/g)) {
-    const n = Number(m[1]);
+  const addWidth = (raw: string) => {
+    const n = Number(raw);
     if (n >= 320 && n <= 2560) widths.add(n);
+  };
+  for (const rawLine of resp.replace(/\r\n/g, '\n').split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    // Table column widths: only the header row ("| Part | Property | 375px | 1280px |"), never table body values
+    if (/^\|\s*(?:Part|Place)\s*\|\s*Property\s*\|/i.test(line)) {
+      const cols = line.split('|').map(c => c.trim()).filter(Boolean).slice(2);
+      for (const col of cols) {
+        const m = /^(\d{3,4})px$/i.exec(col);
+        if (m?.[1]) addWidth(m[1]);
+      }
+      break;
+    }
+    // Figma frame note: "- Checked at 1440px (this width came from the Figma frame)."
+    const figmaNote = /^-\s*Checked at\s+(\d{3,4})px\b.*\bFigma frame\b/i.exec(line);
+    if (figmaNote?.[1]) {
+      addWidth(figmaNote[1]);
+      break;
+    }
+    // Multi-width rule without responsive differences: "- Nothing in it changes at 375px and 1280px."
+    if (/^-\s*Nothing in it changes at\s+/i.test(line)) {
+      for (const m of line.matchAll(/\b(\d{3,4})px\b/g)) addWidth(m[1]!);
+      break;
+    }
   }
   const sorted = [...widths].sort((a, b) => a - b);
   return sorted.length >= 1 ? sorted : null;
