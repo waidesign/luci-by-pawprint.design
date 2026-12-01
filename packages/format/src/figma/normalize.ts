@@ -393,7 +393,8 @@ function buildComponentCapture(
   ruleSlug: string,
   meta: Omit<CaptureMeta, 'name' | 'scope' | 'type' | 'selector'>,
   selector: string | undefined,
-  tokensFile?: FigmaTokensFile
+  tokensFile?: FigmaTokensFile,
+  responsive?: ComponentCapture['responsive']
 ): ComponentCapture {
   const buildNodeAnatomy = (rootNode: FigmaNode) => {
     const desc = collectDescendants(payload.nodes, rootNode.id);
@@ -489,6 +490,7 @@ function buildComponentCapture(
     anatomy,
     states: [],
     motion: [],
+    ...(responsive ? { responsive } : {}),
     ...(variants ? { variants } : {})
   };
 }
@@ -816,6 +818,15 @@ export function normalizeFigmaPayload(
     origin: 'figma'
   };
 
+  const rootId = normalizeFrameNodeId(payload.figma.frameNodeId);
+  const root = payload.nodes.find(n => n.id === rootId);
+  const frameWidth = root?.size?.width && Number.isFinite(root.size.width) && Math.round(root.size.width) > 0
+    ? Math.round(root.size.width)
+    : undefined;
+  const frameResponsive: ComponentCapture['responsive'] | undefined = frameWidth
+    ? { widths: [frameWidth], queries: [], source: 'figma-frame', changes: [] }
+    : undefined;
+
   const { candidates, walkedIntoIds, childrenByParent } = selectComponentTree(payload);
   const usedFiles = new Set<string>(options.takenFileNames ?? []);
   const allocSlug = (label: string, scope: 'component' | 'section' = 'component') => {
@@ -843,7 +854,7 @@ export function normalizeFigmaPayload(
       const compItem = {
         fileName: ruleFile,
         layerKey,
-        capture: buildComponentCapture(payload, rep, groupNodes, slug, metaBase, existing?.match?.code?.selector, options.tokensFile)
+        capture: buildComponentCapture(payload, rep, groupNodes, slug, metaBase, existing?.match?.code?.selector, options.tokensFile, frameResponsive)
       };
       components.push(compItem);
       for (const gn of groupNodes) compByNodeId.set(gn.id, compItem);
@@ -864,14 +875,12 @@ export function normalizeFigmaPayload(
     const compItem = {
       fileName: ruleFile,
       layerKey,
-      capture: buildComponentCapture(payload, node, sameIdentity, slug, metaBase, existing?.match?.code?.selector, options.tokensFile)
+      capture: buildComponentCapture(payload, node, sameIdentity, slug, metaBase, existing?.match?.code?.selector, options.tokensFile, frameResponsive)
     };
     components.push(compItem);
     for (const sn of sameIdentity) compByNodeId.set(sn.id, compItem);
   }
 
-  const rootId = normalizeFrameNodeId(payload.figma.frameNodeId);
-  const root = payload.nodes.find(n => n.id === rootId);
   let section: NormalizedFigmaOutput['section'] = null;
   if (root) {
     const existingSectionFile = options.sectionFileName
@@ -957,7 +966,8 @@ export function normalizeFigmaPayload(
         meta: { ...metaBase, name: frameSlug, scope: 'section', type: 'section' },
         tokens: collectUsedTokens(payload, [root, ...walkedIntoNodes], options.tokensFile),
         structure,
-        components: [...usedComponents.values()]
+        components: [...usedComponents.values()],
+        ...(frameResponsive ? { responsive: frameResponsive } : {})
       }
     };
   }

@@ -27,6 +27,7 @@ export {
   captureElementRuleMarkdown,
   displayNameForElement,
   extractProjectWidths,
+  extractRuleWidths,
   matchRuleForElement,
   stableMatchForElement,
   stableSelectorFor,

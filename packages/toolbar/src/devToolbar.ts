@@ -293,7 +293,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
           .filter(t => t.status === 'new-pending' || t.status === 'unclear' || t.status === 'orphaned')
           .map(t => `--${t.label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`)
       : [];
-    const componentFiles = listed.filter(f => f.scope === 'component');
+    const componentFiles = listed.filter(f => f.scope === 'component' || f.scope === 'section' || f.scope === 'system');
     const out: SpecRuleFile[] = [];
     for (const f of componentFiles) {
       try {
@@ -312,6 +312,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
           : [];
         out.push({
           file: f.file,
+          scope: f.scope,
           name: f.name || f.file,
           type: f.type || 'component',
           markdown,

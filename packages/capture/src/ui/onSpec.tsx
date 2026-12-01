@@ -691,6 +691,9 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
               )}
             </div>
             {comp.variant && <p class="os-sub" data-part="variant-checked-as">Checked as {comp.variant}</p>}
+            {comp.widthsChecked.length > 0 && (
+              <p class="os-sub" data-part="widths-checked">Checked at {comp.widthsChecked.map(w => `${w}px`).join(', ')}</p>
+            )}
             {comp.note && <p class="os-sub" data-part="width-not-checked-note">{comp.note}</p>}
           </>
         )}
@@ -698,6 +701,9 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
         {comp.state === 'drift' && (
           <>
             {comp.variant && <p class="os-sub" data-part="variant-checked-as">Checked as {comp.variant}</p>}
+            {comp.widthsChecked.length > 0 && (
+              <p class="os-sub" data-part="widths-checked">Checked at {comp.widthsChecked.map(w => `${w}px`).join(', ')}</p>
+            )}
             {comp.needsHuman && (
               <p class="os-sub" data-part="needs-human-note">
                 <strong>Needs you</strong>: 2 automatic fix rounds reached. Choose Excuse, Update rule, or Send back.
@@ -795,6 +801,9 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
               {comp.excuse ? `${comp.excuse.reason} (${comp.excuse.role}, ${comp.excuse.at.slice(0, 10)})` : 'Excused'}
             </p>
             {comp.variant && <p class="os-sub" data-part="variant-checked-as">Checked as {comp.variant}</p>}
+            {comp.widthsChecked.length > 0 && (
+              <p class="os-sub" data-part="widths-checked">Checked at {comp.widthsChecked.map(w => `${w}px`).join(', ')}</p>
+            )}
             {comp.note && <p class="os-sub" data-part="width-not-checked-note">{comp.note}</p>}
             {comp.ruleFile && (
               <div class="os-actions">
@@ -1433,7 +1442,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 data-check-state={checkState}
                 aria-busy={checkState === 'checking' ? 'true' : undefined}
                 aria-label={checkState === 'checking' ? 'Checking' : checkState === 'done' ? 'Checked' : 'Re-check'}
-                title={checkState === 'checking' ? 'Checking…' : checkState === 'done' ? 'Checked just now' : 'Re-run On spec checks at both widths right now'}
+                title={checkState === 'checking' ? 'Checking…' : checkState === 'done' ? 'Checked just now' : 'Re-run On spec checks right now'}
                 disabled={busy || checkState === 'checking'}
                 onClick={() => void runCheckNow()}
               >

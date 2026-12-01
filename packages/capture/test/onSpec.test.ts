@@ -3,7 +3,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Browser } from 'playwright';
-import { extractProjectWidths } from '../src/ui/specWatcher.js';
+import { extractProjectWidths, extractRuleWidths } from '../src/ui/specWatcher.js';
 import { captureBundle, launch, serveSites } from './browser.js';
 
 let browser: Browser;
@@ -44,6 +44,25 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
         markdown: '---\nname: project-spacing\n---\n\n## Responsive\n| Part | Property | 360px | 1200px |\n'
       }
     ])).toEqual([360, 1200]);
+
+    expect(extractRuleWidths({
+      file: 'figma-com.component.hero-card.design.md',
+      name: 'hero-card',
+      type: 'card',
+      markdown: '---\nname: hero-card\n---\n\n## Responsive\n- Checked at 1440px (this width came from the Figma frame).\n'
+    })).toEqual([1440]);
+    expect(extractRuleWidths({
+      file: 'app.component.button.design.md',
+      name: 'button',
+      type: 'button',
+      markdown: '---\nname: button\n---\n'
+    })).toEqual([375, 1440]);
+    expect(extractRuleWidths({
+      file: 'app.component.button.design.md',
+      name: 'button',
+      type: 'button',
+      markdown: '---\nname: button\n---\n'
+    }, [390, 1280])).toEqual([390, 1280]);
   });
 
   it('detects drift, re-checks changed components on DOM edit under 2s, and never guesses on ambiguous rules', async () => {
@@ -1285,5 +1304,91 @@ None.
     expect(out.afterReorder.testId).toBe('figma-com.component.intro.design.md');
     expect(out.afterReorder.semClass).toBe('figma-com.component.intro-content.design.md');
     expect(out.afterReorder.reactUtility).toBe('figma-com.component.utility-card.design.md');
+  });
+
+  it('checks each rule at its own stated widths: 1-width Figma rule only at 1440px, un-annotated rule at 375px and 1440px', async () => {
+    const html = `<!doctype html><html><head><style>
+      #figma-box { display: flex; flex-direction: column; padding: 24px; background-color: #ffffff; }
+      #figma-box .lbl { font-family: Arial, sans-serif; font-size: 16px; font-weight: 400; line-height: 24px; color: #111111; }
+      @media (max-width: 600px) {
+        #figma-box { padding: 8px; }
+      }
+      #manual-box { display: block; padding: 16px; background-color: #eeeeee; color: #111111; font-family: Arial, sans-serif; font-size: 16px; }
+    </style></head><body>
+      <div id="figma-box"><span class="lbl">Figma Box</span></div>
+      <div id="manual-box">Manual Box</div>
+    </body></html>`;
+
+    const srv = http.createServer((_req, res) => { res.writeHead(200, { 'content-type': 'text/html' }).end(html); });
+    await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', () => resolve()));
+    const port = (srv.address() as AddressInfo).port;
+    const origin = `http://127.0.0.1:${port}`;
+
+    try {
+      const figmaRuleMd = [
+        '---',
+        'name: figma-box',
+        'scope: component',
+        'type: card',
+        'source: https://www.figma.com/design/abc',
+        'selector: "#figma-box"',
+        'captured: "2026-12-01"',
+        'method: imported',
+        'origin: figma',
+        '---',
+        '',
+        '## Tokens',
+        '- The component uses no custom properties.',
+        '',
+        '## Anatomy',
+        '- container — div (flex): display flex, flex-direction column, padding 24px, background-color #ffffff',
+        '- label — text (1): font-family Arial, font-size 16px, font-weight 400, line-height 24px, color #111111',
+        '',
+        '## States',
+        '- No state styles.',
+        '',
+        '## Motion',
+        '- None.',
+        '',
+        '## Responsive',
+        '- Checked at 1440px (this width came from the Figma frame).'
+      ].join('\n');
+
+      const ctx = await browser.newContext({ viewport: { width: 1440, height: 800 } });
+      const page = await ctx.newPage();
+      await page.goto(`${origin}/`);
+      await page.addScriptTag({ content: bundle });
+      const res = await page.evaluate(async (figmaMd) => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const api = (window as any).LuciCapture;
+        const figEl = document.querySelector('#figma-box')!;
+        const manEl = document.querySelector('#manual-box')!;
+        const manualMd = await api.captureElementRuleMarkdown(manEl, document);
+        const watcher = api.startSpecWatcher({
+          doc: document,
+          debounceMs: 50,
+          loadRules: async () => [
+            { file: 'figma-com.component.figma-box.design.md', scope: 'component', name: 'figma-box', type: 'card', origin: 'figma', figmaStatus: 'matched', selector: '#figma-box', markdown: figmaMd },
+            { file: 'example-com.component.manual-box.design.md', scope: 'component', name: 'manual-box', type: 'card', selector: '#manual-box', markdown: manualMd },
+            { file: 'figma-com.section.metrics.design.md', scope: 'section', name: 'metrics', type: 'section', markdown: '---\nname: metrics\n---\n\n## Responsive\n- Checked at 1440px (this width came from the Figma frame).\n' }
+          ],
+          onVerdicts: () => {}
+        });
+        await watcher.run({ forceAll: true });
+        const figVerdict = watcher.verdictForElement(figEl);
+        const manVerdict = watcher.verdictForElement(manEl);
+        watcher.stop();
+        return { figVerdict, manVerdict };
+      }, figmaRuleMd);
+      await ctx.close();
+
+      expect(res.figVerdict?.differences).toEqual([]);
+      expect(res.figVerdict?.state).toBe('on-spec');
+      expect(res.figVerdict?.widthsChecked).toEqual([1440]);
+      expect(res.manVerdict?.state).toBe('on-spec');
+      expect(res.manVerdict?.widthsChecked).toEqual([375, 1440]);
+    } finally {
+      await new Promise<void>(resolve => { srv.closeAllConnections(); srv.close(() => resolve()); });
+    }
   });
 });

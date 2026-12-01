@@ -231,4 +231,34 @@ describe('selectComponentNodes repeated-frame walk (Plan 02b Fix 1)', () => {
     const diff = computeFigmaReimportDiff(prevSnapshot, payload, layersFile, { version: 1, tokens: {} });
     expect(diff.items.filter(i => i.group === 'renamed' || i.group === 'needs-match')).toHaveLength(0);
   });
+
+  it('records the root Figma frame width on section and component rules via ## Responsive', () => {
+    const payload = makeMetricsSectionPayload();
+    payload.nodes[0] = {
+      ...payload.nodes[0]!,
+      size: { width: 1440, height: 900, sizingH: 'FIXED', sizingV: 'HUG' }
+    };
+    const out = normalizeFigmaPayload(payload, { date: '2026-12-01' });
+    expect(out.section?.capture.responsive).toEqual({
+      widths: [1440],
+      queries: [],
+      source: 'figma-frame',
+      changes: []
+    });
+    expect(out.components.length).toBeGreaterThan(0);
+    for (const c of out.components) {
+      expect(c.capture.responsive).toEqual({
+        widths: [1440],
+        queries: [],
+        source: 'figma-frame',
+        changes: []
+      });
+      const md = formatCapture(c.capture, { units: 'px', colors: 'hex' });
+      expect(md).toContain('## Responsive\n- Checked at 1440px (this width came from the Figma frame).');
+      expect(parseCapture(md).ok).toBe(true);
+    }
+    const secMd = formatCapture(out.section!.capture, { units: 'px', colors: 'hex' });
+    expect(secMd).toContain('## Responsive\n- Checked at 1440px (this width came from the Figma frame).');
+    expect(parseCapture(secMd).ok).toBe(true);
+  });
 });

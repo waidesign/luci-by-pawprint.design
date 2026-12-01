@@ -37,6 +37,8 @@ import {
 export interface SpecRuleFile {
   /** Flat file name inside .luci/design/ (e.g. 'example-com.component.card.design.md'). */
   file: string;
+  /** Capture scope when known ('component', 'section', 'system', etc.). */
+  scope?: string;
   name: string;
   type: string;
   selector?: string;
@@ -91,28 +93,48 @@ const WATCH_PROPS = [
 
 export const SPEC_BASELINES_KEY = 'luci.onSpec.baselines';
 
-/** Extract breakpoint pair [narrow, wide]: baseline system files first if stored, then component ## Responsive sections, else [375, 1440]. */
-export function extractProjectWidths(rules: readonly SpecRuleFile[]): [number, number] {
-  const readResponsiveWidths = (list: readonly SpecRuleFile[]): [number, number] | null => {
-    const widths = new Set<number>();
-    for (const r of list) {
-      const resp = /##\s+Responsive\b([\s\S]*?)(?:\n##\s|$)/i.exec(r.markdown)?.[1];
-      if (!resp) continue;
-      for (const m of resp.matchAll(/\b(\d{3,4})px\b/g)) {
-        const n = Number(m[1]);
-        if (n >= 320 && n <= 2560) widths.add(n);
-      }
-    }
-    const sorted = [...widths].sort((a, b) => a - b);
-    return sorted.length >= 2 ? [sorted[0]!, sorted[sorted.length - 1]!] : null;
-  };
+function readRuleResponsiveWidths(markdown: string): number[] | null {
+  const resp = /##\s+Responsive\b([\s\S]*?)(?:\n##\s|$)/i.exec(markdown)?.[1];
+  if (!resp) return null;
+  const widths = new Set<number>();
+  for (const m of resp.matchAll(/\b(\d{3,4})px\b/g)) {
+    const n = Number(m[1]);
+    if (n >= 320 && n <= 2560) widths.add(n);
+  }
+  const sorted = [...widths].sort((a, b) => a - b);
+  return sorted.length >= 1 ? sorted : null;
+}
 
-  const baselineRules = rules.filter(r => r.file.includes('.system.') || /^project\.system\./.test(r.file));
-  return (
-    readResponsiveWidths(baselineRules) ??
-    readResponsiveWidths(rules) ??
-    [DEFAULT_SPEC_WIDTHS[0], DEFAULT_SPEC_WIDTHS[1]]
-  );
+function readBaselineSystemWidths(rules: readonly SpecRuleFile[]): number[] | null {
+  const baselineRules = rules.filter(r => r.scope === 'system' || r.file.includes('.system.') || /^project\.system\./.test(r.file));
+  const widths = new Set<number>();
+  for (const r of baselineRules) {
+    for (const w of readRuleResponsiveWidths(r.markdown) ?? []) widths.add(w);
+  }
+  const sorted = [...widths].sort((a, b) => a - b);
+  return sorted.length >= 1 ? sorted : null;
+}
+
+/** Extract stated check widths for one rule: its own ## Responsive section first, then baseline system breakpoints, else [375, 1440]. */
+export function extractRuleWidths(rule: SpecRuleFile, baselineFallback?: readonly number[] | null): number[] {
+  const own = readRuleResponsiveWidths(rule.markdown);
+  if (own) return own;
+  if (baselineFallback && baselineFallback.length >= 1) return [...baselineFallback];
+  return [DEFAULT_SPEC_WIDTHS[0], DEFAULT_SPEC_WIDTHS[1]];
+}
+
+/** Extract breakpoint widths: baseline system files first if stored, then rule ## Responsive sections, else [375, 1440]. */
+export function extractProjectWidths(rules: readonly SpecRuleFile[]): number[] {
+  const baseline = readBaselineSystemWidths(rules);
+  if (baseline) return baseline;
+  const widths = new Set<number>();
+  for (const r of rules) {
+    for (const w of readRuleResponsiveWidths(r.markdown) ?? []) widths.add(w);
+  }
+  const sorted = [...widths].sort((a, b) => a - b);
+  if (sorted.length >= 2) return [sorted[0]!, sorted[sorted.length - 1]!];
+  if (sorted.length === 1) return sorted;
+  return [DEFAULT_SPEC_WIDTHS[0], DEFAULT_SPEC_WIDTHS[1]];
 }
 
 const LANDMARK_LABELS: Record<string, string> = {
@@ -583,13 +605,20 @@ export function stableSelectorFor(
  * 4. Unique component-name match (if multiple rules share the name -> ambiguous -> No rule).
  * Rules whose Figma layer is orphaned, unmatched, waiting-for-build, or skipped stay "No rule".
  */
+const isComponentScopeRule = (r: SpecRuleFile): boolean =>
+  r.scope !== 'section' &&
+  r.scope !== 'system' &&
+  !r.file.includes('.collection.') &&
+  !r.file.includes('.section.') &&
+  !r.file.includes('.system.');
+
 export function matchRuleForElement(
   el: Element,
   entry: ElementSnapshot,
   rules: readonly SpecRuleFile[],
   explicitBindings: ReadonlyMap<string, string>
 ): MatchedRule {
-  const componentRules = rules.filter(r => !r.file.includes('.collection.') && !r.file.includes('.system.'));
+  const componentRules = rules.filter(isComponentScopeRule);
   if (componentRules.length === 0) return { rule: null, ambiguous: false };
 
   // 1. Explicit selector binding
@@ -854,7 +883,8 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
     running = true;
     try {
       const rules = await options.loadRules();
-      const widths = extractProjectWidths(rules);
+      const baselineWidths = readBaselineSystemWidths(rules);
+      const projectWidths = extractProjectWidths(rules);
       const existing = options.existingVerdicts?.() ?? [];
       for (const prev of existing) {
         if (!latestById.has(prev.id)) {
@@ -866,10 +896,8 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
       const live = liveSnapshot(doc);
       const pageUrl = win.location.href;
       const pagePath = (() => { try { return new URL(pageUrl).pathname; } catch { return '/'; } })();
-      const [narrowWidth, wideWidth] = widths;
       const curWidth = Math.round(win.innerWidth || 0);
       const isRealOrigin = win.location.protocol === 'http:' || win.location.protocol === 'https:';
-      const liveMatchesWidth = curWidth === narrowWidth || curWidth === wideWidth ? curWidth : null;
 
       // Discover candidate elements: explicitly bound selectors + saved rule selectors + pageComponents()
       const seenEls = new Set<Element>();
@@ -889,7 +917,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
       }
       const wantedComponentHints = new Set<string>();
       for (const rule of rules) {
-        if (rule.file.includes('.collection.') || rule.file.includes('.system.')) continue;
+        if (!isComponentScopeRule(rule)) continue;
         if (isUnboundFigmaRule(rule)) continue;
         if (isFigmaRule(rule) && rule.figmaComponent) {
           wantedComponentHints.add(normalizeName(rule.figmaComponent).replace(/\s+/g, ''));
@@ -930,7 +958,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
       }
 
       const nextBaselines: Record<string, string> = { ...baselines };
-      const dirty: { el: Element; entry: ElementSnapshot; id: string; match: MatchedRule }[] = [];
+      const dirty: { el: Element; entry: ElementSnapshot; id: string; match: MatchedRule; ruleWidths: number[] }[] = [];
       const matchedRuleIds = new Set<string>();
       const changedIds = new Set<string>();
       const hasPriorBaselines = Object.keys(baselines).length > 0;
@@ -955,7 +983,8 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
           match.ambiguous;
 
         if (shouldCheck) {
-          dirty.push({ el, entry, id, match });
+          const ruleWidths = match.rule ? extractRuleWidths(match.rule, baselineWidths) : [];
+          dirty.push({ el, entry, id, match, ruleWidths });
         }
       }
 
@@ -998,14 +1027,15 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
       saveBaselines(win, `${storageKey}:${win.location.pathname}`, baselines);
 
       if (dirty.length === 0) {
-        if (pruned) options.onVerdicts([...latestById.values()], widths, { replace: true });
+        if (pruned) options.onVerdicts([...latestById.values()], projectWidths, { replace: true });
         return [...latestById.values()];
       }
 
-      // Evaluate ruled components at every stated width ([narrow, wide]), NEVER assuming other widths match
-      // just because no @media rule matched at the current viewport (vw/clamp/flex can still differ).
+      // Evaluate each ruled component at its own stated widths (e.g. Figma frame width or [375, 1440] default),
+      // NEVER assuming other widths match just because no @media rule matched at the current viewport.
+      const neededWidths = [...new Set(dirty.flatMap(d => d.ruleWidths))].sort((a, b) => a - b);
       const needsWarmFrames = isRealOrigin && dirty.some(d => d.match.rule !== null);
-      const missingWidths = needsWarmFrames ? widths.filter(w => w !== liveMatchesWidth) : [];
+      const missingWidths = needsWarmFrames ? neededWidths.filter(w => w !== curWidth) : [];
       const frameByWidth = new Map<number, { doc: Document; live: LiveSnapshot }>();
       let frameBlocked = false;
 
@@ -1058,7 +1088,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
         };
 
         for (const item of dirty) {
-          const { el, entry, id, match } = item;
+          const { el, entry, id, match, ruleWidths } = item;
           const prev = latestById.get(id);
           const displayName = displayNameForElement(el, entry, match.rule?.name, match.rule?.figmaComponent);
 
@@ -1110,10 +1140,12 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
           let verdictReason: SpecVerdictReason | undefined;
 
           // Synthetic about:blank documents cannot load hidden iframes of themselves; evaluate live directly,
-          // and count a width as checked only when live actually matches that stated width.
+          // and count a width as checked only when live actually matches that rule's stated width.
+          const liveMatchForRule = ruleWidths.includes(curWidth) ? curWidth : null;
           if (!isRealOrigin) {
+            const evalWidth = liveMatchForRule ?? ruleWidths[ruleWidths.length - 1] ?? DEFAULT_SPEC_WIDTHS[1];
             const liveEval = await evaluateAtWidth(
-              live, entry, liveMatchesWidth ?? wideWidth, choice, ruleFile, match.ambiguous, prev?.excuse ?? null, boundVariantLayer
+              live, entry, evalWidth, choice, ruleFile, match.ambiguous, prev?.excuse ?? null, boundVariantLayer
             );
             if (!liveEval.ok) {
               const verdict: SpecComponent = {
@@ -1149,11 +1181,11 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
                 ? "This element doesn't look like the saved rule."
                 : SPEC_REASON_MESSAGES[ev.reason];
             }
-            if (finalState !== 'no-rule' && liveMatchesWidth !== null) {
-              widthsChecked.push(liveMatchesWidth);
+            if (finalState !== 'no-rule' && liveMatchForRule !== null) {
+              widthsChecked.push(liveMatchForRule);
             }
           } else {
-            // Check ONLY the stated project widths [narrowWidth, wideWidth], never win.innerWidth.
+            // Check ONLY this rule's stated widths (e.g. Figma frame width or [375, 1440]), never win.innerWidth unless it matches.
             const seenDiffKey = new Set<string>();
             const uncheckedWidths: number[] = [];
             let checkedAny = false;
@@ -1161,10 +1193,10 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
             let firstErrMessage: string | undefined;
             let firstNoRuleReason: SpecVerdictReason | undefined;
 
-            for (const w of widths) {
+            for (const w of ruleWidths) {
               let targetLive: LiveSnapshot | null = null;
               let targetEntry: ElementSnapshot | null = null;
-              if (w === liveMatchesWidth) {
+              if (w === curWidth) {
                 targetLive = live;
                 targetEntry = entry;
               } else {
@@ -1214,7 +1246,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
                 note = firstErrMessage;
               } else {
                 verdictReason = 'width-not-checked';
-                note = formatWidthNotCheckedNote(uncheckedWidths.length > 0 ? uncheckedWidths : widths);
+                note = formatWidthNotCheckedNote(uncheckedWidths.length > 0 ? uncheckedWidths : ruleWidths);
               }
             } else if (allNoRule) {
               finalState = 'no-rule';
@@ -1235,7 +1267,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
               note = formatWidthNotCheckedNote(uncheckedWidths);
             } else if (!checkedAny && frameBlocked && !firstErrMessage) {
               verdictReason = 'width-not-checked';
-              note = formatWidthNotCheckedNote(uncheckedWidths.length > 0 ? uncheckedWidths : widths);
+              note = formatWidthNotCheckedNote(uncheckedWidths.length > 0 ? uncheckedWidths : ruleWidths);
             }
           }
 
@@ -1269,7 +1301,8 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
       });
 
       if (updated.length > 0 || pruned) {
-        options.onVerdicts([...latestById.values()], widths, pruned ? { replace: true } : undefined);
+        const batchWidths = [...new Set(dirty.filter(d => d.ruleWidths.length > 0).flatMap(d => d.ruleWidths))].sort((a, b) => a - b);
+        options.onVerdicts([...latestById.values()], batchWidths.length > 0 ? batchWidths : projectWidths, pruned ? { replace: true } : undefined);
       }
       return [...latestById.values()];
     } finally {

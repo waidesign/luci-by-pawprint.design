@@ -451,7 +451,7 @@ function componentBody(c: ComponentCapture, s: CaptureSettings, noStates = '- No
   if (c.images?.length) push('## Images', ...imagesSection(c.images, s));
   if (c.states.length || !omitEmpty) push('## States', states);
   if (c.motion.length || !omitEmpty) push('## Motion', ...motion);
-  if (c.responsive) push(...responsiveSection(c.responsive, s));
+  if (c.responsive) push(...responsiveSection(c.responsive, s, c.meta.origin));
   if (c.accessibility) {
     const a11y = accessibilitySection(c.accessibility, s, omitEmpty);
     if (a11y.length) push(...a11y);
@@ -470,8 +470,14 @@ function componentBody(c: ComponentCapture, s: CaptureSettings, noStates = '- No
 export const RESPONSIVE_NOTE = '- Read at each width with the page\'s own styles: values as rendered there, – where it is not set. Each width stands for its range, up to the next media query listed.';
 
 /** How it changes by width: one row per part and property that differs, then the media queries. */
-export function responsiveSection(r: Responsive, s: CaptureSettings): string[] {
+export function responsiveSection(r: Responsive, s: CaptureSettings, origin?: CaptureMeta['origin']): string[] {
   const widths = r.widths.map(w => `${w}px`);
+  if (r.widths.length === 1 && !r.changes.length) {
+    const note = r.source === 'figma-frame' || origin === 'figma'
+      ? `- Checked at ${widths[0]} (this width came from the Figma frame).`
+      : `- Captured at ${widths[0]}.`;
+    return ['## Responsive', note, ...(r.queries.length ? [`- Media queries that style it: ${r.queries.map(q => code(q)).join(', ')}.`] : [])];
+  }
   const queries = r.queries.length
     ? `- Media queries that style it: ${r.queries.map(q => code(q)).join(', ')}.`
     : '- No media query in the site\'s stylesheets styles it; the widths are common ones.';
@@ -510,7 +516,7 @@ function sectionBody(c: SectionCapture, s: CaptureSettings): string[] {
   const out = ['## Tokens', tokens, '', '## Structure', ...structure];
   if (c.layoutTree && s.layoutTree) out.push('', '## Layout Tree', formatLayoutTree(c.layoutTree));
   out.push('', SECTION_NOTE, '', '## Components', components);
-  if (c.responsive) out.push('', ...responsiveSection(c.responsive, s));
+  if (c.responsive) out.push('', ...responsiveSection(c.responsive, s, c.meta.origin));
   if (c.accessibility) out.push('', ...accessibilitySection(c.accessibility, s));
   if (c.stack && Object.keys(c.stack).length) out.push('', '## Detected Stack', ...formatStack(c.stack));
   return out;

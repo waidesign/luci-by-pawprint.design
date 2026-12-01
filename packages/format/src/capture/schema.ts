@@ -343,15 +343,17 @@ export type ComponentImage = z.infer<typeof componentImageSchema>;
  * the property `shown` ("yes"/"no") says a part is only there at some widths.
  */
 export const responsiveSchema = z.object({
-  /** Window widths in CSS px, narrowest first. */
-  widths: z.array(z.number().int().positive()).min(2).max(3),
+  /** Window widths in CSS px, narrowest first (1 width for an imported Figma frame, 2-3 for responsive browser captures). */
+  widths: z.array(z.number().int().positive()).min(1).max(3),
   /** The media query conditions that style it ("(min-width: 768px)"). */
   queries: z.array(z.string().min(1)),
+  /** Origin note when recorded from a single design frame rather than browser media queries. */
+  source: z.enum(['browser', 'figma-frame']).optional(),
   changes: z.array(z.object({
     part: z.string().min(1),
     property: z.string().min(1),
     /** One per width, in the order of `widths`. */
-    values: z.array(z.string().nullable()).min(2).max(3)
+    values: z.array(z.string().nullable()).min(1).max(3)
   }))
 });
 export type Responsive = z.infer<typeof responsiveSchema>;
