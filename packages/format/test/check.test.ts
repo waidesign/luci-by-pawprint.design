@@ -515,4 +515,60 @@ method: measured
     expect(resBound.variant).toBe('compact-moss');
     expect(resBound.differences.length).toBeGreaterThan(0);
   });
+
+  it('infers container text-align from shared text parts and skips inherited text-align on parts when the rule omits it', () => {
+    const mk = (origin: 'figma' | 'measured', lines: string[]) => spec(`---
+name: intro-content
+scope: component
+type: card
+source: ${origin === 'figma' ? 'https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv12' : 'http://127.0.0.1:3000/'}
+${origin === 'figma' ? 'origin: figma\n' : ''}captured: 2026-12-01
+method: ${origin === 'figma' ? 'imported' : 'measured'}
+---
+
+## Tokens
+- None.
+
+## Anatomy
+${lines.join('\n')}
+
+## States
+| State | Changes |
+| --- | --- |
+
+## Motion
+- None.
+`);
+
+    // 1. Fresh Figma rule: container has no text-align, both text parts share center -> built container with text-align center matches
+    const freshIntro = mk('figma', [
+      '- container — div (flex): display flex, flex-direction column, align-items center',
+      '- heading — span (text): font-size 48px, color #26372c, text-align center',
+      '- description — span (text): font-size 16px, color #404040, text-align center'
+    ]);
+    const builtIntro = mk('measured', [
+      '- container — div: display flex, flex-direction column, align-items center, text-align center',
+      '- heading — h2: font-size 48px, color #26372c, text-align center',
+      '- description — p: font-size 16px, color #404040, text-align center'
+    ]);
+    expect(checkComponent(freshIntro, builtIntro).differences).toEqual([]);
+
+    // Disagreement across text parts (one center, one right) does NOT infer container alignment
+    const mixedIntro = mk('figma', [
+      '- container — div (flex): display flex, flex-direction column, align-items center',
+      '- heading — span (text): font-size 48px, color #26372c, text-align center',
+      '- description — span (text): font-size 16px, color #404040, text-align right'
+    ]);
+    expect(checkComponent(mixedIntro, builtIntro).differences.some(d => d.part === 'container' && d.property === 'text-align')).toBe(true);
+
+    // 2. Older rule omitting text-align on non-container parts does not gain new Drift from inherited text-align
+    const olderRule = mk('measured', [
+      '- container — div: display flex, flex-direction column, align-items center, text-align center',
+      '- heading — h2: font-size 48px, color #26372c',
+      '- description — p: font-size 16px, color #404040'
+    ]);
+    expect(checkComponent(olderRule, builtIntro, { inheritedTextAlignParts: ['heading', 'description'] }).differences).toEqual([]);
+    // Explicitly declared child text-align (not inherited) is still flagged
+    expect(checkComponent(olderRule, builtIntro, { inheritedTextAlignParts: [] }).differences.some(d => d.part === 'heading' && d.property === 'text-align')).toBe(true);
+  });
 });

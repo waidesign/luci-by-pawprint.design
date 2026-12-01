@@ -54,6 +54,8 @@ export interface CheckOptions {
   symmetricAccessibility?: boolean;
   /** Bound Figma layer `{ fileKey, nodeId }` to match its exact `## Variants` row when checking one instance. */
   variantLayer?: { fileKey?: string; nodeId: string };
+  /** Built non-container part names whose `text-align` came from inheritance rather than a declaration on that element. */
+  inheritedTextAlignParts?: ReadonlySet<string> | readonly string[];
 }
 
 /** Tokens of a value at the top level: words and commas, with function calls kept whole. */
@@ -230,7 +232,20 @@ function expandStylesForCompare(
   return out;
 }
 
-function compareStyles(design: SpecPart, built: SpecPart, o: CheckOptions, out: CheckResult): void {
+interface ComparePartContext {
+  inferredContainerTextAlign?: string;
+  builtPartName?: string;
+  inheritedTextAlign?: ReadonlySet<string>;
+  builtContainerTextAlign?: string;
+}
+
+function compareStyles(
+  design: SpecPart,
+  built: SpecPart,
+  o: CheckOptions,
+  out: CheckResult,
+  ctx: ComparePartContext = {}
+): void {
   const known = new Set(o.knownTokens ?? []);
   const flexAxis = flexMainAxisWithoutWrap(design, built);
   const designStyles = expandStylesForCompare(design.styles, flexAxis);
@@ -268,6 +283,19 @@ function compareStyles(design: SpecPart, built: SpecPart, o: CheckOptions, out: 
   }
   for (const extra of builtStyles.filter(s => !designStyles.some(d => d.property === s.property))) {
     if (isNothingStyleValue(extra.property, extra.value)) continue;
+    if (extra.property === 'text-align') {
+      if (design.part === 'container' && ctx.inferredContainerTextAlign && sameValue('text-align', ctx.inferredContainerTextAlign, extra.value, o)) {
+        out.matches.push(`${design.part} text-align`);
+        continue;
+      }
+      if (design.part !== 'container') {
+        const partKey = ctx.builtPartName ?? design.part;
+        const isInherited = ctx.inheritedTextAlign
+          ? ctx.inheritedTextAlign.has(partKey)
+          : Boolean(ctx.builtContainerTextAlign && sameValue('text-align', ctx.builtContainerTextAlign, extra.value, o));
+        if (isInherited) continue;
+      }
+    }
     out.differences.push({
       kind: 'style', part: design.part, property: extra.property, expected: 'not set', actual: withToken(extra.value, extra.token),
       comment: `${capital(subject(design.part, extra.property))} is ${withToken(extra.value, extra.token)}; the design does not set it.`, priority: 'low'
@@ -511,12 +539,30 @@ function variantMatchesLayer(variant: SpecVariant, layer: { fileKey?: string; no
     || variant.nodeId.replace(/-/g, ':') === layer.nodeId.replace(/-/g, ':');
 }
 
+function sharedTextPartsAlign(design: ComponentSpec, options: CheckOptions): string | undefined {
+  const container = design.parts.find(p => p.part === 'container');
+  if (container?.styles.some(s => s.property === 'text-align')) return undefined;
+  const textParts = design.parts.filter(p => p.part !== 'container' && classifyPartKind(p) === 'text');
+  if (textParts.length === 0) return undefined;
+  const aligns = textParts.map(p => p.styles.find(s => s.property === 'text-align')?.value);
+  if (aligns.some(a => !a)) return undefined;
+  const first = aligns[0]!;
+  return aligns.every(a => sameValue('text-align', first, a!, options)) ? first : undefined;
+}
+
 function checkComponentSingle(design: ComponentSpec, built: ComponentSpec, options: CheckOptions = {}): CheckResult {
   const out: CheckResult = { design: { name: design.meta.name, type: design.meta.type, source: design.meta.source }, matches: [], differences: [] };
   const isFigma = design.meta.origin === 'figma';
   const both = new Set<string>();
   const stripFigmaSizes = (part: SpecPart): SpecPart =>
     isFigma ? { ...part, styles: part.styles.filter(s => s.property !== 'width' && s.property !== 'height') } : part;
+  const inferredContainerTextAlign = sharedTextPartsAlign(design, options);
+  const inheritedTextAlign = options.inheritedTextAlignParts
+    ? (options.inheritedTextAlignParts instanceof Set
+        ? options.inheritedTextAlignParts
+        : new Set(options.inheritedTextAlignParts))
+    : undefined;
+  const builtContainerTextAlign = built.parts.find(p => p.part === 'container')?.styles.find(s => s.property === 'text-align')?.value;
 
   if (isFigma) {
     const { pairs, unmatchedDesign, unmatchedBuilt } = pairPartsByPositionAndKind(design.parts, built.parts);
@@ -535,7 +581,18 @@ function checkComponentSingle(design: ComponentSpec, built: ComponentSpec, optio
     }
     for (const { want, have } of pairs) {
       both.add(want.part);
-      compareStyles(stripFigmaSizes(want), stripFigmaSizes({ ...have, part: want.part }), options, out);
+      compareStyles(
+        stripFigmaSizes(want),
+        stripFigmaSizes({ ...have, part: want.part }),
+        options,
+        out,
+        {
+          inferredContainerTextAlign,
+          builtPartName: have.part,
+          inheritedTextAlign,
+          builtContainerTextAlign
+        }
+      );
     }
   } else {
     const builtParts = new Map(built.parts.map(p => [p.part, p]));
@@ -550,7 +607,12 @@ function checkComponentSingle(design: ComponentSpec, built: ComponentSpec, optio
         continue;
       }
       both.add(want.part);
-      compareStyles(want, have, options, out);
+      compareStyles(want, have, options, out, {
+        inferredContainerTextAlign,
+        builtPartName: have.part,
+        inheritedTextAlign,
+        builtContainerTextAlign
+      });
     }
     for (const extra of built.parts.filter(p => !design.parts.some(d => d.part === p.part))) {
       if (INLINE_TEXT_RANGE_EL.test(extra.element)) continue;

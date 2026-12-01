@@ -212,10 +212,21 @@ export async function checkAgainst(
   if (!r.ok) return r;
   const have = readComponentFile(r.output.markdown);
   if (!have.ok) return { ok: false, message: `Luci could not read its own capture of the built component: ${have.error}` };
+  const inheritedTextAlignParts: string[] = [];
+  if ('anatomy' in r.output.capture) {
+    for (const p of r.output.capture.anatomy) {
+      if (p.part === 'container') continue;
+      const el = (p as { _el?: ElementSnapshot })._el;
+      if (el && !el.declared?.['text-align'] && p.styles.some(s => s.property === 'text-align')) {
+        inheritedTextAlignParts.push(p.part);
+      }
+    }
+  }
   // rem in the design file means rem on this page (B-27)
   const result = checkComponent(want.value, have.value, {
     knownTokens: Object.keys(live.snapshot.customProperties),
     rootFontSize: live.snapshot.rootFontSize || 16,
+    ...(inheritedTextAlignParts.length ? { inheritedTextAlignParts } : {}),
     ...(options?.variantLayer ? { variantLayer: options.variantLayer } : {})
   });
   return { ok: true, result, design: want.value, built: r.output, note };

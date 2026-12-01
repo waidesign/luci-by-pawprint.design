@@ -981,6 +981,11 @@ None.
           Trusted by <em style="font-style:italic;">thousands</em> of teams
         </h2>
       </div>
+      <div id="intro-inherited" style="padding:24px; background-color:#f4f4f5; text-align:center;">
+        <h2 style="margin:0; font-family:Georgia, serif; font-size:32px; font-weight:400; line-height:40px; color:#111111;">
+          Inherited center heading
+        </h2>
+      </div>
     `);
     await page.addScriptTag({ content: bundle });
 
@@ -1060,6 +1065,101 @@ None.
     expect(res.leftVerdict?.state).toBe('drift');
     expect(res.leftVerdict?.differences.some((d: { property: string }) => d.property === 'text-align')).toBe(true);
     expect(res.leftVerdict?.differences.some((d: { kind: string }) => d.kind === 'part')).toBe(false);
+
+    // Container without text-align + text part with text-align center matches container with text-align: center,
+    // and older rule without text-align on text part ignores inherited text-align on h2.
+    const ctxTextAlign = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const pageTa = await ctxTextAlign.newPage();
+    await pageTa.setContent(`
+      <div id="intro-inh" style="padding:24px; background-color:#f4f4f5; text-align:center;">
+        <h2 style="margin:0; font-family:Georgia, serif; font-size:32px; font-weight:400; line-height:40px; color:#111111;">
+          Inherited center
+        </h2>
+      </div>
+    `);
+    await pageTa.addScriptTag({ content: bundle });
+    const taRes = await pageTa.evaluate(async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const api = (window as any).LuciCapture;
+      const el = document.querySelector('#intro-inh')!;
+      const figmaNoContainerAlign = `---
+name: intro-content
+scope: component
+type: card
+source: https://www.figma.com/design/SampleFileKey12345678901
+origin: figma
+captured: 2026-12-01
+method: imported
+---
+
+## Tokens
+None.
+
+## Anatomy
+- container — div: padding 24px, background-color #f4f4f5
+- heading — span (text): font-family "Georgia", font-size 32px, font-weight 400, line-height 40px, color #111111, text-align center
+
+## States
+| State | Changes |
+| --- | --- |
+
+## Motion
+- None.
+`;
+      const olderNoChildAlign = `---
+name: intro-content
+scope: component
+type: card
+source: https://www.figma.com/design/SampleFileKey12345678901
+origin: figma
+captured: 2026-12-01
+method: imported
+---
+
+## Tokens
+None.
+
+## Anatomy
+- container — div: padding 24px, background-color #f4f4f5, text-align center
+- heading — span (text): font-family "Georgia", font-size 32px, font-weight 400, line-height 40px, color #111111
+
+## States
+| State | Changes |
+| --- | --- |
+
+## Motion
+- None.
+`;
+      const runRule = async (md: string) => {
+        const w = api.startSpecWatcher({
+          doc: document,
+          debounceMs: 50,
+          loadRules: async () => [{
+            file: 'figma-com.component.intro-content.design.md',
+            name: 'intro-content',
+            type: 'card',
+            origin: 'figma' as const,
+            figmaStatus: 'matched' as const,
+            selector: '#intro-inh',
+            markdown: md
+          }],
+          onVerdicts: () => {}
+        });
+        await w.run({ forceAll: true });
+        const v = w.verdictForElement(el);
+        w.stop();
+        return v;
+      };
+      return {
+        inferredContainer: await runRule(figmaNoContainerAlign),
+        olderInheritedChild: await runRule(olderNoChildAlign)
+      };
+    });
+    await ctxTextAlign.close();
+    expect(taRes.inferredContainer?.state).toBe('on-spec');
+    expect(taRes.inferredContainer?.differences).toEqual([]);
+    expect(taRes.olderInheritedChild?.state).toBe('on-spec');
+    expect(taRes.olderInheritedChild?.differences).toEqual([]);
   });
 
   it('prefers stable selectors (component name, data attribute, or semantic class) over nth-of-type and survives sibling reordering', async () => {
