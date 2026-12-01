@@ -743,4 +743,93 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       await bridge.close();
     }
   });
+
+  it('scopes Rule removed · Undo strictly to the removed rule row/popover and hides Undo when restore markdown is empty', async () => {
+    const dir = makeTempDir('luci-remove-undo-scope-');
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'demo' }));
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+
+    const ctaRuleFile = 'example-com.component.primary-cta.design.md';
+    const headingRuleFile = 'example-com.component.hero-heading.design.md';
+    const HEADING_RULE = SAMPLE_CTA_RULE
+      .replace('name: primary-cta', 'name: hero-heading')
+      .replace('type: button', 'type: heading')
+      .replace('selector: main a.cta', 'selector: main h1')
+      .replace('- container — a: padding 24px, background-color #0f62fe, border-radius 99px', '- container — h1: font-size 32px');
+    const design = new DesignStore(dir);
+    design.save(ctaRuleFile, SAMPLE_CTA_RULE);
+    design.save(headingRuleFile, HEADING_RULE);
+    const specStore = new SpecStore(dir);
+    specStore.recordRuleCreated(ctaRuleFile, { origin: 'capture', originDetail: 'https://example.com', role: 'Designer' });
+    specStore.recordRuleCreated(headingRuleFile, { origin: 'capture', originDetail: 'https://example.com', role: 'Designer' });
+
+    const bridge = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => bundle });
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await ctx.addInitScript({ content: `window.__LUCI_BRIDGE__ = ${JSON.stringify(bridge.url)};\n${bundle}` });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(8000);
+
+    try {
+      await page.goto(`${app.origin}/`, { waitUntil: 'load' });
+      await page.locator('[data-part="on-spec-pill"]').waitFor();
+      await page.locator('[data-part="on-spec-pill"]').click();
+
+      const ctaRow = page.locator('[data-part="on-spec-row"]', { hasText: 'Cta' }).first();
+      const headingRow = page.locator('[data-part="on-spec-row"]').filter({ hasNotText: 'Cta' }).first();
+      await ctaRow.waitFor();
+      await headingRow.waitFor();
+      const ctaCompId = await ctaRow.getAttribute('data-component-id');
+      const headingCompId = await headingRow.getAttribute('data-component-id');
+      expect(ctaCompId).toBeTruthy();
+      expect(headingCompId).toBeTruthy();
+
+      // Remove Cta rule -> Undo banner appears only inside Cta row & Cta popover, never in heading row or heading popover
+      await ctaRow.locator('[data-action="remove-rule-open"]').click();
+      await ctaRow.locator('[data-action="remove-rule-confirm"]').click();
+      await ctaRow.locator('[data-part="rule-removed-undo"]').waitFor();
+      expect(await ctaRow.locator('[data-part="rule-removed-undo"]').count()).toBe(1);
+      expect(await headingRow.locator('[data-part="rule-removed-undo"]').count()).toBe(0);
+
+      await page.locator(`[data-part="on-spec-pin"][data-component-id="${headingCompId}"]`).click();
+      const headingPop = page.locator('[data-part="on-spec-popover"]');
+      await headingPop.waitFor();
+      expect(await headingPop.getAttribute('data-component-id')).toBe(headingCompId);
+      expect(await headingPop.locator('[data-part="rule-removed-undo"]').count()).toBe(0);
+      await headingPop.locator('[data-action="close-popover"]').click();
+      await headingPop.waitFor({ state: 'detached' });
+
+      await page.locator(`[data-part="on-spec-pin"][data-component-id="${ctaCompId}"]`).click();
+      const ctaPop = page.locator('[data-part="on-spec-popover"]');
+      await ctaPop.waitFor();
+      expect(await ctaPop.getAttribute('data-component-id')).toBe(ctaCompId);
+      expect(await ctaPop.locator('[data-part="rule-removed-undo"]').count()).toBe(1);
+      await ctaPop.locator('[data-action="close-popover"]').click();
+      await ctaPop.waitFor({ state: 'detached' });
+
+      // Reopen panel and intercept DELETE response with empty undo markdown -> no Undo banner is shown
+      await page.route('**/design/*', async route => {
+        if (route.request().method() === 'DELETE') {
+          const res = await route.fetch();
+          const body = await res.json() as { removed: boolean; file: string };
+          await route.fulfill({
+            status: res.status(),
+            contentType: 'application/json',
+            body: JSON.stringify({ removed: body.removed, file: body.file, undo: { fileName: body.file, markdown: '' } })
+          });
+          return;
+        }
+        await route.fulfill({ response: await route.fetch() });
+      });
+
+      await page.locator('[data-part="on-spec-pill"]').click();
+      const reopenedHeadingRow = page.locator(`[data-part="on-spec-row"][data-component-id="${headingCompId}"]`);
+      await reopenedHeadingRow.locator('[data-action="remove-rule-open"]').click();
+      await reopenedHeadingRow.locator('[data-action="remove-rule-confirm"]').click();
+      await page.locator(`[data-part="on-spec-row"][data-component-id="${headingCompId}"][data-spec-state="no-rule"]`).waitFor();
+      expect(await reopenedHeadingRow.locator('[data-part="rule-removed-undo"]').count()).toBe(0);
+    } finally {
+      await ctx.close();
+      await bridge.close();
+    }
+  });
 });

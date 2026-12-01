@@ -438,6 +438,14 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
     }, 10_000);
   };
 
+  const matchesRemovedUndo = (comp: SpecComponent) => Boolean(
+    removedUndo && (
+      removedUndo.componentId
+        ? removedUndo.componentId === comp.id
+        : Boolean(removedUndo.selector && removedUndo.selector === comp.selector)
+    )
+  );
+
   const undoRemovedRule = async () => {
     if (!removedUndo || !callbacks.onRestoreRule) return;
     const target = removedUndo;
@@ -1327,12 +1335,13 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                   try {
                     const res = await callbacks.onRemoveRule?.({ ruleFile: comp.ruleFile!, selector: comp.selector });
                     setActiveAction(null);
-                    showRuleRemovedUndo(res?.undo ?? {
-                      fileName: comp.ruleFile!.replace(/^\.luci\/design\//, ''),
-                      markdown: '',
-                      ...(comp.selector ? { selector: comp.selector } : {}),
-                      componentId: comp.id
-                    });
+                    if (res?.undo?.markdown) {
+                      showRuleRemovedUndo({
+                        ...res.undo,
+                        ...(comp.selector ? { selector: comp.selector } : {}),
+                        componentId: comp.id
+                      });
+                    }
                   } catch (err) {
                     setErrorMsg(err instanceof Error ? err.message : String(err));
                   } finally {
@@ -1489,7 +1498,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
         >
           {errorMsg && <p class="os-sub" role="alert">{errorMsg}</p>}
           {addedUndo && (addedUndo.id === selectedPin.comp.id || addedUndo.selector === selectedPin.comp.selector) && renderAddedUndoBanner()}
-          {removedUndo && (!removedUndo.componentId || removedUndo.componentId === selectedPin.comp.id || removedUndo.selector === selectedPin.comp.selector) && renderRemovedUndoBanner()}
+          {matchesRemovedUndo(selectedPin.comp) && renderRemovedUndoBanner()}
           {renderRolePrompt()}
           {renderComponentBody(selectedPin.comp, selectedPin.snippet, 'popover')}
         </div>
@@ -1673,7 +1682,6 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
 
               {errorMsg && <p class="os-sub" role="alert">{errorMsg}</p>}
               {renderAddedUndoBanner()}
-              {renderRemovedUndoBanner()}
               {renderRolePrompt()}
 
               {components.length > 0 && (
@@ -1691,6 +1699,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                         onPointerLeave={() => setHoveredId(prev => (prev === comp.id ? null : prev))}
                       >
                         {renderComponentBody(comp, pin?.snippet ?? '', 'list')}
+                        {matchesRemovedUndo(comp) && renderRemovedUndoBanner()}
                       </li>
                     );
                   })}
