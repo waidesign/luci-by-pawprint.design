@@ -188,6 +188,16 @@ describe('SpecStore', () => {
     expect(upd.state.components[0]?.state).toBe('on-spec');
     expect(upd.meta.origin).toBe('update-rule');
     expect(new DesignStore(dir).read('example-com.component.pricing-card.design.md')).toContain('padding 14px');
+    const historyLenAfterChange = upd.meta.history.length;
+
+    // Re-running updateRule with identical content does NOT append a duplicate 'updated' entry
+    const updSame = store.updateRule({
+      componentId: 'main > .pricing-card::/pricing',
+      ruleFile: '.luci/design/example-com.component.pricing-card.design.md',
+      markdown: updatedMd,
+      role: 'Designer'
+    });
+    expect(updSame.meta.history.length).toBe(historyLenAfterChange);
   });
 
   it('sendBack resets fixRounds and queues a pending Feedback note', () => {

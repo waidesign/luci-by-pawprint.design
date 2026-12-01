@@ -880,6 +880,9 @@ describe('FigmaStore', () => {
     expect(meta['figma-com.component.metric-card-2.design.md']).toBeUndefined();
     expect(meta['figma-com.component.metric-card-3.design.md']).toBeUndefined();
     expect(meta['figma-com.component.metric-card-4.design.md']).toBeUndefined();
+    // Unchanged component rule (intro-content) must not accumulate spurious 'updated' history entries
+    const introHistory = meta['figma-com.component.intro-content.design.md']?.history ?? [];
+    expect(introHistory.map(h => h.kind)).toEqual(['created']);
     expect(specStore.readState().components).toEqual([]);
 
     const layers = store.readLayers().layers;

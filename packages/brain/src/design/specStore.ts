@@ -253,11 +253,14 @@ export class SpecStore {
   prepareRuleCreated(
     fileData: RulesMetaFile,
     ruleFile: string,
-    input: { origin: RuleOrigin; originDetail?: string; role: ReviewerRole; note?: string; at?: string }
+    input: { origin: RuleOrigin; originDetail?: string; role: ReviewerRole; note?: string; at?: string; contentChanged?: boolean }
   ): RuleMeta {
     const key = normalizeRuleKey(ruleFile);
     const at = input.at ?? nowIso();
     const existing = fileData.rules[key];
+    if (existing && input.contentChanged === false) {
+      return existing;
+    }
     const meta: RuleMeta = ruleMetaSchema.parse({
       origin: input.origin,
       originDetail: input.originDetail ?? existing?.originDetail,
@@ -281,7 +284,7 @@ export class SpecStore {
   /** Record rule provenance when a new rule is created or imported. */
   recordRuleCreated(
     ruleFile: string,
-    input: { origin: RuleOrigin; originDetail?: string; role: ReviewerRole; note?: string; at?: string }
+    input: { origin: RuleOrigin; originDetail?: string; role: ReviewerRole; note?: string; at?: string; contentChanged?: boolean }
   ): RuleMeta {
     const fileData = this.readRulesMetaFile();
     const meta = this.prepareRuleCreated(fileData, ruleFile, input);
@@ -422,29 +425,37 @@ export class SpecStore {
     }
     const key = normalizeRuleKey(input.ruleFile);
     const at = input.at ?? nowIso();
-    const saved = new DesignStore(this.projectDir).save(key, input.markdown);
+    const designStore = new DesignStore(this.projectDir);
+    const prevRaw = designStore.read(key);
+    const nextNormalized = (input.markdown.endsWith('\n') ? input.markdown : `${input.markdown}\n`).replace(/\r\n/g, '\n');
+    const contentChanged = prevRaw === null || prevRaw.replace(/\r\n/g, '\n') !== nextNormalized;
+    const saved = designStore.save(key, input.markdown);
 
     const fileData = this.readRulesMetaFile();
     const base = fileData.rules[key] ?? this.backfillMeta(key);
-    const meta = ruleMetaSchema.parse({
-      origin: 'update-rule',
-      originDetail: base?.originDetail ?? saved.path,
-      confirmedByRole: input.role,
-      confirmedAt: at,
-      history: [
-        ...(base?.history ?? []),
-        {
-          kind: 'updated',
-          origin: 'update-rule',
-          role: input.role,
-          at,
-          note: input.note ?? 'Updated rule from built component',
-          component: input.componentId
-        }
-      ]
-    });
-    fileData.rules[key] = meta;
-    this.writeRulesMetaFile(fileData);
+    const meta = !contentChanged && base
+      ? base
+      : ruleMetaSchema.parse({
+        origin: 'update-rule',
+        originDetail: base?.originDetail ?? saved.path,
+        confirmedByRole: input.role,
+        confirmedAt: at,
+        history: [
+          ...(base?.history ?? []),
+          {
+            kind: 'updated',
+            origin: 'update-rule',
+            role: input.role,
+            at,
+            note: input.note ?? 'Updated rule from built component',
+            component: input.componentId
+          }
+        ]
+      });
+    if (contentChanged || !fileData.rules[key]) {
+      fileData.rules[key] = meta;
+      this.writeRulesMetaFile(fileData);
+    }
 
     const state = this.readState();
     let changed = false;

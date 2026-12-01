@@ -569,14 +569,27 @@ export class FigmaStore {
       if (!designStore.available) {
         throw new FigmaError(`No ${PRODUCT.projectDir}/ in ${this.projectDir}. Run \`${PRODUCT.command} init\` there first.`);
       }
-      specStore.prepareRuleCreated(rulesMetaFile, fileName, {
-        origin: 'figma',
-        originDetail,
-        role: options.role,
-        note: `Imported from Figma frame ${frameLabel}`,
-        at: options.now
-      });
-      writes.push({ filePath: path.join(designStore.dir, fileName), content: normalizedMd });
+      const existingRaw = designStore.read(fileName);
+      const contentChanged = existingRaw === null || existingRaw.replace(/\r\n/g, '\n') !== normalizedMd.replace(/\r\n/g, '\n');
+      if (contentChanged) {
+        specStore.prepareRuleCreated(rulesMetaFile, fileName, {
+          origin: 'figma',
+          originDetail,
+          role: options.role,
+          note: `Imported from Figma frame ${frameLabel}`,
+          at: options.now,
+          contentChanged: true
+        });
+        writes.push({ filePath: path.join(designStore.dir, fileName), content: normalizedMd });
+      } else if (!rulesMetaFile.rules[fileName]) {
+        specStore.prepareRuleCreated(rulesMetaFile, fileName, {
+          origin: 'figma',
+          originDetail,
+          role: options.role,
+          note: `Imported from Figma frame ${frameLabel}`,
+          at: options.now
+        });
+      }
       writtenPaths.push(`${PRODUCT.projectDir}/${MEMORY_FILES.design}/${fileName}`);
     };
 
@@ -1476,8 +1489,13 @@ export class FigmaStore {
             `Accepted Figma change on ${partName} ${item.property}`
           );
         } else if (ruleFile && compOut) {
-          designStore.save(ruleFile, formatCapture(compOut.capture, { units: 'px', colors: 'hex' }));
-          specStore.recordRuleCreated(ruleFile, { origin: 'figma', role, note: 'Accepted Figma re-import change', at });
+          const nextFormatted = formatCapture(compOut.capture, { units: 'px', colors: 'hex' });
+          const nextNorm = (nextFormatted.endsWith('\n') ? nextFormatted : `${nextFormatted}\n`).replace(/\r\n/g, '\n');
+          const prevRaw = designStore.read(ruleFile);
+          if (prevRaw === null || prevRaw.replace(/\r\n/g, '\n') !== nextNorm) {
+            designStore.save(ruleFile, nextFormatted);
+            specStore.recordRuleCreated(ruleFile, { origin: 'figma', role, note: 'Accepted Figma re-import change', at });
+          }
         }
       } else if (input.action === 'keep-override') {
         item.decision = 'kept-override';
