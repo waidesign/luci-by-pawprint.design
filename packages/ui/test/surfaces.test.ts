@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { ON_SPEC_CSS, TOOLBAR_CSS } from '@luci-dev/capture';
 import { FEEDBACK_CSS } from '@luci-dev/feedback';
 import { ICON_NAMES, IconOnSpec } from '../src/icons.js';
+import { ROLES_DARK } from '../src/tokens.js';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const SURFACES = ['packages/ui/src', 'packages/capture/src/ui', 'packages/feedback/src/ui', 'packages/toolbar/src', 'packages/extension/entrypoints'];
@@ -101,7 +102,7 @@ describe('B-68: WCAG AA contrast & valid tokens', () => {
     expect([...new Set(missing)]).toEqual([]);
   });
 
-  it('dark-mode danger has >= 4.5:1 contrast against all dark surfaces it sits on', () => {
+  it('dark-mode danger stays nose-pink-300 and danger-text (danger-300) is >= 4.5:1 against dark surfaces', () => {
     const lum = (hex: string) => {
       const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
       return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
@@ -111,8 +112,14 @@ describe('B-68: WCAG AA contrast & valid tokens', () => {
       return Math.round(((Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)) * 100) / 100;
     };
 
-    // Dark-mode danger is danger-300 (#FF8F85)
-    const dangerDark = '#FF8F85';
+    expect(ROLES_DARK['danger']).toBe('var(--luci-color-nose-pink-300)');
+    expect(ROLES_DARK['danger-bg']).toBe('color-mix(in srgb, var(--luci-color-nose-pink-300) 18%, transparent)');
+    expect(ROLES_DARK['danger-hover']).toBe('color-mix(in srgb, var(--luci-color-nose-pink-300) 26%, transparent)');
+    expect(ROLES_DARK['danger-text']).toBe('var(--luci-color-danger-300)');
+
+    // Dark-mode danger stays nose-pink-300 (#F5B9B4); dark-mode danger-text is danger-300 (#FF8F85)
+    const dangerDark = '#F5B9B4';
+    const dangerTextDark = '#FF8F85';
     const darkSurfaces = {
       surface: '#2B2B2B', // muzzle-900
       'surface-raised': '#3B3A39', // muzzle-800
@@ -120,8 +127,8 @@ describe('B-68: WCAG AA contrast & valid tokens', () => {
     };
 
     for (const [name, surfaceHex] of Object.entries(darkSurfaces)) {
-      const r = ratio(dangerDark, surfaceHex);
-      expect(r, `danger on ${name}`).toBeGreaterThanOrEqual(4.5);
+      expect(ratio(dangerDark, surfaceHex), `danger on ${name}`).toBeGreaterThanOrEqual(4.5);
+      expect(ratio(dangerTextDark, surfaceHex), `danger-text on ${name}`).toBeGreaterThanOrEqual(4.5);
     }
   });
 

@@ -124,7 +124,7 @@ export const COMPONENTS_CSS = `
 .luci-theme .btn-danger { background: var(--luci-color-danger-700); color: var(--luci-color-on-danger); }
 .luci-theme .btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--luci-color-danger-700) 88%, var(--luci-color-muzzle-900)); }
 .luci-theme .btn-danger:disabled { background: var(--luci-color-danger-700); color: var(--luci-color-on-danger); opacity: 0.5; }
-.luci-theme .btn-danger-text { background: transparent; color: var(--luci-color-danger); }
+.luci-theme .btn-danger-text { background: transparent; color: var(--luci-color-danger-text); }
 .luci-theme .btn-danger-text:hover:not(:disabled) { background: var(--luci-color-danger-bg); }
 .luci-theme .btn-danger-text:disabled { background: transparent; color: var(--luci-color-ink-disabled); }
 .luci-theme .confirm-card {

@@ -112,6 +112,7 @@
   --luci-color-warning-bg: var(--luci-color-warning-100);
   --luci-color-danger: var(--luci-color-danger-700);
   --luci-color-danger-bg: var(--luci-color-danger-100);
+  --luci-color-danger-text: var(--luci-color-danger-700);
   --luci-color-on-danger: var(--luci-color-muzzle-0);
   --luci-color-danger-hover: #FFD3CD;
   --luci-color-info: var(--luci-color-info-700);
@@ -158,10 +159,11 @@
     --luci-color-success-bg: var(--luci-color-success-100);
     --luci-color-warning: var(--luci-color-warning-700);
     --luci-color-warning-bg: var(--luci-color-warning-100);
-    --luci-color-danger: var(--luci-color-danger-300);
-    --luci-color-danger-bg: color-mix(in srgb, var(--luci-color-danger-300) 18%, transparent);
+    --luci-color-danger: var(--luci-color-nose-pink-300);
+    --luci-color-danger-bg: color-mix(in srgb, var(--luci-color-nose-pink-300) 18%, transparent);
+    --luci-color-danger-text: var(--luci-color-danger-300);
     --luci-color-on-danger: var(--luci-color-muzzle-0);
-    --luci-color-danger-hover: color-mix(in srgb, var(--luci-color-danger-300) 26%, transparent);
+    --luci-color-danger-hover: color-mix(in srgb, var(--luci-color-nose-pink-300) 26%, transparent);
     --luci-color-info: var(--luci-color-info-700);
     --luci-color-info-bg: var(--luci-color-info-100);
     --luci-color-secondary-hover: var(--luci-color-muzzle-700);
@@ -190,10 +192,11 @@
   --luci-color-success-bg: var(--luci-color-success-100);
   --luci-color-warning: var(--luci-color-warning-700);
   --luci-color-warning-bg: var(--luci-color-warning-100);
-  --luci-color-danger: var(--luci-color-danger-300);
-  --luci-color-danger-bg: color-mix(in srgb, var(--luci-color-danger-300) 18%, transparent);
+  --luci-color-danger: var(--luci-color-nose-pink-300);
+  --luci-color-danger-bg: color-mix(in srgb, var(--luci-color-nose-pink-300) 18%, transparent);
+  --luci-color-danger-text: var(--luci-color-danger-300);
   --luci-color-on-danger: var(--luci-color-muzzle-0);
-  --luci-color-danger-hover: color-mix(in srgb, var(--luci-color-danger-300) 26%, transparent);
+  --luci-color-danger-hover: color-mix(in srgb, var(--luci-color-nose-pink-300) 26%, transparent);
   --luci-color-info: var(--luci-color-info-700);
   --luci-color-info-bg: var(--luci-color-info-100);
   --luci-color-secondary-hover: var(--luci-color-muzzle-700);
