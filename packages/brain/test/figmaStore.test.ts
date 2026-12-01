@@ -802,4 +802,56 @@ describe('FigmaStore', () => {
     expect(tokenOverrideLines).toHaveLength(1);
     expect(tokenOverrideLines[0]?.id).toMatch(/^diff:tok-ov:/);
   });
+
+  it('walks into repeated-frame containers (Metrics Grid, Metric Column) and asks the group question once on import', () => {
+    const dir = makeProject();
+    const store = new FigmaStore(dir);
+    const makeCard = (cardId: string, contentId: string, textId: string, parentId: string, yFill: number) => [
+      {
+        id: cardId,
+        parentId,
+        name: 'Metric Card',
+        type: 'FRAME' as const,
+        size: { width: 400, height: yFill < 1 ? 248 : 536, sizingH: 'FIXED' as const, sizingV: 'FIXED' as const },
+        layout: { mode: 'VERTICAL' as const, gap: 16, padding: [24, 24, 24, 24] as [number, number, number, number] },
+        style: { fills: [{ type: 'SOLID' as const, color: { r: yFill, g: yFill, b: 1, a: 1 } }] }
+      },
+      { id: contentId, parentId: cardId, name: 'Metric Content', type: 'FRAME' as const, layout: { mode: 'VERTICAL' as const, gap: 4 } },
+      { id: textId, parentId: contentId, name: 'Metric Number', type: 'TEXT' as const, text: { fontFamily: 'Inter', fontSize: 32 } }
+    ];
+
+    const payload: FigmaImportPayload = {
+      figma: { fileKey: FILE_KEY, frameNodeId: '30:544', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '30:544', name: 'Metrics Section', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 48, padding: [0, 80, 0, 80] } },
+        { id: '30:545', parentId: '30:544', name: 'Content Container', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 40 } },
+        { id: '30:550', parentId: '30:545', name: 'Intro Content', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 12 } },
+        { id: '30:551', parentId: '30:550', name: 'Heading', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 36 } },
+        { id: '30:560', parentId: '30:545', name: 'Metrics Grid', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 40, primaryAlign: 'CENTER' } },
+        ...makeCard('30:601', '30:701', '30:801', '30:560', 1),
+        { id: '30:570', parentId: '30:560', name: 'Metric Column', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 40 } },
+        ...makeCard('30:602', '30:702', '30:802', '30:570', 0.93),
+        ...makeCard('30:603', '30:703', '30:803', '30:570', 1),
+        ...makeCard('30:604', '30:704', '30:804', '30:560', 1)
+      ],
+      variables: []
+    };
+
+    const report = store.importFrame(payload, {
+      codeCandidates: [{ name: 'MetricCard', file: 'src/MetricCard.tsx' }],
+      now: '2026-12-01T10:00:00.000Z',
+      role: 'Designer'
+    });
+
+    const groupQuestions = report.questions.filter(q => q.kind === 'group-frames');
+    expect(groupQuestions).toHaveLength(1);
+    expect(groupQuestions[0]?.prompt).toContain('4 frames called "Metric Card"');
+
+    // Confirming one-component re-writes the section with nested metrics-grid and metric-column rows
+    store.answerQuestion({ questionId: groupQuestions[0]!.id, optionId: 'one-component', role: 'Designer' });
+    const sectionMd = fs.readFileSync(path.join(dir, '.luci', 'design', 'figma-com.section.metrics-section.design.md'), 'utf8');
+    expect(sectionMd).toContain('  - metrics-grid — div (flex):');
+    expect(sectionMd).toContain('    - metric-column — div (flex):');
+  });
 });

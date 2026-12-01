@@ -16,6 +16,7 @@ import {
 import { toCaptureName } from '../capture/format.js';
 import { formatColor, round } from '../capture/values.js';
 import {
+  computeStructureSignature,
   figmaNodeUrl,
   layerIdentityKey,
   normalizeFrameNodeId,
@@ -426,21 +427,120 @@ function buildComponentCapture(
   };
 }
 
-/** Identify component candidates directly inside a frame (components, instances, or child frames with children). */
-export function selectComponentNodes(payload: FigmaImportPayload): FigmaNode[] {
+function normalizeRepeatLabel(name: string): string {
+  return toCaptureName(sanitizeFigmaLabel(name)).replace(/-/g, '');
+}
+
+interface ComponentSelectionTree {
+  candidates: FigmaNode[];
+  walkedIntoIds: Set<string>;
+  childrenByParent: Map<string, FigmaNode[]>;
+}
+
+function selectComponentTree(payload: FigmaImportPayload): ComponentSelectionTree {
   const rootId = normalizeFrameNodeId(payload.figma.frameNodeId);
   const childrenByParent = new Map<string, FigmaNode[]>();
+  const parentById = new Map<string, string | undefined>();
   for (const n of payload.nodes) {
+    parentById.set(n.id, n.parentId);
     if (!n.parentId) continue;
     const list = childrenByParent.get(n.parentId) ?? [];
     list.push(n);
     childrenByParent.set(n.parentId, list);
   }
+
+  // Collect descendants reachable under rootId to find repeated groups across the whole imported frame
+  const reachable: FigmaNode[] = [];
+  const collectReachable = (id: string) => {
+    for (const child of childrenByParent.get(id) ?? []) {
+      reachable.push(child);
+      collectReachable(child.id);
+    }
+  };
+  collectReachable(rootId);
+
+  // 1. Find repeated groups: repeated frames with children (same normalized label + structural signature) and repeated instances
+  const rawGroups = new Map<string, FigmaNode[]>();
+  for (const n of reachable) {
+    const hasChildren = (childrenByParent.get(n.id)?.length ?? 0) > 0;
+    if (n.type === 'INSTANCE') {
+      const key = n.component?.key
+        ? `inst-key:${n.component.key}`
+        : n.component?.id
+          ? `inst-id:${n.component.id}`
+          : `inst-name:${normalizeRepeatLabel(n.component?.name ?? n.name)}`;
+      const list = rawGroups.get(key) ?? [];
+      list.push(n);
+      rawGroups.set(key, list);
+    } else if ((n.type === 'FRAME' || n.type === 'GROUP') && hasChildren && !n.component) {
+      const sig = computeStructureSignature(payload.nodes, n.id);
+      const key = `frame:${normalizeRepeatLabel(n.name)}::${sig}`;
+      const list = rawGroups.get(key) ?? [];
+      list.push(n);
+      rawGroups.set(key, list);
+    }
+  }
+
+  const candidateGroups = [...rawGroups.values()].filter(g => g.length >= 2);
+  const groupMemberSets = candidateGroups.map(g => new Set(g.map(n => n.id)));
+
+  // 2. Keep only outermost groups (ignore groups whose members all sit inside members of another group)
+  const hasAncestorIn = (nodeId: string, set: ReadonlySet<string>): boolean => {
+    let curr = parentById.get(nodeId);
+    let steps = 0;
+    while (curr && steps++ < 64) {
+      if (set.has(curr)) return true;
+      curr = parentById.get(curr);
+    }
+    return false;
+  };
+  const outermostMemberIds = new Set<string>();
+  candidateGroups.forEach((group, idx) => {
+    const nested = candidateGroups.some((_, otherIdx) =>
+      otherIdx !== idx && group.every(m => hasAncestorIn(m.id, groupMemberSets[otherIdx]!))
+    );
+    if (!nested) {
+      for (const m of group) outermostMemberIds.add(m.id);
+    }
+  });
+
+  // 3. Mark frames that contain a member of a repeated group (at any depth) and aren't members themselves
+  const containsRepeatedMember = new Set<string>();
+  for (const memberId of outermostMemberIds) {
+    let curr = parentById.get(memberId);
+    let steps = 0;
+    while (curr && curr !== rootId && steps++ < 64) {
+      containsRepeatedMember.add(curr);
+      curr = parentById.get(curr);
+    }
+  }
+
+  // Distinguish a repeated-group layout container (Metrics Grid, Metric Column) from a pure depth-0 wrapper (Content Container)
+  const isRepeatedContainer = (nodeId: string): boolean => {
+    if (!containsRepeatedMember.has(nodeId) || outermostMemberIds.has(nodeId)) return false;
+    const kids = childrenByParent.get(nodeId) ?? [];
+    return kids.some(k => outermostMemberIds.has(k.id))
+      || kids.every(k => containsRepeatedMember.has(k.id));
+  };
+
+  // 4. Walk frame up to depth 3: walk into repeated-group containers & pure depth-0 wrappers; collect candidates
   const candidates: FigmaNode[] = [];
+  const walkedIntoIds = new Set<string>();
   const walk = (parentId: string, depth: number) => {
     if (depth > 3) return;
     for (const child of childrenByParent.get(parentId) ?? []) {
       const hasChildren = (childrenByParent.get(child.id)?.length ?? 0) > 0;
+      if (outermostMemberIds.has(child.id)) {
+        candidates.push(child);
+        continue;
+      }
+      if (containsRepeatedMember.has(child.id)) {
+        if (isRepeatedContainer(child.id) || !(depth === 0 && isPureLayoutWrapper(child, childrenByParent))) {
+          walkedIntoIds.add(child.id);
+        }
+        walk(child.id, depth + 1);
+        continue;
+      }
       if (child.type === 'INSTANCE' || child.type === 'COMPONENT') {
         candidates.push(child);
         continue;
@@ -455,7 +555,12 @@ export function selectComponentNodes(payload: FigmaImportPayload): FigmaNode[] {
     }
   };
   walk(rootId, 0);
-  return candidates;
+  return { candidates, walkedIntoIds, childrenByParent };
+}
+
+/** Identify component candidates directly inside a frame (components, instances, repeated frames/groups, or child frames with children). */
+export function selectComponentNodes(payload: FigmaImportPayload): FigmaNode[] {
+  return selectComponentTree(payload).candidates;
 }
 
 function isPureLayoutWrapper(node: FigmaNode, childrenByParent: ReadonlyMap<string, readonly FigmaNode[]>): boolean {
@@ -643,7 +748,7 @@ export function normalizeFigmaPayload(
     origin: 'figma'
   };
 
-  const candidates = selectComponentNodes(payload);
+  const { candidates, walkedIntoIds, childrenByParent } = selectComponentTree(payload);
   const usedFiles = new Set<string>(options.takenFileNames ?? []);
   const allocSlug = (label: string, scope: 'component' | 'section' = 'component') => {
     const base = toCaptureName(sanitizeFigmaLabel(label));
@@ -655,6 +760,7 @@ export function normalizeFigmaPayload(
   };
 
   const components: NormalizedFigmaOutput['components'] = [];
+  const compByNodeId = new Map<string, NormalizedFigmaOutput['components'][number]>();
   const handledNodeIds = new Set<string>();
 
   if (options.groups) {
@@ -666,11 +772,13 @@ export function normalizeFigmaPayload(
       const existing = options.layersFile?.layers[layerKey];
       const ruleFile = existing?.match?.rule ?? figmaCaptureFileName('component', allocSlug(groupSlug));
       const slug = ruleFile.replace(/^figma-com\.component\./, '').replace(/\.design\.md$/, '');
-      components.push({
+      const compItem = {
         fileName: ruleFile,
         layerKey,
         capture: buildComponentCapture(payload, rep, groupNodes, slug, metaBase, existing?.match?.code?.selector, options.tokensFile)
-      });
+      };
+      components.push(compItem);
+      for (const gn of groupNodes) compByNodeId.set(gn.id, compItem);
     }
   }
 
@@ -685,11 +793,13 @@ export function normalizeFigmaPayload(
     const ruleFile = existing?.match?.rule ?? figmaCaptureFileName('component', allocSlug(node.component?.name ?? node.name));
     const slug = ruleFile.replace(/^figma-com\.component\./, '').replace(/\.design\.md$/, '');
     const sameIdentity = candidates.filter(c => layerIdentityKey(payload.figma.fileKey, c) === layerKey);
-    components.push({
+    const compItem = {
       fileName: ruleFile,
       layerKey,
       capture: buildComponentCapture(payload, node, sameIdentity, slug, metaBase, existing?.match?.code?.selector, options.tokensFile)
-    });
+    };
+    components.push(compItem);
+    for (const sn of sameIdentity) compByNodeId.set(sn.id, compItem);
   }
 
   const rootId = normalizeFrameNodeId(payload.figma.frameNodeId);
@@ -700,7 +810,6 @@ export function normalizeFigmaPayload(
       ?? options.layersFile?.files[payload.figma.fileKey]?.frames[rootId]?.sectionRule;
     const sectionFile = existingSectionFile || figmaCaptureFileName('section', allocSlug(root.name, 'section'));
     const frameSlug = sectionFile.replace(/^figma-com\.section\./, '').replace(/\.design\.md$/, '');
-    const compFileByLayerKey = new Map(components.map(c => [c.layerKey, c]));
     const structure: SectionCapture['structure'] = [
       {
         depth: 0,
@@ -709,40 +818,76 @@ export function normalizeFigmaPayload(
         styles: nodeStyles(root, payload, options.tokensFile)
       }
     ];
+    const usedPartSlugs = new Set<string>(['container']);
+    const allocPart = (label: string) => {
+      const base = toCaptureName(sanitizeFigmaLabel(label));
+      let next = base;
+      let n = 2;
+      while (usedPartSlugs.has(next)) next = `${base}-${n++}`;
+      usedPartSlugs.add(next);
+      return next;
+    };
+    const walkedIntoNodes: FigmaNode[] = [];
     const usedComponents = new Map<string, { name: string; type: string; file: string; count: number; variants: number }>();
-    for (const cNode of candidates) {
-      const key = layerIdentityKey(payload.figma.fileKey, cNode);
-      const comp = compFileByLayerKey.get(key);
-      if (!comp) continue;
-      const compName = comp.capture.meta.name;
-      const existing = usedComponents.get(comp.fileName);
-      if (existing) {
-        existing.count += 1;
-      } else {
-        usedComponents.set(comp.fileName, {
-          name: compName,
-          type: comp.capture.meta.type,
-          file: comp.fileName,
-          count: 1,
-          variants: Math.max(1, comp.capture.variants?.length ?? 1)
-        });
+    const candidateIdSet = new Set(candidates.map(c => c.id));
+
+    const emitSectionChildren = (parentId: string, sectionDepth: number, parentPart: string) => {
+      const siblingRowByFile = new Map<string, SectionCapture['structure'][number]>();
+      for (const child of childrenByParent.get(parentId) ?? []) {
+        if (candidateIdSet.has(child.id)) {
+          const comp = compByNodeId.get(child.id);
+          if (!comp) continue;
+          const compName = comp.capture.meta.name;
+          const existing = usedComponents.get(comp.fileName);
+          if (existing) {
+            existing.count += 1;
+          } else {
+            usedComponents.set(comp.fileName, {
+              name: compName,
+              type: comp.capture.meta.type,
+              file: comp.fileName,
+              count: 1,
+              variants: Math.max(1, comp.capture.variants?.length ?? 1)
+            });
+          }
+          const sib = siblingRowByFile.get(comp.fileName);
+          if (sib) {
+            sib.count = (sib.count ?? 1) + 1;
+          } else {
+            const row: SectionCapture['structure'][number] = {
+              depth: sectionDepth,
+              part: compName,
+              parent: parentPart,
+              element: 'div (component)',
+              styles: [],
+              component: { name: compName, file: comp.fileName }
+            };
+            siblingRowByFile.set(comp.fileName, row);
+            structure.push(row);
+          }
+        } else if (walkedIntoIds.has(child.id)) {
+          walkedIntoNodes.push(child);
+          const part = allocPart(child.name);
+          structure.push({
+            depth: sectionDepth,
+            part,
+            parent: parentPart,
+            element: nodeElementLabel(child),
+            styles: nodeStyles(child, payload, options.tokensFile)
+          });
+          emitSectionChildren(child.id, sectionDepth + 1, part);
+        } else {
+          emitSectionChildren(child.id, sectionDepth, parentPart);
+        }
       }
-    }
-    for (const comp of usedComponents.values()) {
-      structure.push({
-        depth: 1,
-        part: comp.name,
-        element: 'div (component)',
-        styles: [],
-        component: { name: comp.name, file: comp.file },
-        ...(comp.count > 1 ? { count: comp.count } : {})
-      });
-    }
+    };
+    emitSectionChildren(rootId, 1, 'container');
+
     section = {
       fileName: sectionFile,
       capture: {
         meta: { ...metaBase, name: frameSlug, scope: 'section', type: 'section' },
-        tokens: collectUsedTokens(payload, [root], options.tokensFile),
+        tokens: collectUsedTokens(payload, [root, ...walkedIntoNodes], options.tokensFile),
         structure,
         components: [...usedComponents.values()]
       }

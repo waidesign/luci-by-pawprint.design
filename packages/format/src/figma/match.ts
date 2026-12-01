@@ -6,7 +6,9 @@
 import { formatVariableValue, selectComponentNodes } from './normalize.js';
 import { normalizeTokenSlug } from './tokens.js';
 import {
+  computeStructureSignature,
   layerIdentityKey,
+  normalizeComponentName,
   normalizeFrameNodeId,
   quoteFigmaText,
   sanitizeFigmaLabel,
@@ -22,45 +24,12 @@ import {
   type FigmaVariable
 } from './schema.js';
 
+export { computeStructureSignature, normalizeComponentName } from './schema.js';
+
 export interface CodeComponentCandidate {
   name: string;
   file?: string;
   selector?: string;
-}
-
-/** Normalize component / layer names for step-2 first-match comparison ("Stat Card" === "StatCard" === "stat-card"). */
-export function normalizeComponentName(raw: string): string {
-  return raw
-    .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '');
-}
-
-/** Deterministic structural signature of a node subtree (child types, normalized labels, depth, layout direction). */
-export function computeStructureSignature(nodes: readonly FigmaNode[], rootId: string): string {
-  const byParent = new Map<string, FigmaNode[]>();
-  for (const n of nodes) {
-    if (!n.parentId) continue;
-    const list = byParent.get(n.parentId) ?? [];
-    list.push(n);
-    byParent.set(n.parentId, list);
-  }
-  const byId = new Map(nodes.map(n => [n.id, n]));
-  const root = byId.get(rootId);
-  if (!root) return '';
-
-  const tokens: string[] = [];
-  const walk = (n: FigmaNode, depth: number) => {
-    if (depth > 4) return;
-    const dir = n.layout?.mode ?? 'NONE';
-    const label = normalizeComponentName(sanitizeFigmaLabel(n.name));
-    tokens.push(`${depth}:${n.type}:${dir}:${label}`);
-    for (const child of byParent.get(n.id) ?? []) {
-      walk(child, depth + 1);
-    }
-  };
-  walk(root, 0);
-  return tokens.join('|').slice(0, 480);
 }
 
 function signatureTokens(sig: string): Set<string> {
