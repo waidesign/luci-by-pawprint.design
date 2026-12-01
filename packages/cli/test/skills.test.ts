@@ -63,7 +63,7 @@ describe('luci skills: find and load (S2, S4)', () => {
     expect(r.out).toContain('Why: Matched');
     expect(r.out).toContain('For every UI change: accessibility-baseline');
     const full = await luci(dir, 'skills', 'use', 'Design a SaaS pricing page', '--full');
-    expect(full.out).toContain('# LUCI — ACTIVE SKILL CONTEXT');
+    expect(full.out).toContain('# LUCI: ACTIVE SKILL CONTEXT');
     expect((await luci(dir, 'skills', 'use', 'Simulate orbital mechanics')).out).toContain('none is loaded');
     expect((await luci(dir, 'skills', 'use', 'x', '--budget', 'lots')).code).toBe(1);
   });

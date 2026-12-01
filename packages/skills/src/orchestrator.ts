@@ -401,7 +401,7 @@ export class SkillOrchestrator {
   }
 
   formatInstructions(skills: readonly LoadedSkill[], conflicts: readonly Conflict[] = [], options: { objective?: string; projectDir?: string } = {}): string {
-    let md = `# ${PRODUCT.name.toUpperCase()} — ACTIVE SKILL CONTEXT\n\n`;
+    let md = `# ${PRODUCT.name.toUpperCase()}: ACTIVE SKILL CONTEXT\n\n`;
     if (options.objective) md += `**Objective**: ${options.objective}\n\n`;
 
     if (skills.length === 0) {

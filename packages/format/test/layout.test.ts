@@ -123,11 +123,11 @@ describe('Computed Layout Tree (v0.4.3)', () => {
     expect(body.children[0]!.part).toBe('description');
 
     const formatted = formatLayoutTree(tree!);
-    expect(formatted).toContain('- **container** (article) — flex (column, gap: 16px)');
-    expect(formatted).toContain('  - **header** (div) — flex (justify: space-between)');
-    expect(formatted).toContain('    - **title** (h3) — grow: 1');
-    expect(formatted).toContain('    - **badge** (span) — align-self: center');
-    expect(formatted).toContain('  - **body** (div) — flex (column, gap: 8px)');
+    expect(formatted).toContain('- **container** (article): flex (column, gap: 16px)');
+    expect(formatted).toContain('  - **header** (div): flex (justify: space-between)');
+    expect(formatted).toContain('    - **title** (h3): grow: 1');
+    expect(formatted).toContain('    - **badge** (span): align-self: center');
+    expect(formatted).toContain('  - **body** (div): flex (column, gap: 8px)');
     expect(formatted).toContain('    - **description** (p)');
   });
 
@@ -191,8 +191,8 @@ describe('Computed Layout Tree (v0.4.3)', () => {
     // Enabled output (layoutTree: true) includes ## Layout Tree and indented anatomy
     const withTree = formatCapture(comp, { layoutTree: true });
     expect(withTree).toContain('## Layout Tree');
-    expect(withTree).toContain('- **container** (article) — flex (column, gap: 16px)');
-    expect(withTree).toContain('  - **label** (span) — align-self: center');
+    expect(withTree).toContain('- **container** (article): flex (column, gap: 16px)');
+    expect(withTree).toContain('  - **label** (span): align-self: center');
     expect(withTree).toContain('- container — article: display flex');
     expect(withTree).toContain('  - label — span: color #161616');
 

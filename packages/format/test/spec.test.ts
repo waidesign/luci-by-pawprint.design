@@ -380,8 +380,12 @@ describe('Spec report and summary formatting', () => {
     const scanFiles = [
       'packages/mcp/src/tools.ts',
       'packages/format/src/capture/spec.ts',
+      'packages/format/src/capture/layout.ts',
       'packages/format/src/feedback/prompt.ts',
       'packages/brain/src/hooks/agentGate.ts',
+      'packages/brain/defaults/coding-preferences.md',
+      'packages/brain/templates/luci/skills/code-review/SKILL.md',
+      'packages/skills/src/orchestrator.ts',
       'packages/skills/src/trust.ts'
     ];
     for (const dir of scanDirs) {
@@ -400,5 +404,52 @@ describe('Spec report and summary formatting', () => {
       if (text.includes('—')) offenders.push(rel);
     }
     expect(offenders).toEqual([]);
+  });
+
+  it('parses old rule files with "Check by eye —" identically to the new ":" version', async () => {
+    const { readComponentFile } = await import('../src/capture/read.js');
+    const ruleWith = (resultText: string) => `---
+name: hero-badge
+scope: component
+type: badge
+source: http://127.0.0.1:3000/
+selector: ".hero-badge"
+captured: 2026-12-01
+method: measured
+---
+
+## Tokens
+None.
+
+## Anatomy
+- container — span: padding 4px 8px, color #ffffff
+
+## States
+| State | Changes |
+| --- | --- |
+
+## Motion
+- None.
+
+## Accessibility
+| Check | Part | Measured | Result |
+| --- | --- | --- | --- |
+| Text contrast | container | 3.1:1, #ffffff on #333333, normal text | ${resultText} |
+`;
+    const oldParsed = readComponentFile(ruleWith('Check by eye — text is over an image'));
+    const newParsed = readComponentFile(ruleWith('Check by eye: text is over an image'));
+    expect(oldParsed.ok).toBe(true);
+    expect(newParsed.ok).toBe(true);
+    if (oldParsed.ok && newParsed.ok) {
+      expect(oldParsed.value).toEqual(newParsed.value);
+      expect(oldParsed.value.accessibility).toEqual([
+        {
+          check: 'contrast',
+          part: 'container',
+          measured: '3.1:1, #ffffff on #333333, normal text',
+          level: 'unknown'
+        }
+      ]);
+    }
   });
 });

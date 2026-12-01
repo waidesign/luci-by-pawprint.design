@@ -160,7 +160,7 @@ describe('selection on the shipped library', () => {
     expect(recs.primarySkills.length).toBeGreaterThan(0);
     expect(recs.executionOrder.length).toBeGreaterThan(0);
     const loaded = await orchestrator.loadSkillsForTask(task, { framework: 'react' });
-    expect(loaded.formattedInstructions).toContain('# LUCI — ACTIVE SKILL CONTEXT');
+    expect(loaded.formattedInstructions).toContain('# LUCI: ACTIVE SKILL CONTEXT');
     expect(loaded.skills.length).toBeGreaterThan(0);
   });
 

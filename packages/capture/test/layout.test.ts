@@ -116,7 +116,7 @@ describe('Computed Layout Tree (v0.4.3)', () => {
       // Formatting with layoutTree: true generates ## Layout Tree
       const formatted = formatCapture(capture, { layoutTree: true });
       expect(formatted).toContain('## Layout Tree');
-      expect(formatted).toContain('- **container** (header (banner)) — flex (justify: space-between, align: center)');
+      expect(formatted).toContain('- **container** (header (banner)): flex (justify: space-between, align: center)');
 
       const outline = formatLayoutTree(capture.layoutTree);
       expect(outline).toContain('container');

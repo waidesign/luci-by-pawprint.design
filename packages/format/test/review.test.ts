@@ -341,4 +341,48 @@ describe('Team Feedback text format and parser', () => {
     expect(merged).toHaveLength(2);
     expect(merged.map(m => m.note)).toEqual(['Make button bigger', 'Make button smaller']);
   });
+
+  it('keeps backward compatibility with old "Luci Review —" headers (with block, without block, and two pasted together)', () => {
+    const withBlock = [
+      'Luci Review — Maya (PM)',
+      'Site: https://staging.example.com · Date: 2026-11-20 · 1 note',
+      '',
+      '1. [/pricing] Increase button padding',
+      '',
+      '```luci-review',
+      '{"v":1,"r":"Maya","role":"PM","site":"https://staging.example.com","date":"2026-11-20T10:00:00.000Z"}',
+      '{"n":1,"p":"/pricing","note":"Increase button padding","el":"button","sel":"#cta"}',
+      '```'
+    ].join('\n');
+    const parsedWithBlock = parseTeamReviews(withBlock);
+    expect(parsedWithBlock).toHaveLength(1);
+    expect(parsedWithBlock[0]!.reviewer).toEqual({ name: 'Maya', role: 'PM' });
+    expect(parsedWithBlock[0]!.degraded).toBeUndefined();
+    expect(parsedWithBlock[0]!.notes).toHaveLength(1);
+    expect(parsedWithBlock[0]!.notes[0]!.note).toBe('Increase button padding');
+
+    const withoutBlock = [
+      'Luci Review — Alex (Designer)',
+      'Site: https://staging.example.com · Date: 2026-11-20 · 2 notes',
+      '',
+      '1. [/] Tighten hero headline spacing',
+      '2. [/pricing] Use darker muted label'
+    ].join('\n');
+    const parsedWithoutBlock = parseTeamReviews(withoutBlock);
+    expect(parsedWithoutBlock).toHaveLength(1);
+    expect(parsedWithoutBlock[0]!.reviewer).toEqual({ name: 'Alex', role: 'Designer' });
+    expect(parsedWithoutBlock[0]!.degraded).toBe(true);
+    expect(parsedWithoutBlock[0]!.notes.map(n => n.note)).toEqual([
+      'Tighten hero headline spacing',
+      'Use darker muted label'
+    ]);
+
+    const twoTogether = `${withBlock}\n\n${withoutBlock}`;
+    const parsedTwo = parseTeamReviews(twoTogether);
+    expect(parsedTwo).toHaveLength(2);
+    expect(parsedTwo[0]!.reviewer).toEqual({ name: 'Maya', role: 'PM' });
+    expect(parsedTwo[0]!.notes[0]!.note).toBe('Increase button padding');
+    expect(parsedTwo[1]!.reviewer).toEqual({ name: 'Alex', role: 'Designer' });
+    expect(parsedTwo[1]!.notes).toHaveLength(2);
+  });
 });

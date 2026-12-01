@@ -113,7 +113,7 @@ export function formatLayoutDescription(layout?: ComputedLayout): string {
 /** Format a LayoutTreeNode hierarchy into markdown bullet tree lines. */
 export function formatLayoutTree(tree: LayoutTreeNode, indent = ''): string {
   const desc = formatLayoutDescription(tree.layout);
-  const line = `${indent}- **${tree.part}** (${tree.element})${desc ? ` — ${desc}` : ''}`;
+  const line = `${indent}- **${tree.part}** (${tree.element})${desc ? `: ${desc}` : ''}`;
   const lines = [line];
 
   for (const child of tree.children) {

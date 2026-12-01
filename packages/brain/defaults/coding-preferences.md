@@ -26,7 +26,7 @@
 
 ### 2.1 One Pattern Per Problem
 - Before creating any new component, inspect existing primitives and UI components.
-- If a component already satisfies 80% of the requirement, extend it using composition or variants—never create a duplicate or near-clone.
+- If a component already satisfies 80% of the requirement, extend it using composition or variants; never create a duplicate or near-clone.
 - Consolidate similar one-off components into a single canonical primitive.
 
 ### 2.2 Layout Independence (The No-Outer-Margin Rule)

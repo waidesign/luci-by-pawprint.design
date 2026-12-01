@@ -34,7 +34,7 @@ Read the whole diff and the code around it before commenting. Check in this orde
 Verdict: approve | approve with changes | request changes
 
 Blocking
-- path/file.ext:42 — problem. Why it matters. Suggested fix.
+- path/file.ext:42 - problem. Why it matters. Suggested fix.
 
 Important
 - ...
