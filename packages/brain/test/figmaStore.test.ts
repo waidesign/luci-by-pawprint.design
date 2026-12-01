@@ -848,8 +848,49 @@ describe('FigmaStore', () => {
     expect(groupQuestions).toHaveLength(1);
     expect(groupQuestions[0]?.prompt).toContain('4 frames called "Metric Card"');
 
-    // Confirming one-component re-writes the section with nested metrics-grid and metric-column rows
+    // Seed a verdict referencing metric-card-2 to verify SpecStore.removeRule clears verdicts too
+    const specStore = new SpecStore(dir);
+    specStore.saveVerdicts({
+      components: [
+        {
+          id: '.card-2::/',
+          name: 'Metric Card 2',
+          selector: '.card-2',
+          page: 'http://127.0.0.1:3000/',
+          ruleFile: '.luci/design/figma-com.component.metric-card-2.design.md',
+          state: 'drift',
+          checkedAt: '2026-12-01T10:00:00.000Z',
+          widthsChecked: [375, 1440],
+          matches: 2,
+          differences: [],
+          fixRounds: 0,
+          needsHuman: false
+        }
+      ]
+    });
+
+    // Confirming one-component binds all 4 member layers to the group rule and deletes metric-card-2/3/4
     store.answerQuestion({ questionId: groupQuestions[0]!.id, optionId: 'one-component', role: 'Designer' });
+    const designFiles = fs.readdirSync(path.join(dir, '.luci', 'design'));
+    const metricCardRules = designFiles.filter(f => f.startsWith('figma-com.component.metric-card'));
+    expect(metricCardRules).toEqual(['figma-com.component.metric-card.design.md']);
+
+    const meta = specStore.listRulesMeta();
+    expect(meta['figma-com.component.metric-card.design.md']).toBeDefined();
+    expect(meta['figma-com.component.metric-card-2.design.md']).toBeUndefined();
+    expect(meta['figma-com.component.metric-card-3.design.md']).toBeUndefined();
+    expect(meta['figma-com.component.metric-card-4.design.md']).toBeUndefined();
+    expect(specStore.readState().components).toEqual([]);
+
+    const layers = store.readLayers().layers;
+    const memberKeys = ['30:601', '30:602', '30:603', '30:604'].map(id => `node:${FILE_KEY}:${id}`);
+    for (const k of memberKeys) {
+      expect(layers[k]?.group).toBe('metric-card');
+      expect(layers[k]?.match?.rule).toBe('figma-com.component.metric-card.design.md');
+      expect(layers[k]?.match?.code?.component).toBe('MetricCard');
+    }
+    expect(store.listMatchedRules().filter(r => r.ruleFile.startsWith('figma-com.component.metric-card'))).toHaveLength(1);
+
     const sectionMd = fs.readFileSync(path.join(dir, '.luci', 'design', 'figma-com.section.metrics-section.design.md'), 'utf8');
     expect(sectionMd).toContain('  - metrics-grid — div (flex):');
     expect(sectionMd).toContain('    - metric-column — div (flex):');

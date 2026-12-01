@@ -867,4 +867,82 @@ None.
       await new Promise<void>(resolve => { srv.closeAllConnections(); srv.close(() => resolve()); });
     }
   });
+
+  it('checks all 4 MetricCard instances against one grouped Figma rule without ambiguity', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    await page.setContent(`
+      <section class="metrics-grid" style="display:flex; gap:16px; font-family:Arial, sans-serif; font-size:16px; font-weight:400; line-height:24px;">
+        <article class="mc" id="mc-1" style="padding:24px; background-color:#f4f4f5; color:#111111; border-radius:12px;">99% Uptime</article>
+        <article class="mc" id="mc-2" style="padding:24px; background-color:#f4f4f5; color:#111111; border-radius:12px;">4.9 Rating</article>
+        <article class="mc" id="mc-3" style="padding:24px; background-color:#f4f4f5; color:#111111; border-radius:12px;">12k Users</article>
+        <article class="mc" id="mc-4" style="padding:12px; background-color:#f4f4f5; color:#111111; border-radius:12px;">24h Support</article>
+      </section>
+    `);
+    await page.addScriptTag({ content: bundle });
+
+    const metricRuleMd = `---
+name: metric-card
+scope: component
+type: card
+source: https://www.figma.com/design/SampleFileKey12345678901
+origin: figma
+captured: 2026-12-01
+method: imported
+---
+
+## Tokens
+None.
+
+## Anatomy
+- container — div: padding 24px, background-color #f4f4f5, border-radius 12px
+- label — text: font-family Arial, sans-serif, font-size 16px, font-weight 400, line-height 24px, color #111111
+
+## States
+| State | Changes |
+| --- | --- |
+
+## Motion
+- None.
+`;
+
+    const verdicts = await page.evaluate(async (md) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const api = (window as any).LuciCapture;
+      function MetricCard() {}
+      for (const el of Array.from(document.querySelectorAll('.mc'))) {
+        const compFiber = { type: MetricCard, return: null };
+        const hostFiber = { type: 'article', return: compFiber };
+        (el as unknown as Record<string, unknown>).__reactFiber$test = hostFiber;
+      }
+      const watcher = api.startSpecWatcher({
+        doc: document,
+        debounceMs: 50,
+        loadRules: async () => [{
+          file: 'figma-com.component.metric-card.design.md',
+          name: 'metric-card',
+          type: 'card',
+          origin: 'figma' as const,
+          figmaStatus: 'matched' as const,
+          figmaComponent: 'MetricCard',
+          markdown: md
+        }],
+        onVerdicts: () => {}
+      });
+      const list = await watcher.run({ forceAll: true });
+      watcher.stop();
+      return list;
+    }, metricRuleMd);
+
+    await context.close();
+
+    const metricVerdicts = verdicts.filter((v: { ruleFile: string | null }) => v.ruleFile === '.luci/design/figma-com.component.metric-card.design.md');
+    expect(metricVerdicts).toHaveLength(4);
+    expect(verdicts.some((v: { reason?: string; note?: string }) =>
+      v.reason === 'ambiguous-rule' || v.note?.includes('More than one saved rule could match')
+    )).toBe(false);
+    expect(metricVerdicts[0]?.differences).toEqual([]);
+    expect(metricVerdicts.filter((v: { state: string }) => v.state === 'on-spec')).toHaveLength(3);
+    expect(metricVerdicts.filter((v: { state: string }) => v.state === 'drift')).toHaveLength(1);
+  });
 });

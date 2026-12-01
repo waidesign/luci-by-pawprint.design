@@ -598,20 +598,42 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
       for (const sel of explicitBindings.keys()) {
         addCandidate(findBySelector(doc, sel));
       }
+      const wantedComponentHints = new Set<string>();
       for (const rule of rules) {
         if (rule.file.includes('.collection.') || rule.file.includes('.system.')) continue;
         if (isUnboundFigmaRule(rule)) continue;
+        if (isFigmaRule(rule) && rule.figmaComponent) {
+          wantedComponentHints.add(normalizeName(rule.figmaComponent).replace(/\s+/g, ''));
+        }
+        if (rule.name) {
+          wantedComponentHints.add(normalizeName(rule.name).replace(/\s+/g, ''));
+        }
         const sel = rule.selector || parseRuleSelector(rule.markdown) || rule.figmaSelector;
         if (!sel) continue;
         if (sel.includes(' >> ')) {
           addCandidate(findBySelector(doc, sel));
         } else {
           try {
-            const matched = Array.from(doc.querySelectorAll(sel)).slice(0, 10);
+            const matched = Array.from(doc.querySelectorAll(sel)).slice(0, 25);
             for (const el of matched) addCandidate(el);
           } catch {
             // ignore invalid CSS selector in a rule file
           }
+        }
+      }
+      if (wantedComponentHints.size > 0) {
+        const countByHint = new Map<string, number>();
+        for (const el of live.nodes) {
+          if (!el || isLuciNode(el) || seenEls.has(el)) continue;
+          const attrHint = normalizeName(el.getAttribute('data-component') || el.getAttribute('aria-label') || '');
+          const fwHints = readNearestFrameworkComponentName(el).map(n => normalizeName(n));
+          const compactHints = [...new Set([attrHint, ...fwHints].filter(Boolean))].map(h => h.replace(/\s+/g, ''));
+          const matchedHint = compactHints.find(h => wantedComponentHints.has(h));
+          if (!matchedHint) continue;
+          const count = countByHint.get(matchedHint) ?? 0;
+          if (count >= 25) continue;
+          countByHint.set(matchedHint, count + 1);
+          addCandidate(el);
         }
       }
       for (const entry of pageComponents(live.snapshot)) {

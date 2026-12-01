@@ -325,9 +325,11 @@ export class FigmaStore {
   listMatchedRules(): FigmaMatchedRuleSummary[] {
     const layers = this.readLayers();
     const out: FigmaMatchedRuleSummary[] = [];
+    const seenRules = new Set<string>();
     for (const [layerKey, entry] of Object.entries(layers.layers)) {
       const ruleFile = entry.match?.rule;
-      if (!ruleFile) continue;
+      if (!ruleFile || seenRules.has(ruleFile)) continue;
+      seenRules.add(ruleFile);
       out.push({
         ruleFile,
         layerKey,
@@ -640,13 +642,22 @@ export class FigmaStore {
     for (const pm of pendingLayerMatches) {
       const layerEntry = layersFile.layers[pm.layerKey];
       if (!layerEntry) continue;
-      layerEntry.match = {
-        how: layerEntry.match?.how ?? 'asked',
-        ...(layerEntry.match?.code ? { code: layerEntry.match.code } : {}),
-        rule: pm.rule,
-        confirmedByRole: layerEntry.match?.confirmedByRole ?? options.role,
-        confirmedAt: layerEntry.match?.confirmedAt ?? options.now
-      };
+      const targets = layerEntry.group
+        ? Object.values(layersFile.layers).filter(
+            l => l.group === layerEntry.group && l.fileKey === layerEntry.fileKey && l.frame === layerEntry.frame
+          )
+        : [layerEntry];
+      for (const target of targets) {
+        target.match = {
+          how: target.match?.how ?? layerEntry.match?.how ?? 'asked',
+          ...(target.match?.code
+            ? { code: target.match.code }
+            : (layerEntry.match?.code ? { code: structuredClone(layerEntry.match.code) } : {})),
+          rule: pm.rule,
+          confirmedByRole: target.match?.confirmedByRole ?? layerEntry.match?.confirmedByRole ?? options.role,
+          confirmedAt: target.match?.confirmedAt ?? layerEntry.match?.confirmedAt ?? options.now
+        };
+      }
     }
 
     return { writes, writtenPaths };
@@ -964,32 +975,49 @@ export class FigmaStore {
     const layersFile = this.readLayers();
     const tokensFile = this.readTokens();
 
+    const prunedQuestionTargetIds = new Set<string>();
+
     if (q.kind === 'layer-match') {
       const layer = layersFile.layers[q.targetId];
       if (layer) {
+        const groupMembers = layer.group
+          ? Object.entries(layersFile.layers)
+              .filter(([, l]) => l.group === layer.group && l.fileKey === layer.fileKey && l.frame === layer.frame)
+          : [[q.targetId, layer] as const];
+
         if (input.optionId === 'skip') {
-          layer.status = 'skipped';
+          for (const [mk, member] of groupMembers) {
+            member.status = 'skipped';
+            prunedQuestionTargetIds.add(mk);
+          }
         } else if (input.optionId === 'waiting-for-build') {
-          layer.status = 'waiting-for-build';
+          for (const [mk, member] of groupMembers) {
+            member.status = 'waiting-for-build';
+            prunedQuestionTargetIds.add(mk);
+          }
         } else {
           const opt = q.options.find(o => o.id === input.optionId);
           const component = input.component ?? input.customValue ?? opt?.value ?? opt?.label;
           if (!component?.trim()) throw new FigmaError('Choose a component, selector, Not built yet, or Skip.');
-          layer.status = 'matched';
-          layer.match = {
-            how: 'asked',
-            code: {
-              component: component.trim(),
-              ...(input.file ? { file: input.file } : opt?.detail ? { file: opt.detail } : {}),
-              ...(input.selector ? { selector: input.selector } : {})
-            },
-            rule: layer.match?.rule ?? figmaCaptureFileName('component', 'component'),
-            confirmedByRole: role,
-            confirmedAt: at
-          };
+          const sharedRule = layer.match?.rule ?? figmaCaptureFileName('component', 'component');
+          for (const [mk, member] of groupMembers) {
+            member.status = 'matched';
+            member.match = {
+              how: 'asked',
+              code: {
+                component: component.trim(),
+                ...(input.file ? { file: input.file } : opt?.detail ? { file: opt.detail } : {}),
+                ...(input.selector ? { selector: input.selector } : {})
+              },
+              rule: sharedRule,
+              confirmedByRole: role,
+              confirmedAt: at
+            };
+            prunedQuestionTargetIds.add(mk);
+          }
           // Write selector into the design file when user pointed on page
-          if (input.selector && layer.match.rule) {
-            this.patchRuleFrontmatterSelector(layer.match.rule, input.selector);
+          if (input.selector && sharedRule) {
+            this.patchRuleFrontmatterSelector(sharedRule, input.selector);
           }
         }
         this.writeLayers(layersFile);
@@ -997,15 +1025,84 @@ export class FigmaStore {
     } else if (q.kind === 'group-frames') {
       const ids = q.targetId.split(',').filter(Boolean);
       const groupSlug = input.optionId === 'one-component' ? (q.options[0]?.value ?? 'grouped') : '';
+      const oldRuleFiles = new Set<string>();
+      let canonicalMatch: FigmaLayerEntry['match'] | undefined;
+      let canonicalStatus: FigmaLayerEntry['status'] | undefined;
       for (const k of ids) {
-        if (layersFile.layers[k]) {
-          layersFile.layers[k]!.group = groupSlug;
+        const entry = layersFile.layers[k];
+        if (!entry) continue;
+        if (entry.match?.rule) oldRuleFiles.add(entry.match.rule);
+        if (!canonicalMatch && entry.match?.code) {
+          canonicalMatch = structuredClone(entry.match);
+          canonicalStatus = entry.status;
         }
       }
-      this.writeLayers(layersFile);
+      if (!canonicalMatch) {
+        for (const k of ids) {
+          const entry = layersFile.layers[k];
+          if (entry?.match) {
+            canonicalMatch = structuredClone(entry.match);
+            canonicalStatus = entry.status;
+            break;
+          }
+        }
+      }
+      const primaryRule =
+        layersFile.layers[ids[0] ?? '']?.match?.rule
+        ?? canonicalMatch?.rule
+        ?? (groupSlug ? figmaCaptureFileName('component', groupSlug) : undefined);
+
+      for (const k of ids) {
+        const entry = layersFile.layers[k];
+        if (!entry) continue;
+        entry.group = groupSlug;
+        if (groupSlug && primaryRule) {
+          if (canonicalStatus === 'matched') entry.status = 'matched';
+          entry.match = {
+            how: canonicalMatch?.how ?? entry.match?.how ?? 'asked',
+            ...(canonicalMatch?.code
+              ? { code: structuredClone(canonicalMatch.code) }
+              : (entry.match?.code ? { code: structuredClone(entry.match.code) } : {})),
+            rule: primaryRule,
+            confirmedByRole: canonicalMatch?.confirmedByRole ?? entry.match?.confirmedByRole ?? role,
+            confirmedAt: canonicalMatch?.confirmedAt ?? entry.match?.confirmedAt ?? at
+          };
+        }
+      }
       const snap = this.readSnapshot(q.fileKey, q.frameNodeId);
       if (snap && groupSlug) {
         this.writeNormalizedToDesignStore(snap.payload, layersFile, tokensFile, { now: at, role, dryRun: false });
+      }
+      const finalGroupRule = layersFile.layers[ids[0] ?? '']?.match?.rule ?? primaryRule;
+      if (groupSlug && finalGroupRule) {
+        for (const k of ids) {
+          const entry = layersFile.layers[k];
+          if (!entry) continue;
+          if (entry.match) {
+            entry.match.rule = finalGroupRule;
+          } else {
+            entry.match = {
+              how: canonicalMatch?.how ?? 'asked',
+              ...(canonicalMatch?.code ? { code: structuredClone(canonicalMatch.code) } : {}),
+              rule: finalGroupRule,
+              confirmedByRole: role,
+              confirmedAt: at
+            };
+          }
+        }
+        // Duplicate layer-match questions for non-primary members are superseded by the group rule
+        for (const k of (canonicalStatus === 'matched' ? ids : ids.slice(1))) {
+          prunedQuestionTargetIds.add(k);
+        }
+      }
+      this.writeLayers(layersFile);
+      if (groupSlug && finalGroupRule) {
+        const specStore = new SpecStore(this.projectDir);
+        for (const oldRule of oldRuleFiles) {
+          if (oldRule !== finalGroupRule) {
+            specStore.removeRule(oldRule);
+          }
+        }
       }
     } else if (q.kind === 'duplicate-file') {
       if (input.optionId === 'reuse') {
@@ -1093,7 +1190,9 @@ export class FigmaStore {
       }
     }
 
-    const remainingQuestions = qFile.questions.filter(x => x.id !== q.id);
+    const remainingQuestions = qFile.questions.filter(
+      x => x.id !== q.id && !(x.kind === 'layer-match' && prunedQuestionTargetIds.has(x.targetId))
+    );
     this.writeQuestions({ version: 1, questions: remainingQuestions });
     return { remaining: remainingQuestions.length, question: q };
   }
@@ -1120,18 +1219,25 @@ export class FigmaStore {
       throw new FigmaError('Provide a component name or CSS selector.');
     }
     const ruleFile = layer.match?.rule ?? figmaCaptureFileName('component', toCaptureName(layer.label));
-    layer.status = 'matched';
-    layer.match = {
-      how: 'asked',
-      code: {
-        component: component || selector!,
-        ...(file ? { file } : (layer.match?.code?.file ? { file: layer.match.code.file } : {})),
-        ...(selector ? { selector } : {})
-      },
-      rule: ruleFile,
-      confirmedByRole: role,
-      confirmedAt: at
-    };
+    const members = layer.group
+      ? Object.values(layersFile.layers).filter(
+          l => l.group === layer.group && l.fileKey === layer.fileKey && l.frame === layer.frame
+        )
+      : [layer];
+    for (const member of members) {
+      member.status = 'matched';
+      member.match = {
+        how: 'asked',
+        code: {
+          component: component || selector!,
+          ...(file ? { file } : (layer.match?.code?.file ? { file: layer.match.code.file } : {})),
+          ...(selector ? { selector } : {})
+        },
+        rule: ruleFile,
+        confirmedByRole: role,
+        confirmedAt: at
+      };
+    }
     this.writeLayers(layersFile);
     if (selector) {
       this.patchRuleFrontmatterSelector(ruleFile, selector);

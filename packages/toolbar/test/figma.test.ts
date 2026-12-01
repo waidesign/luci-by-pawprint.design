@@ -388,7 +388,10 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       await page.locator('[data-part="figma-selected"]').waitFor();
       expect(await page.locator('[data-part="figma-size-hint"]').textContent()).toContain('Figma · Metric Card  400 × 536, 400 × 248');
       await page.keyboard.press('Enter');
-      await expect.poll(() => store.readQuestions().questions.length).toBe(1);
+      await expect.poll(() => store.readQuestions().questions.length).toBe(0);
+      const layers = store.readLayers().layers;
+      expect(layers[`node:${FILE_KEY}:30:601`]?.match?.rule).toBe('figma-com.component.metric-card.design.md');
+      expect(layers[`node:${FILE_KEY}:30:602`]?.match?.rule).toBe('figma-com.component.metric-card.design.md');
     } finally {
       await ctx.close();
     }
