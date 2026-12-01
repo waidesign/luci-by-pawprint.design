@@ -27,7 +27,8 @@ function readFlagValue(args: readonly string[], index: number, flag: string): { 
 }
 
 function formatStatusLabel(status: string): string {
-  if (status === 'orphaned' || status === 'unmatched') return 'Needs a match';
+  if (status === 'orphaned') return 'Needs a match';
+  if (status === 'unmatched') return 'Question waiting for you';
   if (status === 'waiting-for-build') return 'Waiting for a build';
   return status;
 }

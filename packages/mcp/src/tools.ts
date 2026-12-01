@@ -571,11 +571,13 @@ export const TOOLS: readonly LuciTool[] = [
         const matched = figmaByRule.get(f.file);
         const origin = meta?.origin ?? (matched ? 'figma' : 'capture');
         const overrides = matched?.overrides ?? [];
-        const statusLabel = matched?.status === 'orphaned' || matched?.status === 'unmatched'
+        const statusLabel = matched?.status === 'orphaned'
           ? 'Needs a match'
-          : matched?.status === 'waiting-for-build'
-            ? 'Waiting for a build'
-            : undefined;
+          : matched?.status === 'unmatched'
+            ? 'Question waiting for you'
+            : matched?.status === 'waiting-for-build'
+              ? 'Waiting for a build'
+              : undefined;
         return {
           ...f,
           origin,
@@ -636,11 +638,13 @@ export const TOOLS: readonly LuciTool[] = [
           const origin = meta ? ` · ${formatRuleOrigin(meta)} (${meta.confirmedByRole})` : '';
           const ovCount = figmaRule?.overrides.length ?? 0;
           const ovTag = ovCount > 0 ? ` · ${ovCount} local override${ovCount === 1 ? '' : 's'}` : '';
-          const matchTag = figmaRule && (figmaRule.status === 'orphaned' || figmaRule.status === 'unmatched')
+          const matchTag = figmaRule?.status === 'orphaned'
             ? ' · Needs a match'
-            : figmaRule?.status === 'waiting-for-build'
-              ? ' · Waiting for a build'
-              : '';
+            : figmaRule?.status === 'unmatched'
+              ? ' · Question waiting for you'
+              : figmaRule?.status === 'waiting-for-build'
+                ? ' · Waiting for a build'
+                : '';
           const rounds = c.state === 'drift'
             ? (c.needsHuman ? ' · needs you (2 fix rounds reached)' : ` · fix round ${c.fixRounds}/2`)
             : '';
@@ -890,9 +894,13 @@ function formatFigmaStatusSection(store: FigmaStore): string | null {
     '## Figma design rules',
     `Imported frames: ${status.framesCount} · layers: ${status.layersCount} · tokens: ${status.tokensCount} · local overrides: ${status.overridesCount}`
   ];
-  const needsMatch = status.matchedRules.filter(m => m.status === 'orphaned' || m.status === 'unmatched');
+  const needsMatch = status.matchedRules.filter(m => m.status === 'orphaned');
   if (needsMatch.length) {
     lines.push('', `Needs a match (${needsMatch.length}):`, ...needsMatch.map(m => `- **${quoteFigmaText(m.label)}** (\`${m.ruleFile}\`): Needs a match`));
+  }
+  const waitingQuestion = status.matchedRules.filter(m => m.status === 'unmatched');
+  if (waitingQuestion.length) {
+    lines.push('', `Question waiting for you (${waitingQuestion.length}):`, ...waitingQuestion.map(m => `- **${quoteFigmaText(m.label)}** (\`${m.ruleFile}\`): Question waiting for you`));
   }
   const waiting = status.matchedRules.filter(m => m.status === 'waiting-for-build');
   if (waiting.length) {

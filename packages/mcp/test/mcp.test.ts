@@ -1205,17 +1205,28 @@ describe('Figma import MCP tools (v0.8)', () => {
     const statCard = captures.find((c: { file: string }) => c.file === 'figma-com.component.stat-card.design.md');
     expect(statCard?.origin).toBe('figma');
     expect(statCard?.localOverrides).toHaveLength(1);
-    expect(statCard?.figmaStatus).toBe('Needs a match');
+    expect(statCard?.figmaStatus).toBe('Question waiting for you');
 
     const checks = await call(dir, 'get_design_checks');
     expect(checks.isError).toBeUndefined();
-    expect(checks.text).toContain('Needs a match');
+    expect(checks.text).toContain('Question waiting for you');
+    expect(checks.text).not.toContain('Needs a match');
     expect(checks.text).toContain('Local override on container padding -> "16px"');
 
     const report = await call(dir, 'get_spec_report');
     expect(report.isError).toBeUndefined();
-    expect(report.text).toContain('Needs a match');
+    expect(report.text).toContain('Question waiting for you');
+    expect(report.text).not.toContain('Needs a match');
     expect(report.text).toContain('Local override on container padding -> "16px"');
+
+    // Only layers orphaned on a re-import show "Needs a match"
+    const layers = figmaStore.readLayers();
+    const statLayer = Object.values(layers.layers).find(l => l.match?.rule === 'figma-com.component.stat-card.design.md');
+    if (statLayer) statLayer.status = 'orphaned';
+    figmaStore.writeLayers(layers);
+    const capturesAfterOrphan = JSON.parse((await call(dir, 'list_captures')).text);
+    expect(capturesAfterOrphan.find((c: { file: string }) => c.file === 'figma-com.component.stat-card.design.md')?.figmaStatus).toBe('Needs a match');
+    expect((await call(dir, 'get_design_checks')).text).toContain('Needs a match');
 
     expect(agentBlock({ agentLabel: 'TEST', heading: 'Test' })).toContain("don't answer Luci's Figma questions yourself");
   });

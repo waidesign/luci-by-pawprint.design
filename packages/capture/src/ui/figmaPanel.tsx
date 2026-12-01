@@ -136,11 +136,19 @@ function GroupIcon({ group }: { group: FigmaDiffGroup }) {
 }
 
 function StatusLabel({ status }: { status: FigmaLayerStatus }) {
-  if (status === 'orphaned' || status === 'unmatched') {
+  if (status === 'orphaned') {
     return (
       <span class="fg-chip" data-kind="needs-match">
         <Icon icon={IconNeedsMatch} size="compact" />
         <span>Needs a match</span>
+      </span>
+    );
+  }
+  if (status === 'unmatched') {
+    return (
+      <span class="fg-chip" data-kind="question-waiting">
+        <Icon icon={IconFigmaQuestion} size="compact" />
+        <span>Question waiting for you</span>
       </span>
     );
   }

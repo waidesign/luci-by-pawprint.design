@@ -41,7 +41,8 @@ describe('luci figma CLI (v0.8)', () => {
     const fStatus = fakeContext(dir);
     expect(await run(['figma', 'status'], fStatus.ctx)).toBe(0);
     expect(fStatus.text()).toContain('Stat Card');
-    expect(fStatus.text()).toContain('Needs a match');
+    expect(fStatus.text()).toContain('Question waiting for you');
+    expect(fStatus.text()).not.toContain('[Needs a match]');
 
     const fStatusJson = fakeContext(dir);
     expect(await run(['figma', 'status', '--json'], fStatusJson.ctx)).toBe(0);

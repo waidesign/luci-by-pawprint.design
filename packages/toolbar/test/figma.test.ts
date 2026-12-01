@@ -620,6 +620,10 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       expect(await openBtn.textContent()).toContain('Open Figma questions');
       await openBtn.click();
       await page1.locator('[data-tab="figma"][aria-selected="true"]').waitFor();
+      // First-import unanswered layer shows "Question waiting for you", never "Needs a match"
+      const figmaTabText = await page1.locator('[data-part="figma-panel"]').textContent();
+      expect(figmaTabText).toContain('Question waiting for you');
+      expect(figmaTabText).not.toContain('Needs a match');
     } finally {
       await ctx1.close();
     }
