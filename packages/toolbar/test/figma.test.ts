@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
-import { FigmaStore, SpecStore, initProject } from '@luci-dev/brain';
+import { DesignStore, FigmaStore, SpecStore, initProject } from '@luci-dev/brain';
 import type { FigmaImportPayload } from '@luci-dev/format/figma';
 import { SkillRegistry } from '@luci-dev/skills';
 import { startBridge, type Bridge } from '../../cli/src/serve/bridge.js';
@@ -804,6 +804,106 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       await page.locator('[data-part="on-spec-row"]').first().waitFor();
       await expect.poll(async () => page.locator('[data-part="on-spec-row"]').first().getAttribute('data-spec-state')).toMatch(/on-spec|drift/);
       expect(await page.locator('[data-part="on-spec-row"]').first().textContent()).toContain('Imported from Figma');
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it('Item 5: Remove rule shows Rule removed · Undo (restoring group), stays No rule, and offers Restore / Keep removed on re-import', async () => {
+    const dir = tempProject();
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+
+    const groupedPayload: FigmaImportPayload = {
+      figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Sample UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '10:1', name: 'Hero Section', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 16 } },
+        { id: '10:10', parentId: '10:1', name: 'Plan Card', type: 'FRAME', size: { width: 320, height: 48, sizingH: 'FIXED', sizingV: 'FIXED' }, layout: { mode: 'HORIZONTAL', gap: 8, padding: [24, 24, 24, 24] } },
+        { id: '10:11', parentId: '10:10', name: 'Label', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } },
+        { id: '10:20', parentId: '10:1', name: 'Plan Card', type: 'FRAME', size: { width: 320, height: 48, sizingH: 'FIXED', sizingV: 'FIXED' }, layout: { mode: 'HORIZONTAL', gap: 12, padding: [24, 24, 24, 24] } },
+        { id: '10:21', parentId: '10:20', name: 'Label', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } }
+      ],
+      variables: []
+    };
+
+    const store = new FigmaStore(dir);
+    const designStore = new DesignStore(dir);
+    store.importFrame(groupedPayload, { now: '2026-12-01T10:00:00.000Z', role: 'Designer' });
+    const qGroup = store.readQuestions().questions.find(q => q.kind === 'group-frames');
+    expect(qGroup).toBeDefined();
+    store.answerQuestion({ questionId: qGroup!.id, optionId: 'one-component', role: 'Designer' });
+    const qLayer = store.readQuestions().questions.find(q => q.kind === 'layer-match');
+    expect(qLayer).toBeDefined();
+    store.answerQuestion({ questionId: qLayer!.id, optionId: 'point', selector: '.plan', component: 'PlanCard', role: 'Designer' });
+
+    const ruleFile = Object.values(store.readLayers().layers).find(l => l.group)?.match?.rule!;
+    expect(ruleFile).toBeTruthy();
+
+    const bridge = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => bundle });
+    bridges.push(bridge);
+
+    const { ctx, page } = await openWithBridge(bridge.url, bridge.figmaToken);
+    try {
+      await page.locator('[data-part="on-spec-pill"]').click();
+      await page.locator('[data-tab="on-spec"]').click();
+      const row = page.locator('[data-part="on-spec-row"]', { hasText: 'PlanCard' }).first();
+      await row.waitFor();
+
+      // Remove rule -> stays in On spec as No rule, shows "Rule removed · Undo" toast
+      await row.locator('[data-action="remove-rule-open"]').click();
+      await row.locator('[data-action="remove-rule-confirm"]').click();
+      const noRuleRow = page.locator('[data-part="on-spec-row"][data-spec-state="no-rule"]', { hasText: 'PlanCard' }).first();
+      await noRuleRow.waitFor();
+      const undoBanner = page.locator('[data-part="rule-removed-undo"]');
+      await undoBanner.waitFor();
+      expect(await undoBanner.textContent()).toContain('Rule removed');
+      expect(await undoBanner.textContent()).toContain('Undo');
+
+      // Undo restores both rule and group membership ("one component" answer)
+      await undoBanner.locator('[data-action="undo-removed-rule"]').click();
+      await undoBanner.waitFor({ state: 'detached' });
+      await expect.poll(() => designStore.read(ruleFile)).not.toBeNull();
+      expect(Object.values(store.readLayers().layers).filter(l => l.match?.rule === ruleFile && Boolean(l.group))).toHaveLength(2);
+      await page.locator('[data-part="on-spec-row"]:not([data-spec-state="no-rule"])', { hasText: 'PlanCard' }).first().waitFor();
+
+      // Remove again, reload to mimic later session, and re-import Figma -> offers "Removed in Luci: Plan Card"
+      const rowAgain = page.locator('[data-part="on-spec-row"]', { hasText: 'PlanCard' }).first();
+      await rowAgain.locator('[data-action="remove-rule-open"]').click();
+      await rowAgain.locator('[data-action="remove-rule-confirm"]').click();
+      await page.locator('[data-part="on-spec-row"][data-spec-state="no-rule"]').first().waitFor();
+
+      const reimportOffer = store.importFrame(groupedPayload, { now: '2026-12-01T11:00:00.000Z', role: 'Designer' });
+      expect(reimportOffer.diffItems.some(i => i.group === 'removed-in-luci')).toBe(true);
+
+      await page.reload();
+      await page.locator('[data-part="on-spec-pill"]').click();
+      await page.locator('[data-tab="figma"]').click();
+      const offerCard = page.locator('[data-part="figma-diff-item"]', { hasText: 'Removed in Luci: Plan Card' });
+      await offerCard.waitFor();
+      expect(await offerCard.textContent()).toContain('Restore it from Figma?');
+      expect(await offerCard.locator('[data-action="figma-restore-removed"]').textContent()).toBe('Restore');
+      expect(await offerCard.locator('[data-action="figma-keep-removed"]').textContent()).toBe('Keep removed');
+
+      // Click Keep removed -> remembered on identical re-import
+      await offerCard.locator('[data-action="figma-keep-removed"]').click();
+      await offerCard.waitFor({ state: 'detached' });
+      const quiet = store.importFrame(groupedPayload, { now: '2026-12-01T11:15:00.000Z', role: 'Designer' });
+      expect(quiet.diffItems.some(i => i.group === 'removed-in-luci')).toBe(false);
+
+      // Modify layer in Figma -> offered again -> Restore restores rule + grouping
+      const changedPayload = structuredClone(groupedPayload);
+      changedPayload.nodes[1]!.layout!.padding = [32, 32, 32, 32];
+      store.importFrame(changedPayload, { now: '2026-12-01T11:30:00.000Z', role: 'Designer' });
+      await page.reload();
+      await page.locator('[data-part="on-spec-pill"]').click();
+      await page.locator('[data-tab="figma"]').click();
+      const offerAgain = page.locator('[data-part="figma-diff-item"]', { hasText: 'Removed in Luci: Plan Card' });
+      await offerAgain.waitFor();
+      await offerAgain.locator('[data-action="figma-restore-removed"]').click();
+      await offerAgain.waitFor({ state: 'detached' });
+
+      expect(designStore.read(ruleFile)).not.toBeNull();
+      expect(Object.values(store.readLayers().layers).filter(l => l.match?.rule === ruleFile && Boolean(l.group))).toHaveLength(2);
     } finally {
       await ctx.close();
     }

@@ -179,7 +179,10 @@ describe('luci serve: the bridge (M6.3)', () => {
     expect((await request(bridge, 'DELETE', `/design/${encodeURIComponent('../../package.json')}`)).status).toBe(400);
     const del = await request(bridge, 'DELETE', '/design/example-com.component.card.design.md');
     expect(del.status).toBe(200);
-    expect(del.json()).toEqual({ removed: true, file: 'example-com.component.card.design.md' });
+    const delBody = del.json() as { removed: boolean; file: string; undo?: unknown };
+    expect(delBody.removed).toBe(true);
+    expect(delBody.file).toBe('example-com.component.card.design.md');
+    expect(delBody.undo).toBeDefined();
     expect(fs.existsSync(path.join(dir, '.luci', 'design', 'example-com.component.card.design.md'))).toBe(false);
     expect((await request(bridge, 'DELETE', '/design/example-com.component.card.design.md')).status).toBe(404);
   });

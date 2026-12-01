@@ -597,35 +597,88 @@ export class SpecStore {
     return true;
   }
 
-  /** Delete a saved rule file, its `rules-meta.json` history entry, and any On spec verdict pointing at it. */
-  removeRule(ruleFile: string): {
+  /** Delete a saved rule file, its `rules-meta.json` history entry, and either drop or mark `No rule` on matching verdicts. */
+  removeRule(ruleFile: string, options: { keepAsNoRule?: boolean } = {}): {
     removedFile: boolean;
     removedMeta: boolean;
+    previousMeta: RuleMeta | null;
     state: SpecTaskState;
     rulesMeta: Record<string, RuleMeta>;
     report: string;
   } {
     const key = normalizeRuleKey(ruleFile);
+    const metaBefore = this.readRulesMetaFile().rules[key] ?? null;
     const removedFile = new DesignStore(this.projectDir).remove(key);
     const removedMeta = this.removeRuleMeta(key);
 
     const state = this.readState();
-    const filtered = state.components.filter(c => {
-      const cf = c.ruleFile ? normalizeRuleKey(c.ruleFile) : null;
-      const mf = c.matchedRuleFile ? normalizeRuleKey(c.matchedRuleFile) : null;
-      return cf !== key && mf !== key;
-    });
+    let nextComponents = state.components;
+    let changed = false;
+    if (options.keepAsNoRule) {
+      nextComponents = state.components.map(c => {
+        const cf = c.ruleFile ? normalizeRuleKey(c.ruleFile) : null;
+        const mf = c.matchedRuleFile ? normalizeRuleKey(c.matchedRuleFile) : null;
+        if (cf !== key && mf !== key) return c;
+        changed = true;
+        return {
+          ...c,
+          ruleFile: null,
+          state: 'no-rule' as const,
+          matches: 0,
+          differences: [],
+          fixRounds: 0,
+          needsHuman: false,
+          reason: 'missing-rule' as const,
+          matchedRuleFile: undefined,
+          hadRule: true,
+          note: undefined,
+          excuse: null
+        };
+      });
+    } else {
+      nextComponents = state.components.filter(c => {
+        const cf = c.ruleFile ? normalizeRuleKey(c.ruleFile) : null;
+        const mf = c.matchedRuleFile ? normalizeRuleKey(c.matchedRuleFile) : null;
+        return cf !== key && mf !== key;
+      });
+      changed = nextComponents.length !== state.components.length;
+    }
     let savedState = state;
-    if (filtered.length !== state.components.length || fs.existsSync(this.stateFile)) {
-      savedState = this.writeState({ ...state, updatedAt: nowIso(), components: filtered });
+    if (changed || fs.existsSync(this.stateFile)) {
+      savedState = this.writeState({ ...state, updatedAt: nowIso(), components: nextComponents });
     }
     const rulesMeta = this.listRulesMeta();
     return {
       removedFile,
       removedMeta,
+      previousMeta: metaBefore ? structuredClone(metaBefore) : null,
       state: savedState,
       rulesMeta,
       report: formatSpecReport(savedState, rulesMeta)
+    };
+  }
+
+  /** Restore a previously deleted rule file and its optional `rules-meta.json` history entry. */
+  restoreRule(input: { fileName: string; markdown: string; meta?: RuleMeta | null }): {
+    saved: { path: string; replaced: boolean };
+    state: SpecTaskState;
+    rulesMeta: Record<string, RuleMeta>;
+    report: string;
+  } {
+    const key = normalizeRuleKey(input.fileName);
+    const saved = new DesignStore(this.projectDir).save(key, input.markdown);
+    if (input.meta) {
+      const fileData = this.readRulesMetaFile();
+      fileData.rules[key] = ruleMetaSchema.parse(input.meta);
+      this.writeRulesMetaFile(fileData);
+    }
+    const state = this.readState();
+    const rulesMeta = this.listRulesMeta();
+    return {
+      saved,
+      state,
+      rulesMeta,
+      report: formatSpecReport(state, rulesMeta)
     };
   }
 

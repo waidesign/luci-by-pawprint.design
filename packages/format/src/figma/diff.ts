@@ -14,13 +14,86 @@ import {
   type FigmaDiffItem,
   type FigmaImportPayload,
   type FigmaImportSnapshot,
+  type FigmaLayerEntry,
   type FigmaLayersFile,
+  type FigmaNode,
   type FigmaPendingDiff,
   type FigmaTokensFile
 } from './schema.js';
 
 export interface ComputeDiffOptions {
   now?: string;
+}
+
+function fnv1aHex(text: string, seed: number): string {
+  let h = seed >>> 0;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
+}
+
+function findLayerNodeInPayload(
+  payload: FigmaImportPayload,
+  fileKey: string,
+  layer: FigmaLayerEntry
+): FigmaNode | undefined {
+  const expectedKey = layerIdentityKey(layer.fileKey, {
+    id: layer.nodeId,
+    component: layer.kind === 'component' && layer.componentKey
+      ? { key: layer.componentKey, name: layer.label, remote: true }
+      : undefined
+  });
+  return payload.nodes.find(n => layerIdentityKey(fileKey, n) === expectedKey)
+    ?? payload.nodes.find(n => n.id === layer.nodeId);
+}
+
+/** Deterministic fingerprint of a removed rule's layers in a Figma payload so unchanged Keep-removed choices stay quiet. */
+export function computeRemovedLayersFingerprint(
+  payload: FigmaImportPayload,
+  layers: readonly FigmaLayerEntry[]
+): string {
+  const byParent = new Map<string, FigmaNode[]>();
+  for (const n of payload.nodes) {
+    if (!n.parentId) continue;
+    const list = byParent.get(n.parentId) ?? [];
+    list.push(n);
+    byParent.set(n.parentId, list);
+  }
+  const varById = new Map(payload.variables.map(v => [v.id, v]));
+  const serializeSubtree = (node: FigmaNode, depth: number): unknown => {
+    if (depth > 8) return null;
+    const boundSummary = node.bound
+      ? Object.entries(node.bound).sort((a, b) => a[0].localeCompare(b[0])).map(([field, ids]) => [
+          field,
+          ids.map(id => {
+            const v = varById.get(id);
+            return v ? { name: v.name, type: v.type, val: formatVariableValue(v, payload.variables) } : { id };
+          })
+        ])
+      : undefined;
+    return {
+      id: node.id,
+      name: node.name,
+      type: node.type,
+      component: node.component ?? null,
+      size: node.size ?? null,
+      layout: node.layout ?? null,
+      style: node.style ?? null,
+      text: node.text ?? null,
+      bound: boundSummary ?? null,
+      children: (byParent.get(node.id) ?? []).map(c => serializeSubtree(c, depth + 1))
+    };
+  };
+  const parts = [...layers]
+    .sort((a, b) => a.nodeId.localeCompare(b.nodeId))
+    .map(layer => {
+      const node = findLayerNodeInPayload(payload, payload.figma.fileKey, layer);
+      return node ? serializeSubtree(node, 0) : { missing: layer.nodeId };
+    });
+  const canonical = JSON.stringify(parts);
+  return `${canonical.length}:${fnv1aHex(canonical, 0x811c9dc5)}${fnv1aHex(canonical, 0x9e3779b1)}`;
 }
 
 /**
@@ -301,9 +374,47 @@ export function computeFigmaReimportDiff(
     }
   }
 
+  const removedLayerKeys = new Set<string>();
+  for (const [removedKey, entry] of Object.entries(layersFile.removed ?? {})) {
+    if (entry.fileKey !== fileKey || entry.frame !== frameId) continue;
+    let presentCount = 0;
+    let activeInLayers = false;
+    for (const rl of entry.layers) {
+      const rlIdentity = layerIdentityKey(rl.fileKey, {
+        id: rl.nodeId,
+        component: rl.kind === 'component' && rl.componentKey
+          ? { key: rl.componentKey, name: rl.label, remote: true }
+          : undefined
+      });
+      removedLayerKeys.add(rlIdentity);
+      removedLayerKeys.add(layerIdentityKey(rl.fileKey, { id: rl.nodeId }));
+      if (layersFile.layers[rlIdentity] || layersFile.layers[layerIdentityKey(rl.fileKey, { id: rl.nodeId })]) {
+        activeInLayers = true;
+      }
+      if (nextNodeByIdentity.has(rlIdentity) || nextNodeByIdentity.has(layerIdentityKey(fileKey, { id: rl.nodeId }))) {
+        presentCount += 1;
+      }
+    }
+    if (presentCount > 0 && !activeInLayers) {
+      const nextFp = computeRemovedLayersFingerprint(nextPayload, entry.layers);
+      if (!entry.keptRemoved || (entry.figmaFingerprint && nextFp !== entry.figmaFingerprint)) {
+        items.push({
+          id: `diff:removed-restore:${removedKey}`,
+          group: 'removed-in-luci',
+          title: `Removed in Luci: ${sanitizeFigmaLabel(entry.label)}`,
+          detail: 'Restore it from Figma?',
+          targetKey: removedKey,
+          ruleFile: entry.ruleFile,
+          decision: 'pending'
+        });
+      }
+    }
+  }
+
   for (const node of selectComponentNodes(nextPayload)) {
     const lk = layerIdentityKey(fileKey, node);
-    if (!prevCompByKey.has(lk) && !layersFile.layers[lk]) {
+    const nodeLk = layerIdentityKey(fileKey, { id: node.id });
+    if (!prevCompByKey.has(lk) && !layersFile.layers[lk] && !removedLayerKeys.has(lk) && !removedLayerKeys.has(nodeLk)) {
       const label = sanitizeFigmaLabel(node.component?.name ?? node.name);
       items.push({
         id: `diff:layer-new:${lk}`,
@@ -340,6 +451,7 @@ const GROUP_HEADINGS: Readonly<Record<FigmaDiffGroup, string>> = {
   'components-changed': 'Components changed',
   renamed: 'Renamed (auto-updated)',
   'back-in-figma': 'Back in Figma (auto-updated)',
+  'removed-in-luci': 'Removed in Luci',
   'needs-match': 'Needs a match (No rule until confirmed)',
   'new-in-figma': 'New in Figma',
   'code-moved': 'Code moved or renamed',

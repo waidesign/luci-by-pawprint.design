@@ -28,6 +28,7 @@ import {
   type SpecTaskState,
   type SpecVerdictReason
 } from '@luci-dev/format/capture';
+import type { FigmaLayerEntry } from '@luci-dev/format/figma';
 import { REVIEWER_ROLES, type ReviewerRole } from '@luci-dev/format/feedback';
 import {
   Icon,
@@ -54,6 +55,15 @@ import { readUiPrefs, UI_PREFS_EVENT } from './theme.js';
 
 export const ON_SPEC_TAG = 'luci-on-spec';
 
+export interface OnSpecRemovedRuleUndo {
+  fileName: string;
+  markdown: string;
+  meta?: RuleMeta;
+  figmaLayers?: Record<string, FigmaLayerEntry>;
+  selector?: string;
+  componentId?: string;
+}
+
 export interface OnSpecCallbacks {
   onExcuse: (input: { componentId: string; reason: string; role: ReviewerRole }) => Promise<void>;
   onUpdateRule: (input: { componentId: string; ruleFile: string; selector: string; role: ReviewerRole }) => Promise<void>;
@@ -66,7 +76,8 @@ export interface OnSpecCallbacks {
   onSendBack: (input: { componentId: string; note?: string; role: ReviewerRole }) => Promise<void>;
   onMarkReviewed: (input: { ruleFile: string; role: ReviewerRole }) => Promise<void>;
   onAddRule: (input: { component: SpecComponent }) => Promise<{ ruleFile: string } | void>;
-  onRemoveRule?: (input: { ruleFile: string; selector?: string }) => Promise<void>;
+  onRemoveRule?: (input: { ruleFile: string; selector?: string }) => Promise<{ undo?: OnSpecRemovedRuleUndo } | void>;
+  onRestoreRule?: (undo: OnSpecRemovedRuleUndo) => Promise<void>;
   onCheckNow: () => Promise<void>;
   onSaveRole: (role: ReviewerRole) => Promise<void>;
   verdictForElement?: (el: Element) => SpecComponent | null;
@@ -199,6 +210,8 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
   const [chosenFigmaLayerKey, setChosenFigmaLayerKey] = useState<string>('');
   const [addedUndo, setAddedUndo] = useState<{ id: string; selector: string; ruleFile: string } | null>(null);
   const addedUndoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [removedUndo, setRemovedUndo] = useState<OnSpecRemovedRuleUndo | null>(null);
+  const removedUndoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [excuseReason, setExcuseReason] = useState('');
   const [sendBackNote, setSendBackNote] = useState('');
   const [overrideMode, setOverrideMode] = useState(false);
@@ -405,7 +418,70 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
   useEffect(() => () => {
     if (checkDoneTimerRef.current) clearTimeout(checkDoneTimerRef.current);
     if (addedUndoTimerRef.current) clearTimeout(addedUndoTimerRef.current);
+    if (removedUndoTimerRef.current) clearTimeout(removedUndoTimerRef.current);
   }, []);
+
+  const dismissRemovedUndo = () => {
+    if (removedUndoTimerRef.current) {
+      clearTimeout(removedUndoTimerRef.current);
+      removedUndoTimerRef.current = null;
+    }
+    setRemovedUndo(null);
+  };
+
+  const showRuleRemovedUndo = (undo: OnSpecRemovedRuleUndo) => {
+    if (removedUndoTimerRef.current) clearTimeout(removedUndoTimerRef.current);
+    setRemovedUndo(undo);
+    removedUndoTimerRef.current = setTimeout(() => {
+      removedUndoTimerRef.current = null;
+      setRemovedUndo(null);
+    }, 10_000);
+  };
+
+  const undoRemovedRule = async () => {
+    if (!removedUndo || !callbacks.onRestoreRule) return;
+    const target = removedUndo;
+    dismissRemovedUndo();
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      await callbacks.onRestoreRule(target);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const renderRemovedUndoBanner = () => (
+    removedUndo ? (
+      <div class="status-msg info os-status-banner" data-part="rule-removed-undo" role="status">
+        <div class="os-on-spec-line">
+          <Icon icon={IconInfo} size="compact" />
+          <span class="status-detail"><strong>Rule removed</strong> ·</span>
+          <button
+            type="button"
+            class="btn-link btn-sm"
+            data-action="undo-removed-rule"
+            disabled={busy || !callbacks.onRestoreRule}
+            onClick={() => void undoRemovedRule()}
+          >
+            Undo
+          </button>
+        </div>
+        <button
+          type="button"
+          class="btn-ghost btn-sm btn-icon"
+          data-action="dismiss-removed-undo"
+          aria-label="Dismiss"
+          title="Dismiss"
+          onClick={dismissRemovedUndo}
+        >
+          <Icon icon={IconClose} size="compact" />
+        </button>
+      </div>
+    ) : null
+  );
 
   const showRuleAddedUndo = (id: string, selector: string, ruleFile: string) => {
     if (addedUndoTimerRef.current) clearTimeout(addedUndoTimerRef.current);
@@ -1249,8 +1325,14 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                   setBusy(true);
                   setErrorMsg(null);
                   try {
-                    await callbacks.onRemoveRule?.({ ruleFile: comp.ruleFile!, selector: comp.selector });
+                    const res = await callbacks.onRemoveRule?.({ ruleFile: comp.ruleFile!, selector: comp.selector });
                     setActiveAction(null);
+                    showRuleRemovedUndo(res?.undo ?? {
+                      fileName: comp.ruleFile!.replace(/^\.luci\/design\//, ''),
+                      markdown: '',
+                      ...(comp.selector ? { selector: comp.selector } : {}),
+                      componentId: comp.id
+                    });
                   } catch (err) {
                     setErrorMsg(err instanceof Error ? err.message : String(err));
                   } finally {
@@ -1407,6 +1489,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
         >
           {errorMsg && <p class="os-sub" role="alert">{errorMsg}</p>}
           {addedUndo && (addedUndo.id === selectedPin.comp.id || addedUndo.selector === selectedPin.comp.selector) && renderAddedUndoBanner()}
+          {removedUndo && (!removedUndo.componentId || removedUndo.componentId === selectedPin.comp.id || removedUndo.selector === selectedPin.comp.selector) && renderRemovedUndoBanner()}
           {renderRolePrompt()}
           {renderComponentBody(selectedPin.comp, selectedPin.snippet, 'popover')}
         </div>
@@ -1590,6 +1673,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
 
               {errorMsg && <p class="os-sub" role="alert">{errorMsg}</p>}
               {renderAddedUndoBanner()}
+              {renderRemovedUndoBanner()}
               {renderRolePrompt()}
 
               {components.length > 0 && (

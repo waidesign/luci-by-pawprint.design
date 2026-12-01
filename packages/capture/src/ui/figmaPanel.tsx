@@ -79,7 +79,9 @@ export type FigmaDiffDecisionAction =
   | 'remove-override'
   | 'rematch'
   | 'manual'
-  | 'remove-rule';
+  | 'remove-rule'
+  | 'restore-removed'
+  | 'keep-removed';
 
 export interface FigmaPanelCallbacks {
   onAnswerQuestion?: (input: {
@@ -123,6 +125,7 @@ const GROUP_LABELS: Readonly<Record<FigmaDiffGroup, string>> = {
   'components-changed': 'Components changed',
   'renamed': 'Renamed',
   'back-in-figma': 'Back in Figma',
+  'removed-in-luci': 'Removed in Luci',
   'needs-match': 'Needs a match',
   'new-in-figma': 'New in Figma',
   'code-moved': 'Code component moved',
@@ -132,6 +135,7 @@ const GROUP_LABELS: Readonly<Record<FigmaDiffGroup, string>> = {
 function GroupIcon({ group }: { group: FigmaDiffGroup }) {
   if (group === 'renamed' || group === 'code-moved') return <Icon icon={IconRenamed} size="compact" />;
   if (group === 'back-in-figma') return <Icon icon={IconSuccess} size="compact" />;
+  if (group === 'removed-in-luci') return <Icon icon={IconUndo} size="compact" />;
   if (group === 'needs-match') return <Icon icon={IconNeedsMatch} size="compact" />;
   if (group === 'new-in-figma') return <Icon icon={IconAdd} size="compact" />;
   if (group === 'local-overrides') return <Icon icon={IconLocalOverride} size="compact" />;
@@ -301,7 +305,7 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
   };
 
   const pendingItems = data.pendingDiff?.items.filter(i => i.decision === 'pending') ?? [];
-  const acceptEligibleItems = pendingItems.filter(i => i.group !== 'needs-match' && i.group !== 'local-overrides');
+  const acceptEligibleItems = pendingItems.filter(i => i.group !== 'needs-match' && i.group !== 'local-overrides' && i.group !== 'removed-in-luci');
   const grouped = new Map<FigmaDiffGroup, FigmaDiffItem[]>();
   for (const item of data.pendingDiff?.items ?? []) {
     const arr = grouped.get(item.group) ?? [];
@@ -584,7 +588,31 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
                         </div>
                       </div>
                     )}
-                    {item.decision === 'pending' && item.group !== 'needs-match' && (
+                    {item.decision === 'pending' && item.group === 'removed-in-luci' && (
+                      <div class="os-actions" data-part="figma-removed-actions">
+                        <button
+                          type="button"
+                          class="btn-primary btn-sm"
+                          data-action="figma-restore-removed"
+                          data-item-id={item.id}
+                          disabled={busy}
+                          onClick={() => void decide(item, 'restore-removed')}
+                        >
+                          Restore
+                        </button>
+                        <button
+                          type="button"
+                          class="btn-secondary btn-sm"
+                          data-action="figma-keep-removed"
+                          data-item-id={item.id}
+                          disabled={busy}
+                          onClick={() => void decide(item, 'keep-removed')}
+                        >
+                          Keep removed
+                        </button>
+                      </div>
+                    )}
+                    {item.decision === 'pending' && item.group !== 'needs-match' && item.group !== 'removed-in-luci' && (
                       <div class="os-actions">
                         <button
                           type="button"

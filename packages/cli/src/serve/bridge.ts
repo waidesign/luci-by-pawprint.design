@@ -44,12 +44,14 @@ import {
   type FetchLike
 } from '@luci-dev/brain';
 import {
-  FIGMA_DIFF_GROUPS
+  FIGMA_DIFF_GROUPS,
+  figmaLayerEntrySchema
 } from '@luci-dev/format/figma';
 import {
   buildBaseline,
   checkRunSchema,
   onSpecConfigSchema,
+  ruleMetaSchema,
   specComponentSchema
 } from '@luci-dev/format/capture';
 import { serverResolver } from './resolve.js';
@@ -168,6 +170,12 @@ const resolveSchema = z.object({
   frames: z.array(z.object({ url: z.string().min(1).max(4096), line: z.number().int().positive(), column: z.number().int().positive().optional() })).max(20)
 });
 const designSchema = z.object({ fileName: z.string().min(1), markdown: z.string().min(1) });
+const designRestoreSchema = z.object({
+  fileName: z.string().min(1),
+  markdown: z.string().min(1),
+  meta: ruleMetaSchema.optional(),
+  figmaLayers: z.record(z.string(), figmaLayerEntrySchema).optional()
+});
 const ruleSchema = z.object({ file: z.string().min(1).max(200) });
 const specVerdictsSchema = z.object({
   components: z.array(specComponentSchema).max(500),
@@ -218,7 +226,7 @@ const figmaAnswerBodySchema = z.object({
 const figmaDecideBodySchema = z.object({
   itemId: z.string().min(1).max(200).optional(),
   group: z.enum(FIGMA_DIFF_GROUPS).optional(),
-  action: z.enum(['accept', 'reject', 'keep-override', 'use-figma', 'remove-override', 'rematch', 'manual', 'remove-rule']),
+  action: z.enum(['accept', 'reject', 'keep-override', 'use-figma', 'remove-override', 'rematch', 'manual', 'remove-rule', 'restore-removed', 'keep-removed']),
   rematchTargetKey: z.string().max(300).optional(),
   confirmSwap: z.boolean().optional(),
   reason: z.string().max(2000).optional(),
@@ -489,12 +497,35 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
         } catch {
           throw new HttpError(400, `Malformed URI encoding in design file path: ${designFile}`);
         }
-        const res = spec.removeRule(file);
-        figma.removeRuleBinding(file);
+        const markdown = design.read(file);
+        const figmaLayers = figma.removeRuleBinding(file);
+        const res = spec.removeRule(file, { keepAsNoRule: true });
         if (!res.removedFile && !res.removedMeta) {
           throw new HttpError(404, `No design file ${file} in ${PRODUCT.projectDir}/design/.`);
         }
-        send(200, { removed: true, file });
+        send(200, {
+          removed: true,
+          file,
+          ...(markdown !== null ? {
+            undo: {
+              fileName: file,
+              markdown,
+              ...(res.previousMeta ? { meta: res.previousMeta } : {}),
+              ...(Object.keys(figmaLayers).length > 0 ? { figmaLayers } : {})
+            }
+          } : {})
+        });
+        return;
+      }
+      if (route === '/design/restore' && req.method === 'POST') {
+        const body = parse(designRestoreSchema, await readBody(req, res));
+        const saved = spec.restoreRule({
+          fileName: body.fileName,
+          markdown: body.markdown,
+          ...(body.meta ? { meta: body.meta } : {})
+        });
+        figma.restoreRuleBinding(body.fileName, body.figmaLayers);
+        send(200, { restored: true, ...saved });
         return;
       }
       // Capture to rule (v0.3.2): a saved component capture becomes a proposed rule (never rules.md itself)

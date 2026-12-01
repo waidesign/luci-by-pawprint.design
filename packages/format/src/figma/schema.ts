@@ -409,6 +409,17 @@ export const figmaLayerEntrySchema = z.object({
 }).strict();
 export type FigmaLayerEntry = z.infer<typeof figmaLayerEntrySchema>;
 
+export const figmaRemovedRuleSchema = z.object({
+  ruleFile: z.string().min(1).max(260),
+  fileKey: z.string().regex(figmaFileKeyRe),
+  frame: z.string().regex(figmaFrameIdRe),
+  label: z.string().min(1).max(200),
+  layers: z.array(figmaLayerEntrySchema).min(1).max(200),
+  keptRemoved: z.boolean().optional(),
+  figmaFingerprint: z.string().max(4000).optional()
+}).strict();
+export type FigmaRemovedRule = z.infer<typeof figmaRemovedRuleSchema>;
+
 export const figmaLayersFileSchema = z.object({
   version: z.literal(1),
   files: z.record(z.string(), z.object({
@@ -419,7 +430,8 @@ export const figmaLayersFileSchema = z.object({
       sectionRule: z.string().max(260).optional()
     }).strict())
   }).strict()),
-  layers: z.record(z.string(), figmaLayerEntrySchema)
+  layers: z.record(z.string(), figmaLayerEntrySchema),
+  removed: z.record(z.string(), figmaRemovedRuleSchema).optional()
 }).strict();
 export type FigmaLayersFile = z.infer<typeof figmaLayersFileSchema>;
 
@@ -533,6 +545,7 @@ export const FIGMA_DIFF_GROUPS = [
   'components-changed',
   'renamed',
   'back-in-figma',
+  'removed-in-luci',
   'needs-match',
   'new-in-figma',
   'code-moved',
@@ -553,7 +566,7 @@ export const figmaDiffItemSchema = z.object({
   after: z.string().max(500).optional(),
   affectedComponents: z.array(z.string().max(260)).max(200).optional(),
   suggestions: z.array(figmaQuestionOptionSchema).max(5).optional(),
-  decision: z.enum(['pending', 'accepted', 'rejected', 'kept-override', 'used-figma', 'rematched', 'removed', 'manual']).default('pending'),
+  decision: z.enum(['pending', 'accepted', 'rejected', 'kept-override', 'used-figma', 'rematched', 'removed', 'manual', 'restored', 'kept-removed']).default('pending'),
   reason: z.string().max(1000).optional()
 }).strict();
 export type FigmaDiffItem = z.infer<typeof figmaDiffItemSchema>;

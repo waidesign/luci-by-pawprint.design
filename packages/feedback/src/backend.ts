@@ -86,7 +86,14 @@ export interface FigmaBridgeSnapshot {
   layerSizes?: Record<string, FigmaLayerSizeHint>;
 }
 
-export type FigmaDiffAction = 'accept' | 'reject' | 'keep-override' | 'use-figma' | 'remove-override' | 'rematch' | 'manual' | 'remove-rule';
+export interface RuleUndoData {
+  fileName: string;
+  markdown: string;
+  meta?: RuleMeta;
+  figmaLayers?: Record<string, FigmaLayerEntry>;
+}
+
+export type FigmaDiffAction = 'accept' | 'reject' | 'keep-override' | 'use-figma' | 'remove-override' | 'rematch' | 'manual' | 'remove-rule' | 'restore-removed' | 'keep-removed';
 
 export interface NewItem {
   page: { url: string; route?: string; title?: string; source?: string };
@@ -159,7 +166,9 @@ export interface FeedbackBackend {
   /** Save a capture file into .luci/design/ (project only). */
   saveCapture?(fileName: string, markdown: string): Promise<{ path: string; replaced: boolean }>;
   /** Remove a saved capture file and its rules-meta entry (project only). */
-  deleteCapture?(fileName: string): Promise<{ removed: boolean; file: string }>;
+  deleteCapture?(fileName: string): Promise<{ removed: boolean; file: string; undo?: RuleUndoData }>;
+  /** Restore a removed capture file, rules-meta entry, and Figma layer bindings (project only). */
+  restoreCapture?(undo: RuleUndoData): Promise<{ restored: boolean; rulesMeta: Record<string, RuleMeta>; state: SpecTaskState; report: string }>;
   /** The captures saved in .luci/design/ (project only). */
   listCaptures?(): Promise<SavedCapture[]>;
   /** One saved capture's text (project only). */
@@ -261,6 +270,7 @@ export function bridgeBackend(
     clear: async (which) => (await call<{ removed: string[] }>('POST', '/feedback/clear', { which })).removed,
     saveCapture: (fileName, markdown) => call('POST', '/design', { fileName, markdown }),
     deleteCapture: (fileName) => call('DELETE', `/design/${encodeURIComponent(fileName)}`),
+    restoreCapture: (undo) => call('POST', '/design/restore', undo),
     listCaptures: async () => (await call<{ files: SavedCapture[] }>('GET', '/design')).files,
     proposeRule: (file) => call('POST', '/rule', { file }),
     readCapture: async (file) => (await call<{ markdown: string }>('GET', `/design/${encodeURIComponent(file)}`)).markdown,

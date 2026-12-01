@@ -370,12 +370,34 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       expect(design.read(ruleFile)).not.toBeNull();
       expect(specStore.readRulesMetaFile().rules[ruleFile]).toBeDefined();
 
-      // Confirm remove deletes the file and its history entry, leaving the component visible as No rule
+      // Confirm remove deletes the file and its history entry, leaving the component visible as No rule and showing "Rule removed · Undo"
       await existingRow.locator('[data-action="remove-rule-open"]').click();
       await existingRow.locator('[data-action="remove-rule-confirm"]').click();
       await page.locator('[data-part="on-spec-row"][data-spec-state="no-rule"]', { hasText: 'Cta' }).first().waitFor();
       expect(design.read(ruleFile)).toBeNull();
       expect(specStore.readRulesMetaFile().rules[ruleFile]).toBeUndefined();
+
+      const removedBanner = page.locator('[data-part="rule-removed-undo"]');
+      await removedBanner.waitFor();
+      expect(await removedBanner.getAttribute('class')).toContain('status-msg');
+      expect(await removedBanner.getAttribute('class')).toContain('info');
+      expect(await removedBanner.textContent()).toContain('Rule removed');
+      expect(await removedBanner.textContent()).toContain('Undo');
+
+      // Undo restores the removed rule file and its rules-meta entry, returning the row from No rule back to a ruled state
+      await removedBanner.locator('[data-action="undo-removed-rule"]').click();
+      await removedBanner.waitFor({ state: 'detached' });
+      await expect.poll(() => design.read(ruleFile)).not.toBeNull();
+      expect(specStore.readRulesMetaFile().rules[ruleFile]).toBeDefined();
+      await page.locator('[data-part="on-spec-row"]:not([data-spec-state="no-rule"])', { hasText: 'Cta' }).first().waitFor();
+
+      // Dismiss hides the "Rule removed · Undo" toast without restoring
+      await page.locator('[data-part="on-spec-row"]', { hasText: 'Cta' }).first().locator('[data-action="remove-rule-open"]').click();
+      await page.locator('[data-part="on-spec-row"]', { hasText: 'Cta' }).first().locator('[data-action="remove-rule-confirm"]').click();
+      await removedBanner.waitFor();
+      await removedBanner.locator('[data-action="dismiss-removed-undo"]').click();
+      await removedBanner.waitFor({ state: 'detached' });
+      expect(design.read(ruleFile)).toBeNull();
 
       // 2. "Add a rule?" shows "Rule added · Undo"; Undo removes the new rule file and its history entry
       // Mutate main a.cta so the watcher detects an unruled component change and shows "Add a rule?"

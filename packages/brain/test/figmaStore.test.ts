@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LAYOUT_VERSION } from '@luci-dev/format';
 import { parseCapture } from '@luci-dev/format/capture';
 import { FIGMA_ERROR_CODES, layerIdentityKey, tokenIdentityKey, type FigmaImportPayload } from '@luci-dev/format/figma';
-import { FigmaError, FigmaStore, SpecStore } from '../src/index.js';
+import { DesignStore, FigmaError, FigmaStore, SpecStore } from '../src/index.js';
 
 const FILE_KEY = 'SampleFileKey12345678901';
 const temps: string[] = [];
@@ -1062,5 +1062,109 @@ describe('FigmaStore', () => {
     expect(store.readLayers().layers[cardKey]?.status).toBe('matched');
     expect(store.readLayers().layers[cardKey]?.preOrphanStatus).toBeUndefined();
     expect(store.readPendingDiff()).toBeNull();
+  });
+
+  it('Item 5: archives removed rule binding with group membership, restores on Undo or re-import Restore, and remembers Keep removed until changed', () => {
+    const dir = makeProject();
+    const store = new FigmaStore(dir);
+    const designStore = new DesignStore(dir);
+    const specStore = new SpecStore(dir);
+
+    const payload: FigmaImportPayload = {
+      figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '10:1', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } },
+        { id: '30:10', parentId: '10:1', name: 'Stat Card', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 8, padding: [24, 24, 24, 24] } },
+        { id: '30:11', parentId: '30:10', name: 'Title', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } },
+        { id: '30:20', parentId: '10:1', name: 'Stat Card', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 12, padding: [24, 24, 24, 24] } },
+        { id: '30:21', parentId: '30:20', name: 'Title', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } }
+      ],
+      variables: []
+    };
+
+    const first = store.importFrame(payload, { now: '2026-12-01T10:00:00.000Z', role: 'Designer' });
+    expect(first.questionsCount).toBeGreaterThan(0);
+
+    // Group both Stat Cards as one component
+    const qGroup = store.readQuestions().questions.find(q => q.kind === 'group-frames');
+    expect(qGroup).toBeDefined();
+    store.answerQuestion({ questionId: qGroup!.id, optionId: 'one-component', role: 'Designer', at: '2026-12-01T10:05:00.000Z' });
+    const qLayer = store.readQuestions().questions.find(q => q.kind === 'layer-match');
+    expect(qLayer).toBeDefined();
+    store.answerQuestion({ questionId: qLayer!.id, optionId: 'point', selector: '.stat-card', component: 'StatCard', role: 'Designer', at: '2026-12-01T10:06:00.000Z' });
+
+    const layersBefore = store.readLayers();
+    const ruleFile = Object.values(layersBefore.layers).find(l => l.group)?.match?.rule;
+    expect(ruleFile).toBeTruthy();
+    const markdownBefore = designStore.read(ruleFile!);
+    const metaBefore = specStore.readRulesMetaFile().rules[ruleFile!];
+    expect(markdownBefore).toBeTruthy();
+    expect(metaBefore).toBeDefined();
+
+    // Seed On spec verdict and remove with keepAsNoRule
+    specStore.saveVerdicts({
+      components: [{
+        id: 'comp-stat',
+        name: 'StatCard',
+        selector: '.stat-card',
+        page: '/',
+        ruleFile: `.luci/design/${ruleFile!}`,
+        state: 'on-spec',
+        checkedAt: '2026-12-01T10:07:00.000Z',
+        widthsChecked: [1440],
+        matches: 4,
+        differences: [],
+        fixRounds: 0,
+        needsHuman: false
+      }]
+    });
+
+    const removedLayers = store.removeRuleBinding(ruleFile!);
+    const rmSpec = specStore.removeRule(ruleFile!, { keepAsNoRule: true });
+    expect(Object.keys(removedLayers)).toHaveLength(2);
+    expect(Object.values(removedLayers).every(l => Boolean(l.group))).toBe(true);
+    expect(designStore.read(ruleFile!)).toBeNull();
+    expect(rmSpec.state.components).toHaveLength(1);
+    expect(rmSpec.state.components[0]?.state).toBe('no-rule');
+    expect(rmSpec.state.components[0]?.hadRule).toBe(true);
+
+    // Undo restores rule file, meta, and group membership
+    specStore.restoreRule({ fileName: ruleFile!, markdown: markdownBefore!, meta: metaBefore });
+    store.restoreRuleBinding(ruleFile!, removedLayers);
+    expect(designStore.read(ruleFile!)).toBe(markdownBefore);
+    expect(Object.values(store.readLayers().layers).filter(l => l.match?.rule === ruleFile && Boolean(l.group))).toHaveLength(2);
+
+    // Remove again -> re-import offers Removed in Luci -> Keep removed -> stays quiet -> layer change -> offers again -> Restore brings back rule + group
+    store.removeRuleBinding(ruleFile!);
+    specStore.removeRule(ruleFile!, { keepAsNoRule: true });
+    const reimportOffer = store.importFrame(payload, { now: '2026-12-01T11:00:00.000Z', role: 'Designer' });
+    const offerItem = reimportOffer.diffItems.find(i => i.group === 'removed-in-luci');
+    expect(offerItem).toBeDefined();
+    expect(offerItem?.title).toBe('Removed in Luci: Stat Card');
+    expect(offerItem?.detail).toBe('Restore it from Figma?');
+
+    store.decideDiff({ itemId: offerItem!.id, action: 'keep-removed', role: 'Designer', at: '2026-12-01T11:05:00.000Z' });
+    expect(store.readPendingDiff()).toBeNull();
+    expect(designStore.read(ruleFile!)).toBeNull();
+
+    // Re-import unchanged frame -> no changes offered
+    const quietReimport = store.importFrame(payload, { now: '2026-12-01T11:10:00.000Z', role: 'Designer' });
+    expect(quietReimport.diffItems.some(i => i.group === 'removed-in-luci')).toBe(false);
+
+    // Change one of the grouped layers in Figma -> re-import offers Restore again
+    const changedPayload = structuredClone(payload);
+    changedPayload.nodes[1]!.layout!.padding = [32, 32, 32, 32];
+    const changedOffer = store.importFrame(changedPayload, { now: '2026-12-01T11:20:00.000Z', role: 'Designer' });
+    const offerAgain = changedOffer.diffItems.find(i => i.group === 'removed-in-luci');
+    expect(offerAgain).toBeDefined();
+
+    // Restore brings back rule file, answers, and group membership
+    store.decideDiff({ itemId: offerAgain!.id, action: 'restore-removed', role: 'Designer', at: '2026-12-01T11:25:00.000Z' });
+    expect(designStore.read(ruleFile!)).not.toBeNull();
+    const restoredGrouped = Object.values(store.readLayers().layers).filter(l => l.match?.rule === ruleFile && Boolean(l.group));
+    expect(restoredGrouped).toHaveLength(2);
+    expect(restoredGrouped.every(l => l.match?.code?.component === 'StatCard')).toBe(true);
+    expect(store.readLayers().removed).toBeUndefined();
   });
 });

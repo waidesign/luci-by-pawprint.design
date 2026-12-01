@@ -28,6 +28,7 @@ import {
 import { REVIEWER_ROLES, type ReviewerRole } from '@luci-dev/format/feedback';
 import {
   computeFigmaReimportDiff,
+  computeRemovedLayersFingerprint,
   computeStructureSignature,
   detectDuplicateFileOffer,
   FIGMA_ERROR_CODES,
@@ -1364,7 +1365,7 @@ export class FigmaStore {
   decideDiff(input: {
     itemId?: string;
     group?: FigmaDiffGroup;
-    action: 'accept' | 'reject' | 'keep-override' | 'use-figma' | 'remove-override' | 'rematch' | 'manual' | 'remove-rule';
+    action: 'accept' | 'reject' | 'keep-override' | 'use-figma' | 'remove-override' | 'rematch' | 'manual' | 'remove-rule' | 'restore-removed' | 'keep-removed';
     rematchTargetKey?: string;
     confirmSwap?: boolean;
     reason?: string;
@@ -1728,6 +1729,81 @@ export class FigmaStore {
         }
         delete layersFile.layers[item.targetKey];
         delete tokensFile.tokens[item.targetKey];
+      } else if (input.action === 'keep-removed') {
+        item.decision = 'kept-removed';
+        const rem = layersFile.removed?.[item.targetKey];
+        if (rem) {
+          rem.keptRemoved = true;
+          rem.figmaFingerprint = computeRemovedLayersFingerprint(pending.snapshot.payload, rem.layers);
+        }
+      } else if (input.action === 'restore-removed') {
+        item.decision = 'restored';
+        const rem = layersFile.removed?.[item.targetKey];
+        if (!rem) throw new FigmaError(`Removed Figma rule "${item.targetKey}" is no longer recorded.`);
+        const restoredGroups = new Map<string, typeof pending.snapshot.payload.nodes>();
+        for (const layer of rem.layers) {
+          const lk = layerIdentityKey(layer.fileKey, {
+            id: layer.nodeId,
+            component: layer.kind === 'component' && layer.componentKey
+              ? { key: layer.componentKey, name: layer.label, remote: true }
+              : undefined
+          });
+          const restoredStatus = layer.status === 'orphaned'
+            ? (layer.preOrphanStatus ?? (layer.match?.code ? 'matched' : 'unmatched'))
+            : layer.status;
+          const restoredLayer: FigmaLayerEntry = {
+            ...structuredClone(layer),
+            status: restoredStatus
+          };
+          delete restoredLayer.preOrphanStatus;
+          layersFile.layers[lk] = restoredLayer;
+          if (restoredLayer.group) {
+            const node = pending.snapshot.payload.nodes.find(n => layerIdentityKey(pending.fileKey, n) === lk)
+              ?? pending.snapshot.payload.nodes.find(n => n.id === restoredLayer.nodeId);
+            if (node) {
+              const arr = restoredGroups.get(restoredLayer.group) ?? [];
+              arr.push(node);
+              restoredGroups.set(restoredLayer.group, arr);
+            }
+          }
+        }
+        if (layersFile.removed) {
+          delete layersFile.removed[item.targetKey];
+          if (Object.keys(layersFile.removed).length === 0) delete layersFile.removed;
+        }
+        const restoredNorm = normalizeFigmaPayload(pending.snapshot.payload, {
+          date: at.slice(0, 10),
+          layersFile,
+          tokensFile,
+          ...(restoredGroups.size ? { groups: restoredGroups } : {})
+        });
+        const compOut = restoredNorm.components.find(c => c.fileName === rem.ruleFile)
+          ?? restoredNorm.components.find(c =>
+            rem.layers.some(rl =>
+              layerIdentityKey(rl.fileKey, {
+                id: rl.nodeId,
+                component: rl.kind === 'component' && rl.componentKey
+                  ? { key: rl.componentKey, name: rl.label, remote: true }
+                  : undefined
+              }) === c.layerKey
+            )
+          );
+        if (compOut) {
+          let md = formatCapture(compOut.capture, { units: 'px', colors: 'hex' });
+          for (const rl of rem.layers) {
+            for (const ov of rl.overrides) {
+              md = replacePropertyInMarkdown(md, ov.part, ov.property, ov.localValue);
+            }
+          }
+          designStore.save(rem.ruleFile, md);
+          specStore.recordRuleCreated(rem.ruleFile, {
+            origin: 'figma',
+            originDetail: `Restored from Figma frame ${pending.snapshot.frameLabel}`,
+            role,
+            note: 'Restored from Figma re-import',
+            at
+          });
+        }
       }
     }
 
@@ -1852,24 +1928,87 @@ export class FigmaStore {
     return override;
   }
 
-  /** Clean up any Figma layer bindings & open questions referencing a deleted rule file. */
-  removeRuleBinding(ruleFile: string): void {
-    if (!this.available) return;
+  /** Archive removed Figma rule bindings (preserving group & match state for Undo and re-import restore). */
+  removeRuleBinding(ruleFile: string): Record<string, FigmaLayerEntry> {
+    if (!this.available) return {};
     const key = ruleFile.replace(/^\.luci\/design\//, '').replace(/^\/+/, '');
     const layersFile = this.readLayers();
     const removedLayerKeys = new Set<string>();
+    const removedEntries: Record<string, FigmaLayerEntry> = {};
     for (const [layerKey, layer] of Object.entries(layersFile.layers)) {
       if (layer.match?.rule === key) {
+        removedEntries[layerKey] = structuredClone(layer);
         delete layersFile.layers[layerKey];
         removedLayerKeys.add(layerKey);
       }
     }
-    if (removedLayerKeys.size === 0) return;
+    if (removedLayerKeys.size === 0) return {};
+    const entries = Object.values(removedEntries);
+    const rep = entries[0]!;
+    const snap = this.readSnapshot(rep.fileKey, rep.frame);
+    const figmaFingerprint = snap ? computeRemovedLayersFingerprint(snap.payload, entries) : undefined;
+    layersFile.removed = {
+      ...(layersFile.removed ?? {}),
+      [key]: {
+        ruleFile: key,
+        fileKey: rep.fileKey,
+        frame: rep.frame,
+        label: rep.label,
+        layers: entries,
+        ...(figmaFingerprint ? { figmaFingerprint } : {})
+      }
+    };
     this.writeLayers(layersFile);
     const questionsFile = this.readQuestions();
     const nextQuestions = questionsFile.questions.filter(q => !removedLayerKeys.has(q.targetId));
     if (nextQuestions.length !== questionsFile.questions.length) {
       this.writeQuestions({ ...questionsFile, questions: nextQuestions });
+    }
+    return removedEntries;
+  }
+
+  /** Restore Figma layer bindings for a rule restored via Undo. */
+  restoreRuleBinding(ruleFile: string, fallbackLayers?: Record<string, FigmaLayerEntry>): void {
+    if (!this.available) return;
+    const key = ruleFile.replace(/^\.luci\/design\//, '').replace(/^\/+/, '');
+    const layersFile = this.readLayers();
+    const archived = layersFile.removed?.[key];
+    let changed = false;
+    if (fallbackLayers && Object.keys(fallbackLayers).length > 0) {
+      for (const [lk, layer] of Object.entries(fallbackLayers)) {
+        layersFile.layers[lk] = structuredClone(layer);
+        changed = true;
+      }
+    } else if (archived) {
+      for (const layer of archived.layers) {
+        const lk = layerIdentityKey(layer.fileKey, {
+          id: layer.nodeId,
+          component: layer.kind === 'component' && layer.componentKey
+            ? { key: layer.componentKey, name: layer.label, remote: true }
+            : undefined
+        });
+        layersFile.layers[lk] = structuredClone(layer);
+        changed = true;
+      }
+    }
+    if (archived && layersFile.removed) {
+      delete layersFile.removed[key];
+      if (Object.keys(layersFile.removed).length === 0) delete layersFile.removed;
+      changed = true;
+    }
+    if (changed) {
+      this.writeLayers(layersFile);
+    }
+    const pending = this.readPendingDiff();
+    if (pending) {
+      const nextItems = pending.items.filter(i => !(i.group === 'removed-in-luci' && i.targetKey === key));
+      if (nextItems.length !== pending.items.length) {
+        if (nextItems.length === 0) {
+          this.clearPendingDiff();
+        } else {
+          this.writePendingDiff({ ...pending, items: nextItems });
+        }
+      }
     }
   }
 }

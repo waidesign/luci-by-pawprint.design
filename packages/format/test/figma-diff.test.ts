@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeFigmaReimportDiff,
+  computeRemovedLayersFingerprint,
   computeStructureSignature,
   detectDuplicateFileOffer,
   layerIdentityKey,
@@ -606,5 +607,74 @@ describe('figma grouping, matching & re-import diff', () => {
     const orphan = diff.items.find(i => i.id === `diff:layer-orphan:${cardKey}`);
     expect(orphan).toBeDefined();
     expect(orphan?.suggestions).toEqual([]);
+  });
+
+  it('Item 5: offers Removed in Luci on re-import, suppresses duplicate New layer, and honors Keep removed until layer changes', () => {
+    const prevPayload = makeFramePayload();
+    const prevSnap: FigmaImportSnapshot = {
+      version: 1,
+      fileKey: FILE_KEY,
+      frameNodeId: '10:1',
+      fileLabel: 'Product UI',
+      frameLabel: 'Metrics Frame',
+      importedAt: '2026-12-01T00:00:00.000Z',
+      payload: prevPayload
+    };
+    const statNode = prevPayload.nodes[1]!;
+    const cardKey = layerIdentityKey(FILE_KEY, statNode);
+    const removedEntry = {
+      kind: 'node' as const,
+      fileKey: FILE_KEY,
+      nodeId: statNode.id,
+      frame: '10:1',
+      label: 'Stat Card',
+      labelHistory: [],
+      group: 'metric-card',
+      signature: computeStructureSignature(prevPayload.nodes, statNode.id),
+      status: 'matched' as const,
+      match: {
+        how: 'asked' as const,
+        code: { component: 'MetricCard', selector: '.metric-card' },
+        rule: 'figma-com.component.metric-card.design.md',
+        confirmedByRole: 'Designer' as const,
+        confirmedAt: '2026-12-01T00:00:00.000Z'
+      },
+      overrides: []
+    };
+    const layersFile: FigmaLayersFile = {
+      version: 1,
+      files: { [FILE_KEY]: { label: 'Product UI', frames: { '10:1': { label: 'Metrics Frame', importedAt: '2026-12-01T00:00:00.000Z' } } } },
+      layers: {},
+      removed: {
+        'figma-com.component.metric-card.design.md': {
+          ruleFile: 'figma-com.component.metric-card.design.md',
+          fileKey: FILE_KEY,
+          frame: '10:1',
+          label: 'Stat Card',
+          layers: [removedEntry]
+        }
+      }
+    };
+
+    const diffOffer = computeFigmaReimportDiff(prevSnap, prevPayload, layersFile, { version: 1, tokens: {} });
+    const item = diffOffer.items.find(i => i.group === 'removed-in-luci');
+    expect(item).toBeDefined();
+    expect(item?.title).toBe('Removed in Luci: Stat Card');
+    expect(item?.detail).toBe('Restore it from Figma?');
+    expect(diffOffer.items.some(i => i.group === 'new-in-figma' && i.targetKey === cardKey)).toBe(false);
+
+    // When marked Keep removed with unchanged fingerprint, re-import does not offer again
+    layersFile.removed!['figma-com.component.metric-card.design.md']!.keptRemoved = true;
+    layersFile.removed!['figma-com.component.metric-card.design.md']!.figmaFingerprint =
+      computeFigmaReimportDiff(prevSnap, prevPayload, { ...layersFile, removed: undefined }, { version: 1, tokens: {} }) &&
+      computeRemovedLayersFingerprint(prevPayload, [removedEntry]);
+    const diffQuiet = computeFigmaReimportDiff(prevSnap, prevPayload, layersFile, { version: 1, tokens: {} });
+    expect(diffQuiet.items.some(i => i.group === 'removed-in-luci')).toBe(false);
+
+    // When the layer changes in Figma, re-import offers Removed in Luci again
+    const changedPayload = structuredClone(prevPayload);
+    changedPayload.nodes[1]!.layout!.padding = [32, 32, 32, 32];
+    const diffReoffered = computeFigmaReimportDiff(prevSnap, changedPayload, layersFile, { version: 1, tokens: {} });
+    expect(diffReoffered.items.some(i => i.group === 'removed-in-luci' && i.title === 'Removed in Luci: Stat Card')).toBe(true);
   });
 });

@@ -1143,6 +1143,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
               fixRounds: 0,
               needsHuman: false,
               reason,
+              ...(prev?.ruleFile || prev?.hadRule ? { hadRule: true, ...(prev.ruleFile ?? prev.matchedRuleFile ? { matchedRuleFile: prev.ruleFile ?? prev.matchedRuleFile } : {}) } : {}),
               ...(match.ambiguous ? { note: SPEC_REASON_MESSAGES['ambiguous-rule'] } : {})
             };
             latestById.set(id, verdict);

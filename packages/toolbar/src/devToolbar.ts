@@ -411,8 +411,31 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         onRemoveRule: async ({ ruleFile, selector }) => {
           if (!backend.deleteCapture) return;
           const fileName = ruleFile.replace(/^\.luci\/design\//, '');
-          await backend.deleteCapture(fileName);
+          const del = await backend.deleteCapture(fileName);
           watcher.unbindRule(selector, ruleFile);
+          const figmaSnap = await backend.getFigma?.().catch(() => null);
+          if (figmaSnap?.layerSizes) figmaLayerSizes = figmaSnap.layerSizes;
+          await watcher.run({ forceAll: true });
+          const latestSpec = await backend.getSpec?.().catch(() => null);
+          if (latestSpec) {
+            onSpecState = latestSpec.state;
+            onSpecSettings = latestSpec.settings;
+          }
+          ui.update({
+            state: latestSpec?.state ?? onSpecState,
+            ...(latestSpec?.rulesMeta ? { rulesMeta: latestSpec.rulesMeta } : {}),
+            ...(latestSpec?.report !== undefined ? { report: latestSpec.report } : {}),
+            ...(latestSpec?.settings ? { settings: latestSpec.settings } : {}),
+            ...(figmaSnap ? { figma: { status: figmaSnap.status, questions: figmaSnap.questions, pendingDiff: figmaSnap.pendingDiff, layerSizes: figmaLayerSizes } } : {})
+          });
+          return del.undo ? { undo: { ...del.undo, ...(selector ? { selector } : {}) } } : undefined;
+        },
+        onRestoreRule: async (undo) => {
+          if (!backend.restoreCapture) return;
+          await backend.restoreCapture(undo);
+          if (undo.selector) {
+            watcher.bindRule(undo.selector, `.luci/design/${undo.fileName.replace(/^\.luci\/design\//, '')}`);
+          }
           const figmaSnap = await backend.getFigma?.().catch(() => null);
           if (figmaSnap?.layerSizes) figmaLayerSizes = figmaSnap.layerSizes;
           await watcher.run({ forceAll: true });
