@@ -3,6 +3,7 @@
  * Pure and browser-safe: no Node imports, never executes input, and never stores layer text.
  */
 import { z } from 'zod';
+import { ruleMetaSchema } from '../capture/spec.js';
 import { REVIEWER_ROLES } from '../feedback/schema.js';
 import { fail, ok, type ParseResult } from '../result.js';
 
@@ -416,7 +417,8 @@ export const figmaRemovedRuleSchema = z.object({
   label: z.string().min(1).max(200),
   layers: z.array(figmaLayerEntrySchema).min(1).max(200),
   keptRemoved: z.boolean().optional(),
-  figmaFingerprint: z.string().max(4000).optional()
+  figmaFingerprint: z.string().max(4000).optional(),
+  previousMeta: ruleMetaSchema.optional()
 }).strict();
 export type FigmaRemovedRule = z.infer<typeof figmaRemovedRuleSchema>;
 

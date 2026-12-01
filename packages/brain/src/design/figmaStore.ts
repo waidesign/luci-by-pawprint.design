@@ -1796,14 +1796,23 @@ export class FigmaStore {
               md = replacePropertyInMarkdown(md, ov.part, ov.property, ov.localValue);
             }
           }
-          designStore.save(rem.ruleFile, md);
-          specStore.recordRuleCreated(rem.ruleFile, {
-            origin: 'figma',
-            originDetail: `Restored from Figma frame ${pending.snapshot.frameLabel}`,
-            role,
-            note: 'Restored from Figma re-import',
-            at
-          });
+          const restoredMeta = {
+            origin: 'figma' as const,
+            originDetail: rem.previousMeta?.originDetail ?? `Restored from Figma frame ${pending.snapshot.frameLabel}`,
+            confirmedByRole: role,
+            confirmedAt: at,
+            history: [
+              ...(rem.previousMeta?.history ?? []),
+              {
+                kind: 'restored' as const,
+                origin: 'figma' as const,
+                role,
+                at,
+                note: 'Restored from Figma re-import'
+              }
+            ]
+          };
+          specStore.restoreRule({ fileName: rem.ruleFile, markdown: md, meta: restoredMeta });
         }
       }
     }
@@ -1948,6 +1957,7 @@ export class FigmaStore {
     const rep = entries[0]!;
     const snap = this.readSnapshot(rep.fileKey, rep.frame);
     const figmaFingerprint = snap ? computeRemovedLayersFingerprint(snap.payload, entries) : undefined;
+    const previousMeta = new SpecStore(this.projectDir).readRulesMetaFile().rules[key] ?? undefined;
     layersFile.removed = {
       ...(layersFile.removed ?? {}),
       [key]: {
@@ -1956,7 +1966,8 @@ export class FigmaStore {
         frame: rep.frame,
         label: rep.label,
         layers: entries,
-        ...(figmaFingerprint ? { figmaFingerprint } : {})
+        ...(figmaFingerprint ? { figmaFingerprint } : {}),
+        ...(previousMeta ? { previousMeta } : {})
       }
     };
     this.writeLayers(layersFile);

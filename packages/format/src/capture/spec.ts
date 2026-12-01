@@ -53,6 +53,7 @@ export const RULE_HISTORY_KINDS = [
   'excuse',
   'updated',
   'reviewed',
+  'restored',
   'figma-override',
   'conflict-keep',
   'conflict-change'

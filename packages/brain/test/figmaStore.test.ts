@@ -1164,12 +1164,22 @@ describe('FigmaStore', () => {
     const offerAgain = changedOffer.diffItems.find(i => i.group === 'removed-in-luci');
     expect(offerAgain).toBeDefined();
 
-    // Restore brings back rule file, answers, and group membership
+    // Restore brings back rule file, answers, group membership, and preserves earlier rules-meta history + adds "restored"
     store.decideDiff({ itemId: offerAgain!.id, action: 'restore-removed', role: 'Designer', at: '2026-12-01T11:25:00.000Z' });
     expect(designStore.read(ruleFile!)).not.toBeNull();
     const restoredGrouped = Object.values(store.readLayers().layers).filter(l => l.match?.rule === ruleFile && Boolean(l.group));
     expect(restoredGrouped).toHaveLength(2);
     expect(restoredGrouped.every(l => l.match?.code?.component === 'StatCard')).toBe(true);
     expect(store.readLayers().removed).toBeUndefined();
+    const metaAfter = specStore.readRulesMetaFile().rules[ruleFile!];
+    expect(metaAfter).toBeDefined();
+    expect(metaAfter?.history.slice(0, metaBefore!.history.length)).toEqual(metaBefore!.history);
+    expect(metaAfter?.history.at(-1)).toMatchObject({
+      kind: 'restored',
+      origin: 'figma',
+      role: 'Designer',
+      at: '2026-12-01T11:25:00.000Z',
+      note: 'Restored from Figma re-import'
+    });
   });
 });
