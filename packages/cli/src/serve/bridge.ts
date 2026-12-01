@@ -220,6 +220,7 @@ const figmaDecideBodySchema = z.object({
   group: z.enum(FIGMA_DIFF_GROUPS).optional(),
   action: z.enum(['accept', 'reject', 'keep-override', 'use-figma', 'remove-override', 'rematch', 'manual', 'remove-rule']),
   rematchTargetKey: z.string().max(300).optional(),
+  confirmSwap: z.boolean().optional(),
   reason: z.string().max(2000).optional(),
   role: z.enum(REVIEWER_ROLES).optional()
 });
@@ -684,6 +685,7 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
           ...(body.group !== undefined ? { group: body.group } : {}),
           action: body.action,
           ...(body.rematchTargetKey !== undefined ? { rematchTargetKey: body.rematchTargetKey } : {}),
+          ...(body.confirmSwap !== undefined ? { confirmSwap: body.confirmSwap } : {}),
           ...(body.reason !== undefined ? { reason: body.reason } : {}),
           role
         });

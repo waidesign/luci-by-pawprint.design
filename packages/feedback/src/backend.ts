@@ -207,7 +207,7 @@ export interface FeedbackBackend {
   /** Read pending Figma re-import diff. */
   getFigmaDiff?(): Promise<{ pendingDiff: FigmaPendingDiff | null }>;
   /** Accept, reject (creates labelled local override), or resolve a pending Figma diff item or group. */
-  decideFigmaDiff?(input: { itemId?: string; group?: FigmaDiffGroup; action: FigmaDiffAction; rematchTargetKey?: string; reason?: string; role?: ReviewerRole }): Promise<{ remaining: number; pending: FigmaPendingDiff | null; status: FigmaStatusInfo; rulesMeta: Record<string, RuleMeta>; report: string }>;
+  decideFigmaDiff?(input: { itemId?: string; group?: FigmaDiffGroup; action: FigmaDiffAction; rematchTargetKey?: string; confirmSwap?: boolean; reason?: string; role?: ReviewerRole }): Promise<{ remaining: number; pending: FigmaPendingDiff | null; status: FigmaStatusInfo; rulesMeta: Record<string, RuleMeta>; report: string }>;
   /** Record a labelled local override directly on a Figma-sourced rule. */
   overrideFigmaRule?(input: { ruleFile: string; part: string; property: string; localValue: string; reason: string; role?: ReviewerRole }): Promise<{ override: FigmaLayerOverride; status: FigmaStatusInfo; rulesMeta: Record<string, RuleMeta>; report: string }>;
   /** Change the code component or selector matched to a Figma layer rule. */

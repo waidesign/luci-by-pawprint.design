@@ -1076,6 +1076,7 @@ export class FigmaStore {
     group?: FigmaDiffGroup;
     action: 'accept' | 'reject' | 'keep-override' | 'use-figma' | 'remove-override' | 'rematch' | 'manual' | 'remove-rule';
     rematchTargetKey?: string;
+    confirmSwap?: boolean;
     reason?: string;
     role?: ReviewerRole;
     at?: string;
@@ -1315,24 +1316,45 @@ export class FigmaStore {
         if (!newKey) throw new FigmaError('Select a replacement Figma layer or variable.');
         item.decision = 'rematched';
         const oldLayer = layersFile.layers[item.targetKey];
+        const oldTok = !oldLayer ? tokensFile.tokens[item.targetKey] : undefined;
         if (oldLayer) {
           const matchedNode = pending.snapshot.payload.nodes.find(n => layerIdentityKey(pending.fileKey, n) === newKey);
-          const parsedNodeId = matchedNode?.id ?? (newKey.startsWith('node:') ? newKey.split(':').slice(2).join(':') : oldLayer.nodeId);
-          const nextLabel = matchedNode ? sanitizeFigmaLabel(matchedNode.component?.name ?? matchedNode.name) : oldLayer.label;
+          if (!matchedNode) {
+            throw new FigmaError(`Replacement Figma layer "${newKey}" is not in this import's nodes.`);
+          }
+          const existingTargetLayer = newKey !== item.targetKey ? layersFile.layers[newKey] : undefined;
+          if (existingTargetLayer && !input.confirmSwap) {
+            throw new FigmaError(
+              `Figma layer "${newKey}" already belongs to another rule (${existingTargetLayer.label}). Confirm swapping it to replace that match.`
+            );
+          }
+          const parsedNodeId = matchedNode.id;
+          const nextLabel = sanitizeFigmaLabel(matchedNode.component?.name ?? matchedNode.name);
           layersFile.layers[newKey] = {
             ...oldLayer,
-            kind: matchedNode?.component?.remote ? 'component' : oldLayer.kind,
+            kind: matchedNode.component?.remote ? 'component' : oldLayer.kind,
             nodeId: parsedNodeId,
-            ...(matchedNode?.component?.key ? { componentKey: matchedNode.component.key } : {}),
+            ...(matchedNode.component?.key ? { componentKey: matchedNode.component.key } : {}),
             label: nextLabel,
             labelHistory: nextLabel !== oldLayer.label ? [...oldLayer.labelHistory, oldLayer.label] : [...oldLayer.labelHistory],
-            ...(matchedNode ? { signature: computeStructureSignature(pending.snapshot.payload.nodes, matchedNode.id) } : {}),
+            signature: computeStructureSignature(pending.snapshot.payload.nodes, matchedNode.id),
             status: 'matched',
             match: oldLayer.match
               ? { ...oldLayer.match, how: 'rematched', confirmedByRole: role, confirmedAt: at }
               : undefined
           };
-          if (newKey !== item.targetKey) delete layersFile.layers[item.targetKey];
+          if (existingTargetLayer && newKey !== item.targetKey && existingTargetLayer.match?.rule) {
+            specStore.recordRuleCreated(existingTargetLayer.match.rule, {
+              origin: 'manual',
+              originDetail: `Manual rule after ${nextLabel} replaced its Figma match`,
+              role,
+              note: `Replaced when ${oldLayer.label} matched ${newKey}`,
+              at
+            });
+          }
+          if (newKey !== item.targetKey) {
+            delete layersFile.layers[item.targetKey];
+          }
           const compOut = nextNormalized.components.find(c => c.layerKey === newKey);
           const ruleFile = oldLayer.match?.rule;
           if (ruleFile && compOut) {
@@ -1350,10 +1372,17 @@ export class FigmaStore {
               at
             });
           }
-        } else if (tokensFile.tokens[item.targetKey]) {
-          const oldTok = tokensFile.tokens[item.targetKey]!;
+        } else if (oldTok) {
           const nextVar = pending.snapshot.payload.variables.find(v => tokenIdentityKey(pending.fileKey, v) === newKey);
-          if (!nextVar) throw new FigmaError(`Replacement Figma variable not found: ${newKey}`);
+          if (!nextVar) {
+            throw new FigmaError(`Replacement Figma variable "${newKey}" is not in this import's variables.`);
+          }
+          const existingTargetTok = newKey !== item.targetKey ? tokensFile.tokens[newKey] : undefined;
+          if (existingTargetTok && !input.confirmSwap) {
+            throw new FigmaError(
+              `Figma variable "${newKey}" already belongs to another token (${existingTargetTok.label}). Confirm swapping it to replace that match.`
+            );
+          }
           const nextLabel = sanitizeFigmaLabel(nextVar.name, 160);
           tokensFile.tokens[newKey] = {
             ...oldTok,
@@ -1367,8 +1396,12 @@ export class FigmaStore {
             value: formatVariableValue(nextVar, pending.snapshot.payload.variables),
             status: oldTok.code ? 'mapped' : 'unclear'
           };
-          if (newKey !== item.targetKey) delete tokensFile.tokens[item.targetKey];
+          if (newKey !== item.targetKey) {
+            delete tokensFile.tokens[item.targetKey];
+          }
           acceptedTokenKeys.add(newKey);
+        } else {
+          throw new FigmaError(`Target "${item.targetKey}" is no longer mapped.`);
         }
       } else if (input.action === 'manual') {
         item.decision = 'manual';

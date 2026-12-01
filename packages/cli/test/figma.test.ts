@@ -168,4 +168,56 @@ describe('luci figma CLI (v0.8)', () => {
     expect(await run(['figma', 'remove-rule', orphan2.id], fConfirmRemove.ctx)).toBe(0);
     expect(fs.existsSync(path.join(dir2, '.luci', 'design', 'figma-com.component.stat-card.design.md'))).toBe(false);
   });
+
+  it('requires --swap + typed swap confirmation when rematching onto an already-mapped layer', async () => {
+    const dir = tempProject({ 'package.json': JSON.stringify({ name: 'shop' }) });
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+
+    const store = new FigmaStore(dir);
+    store.importFrame(makePayload(24), {
+      codeCandidates: [{ name: 'StatCard', file: 'src/StatCard.tsx' }],
+      now: '2026-12-01T10:00:00.000Z'
+    });
+    store.importFrame({
+      figma: { fileKey: FILE_KEY, frameNodeId: '20:1', fileLabel: 'Marketing UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '20:1', name: 'Hero Frame', type: 'FRAME' },
+        { id: '40:10', parentId: '20:1', name: 'Hero Banner', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 16 } },
+        { id: '40:11', parentId: '40:10', name: 'Hero Title', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 24 } }
+      ],
+      variables: []
+    }, {
+      codeCandidates: [{ name: 'HeroBanner', file: 'src/HeroBanner.tsx' }],
+      now: '2026-12-01T10:05:00.000Z'
+    });
+
+    store.importFrame({
+      figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '10:1', name: 'Metrics Frame', type: 'FRAME' },
+        { id: '40:10', parentId: '10:1', name: 'Hero Banner', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 16 } },
+        { id: '40:11', parentId: '40:10', name: 'Hero Title', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 24 } }
+      ],
+      variables: []
+    }, { now: '2026-12-01T11:00:00.000Z' });
+
+    const orphan = store.readPendingDiff()!.items.find(i => i.group === 'needs-match')!;
+    const targetKey = `node:${FILE_KEY}:40:10`;
+
+    // Without --swap, refused cleanly
+    const fNoSwap = fakeContext(dir, { isTTY: true, answers: ['yes'] });
+    expect(await run(['figma', 'rematch', orphan.id, targetKey], fNoSwap.ctx)).toBe(1);
+    expect(fNoSwap.errors()).toContain('Confirm swapping it');
+
+    // With --swap and wrong typed confirmation ("yes"), cancelled
+    const fWrong = fakeContext(dir, { isTTY: true, answers: ['yes'] });
+    expect(await run(['figma', 'rematch', orphan.id, targetKey, '--swap'], fWrong.ctx)).toBe(1);
+
+    // With --swap and typed "swap", succeeds
+    const fOk = fakeContext(dir, { isTTY: true, answers: ['swap'] });
+    expect(await run(['figma', 'rematch', orphan.id, targetKey, '--swap'], fOk.ctx)).toBe(0);
+    expect(store.getStatus().orphanedCount).toBe(0);
+  });
 });

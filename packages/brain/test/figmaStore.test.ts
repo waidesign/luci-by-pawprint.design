@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LAYOUT_VERSION } from '@luci-dev/format';
 import { parseCapture } from '@luci-dev/format/capture';
-import { layerIdentityKey, type FigmaImportPayload } from '@luci-dev/format/figma';
+import { layerIdentityKey, tokenIdentityKey, type FigmaImportPayload } from '@luci-dev/format/figma';
 import { FigmaStore, SpecStore } from '../src/index.js';
 
 const FILE_KEY = 'SampleFileKey12345678901';
@@ -548,5 +548,157 @@ describe('FigmaStore', () => {
     store.answerQuestion({ questionId: renamedQ!.id, optionId: 'confirm', role: 'Designer' });
     expect(store.readLayers().layers[`node:${FILE_KEY}:30:10`]?.match?.code?.component).toBe('MetricCard');
     expect(store.readLayers().layers[`node:${FILE_KEY}:30:10`]?.status).toBe('matched');
+  });
+
+  it('Rematch: validates target against this import and requires confirmSwap when target belongs to another layer or token (two frames)', () => {
+    const dir = makeProject();
+    const store = new FigmaStore(dir);
+
+    const frame1: FigmaImportPayload = {
+      figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '10:1', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } },
+        {
+          id: '30:10',
+          parentId: '10:1',
+          name: 'Stat Card',
+          type: 'FRAME',
+          layout: { mode: 'VERTICAL', gap: 8 },
+          style: { fills: [{ type: 'SOLID', color: { r: 0.145, g: 0.388, b: 0.922, a: 1 } }] },
+          bound: { fills: ['VariableID:1:1'] }
+        },
+        { id: '30:11', parentId: '30:10', name: 'Value Text', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } }
+      ],
+      variables: [
+        { id: 'VariableID:1:1', name: 'color/accent', collection: 'Brand', mode: 'Light', type: 'COLOR', remote: false, value: '#2563EB' }
+      ]
+    };
+
+    const frame2: FigmaImportPayload = {
+      figma: { fileKey: FILE_KEY, frameNodeId: '20:1', fileLabel: 'Marketing UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '20:1', name: 'Hero Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 32 } },
+        {
+          id: '40:10',
+          parentId: '20:1',
+          name: 'Hero Banner',
+          type: 'FRAME',
+          layout: { mode: 'VERTICAL', gap: 16 },
+          style: { fills: [{ type: 'SOLID', color: { r: 0.973, g: 0.980, b: 0.988, a: 1 } }] },
+          bound: { fills: ['VariableID:2:2'] }
+        },
+        { id: '40:11', parentId: '40:10', name: 'Hero Title', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 24 } }
+      ],
+      variables: [
+        { id: 'VariableID:2:2', name: 'color/surface', collection: 'Brand', mode: 'Light', type: 'COLOR', remote: false, value: '#F8FAFC' }
+      ]
+    };
+
+    store.importFrame(frame1, {
+      codeCandidates: [{ name: 'StatCard', file: 'src/StatCard.tsx' }],
+      projectTokens: [{ token: '--color-accent', value: '#2563EB' }],
+      now: '2026-12-01T10:00:00.000Z',
+      role: 'Designer'
+    });
+    store.importFrame(frame2, {
+      codeCandidates: [{ name: 'HeroBanner', file: 'src/HeroBanner.tsx' }],
+      projectTokens: [{ token: '--color-surface', value: '#F8FAFC' }],
+      now: '2026-12-01T10:05:00.000Z',
+      role: 'Designer'
+    });
+
+    // Re-import Frame 1 without 30:10 (orphaned) and without VariableID:1:1 (orphaned),
+    // but including 40:10 (owned by Frame 2's HeroBanner rule) and VariableID:2:2 (owned by Frame 2's token),
+    // plus leaving a bogus node 99:99 / var VariableID:99:99 absent from this import.
+    const frame1Reimport: FigmaImportPayload = {
+      figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '10:1', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } },
+        {
+          id: '40:10',
+          parentId: '10:1',
+          name: 'Hero Banner',
+          type: 'FRAME',
+          layout: { mode: 'VERTICAL', gap: 16 },
+          style: { fills: [{ type: 'SOLID', color: { r: 0.973, g: 0.980, b: 0.988, a: 1 } }] },
+          bound: { fills: ['VariableID:2:2'] }
+        },
+        { id: '40:11', parentId: '40:10', name: 'Hero Title', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 24 } }
+      ],
+      variables: [
+        { id: 'VariableID:2:2', name: 'color/surface', collection: 'Brand', mode: 'Light', type: 'COLOR', remote: false, value: '#F8FAFC' }
+      ]
+    };
+    const reimport = store.importFrame(frame1Reimport, {
+      projectTokens: [{ token: '--color-surface', value: '#F8FAFC' }],
+      now: '2026-12-01T11:00:00.000Z',
+      role: 'Designer'
+    });
+
+    const statOrphan = reimport.diffItems.find(i => i.id.startsWith(`diff:layer-orphan:node:${FILE_KEY}:30:10`));
+    const tokOrphan = reimport.diffItems.find(i => i.id.startsWith(`diff:tok-orphan:var:${FILE_KEY}:VariableID:1:1`));
+    expect(statOrphan).toBeDefined();
+    expect(tokOrphan).toBeDefined();
+
+    // 1) Refuses target key not present in this import's nodes/variables
+    expect(() => store.decideDiff({
+      itemId: statOrphan!.id,
+      action: 'rematch',
+      rematchTargetKey: `node:${FILE_KEY}:99:99`,
+      role: 'Designer'
+    })).toThrow(/not in this import's nodes/i);
+
+    expect(() => store.decideDiff({
+      itemId: tokOrphan!.id,
+      action: 'rematch',
+      rematchTargetKey: `var:${FILE_KEY}:VariableID:99:99`,
+      role: 'Designer'
+    })).toThrow(/not in this import's variables/i);
+
+    // 2) Refuses target key already belonging to another frame's layer or token without confirmSwap
+    const frame2LayerKey = layerIdentityKey(FILE_KEY, frame2.nodes[1]!);
+    const frame2TokKey = tokenIdentityKey(FILE_KEY, frame2.variables[0]!);
+    expect(() => store.decideDiff({
+      itemId: statOrphan!.id,
+      action: 'rematch',
+      rematchTargetKey: frame2LayerKey,
+      role: 'Designer'
+    })).toThrow(/Confirm swapping it/);
+
+    expect(() => store.decideDiff({
+      itemId: tokOrphan!.id,
+      action: 'rematch',
+      rematchTargetKey: frame2TokKey,
+      role: 'Designer'
+    })).toThrow(/Confirm swapping it/);
+
+    // Target still belongs to Hero Banner before confirmation
+    expect(store.readLayers().layers[frame2LayerKey]?.label).toBe('Hero Banner');
+
+    // 3) Succeeds when confirmSwap: true and demotes the displaced rule to manual without leaving stale keys
+    store.decideDiff({
+      itemId: statOrphan!.id,
+      action: 'rematch',
+      rematchTargetKey: frame2LayerKey,
+      confirmSwap: true,
+      role: 'Designer'
+    });
+    expect(store.readLayers().layers[frame2LayerKey]?.match?.rule).toBe('figma-com.component.stat-card.design.md');
+    expect(store.readLayers().layers[`node:${FILE_KEY}:30:10`]).toBeUndefined();
+    expect(new SpecStore(dir).listRulesMeta()['figma-com.component.hero-banner.design.md']?.origin).toBe('manual');
+
+    store.decideDiff({
+      itemId: tokOrphan!.id,
+      action: 'rematch',
+      rematchTargetKey: frame2TokKey,
+      confirmSwap: true,
+      role: 'Designer'
+    });
+    expect(store.readTokens().tokens[frame2TokKey]?.code?.token).toBe('--color-accent');
+    expect(store.readTokens().tokens[`var:${FILE_KEY}:VariableID:1:1`]).toBeUndefined();
+    expect(store.getStatus().orphanedCount).toBe(0);
   });
 });

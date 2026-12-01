@@ -300,10 +300,13 @@ export const figmaCommand: Command = async (args, ctx) => {
 
     if (sub === 'rematch' || sub === 'manual' || sub === 'remove-rule') {
       const positional: string[] = [];
+      let swap = false;
       let role: ReviewerRole = readUserRole();
       for (let i = 0; i < rest.length; i++) {
         const a = rest[i]!;
-        if (a === '--role' || a.startsWith('--role=')) {
+        if (a === '--swap') {
+          swap = true;
+        } else if (a === '--role' || a.startsWith('--role=')) {
           const parsed = readFlagValue(rest, i, '--role');
           const matched = matchRole(parsed.value);
           if (!matched) {
@@ -321,15 +324,19 @@ export const figmaCommand: Command = async (args, ctx) => {
       }
       const [itemId, targetKey] = positional;
       if (!itemId) {
-        ctx.err(`Usage: ${PRODUCT.command} figma ${sub} <itemId>${sub === 'rematch' ? ' [targetKey]' : ''}`);
+        ctx.err(`Usage: ${PRODUCT.command} figma ${sub} <itemId>${sub === 'rematch' ? ' [targetKey] [--swap]' : ''}`);
         return 1;
       }
       if (sub === 'rematch') {
-        if (!await requireHumanConfirmation(ctx, `Use replacement match for "${itemId}".`)) return 1;
+        const confirmed = swap
+          ? await requireHumanConfirmation(ctx, `Swap replacement match onto "${itemId}" (replaces existing binding).`, 'swap')
+          : await requireHumanConfirmation(ctx, `Use replacement match for "${itemId}".`);
+        if (!confirmed) return 1;
         const res = store.decideDiff({
           itemId,
           action: 'rematch',
           ...(targetKey ? { rematchTargetKey: targetKey } : {}),
+          ...(swap ? { confirmSwap: true } : {}),
           role
         });
         ctx.out(`Used replacement match for "${itemId}". Remaining items: ${res.remaining}.`);

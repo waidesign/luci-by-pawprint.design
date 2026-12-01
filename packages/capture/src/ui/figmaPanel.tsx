@@ -91,6 +91,7 @@ export interface FigmaPanelCallbacks {
     group?: FigmaDiffGroup;
     action: FigmaDiffDecisionAction;
     rematchTargetKey?: string;
+    confirmSwap?: boolean;
     reason?: string;
     role: ReviewerRole;
   }) => Promise<void>;
@@ -162,6 +163,7 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
   const [rejectTargetId, setRejectTargetId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [removeConfirmId, setRemoveConfirmId] = useState<string | null>(null);
+  const [swapConfirm, setSwapConfirm] = useState<{ itemId: string; targetKey: string; message: string } | null>(null);
   const [changeLayerKey, setChangeLayerKey] = useState<string | null>(null);
   const [changeValue, setChangeValue] = useState('');
 
@@ -245,7 +247,8 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
     item: FigmaDiffItem,
     action: FigmaDiffDecisionAction,
     reason?: string,
-    rematchTargetKey?: string
+    rematchTargetKey?: string,
+    confirmSwap?: boolean
   ) => {
     if (!callbacks.onDecideDiff) return;
     setBusy(true);
@@ -255,14 +258,21 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
         itemId: item.id,
         action,
         ...(rematchTargetKey ? { rematchTargetKey } : {}),
+        ...(confirmSwap ? { confirmSwap: true } : {}),
         ...(reason ? { reason } : {}),
         role
       });
       setRejectTargetId(null);
       setRejectReason('');
       setRemoveConfirmId(null);
+      setSwapConfirm(null);
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      if (action === 'rematch' && rematchTargetKey && !confirmSwap && msg.includes('Confirm swapping it')) {
+        setSwapConfirm({ itemId: item.id, targetKey: rematchTargetKey, message: msg });
+      } else {
+        setErrMsg(msg);
+      }
     } finally {
       setBusy(false);
     }
@@ -494,6 +504,26 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
                             Confirm remove
                           </button>
                           <button type="button" class="btn-ghost btn-sm" onClick={() => setRemoveConfirmId(null)}>
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    {swapConfirm?.itemId === item.id && (
+                      <div class="os-inline-box" data-part="figma-swap-confirm-box">
+                        <p class="os-sub">{swapConfirm.message}</p>
+                        <div class="os-actions">
+                          <button
+                            type="button"
+                            class="btn-primary btn-sm"
+                            data-action="figma-swap-confirm"
+                            data-item-id={item.id}
+                            disabled={busy}
+                            onClick={() => void decide(item, 'rematch', undefined, swapConfirm.targetKey, true)}
+                          >
+                            Confirm swap
+                          </button>
+                          <button type="button" class="btn-ghost btn-sm" onClick={() => setSwapConfirm(null)}>
                             Cancel
                           </button>
                         </div>
