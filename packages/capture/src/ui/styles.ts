@@ -624,6 +624,7 @@ export const ON_SPEC_CSS = `
 .os-row {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   gap: var(--luci-space-8);
   padding: var(--luci-space-12);
   background: var(--luci-color-surface-raised);
@@ -772,10 +773,11 @@ export const ON_SPEC_CSS = `
 .fg-chip[data-kind="local-override"] { background: var(--luci-color-primary-soft); color: var(--luci-color-ink); }
 .fg-chip[data-kind="needs-match"] { background: var(--luci-color-warning-bg); color: var(--luci-color-ink); }
 .fg-prompt { margin: 0; font-size: var(--luci-type-small-size); color: var(--luci-color-ink); }
-.fg-options { display: flex; flex-wrap: wrap; gap: var(--luci-space-4); }
-.fg-option-btn { display: inline-flex; align-items: center; gap: var(--luci-space-4); flex-wrap: wrap; text-align: left; }
-.fg-score { font-family: var(--luci-font-code); font-size: var(--luci-type-micro-size); color: var(--luci-color-ink-secondary); }
-.fg-opt-detail { font-size: var(--luci-type-micro-size); color: var(--luci-color-ink-secondary); }
+.fg-options { display: flex; flex-wrap: wrap; gap: var(--luci-space-4); min-width: 0; max-width: 100%; }
+.luci-theme button.fg-option-btn { display: inline-flex; align-items: center; gap: var(--luci-space-4); max-width: 100%; min-width: 0; overflow: hidden; white-space: nowrap; text-align: left; }
+.fg-opt-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fg-score { flex: none; font-family: var(--luci-font-code); font-size: var(--luci-type-micro-size); color: var(--luci-color-ink-secondary); }
+.fg-opt-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--luci-type-micro-size); color: var(--luci-color-ink-secondary); }
 .fg-custom-row { display: flex; gap: var(--luci-space-4); align-items: center; }
 .fg-custom-row input { flex: 1; }
 .fg-diff-values { margin: 0; font-size: var(--luci-type-micro-size); color: var(--luci-color-ink-secondary); }

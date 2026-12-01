@@ -343,24 +343,30 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
               <li key={q.id} class="os-row" data-part="figma-question-card" data-question-id={q.id}>
                 <p class="fg-prompt">{q.prompt}</p>
                 <div class="fg-options">
-                  {q.options.map(opt => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      class="btn-secondary btn-sm fg-option-btn"
-                      data-action="figma-answer-option"
-                      data-question-id={q.id}
-                      data-option-id={opt.id}
-                      disabled={busy}
-                      onClick={() => void answer(q, opt.id, opt.value)}
-                    >
-                      <span>{opt.label}</span>
-                      {typeof opt.score === 'number' && (
-                        <span class="fg-score">{Math.round(opt.score * 100)}%</span>
-                      )}
-                      {opt.detail && <span class="fg-opt-detail">{opt.detail}</span>}
-                    </button>
-                  ))}
+                  {q.options.map(opt => {
+                    const scoreText = typeof opt.score === 'number' ? `${Math.round(opt.score * 100)}%` : '';
+                    const fullText = [opt.label, scoreText, opt.detail].filter(Boolean).join(' · ');
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        class="btn-secondary btn-sm fg-option-btn"
+                        data-action="figma-answer-option"
+                        data-question-id={q.id}
+                        data-option-id={opt.id}
+                        title={fullText}
+                        aria-label={fullText}
+                        disabled={busy}
+                        onClick={() => void answer(q, opt.id, opt.value)}
+                      >
+                        <span class="fg-opt-label">{opt.label}</span>
+                        {typeof opt.score === 'number' && (
+                          <span class="fg-score">{scoreText}</span>
+                        )}
+                        {opt.detail && <span class="fg-opt-detail">{opt.detail}</span>}
+                      </button>
+                    );
+                  })}
                   {q.allowPointOnPage && (
                     <button
                       type="button"

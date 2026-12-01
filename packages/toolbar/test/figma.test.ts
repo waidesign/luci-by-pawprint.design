@@ -488,4 +488,65 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       await ctx.close();
     }
   });
+
+  it('truncates long question button labels with ellipsis while keeping full text in tooltip and accessible name (Fix 9)', async () => {
+    const dir = tempProject();
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+
+    const store = new FigmaStore(dir);
+    store.importFrame(makePayload(24, 'Action CTA'), { now: '2026-12-01T10:00:00.000Z', role: 'Designer' });
+
+    // Inject a very long candidate option label into an open question
+    const longLabel = 'VeryLongEnterpriseBillingSummaryCardComponentWithExtremelyVerboseNamespacePathForTestingTruncationBehavior';
+    const longDetail = 'src/components/billing/enterprise/EnterpriseBillingSummaryCardWithExtraLongFileName.tsx';
+    const qFile = store.readQuestions();
+    qFile.questions[0]!.options.unshift({
+      id: 'cand-long',
+      label: longLabel,
+      detail: longDetail,
+      score: 0.92,
+      value: '.long-card'
+    });
+    store.writeQuestions(qFile);
+
+    const bridge = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => bundle });
+    bridges.push(bridge);
+
+    const { ctx, page } = await openWithBridge(bridge.url, bridge.figmaToken);
+    try {
+      await page.locator('[data-part="on-spec-pill"]').click();
+      const optBtn = page.locator('[data-action="figma-answer-option"][data-option-id="cand-long"]');
+      await optBtn.waitFor();
+
+      const expectedFullText = `${longLabel} · 92% · ${longDetail}`;
+      expect(await optBtn.getAttribute('title')).toBe(expectedFullText);
+      expect(await optBtn.getAttribute('aria-label')).toBe(expectedFullText);
+
+      const metrics = await page.evaluate(() => {
+        const root = document.querySelector('luci-on-spec')?.shadowRoot;
+        const btn = root?.querySelector('[data-action="figma-answer-option"][data-option-id="cand-long"]') as HTMLElement | null;
+        const label = btn?.querySelector('.fg-opt-label') as HTMLElement | null;
+        const row = btn?.closest('[data-part="figma-question-card"]') as HTMLElement | null;
+        if (!btn || !label || !row) return null;
+        const cs = getComputedStyle(label);
+        return {
+          textOverflow: cs.textOverflow,
+          overflow: cs.overflow,
+          whiteSpace: cs.whiteSpace,
+          btnWidth: Math.round(btn.getBoundingClientRect().width),
+          rowWidth: Math.round(row.getBoundingClientRect().width),
+          labelOverflows: label.scrollWidth > label.clientWidth
+        };
+      });
+
+      expect(metrics).not.toBeNull();
+      expect(metrics!.textOverflow).toBe('ellipsis');
+      expect(metrics!.overflow).toBe('hidden');
+      expect(metrics!.whiteSpace).toBe('nowrap');
+      expect(metrics!.btnWidth).toBeLessThanOrEqual(metrics!.rowWidth);
+      expect(metrics!.labelOverflows).toBe(true);
+    } finally {
+      await ctx.close();
+    }
+  });
 });
