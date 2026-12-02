@@ -268,6 +268,30 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       expect(readOnSpecConfig(dir)).toEqual({ blockDone: true, hoverBadge: true });
       expect(installedAgentHooks(dir)).toEqual(['claude', 'cursor']);
 
+      // When server sends no hookFiles, confirm card refuses to turn on and shows fallback message
+      await page.route('**/spec/settings', async route => {
+        if (route.request().method() === 'GET') {
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ blockDone: false, hoverBadge: true })
+          });
+          return;
+        }
+        await route.continue();
+      });
+      // Re-open settings menu so DevSettingsPanel fetches fresh GET /spec/settings without hookFiles
+      await page.locator('button.menu-btn').click();
+      await page.locator('[data-part="on-spec-settings"]').waitFor({ state: 'detached' });
+      await page.locator('button.menu-btn').click();
+      await page.locator('[data-part="on-spec-settings"]').waitFor();
+      await page.click('[data-action="on-spec-gate-on"]');
+      await confirmGateBox.waitFor();
+      expect(await confirmGateBox.innerText()).toContain("Luci couldn't list the files it would change.");
+      expect(await page.locator('[data-action="on-spec-gate-confirm"]').count()).toBe(0);
+      await page.click('[data-action="on-spec-gate-cancel"]');
+      await page.unroute('**/spec/settings');
+
       // Close settings and verify optional on-page hover badge now shows on hover
       await page.locator('button.menu-btn').click();
       await page.hover('main a.cta');

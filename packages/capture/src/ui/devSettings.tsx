@@ -602,34 +602,54 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
               </div>
               {confirmGateOn && (
                 <div class="confirm-card" data-part="on-spec-gate-confirm-box">
-                  <p class="dim" style={{ margin: 0 }}>
-                    This changes: {(specCfg.hookFiles && specCfg.hookFiles.length > 0 ? specCfg.hookFiles : ['.claude/settings.json', '.cursor/hooks.json']).join(', ')}.
-                  </p>
-                  <div class="row">
-                    <button
-                      type="button"
-                      class="btn-primary btn-sm"
-                      data-action="on-spec-gate-confirm"
-                      onClick={() => {
-                        setConfirmGateOn(false);
-                        setSpecCfg(prev => ({ ...prev, blockDone: true }));
-                        void props.onSpecSettings?.setSettings({ blockDone: true }).then(next => {
-                          setSpecCfg(next);
-                          setGateHookErrors(next.hookErrors ?? []);
-                        }, () => undefined);
-                      }}
-                    >
-                      Turn on
-                    </button>
-                    <button
-                      type="button"
-                      class="btn-ghost btn-sm"
-                      data-action="on-spec-gate-cancel"
-                      onClick={() => setConfirmGateOn(false)}
-                    >
-                      Cancel
-                    </button>
-                  </div>
+                  {(specCfg.hookFiles && specCfg.hookFiles.length > 0) ? (
+                    <>
+                      <p class="dim" style={{ margin: 0 }}>
+                        This changes: {specCfg.hookFiles.join(', ')}.
+                      </p>
+                      <div class="row">
+                        <button
+                          type="button"
+                          class="btn-primary btn-sm"
+                          data-action="on-spec-gate-confirm"
+                          onClick={() => {
+                            setConfirmGateOn(false);
+                            setSpecCfg(prev => ({ ...prev, blockDone: true }));
+                            void props.onSpecSettings?.setSettings({ blockDone: true }).then(next => {
+                              setSpecCfg(next);
+                              setGateHookErrors(next.hookErrors ?? []);
+                            }, () => undefined);
+                          }}
+                        >
+                          Turn on
+                        </button>
+                        <button
+                          type="button"
+                          class="btn-ghost btn-sm"
+                          data-action="on-spec-gate-cancel"
+                          onClick={() => setConfirmGateOn(false)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <p class="dim" style={{ margin: 0 }}>
+                        Luci couldn't list the files it would change.
+                      </p>
+                      <div class="row">
+                        <button
+                          type="button"
+                          class="btn-ghost btn-sm"
+                          data-action="on-spec-gate-cancel"
+                          onClick={() => setConfirmGateOn(false)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
               {gateHookErrors.map(err => (
