@@ -130,6 +130,15 @@ describe('B-68: WCAG AA contrast & valid tokens', () => {
       expect(ratio(dangerDark, surfaceHex), `danger on ${name}`).toBeGreaterThanOrEqual(4.5);
       expect(ratio(dangerTextDark, surfaceHex), `danger-text on ${name}`).toBeGreaterThanOrEqual(4.5);
     }
+
+    // Light danger-text (#C5372F) must also pass >= 4.5:1 across all light surfaces
+    const dangerTextLight = '#C5372F';
+    for (const [name, surfaceHex] of Object.entries({ surface: '#FAF6F0', 'surface-raised': '#FFFFFF', 'surface-sunken': '#F3EDE3' })) {
+      expect(ratio(dangerTextLight, surfaceHex), `light danger-text on ${name}`).toBeGreaterThanOrEqual(4.5);
+    }
+
+    // .btn-danger-text keeps transparent background on hover and underlines instead of applying danger-bg
+    expect(STYLES_TS).toMatch(/\.btn-danger-text:hover:not\(:disabled\)\s*\{\s*background:\s*transparent;\s*text-decoration-color:\s*currentColor;/);
   });
 
   it('solid btn-danger is used only for final confirm buttons inside confirm cards, never one-step destructive triggers', () => {

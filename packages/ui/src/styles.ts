@@ -124,9 +124,11 @@ export const COMPONENTS_CSS = `
 .luci-theme .btn-danger { background: var(--luci-color-danger-700); color: var(--luci-color-on-danger); }
 .luci-theme .btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--luci-color-danger-700) 88%, var(--luci-color-muzzle-900)); }
 .luci-theme .btn-danger:disabled { background: var(--luci-color-danger-700); color: var(--luci-color-on-danger); opacity: 0.5; }
-.luci-theme .btn-danger-text { background: transparent; color: var(--luci-color-danger-text); }
-.luci-theme .btn-danger-text:hover:not(:disabled) { background: var(--luci-color-danger-bg); }
-.luci-theme .btn-danger-text:disabled { background: transparent; color: var(--luci-color-ink-disabled); }
+.luci-theme .btn-danger-text { background: transparent; color: var(--luci-color-danger-text);
+  text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 3px;
+  transition: text-decoration-color var(--luci-motion-fast); }
+.luci-theme .btn-danger-text:hover:not(:disabled) { background: transparent; text-decoration-color: currentColor; }
+.luci-theme .btn-danger-text:disabled { background: transparent; color: var(--luci-color-ink-disabled); text-decoration-color: transparent; }
 .luci-theme .confirm-card {
   display: flex;
   flex-direction: column;

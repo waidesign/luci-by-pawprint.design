@@ -578,6 +578,86 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       const lightDark = await measure(['light', 'dark']);
       await page.emulateMedia({ colorScheme: 'dark' });
       const systemDarkOs = await measure(['system'], '+dark-os');
+      await page.emulateMedia({ colorScheme: 'light' });
+
+      const measureHover = async (theme: string, colorScheme: 'light' | 'dark', label: string) => {
+        await page.emulateMedia({ colorScheme });
+        await page.evaluate(t => {
+          const root = document.querySelector('luci-on-spec')?.shadowRoot;
+          const themeEl = root?.querySelector('.luci-theme') as HTMLElement | null;
+          const panel = root?.querySelector('[data-part="on-spec-panel"]') as HTMLElement | null;
+          if (!themeEl || !panel) throw new Error('Missing on-spec panel');
+          themeEl.setAttribute('data-theme', t);
+          let row = panel.querySelector('[data-part="test-hover-row"]') as HTMLElement | null;
+          if (!row) {
+            row = document.createElement('div');
+            row.className = 'os-row';
+            row.setAttribute('data-part', 'test-hover-row');
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn-danger-text btn-sm';
+            btn.setAttribute('data-part', 'test-danger-text-hover');
+            btn.textContent = 'Remove rule';
+            row.appendChild(btn);
+            panel.appendChild(row);
+          }
+        }, theme);
+        const btnLoc = page.locator('[data-part="test-danger-text-hover"]');
+        await btnLoc.scrollIntoViewIfNeeded();
+        await btnLoc.hover();
+        await expect.poll(async () => page.evaluate(() => {
+          const btn = document.querySelector('luci-on-spec')?.shadowRoot?.querySelector('[data-part="test-danger-text-hover"]') as HTMLElement | null;
+          if (!btn) return false;
+          const bs = getComputedStyle(btn);
+          return bs.textDecorationLine.includes('underline') && bs.textDecorationColor === bs.color;
+        })).toBe(true);
+        return page.evaluate(lbl => {
+          const root = document.querySelector('luci-on-spec')?.shadowRoot;
+          const row = root?.querySelector('[data-part="test-hover-row"]') as HTMLElement;
+          const btn = root?.querySelector('[data-part="test-danger-text-hover"]') as HTMLElement;
+          const parseRgba = (s: string): [number, number, number, number] => {
+            const srgb = /color\(\s*srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\s*\)/i.exec(s);
+            if (srgb) return [Number(srgb[1]) * 255, Number(srgb[2]) * 255, Number(srgb[3]) * 255, srgb[4] === undefined ? 1 : Number(srgb[4])];
+            const m = /rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+))?\s*\)/i.exec(s);
+            if (!m) throw new Error(`Unexpected color: ${s}`);
+            return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+          };
+          const blend = (fg: [number, number, number, number], bg: [number, number, number, number]): [number, number, number, number] => {
+            const a = fg[3];
+            return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a), 1];
+          };
+          const lum = (c: [number, number, number, number]) => {
+            const toLin = (v: number) => { const n = v / 255; return n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4; };
+            return 0.2126 * toLin(c[0]) + 0.7152 * toLin(c[1]) + 0.0722 * toLin(c[2]);
+          };
+          const ratio = (fg: [number, number, number, number], bg: [number, number, number, number]) => {
+            const l1 = lum(fg);
+            const l2 = lum(bg);
+            return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+          };
+          const rowBg = parseRgba(getComputedStyle(row).backgroundColor);
+          const bs = getComputedStyle(btn);
+          const bg = blend(parseRgba(bs.backgroundColor), rowBg);
+          const fg = parseRgba(bs.color);
+          return {
+            theme: lbl,
+            kind: 'btn-danger-text:hover',
+            ratio: Number(ratio(fg, bg).toFixed(2)),
+            underlined: bs.textDecorationLine.includes('underline') && bs.textDecorationColor === bs.color
+          };
+        }, label);
+      };
+
+      const hoverResults = [
+        await measureHover('light', 'light', 'light'),
+        await measureHover('dark', 'light', 'dark'),
+        await measureHover('system', 'dark', 'system+dark-os'),
+        await measureHover('system', 'light', 'system+light-os')
+      ];
+      await page.evaluate(() => {
+        document.querySelector('luci-on-spec')?.shadowRoot?.querySelector('[data-part="test-hover-row"]')?.remove();
+      });
+
       const results = [...lightDark, ...systemDarkOs];
 
       expect(results.length).toBeGreaterThan(0);
@@ -590,6 +670,11 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       expect(results.some(c => c.theme === 'light' && c.kind === 'btn-danger-text' && c.ratio >= 4.5)).toBe(true);
       expect(results.some(c => c.theme === 'dark' && c.kind === 'btn-danger-text' && c.ratio >= 4.5)).toBe(true);
       expect(results.some(c => c.theme === 'system+dark-os' && c.kind === 'btn-danger-text' && c.ratio >= 4.5)).toBe(true);
+      expect(hoverResults.map(h => h.theme)).toEqual(['light', 'dark', 'system+dark-os', 'system+light-os']);
+      for (const hr of hoverResults) {
+        expect(hr.ratio, `${hr.theme} ${hr.kind}`).toBeGreaterThanOrEqual(4.5);
+        expect(hr.underlined, `${hr.theme} ${hr.kind} underline`).toBe(true);
+      }
       expect(results.some(c => c.theme === 'light' && c.kind === 'confirm-card' && c.ratio >= 4.5 && c.differsFromRow && c.borderNone)).toBe(true);
       expect(results.some(c => c.theme === 'dark' && c.kind === 'confirm-card' && c.ratio >= 4.5 && c.differsFromRow && c.borderNone)).toBe(true);
       expect(results.some(c => c.theme === 'system+dark-os' && c.kind === 'confirm-card' && c.ratio >= 4.5 && c.differsFromRow && c.borderNone)).toBe(true);
