@@ -288,6 +288,39 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       expect(await page.locator('[data-part="on-spec-gate-claim"]').innerText()).toBe('Best effort in Cursor.');
       await page.unroute('**/spec/settings');
 
+      // When no file can be changed and server returns hookErrors, show them in the card before any click (not "Luci couldn't list...")
+      await page.route('**/spec/settings', async route => {
+        if (route.request().method() === 'GET') {
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              blockDone: false,
+              hoverBadge: true,
+              hooks: [],
+              hookFiles: [],
+              hookErrors: ["Couldn't read .claude/settings.json, so Luci didn't change it."]
+            })
+          });
+          return;
+        }
+        await route.continue();
+      });
+      await page.locator('button.menu-btn').click();
+      await page.locator('[data-part="on-spec-settings"]').waitFor({ state: 'detached' });
+      await page.locator('button.menu-btn').click();
+      await page.locator('[data-part="on-spec-settings"]').waitFor();
+      await page.locator('[data-part="on-spec-gate-error"]').first().waitFor();
+      expect(await page.locator('[data-part="on-spec-gate-error"]').first().innerText()).toContain("Couldn't read .claude/settings.json, so Luci didn't change it.");
+      expect(await page.locator('[data-part="on-spec-block-done"]').innerText()).not.toContain("Luci couldn't list the files it would change.");
+      await page.click('[data-action="on-spec-gate-on"]');
+      await confirmGateBox.waitFor();
+      expect(await confirmGateBox.innerText()).toContain("Couldn't read .claude/settings.json, so Luci didn't change it.");
+      expect(await confirmGateBox.innerText()).not.toContain("Luci couldn't list the files it would change.");
+      expect(await page.locator('[data-action="on-spec-gate-confirm"]').count()).toBe(0);
+      await page.click('[data-action="on-spec-gate-cancel"]');
+      await page.unroute('**/spec/settings');
+
       // When server sends no hookFiles, confirm card refuses to turn on and shows fallback message
       await page.route('**/spec/settings', async route => {
         if (route.request().method() === 'GET') {
