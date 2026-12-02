@@ -194,11 +194,20 @@ export async function runOnboarding(options: OnboardingOptions): Promise<Onboard
     const errResults = installed.results.filter(r => r.action === 'error');
     onSpecBlockDone = okResults.length > 0 || installedAgentHooks(projectDir).length > 0;
     if (okResults.length > 0) {
-      const files = okResults.map(r => r.file).join(', ');
       const okAgents = okResults.map(r => r.agent);
       const claim = formatGateClaim(okAgents);
-      written.push(`On spec gate (${files})`);
-      log(`    Enabled for ${formatGateAgents(okAgents)}.${claim ? ` ${claim}` : ''} Hook files: ${files}. Change any time in Dev Settings or \`${PRODUCT.command} spec gate --off\`.`);
+      const writtenFiles = okResults.filter(r => !r.manual).map(r => r.file);
+      const manualFiles = okResults.filter(r => r.manual).map(r => r.file);
+      const savedList = [...writtenFiles, ...manualFiles].join(', ');
+      written.push(`On spec gate (${savedList})`);
+      const parts = [
+        `Enabled for ${formatGateAgents(okAgents)}.`,
+        ...(claim ? [claim] : []),
+        ...(writtenFiles.length > 0 ? [`Hook files: ${writtenFiles.join(', ')}.`] : []),
+        ...(manualFiles.length > 0 ? [`Added by hand: ${manualFiles.join(', ')}.`] : []),
+        `Change any time in Dev Settings or \`${PRODUCT.command} spec gate --off\`.`
+      ];
+      log(`    ${parts.join(' ')}`);
       for (const r of okResults) {
         if (r.note) log(`    Note (${gateAgentLabel(r.agent)}): ${r.note}`);
       }

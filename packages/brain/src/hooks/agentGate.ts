@@ -195,6 +195,7 @@ export interface HookInstallResult {
   agent: GateAgent;
   file: string;
   action: 'created' | 'updated' | 'unchanged' | 'removed' | 'error';
+  manual?: boolean;
   note?: string;
   error?: string;
 }
@@ -303,11 +304,11 @@ function upsertClaudeOrCodexHook(
   file: string,
   rel: string,
   agent: 'claude' | 'codex'
-): { action: 'created' | 'updated' | 'unchanged' | 'error'; error?: string } {
+): { action: 'created' | 'updated' | 'unchanged' | 'error'; manual?: boolean; error?: string } {
   const read = readJsonObject(file);
   if (read.exists && !read.ok) {
     return hasManualGateHook(read.raw)
-      ? { action: 'unchanged' }
+      ? { action: 'unchanged', manual: true }
       : { action: 'error', error: hookParseErrorMessage(rel) };
   }
   const exists = read.exists;
@@ -355,11 +356,11 @@ function upsertClaudeOrCodexHook(
 function upsertCursorHook(
   file: string,
   rel: string
-): { action: 'created' | 'updated' | 'unchanged' | 'error'; error?: string } {
+): { action: 'created' | 'updated' | 'unchanged' | 'error'; manual?: boolean; error?: string } {
   const read = readJsonObject(file);
   if (read.exists && !read.ok) {
     return hasManualGateHook(read.raw)
-      ? { action: 'unchanged' }
+      ? { action: 'unchanged', manual: true }
       : { action: 'error', error: hookParseErrorMessage(rel) };
   }
   const exists = read.exists;
@@ -415,6 +416,7 @@ export function installAgentHooks(
       agent,
       file: rel,
       action: outcome.action,
+      ...(outcome.manual ? { manual: true } : {}),
       ...(note ? { note } : {}),
       ...(outcome.error ? { error: outcome.error } : {})
     });

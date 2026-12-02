@@ -163,9 +163,11 @@ describe('luci spec', () => {
     expect(installedAgentHooks(dir)).toEqual(['claude', 'cursor']);
     expect(readOnSpecConfig(dir).blockDone).toBe(false);
 
-    // spec gate --on enables the gate without modifying commented files
+    // spec gate --on enables the gate without modifying commented files and lists them under Added by hand
     const onRes = fakeContext(dir);
     expect(await run(['spec', 'gate', '--on'], onRes.ctx)).toBe(0);
+    expect(onRes.text()).toContain('Added by hand: .claude/settings.json, .cursor/hooks.json.');
+    expect(onRes.text()).not.toContain('Hook files:');
     expect(readOnSpecConfig(dir).blockDone).toBe(true);
     expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe(claudeManual);
     expect(fs.readFileSync(path.join(dir, '.cursor', 'hooks.json'), 'utf8')).toBe(cursorManual);

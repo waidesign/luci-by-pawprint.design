@@ -159,9 +159,15 @@ export const specCommand: Command = async (args, ctx) => {
       if (okResults.length > 0) {
         const okAgents = okResults.map(r => r.agent);
         const claim = formatGateClaim(okAgents);
-        ctx.out(`On spec gate: enabled for ${formatGateAgents(okAgents)}.${claim ? ` ${claim}` : ''}`);
+        const writtenFiles = okResults.filter(r => !r.manual).map(r => r.file);
+        const manualFiles = okResults.filter(r => r.manual).map(r => r.file);
+        const extra = [
+          ...(writtenFiles.length > 0 ? [`Hook files: ${writtenFiles.join(', ')}.`] : []),
+          ...(manualFiles.length > 0 ? [`Added by hand: ${manualFiles.join(', ')}.`] : [])
+        ].join(' ');
+        ctx.out(`On spec gate: enabled for ${formatGateAgents(okAgents)}.${claim ? ` ${claim}` : ''}${extra ? ` ${extra}` : ''}`);
         for (const r of okResults) {
-          ctx.out(`  ${r.action === 'unchanged' ? '=' : '+'} ${r.file}${r.note ? `: ${r.note}` : ''}`);
+          ctx.out(`  ${r.action === 'unchanged' ? '=' : '+'} ${r.file}${r.manual ? ' (added by hand)' : ''}${r.note ? `: ${r.note}` : ''}`);
         }
       } else {
         ctx.out('On spec gate: no agent hooks were added.');
@@ -191,7 +197,7 @@ export const specCommand: Command = async (args, ctx) => {
         const claim = formatGateClaim(okResults.map(r => r.agent));
         ctx.out(`Installed On spec gate hooks${claim ? ` (${claim})` : ''}:`);
         for (const r of okResults) {
-          ctx.out(`  ${r.action === 'unchanged' ? '=' : '+'} ${r.file} (${r.action})${r.note ? `: ${r.note}` : ''}`);
+          ctx.out(`  ${r.action === 'unchanged' ? '=' : '+'} ${r.file} (${r.manual ? 'added by hand' : r.action})${r.note ? `: ${r.note}` : ''}`);
         }
       }
       for (const r of errResults) {

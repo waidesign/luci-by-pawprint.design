@@ -164,7 +164,16 @@ export const initCommand: Command = async (rawArgs, ctx) => {
       if (okResults.length > 0) {
         const okAgents = okResults.map(r => r.agent);
         const claim = formatGateClaim(okAgents);
-        ctx.out(`\nOn spec gate: enabled for ${formatGateAgents(okAgents)}.${claim ? ` ${claim}` : ''} Hook files: ${okResults.map(r => r.file).join(', ')}. Change any time: ${PRODUCT.command} spec gate --off`);
+        const writtenFiles = okResults.filter(r => !r.manual).map(r => r.file);
+        const manualFiles = okResults.filter(r => r.manual).map(r => r.file);
+        const parts = [
+          `On spec gate: enabled for ${formatGateAgents(okAgents)}.`,
+          ...(claim ? [claim] : []),
+          ...(writtenFiles.length > 0 ? [`Hook files: ${writtenFiles.join(', ')}.`] : []),
+          ...(manualFiles.length > 0 ? [`Added by hand: ${manualFiles.join(', ')}.`] : []),
+          `Change any time: ${PRODUCT.command} spec gate --off`
+        ];
+        ctx.out(`\n${parts.join(' ')}`);
         for (const r of okResults) {
           if (r.note) ctx.out(`  Note (${gateAgentLabel(r.agent)}): ${r.note}`);
         }
