@@ -59,6 +59,7 @@ The ones you will use most:
 | `luci toolbar` | Add the dev toolbar to your app |
 | `luci start` | Show the active task and the context an agent needs |
 | `luci spec` | Print the On spec report (`status`, `report`, `gate`, `role`) |
+| `luci figma` | Review imported Figma rules, answer questions, decide diffs, or keep local overrides |
 | `luci skills use <task>` | Load the skills that fit a task |
 | `luci doctor` | Check the install and this project, and say how to fix what is wrong |
 | `luci update` | Refresh the files Luci wrote into this project |
@@ -114,7 +115,7 @@ Check which version you have with `luci --version`. The newest is on [npm](https
   - **Design Basket**: Collect multiple elements across pages and download as a single `DESIGN.md`.
 - **Files**: `DESIGN.md` (Google Stitch format) by default, or Luci tables, Tailwind and CSS Variables. **Smart units** by default: rem for text and spacing, fluid `%`/`vw`/`vh` kept as written, px for borders, radii and shadows.
 - **Design Check & On spec**: Compares changed components against your saved rules on save/hot reload across two widths (`On spec`, `Drift`, `No rule`, `Excused`), shows a calm after-edit pill (`12/12 on spec`) with one-click **Why this rule?** history, generates a markdown **Spec report**, and gates agent completion (2 automatic fix rounds before `"N need you"`). **Enforced in Claude Code, best effort elsewhere.**
-- **Figma import (works with Figma's MCP server)**: Imports Figma frames and variables as local `.luci/design/` rules using Figma's `use_figma` tool (zero network calls from Luci; human-only questions and re-import diff review; not affiliated with Figma): see [Importing Designs from Figma](./docs/FIGMA.md).
+- **Figma import (works with Figma's MCP server)**: Imports Figma frames and variables as local `.luci/design/` rules using Figma's `use_figma` tool (desktop frame widths only for now, mobile frames later; zero network calls from Luci; human-only questions and re-import diff review; not affiliated with Figma): see [Importing Designs from Figma](./docs/FIGMA.md).
 - **Crawl a site**: `luci capture crawl <urls...>` captures several pages into one design system; `--storybook` crawls every story of a Storybook.
 
 ### 4. Feedback (`@luci-dev/feedback`)
@@ -150,16 +151,16 @@ Luci is organized as a pnpm monorepo:
 
 | Package | Version | Description |
 | :--- | :--- | :--- |
-| [`@luci-dev/cli`](./packages/cli) | `0.7.1` | Core CLI (`luci` / `luci-dev`) |
-| [`@luci-dev/brain`](./packages/brain) | `0.7.1` | Project memory, agent configs, and rules engine |
-| [`@luci-dev/skills`](./packages/skills) | `0.7.1` | Skill registry, ranker, and library |
-| [`@luci-dev/capture`](./packages/capture) | `0.7.1` | Live DOM capture and token capture |
-| [`@luci-dev/feedback`](./packages/feedback) | `0.7.1` | Interactive on-page annotations & prompt generator |
-| [`@luci-dev/toolbar`](./packages/toolbar) | `0.7.1` | Standalone dev toolbar bundle |
-| [`@luci-dev/ui`](./packages/ui) | `0.7.1` | Shared Preact design system & tokens |
-| [`@luci-dev/format`](./packages/format) | `0.7.1` | Markdown schemas, `DESIGN.md` parser, and diffing |
-| [`@luci-dev/mcp`](./packages/mcp) | `0.7.1` | Model Context Protocol server for IDEs & agents |
-| [`@luci-dev/extension`](./packages/extension) | `0.7.1` | Chrome extension (Manifest V3) |
+| [`@luci-dev/cli`](./packages/cli) | `0.8.0` | Core CLI (`luci` / `luci-dev`) |
+| [`@luci-dev/brain`](./packages/brain) | `0.8.0` | Project memory, agent configs, and rules engine |
+| [`@luci-dev/skills`](./packages/skills) | `0.8.0` | Skill registry, ranker, and library |
+| [`@luci-dev/capture`](./packages/capture) | `0.8.0` | Live DOM capture and token capture |
+| [`@luci-dev/feedback`](./packages/feedback) | `0.8.0` | Interactive on-page annotations & prompt generator |
+| [`@luci-dev/toolbar`](./packages/toolbar) | `0.8.0` | Standalone dev toolbar bundle |
+| [`@luci-dev/ui`](./packages/ui) | `0.8.0` | Shared Preact design system & tokens |
+| [`@luci-dev/format`](./packages/format) | `0.8.0` | Markdown schemas, `DESIGN.md` parser, and diffing |
+| [`@luci-dev/mcp`](./packages/mcp) | `0.8.0` | Model Context Protocol server for IDEs & agents |
+| [`@luci-dev/extension`](./packages/extension) | `0.8.0` | Chrome extension (Manifest V3) |
 
 ---
 

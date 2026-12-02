@@ -98,6 +98,9 @@ Review imported Figma components and variables saved in `.luci/figma/`, answer m
 | `luci figma diff` | Show the pending Figma re-import diff waiting for your review (`--json` for scripts). |
 | `luci figma accept [itemId]` | Accept a pending diff item, `--group <group>`, or all pending items (`--all`, `--role`). |
 | `luci figma reject <itemId> --reason <text>` | Reject a pending Figma change with a required reason and record it as a local override. |
+| `luci figma rematch <itemId> [targetKey] [--swap]` | Rebind a **Needs a match** layer or variable to a suggested replacement (pass `--swap` to confirm replacing an existing match). |
+| `luci figma manual <itemId>` | Keep a **Needs a match** item as a manual rule instead of a Figma-linked rule. |
+| `luci figma remove-rule <itemId>` | Remove the saved rule file for a **Needs a match** item (with typed confirmation). |
 | `luci figma override <ruleFile>` | Keep a labelled local override directly on an imported Figma rule (`--part`, `--property`, `--value`, `--reason`, `--role`). |
 
 ### On spec

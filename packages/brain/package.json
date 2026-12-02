@@ -1,6 +1,6 @@
 {
   "name": "@luci-dev/brain",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": "Setup, project and global memory, agent files.",
   "type": "module",
   "license": "MIT",

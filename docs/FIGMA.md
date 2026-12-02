@@ -10,6 +10,12 @@ Luci works with Figma's MCP server (`use_figma`) and never connects to Figma its
 - A Full or Dev seat for regular use. View and Collab seats get very few MCP calls a month. One import uses about 2 or 3 read calls plus one `use_figma` call (Figma decides how that one is counted).
 - Luci's MCP server (`luci-mcp`).
 
+## Current limits
+
+- **Desktop frame widths only for now:** On spec checks imported Figma rules at the imported desktop frame width. Mobile frame imports and multi-width Figma frame checks come later. Fixed Figma `width` and `height` values are saved for reference and are not enforced as drift.
+- **Needs Figma's MCP server:** Importing requires Figma's remote MCP server (`use_figma`). Luci never calls Figma directly and stores no Figma credentials.
+- **Answered by a person:** Agents cannot answer matching questions or approve re-import diffs; a person decides them in Luci's dev toolbar or terminal.
+
 ## The prompt
 
 Copy this, put your frame link in, and paste it to your agent:
