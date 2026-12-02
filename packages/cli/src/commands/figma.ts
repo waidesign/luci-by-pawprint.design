@@ -1,6 +1,13 @@
 import { PRODUCT } from '@luci-dev/format';
 import { REVIEWER_ROLES, type ReviewerRole } from '@luci-dev/format/feedback';
-import { FIGMA_DIFF_GROUPS, formatFigmaDiffSummary, type FigmaDiffGroup } from '@luci-dev/format/figma';
+import {
+  FIGMA_DIFF_GROUPS,
+  formatFigmaDiffSummary,
+  type FigmaDiffGroup,
+  type FigmaDiffItem,
+  type FigmaLayersFile,
+  type FigmaTokensFile
+} from '@luci-dev/format/figma';
 import { FigmaError, FigmaStore, SpecError, findProjectRoot, readUserRole } from '@luci-dev/brain';
 import { isHelp, type CliContext, type Command } from '../context.js';
 import { createLineAsker } from '../onboarding.js';
@@ -24,6 +31,56 @@ function readFlagValue(args: readonly string[], index: number, flag: string): { 
     throw new FigmaError(`${flag} requires a value.`);
   }
   return { value: next, nextIndex: index + 1 };
+}
+
+const DIFF_GROUP_LABELS: Readonly<Record<FigmaDiffGroup, string>> = {
+  'tokens-changed': 'Tokens changed',
+  'components-changed': 'Components changed',
+  renamed: 'Renamed',
+  'back-in-figma': 'Back in Figma',
+  'removed-in-luci': 'Removed in Luci',
+  'needs-match': 'Needs a match',
+  'new-in-figma': 'New in Figma',
+  'code-moved': 'Code component moved',
+  'local-overrides': 'Local overrides'
+};
+
+const DIFF_DECISION_LABELS: Readonly<Record<string, string>> = {
+  pending: 'Waiting for you',
+  accepted: 'Accepted',
+  rejected: 'Rejected',
+  'kept-override': 'Local override kept',
+  'used-figma': 'Figma value used',
+  rematched: 'Matched again',
+  removed: 'Rule removed',
+  manual: 'Kept as manual rule',
+  restored: 'Restored',
+  'kept-removed': 'Kept removed'
+};
+
+function ruleNameFromFile(ruleFile: string): string {
+  const base = ruleFile.replace(/^\.luci\/design\//, '').split('/').pop() ?? ruleFile;
+  return base
+    .replace(/\.design\.md$/i, '')
+    .replace(/^[^.]+\.(?:component|section|system|token|page|collection)\./i, '');
+}
+
+function diffItemDisplayName(
+  item: FigmaDiffItem,
+  layersFile: FigmaLayersFile,
+  tokensFile: FigmaTokensFile
+): string {
+  const layerLabel = layersFile.layers[item.targetKey]?.label
+    ?? layersFile.removed?.[item.targetKey]?.label;
+  if (layerLabel) return layerLabel;
+  const tokenLabel = tokensFile.tokens[item.targetKey]?.label;
+  if (tokenLabel) return tokenLabel;
+  const stripped = item.title
+    .replace(/^(?:Needs a match|Removed in Luci|New layer|New variable|Back in Figma|Renamed|Local override on):\s*/i, '')
+    .trim();
+  if (stripped && stripped !== item.title) return stripped;
+  if (item.ruleFile) return ruleNameFromFile(item.ruleFile);
+  return item.title;
 }
 
 function formatStatusLabel(status: string): string {
@@ -166,7 +223,19 @@ export const figmaCommand: Command = async (args, ctx) => {
         return 1;
       }
       if (!customValue && extraValue.length) customValue = extraValue.join(' ');
-      if (!await requireHumanConfirmation(ctx, `Answer Figma question "${questionId}" with "${optionId}".`)) {
+      const q = store.readQuestions().questions.find(x => x.id === questionId);
+      if (!q) {
+        throw new FigmaError(`Question not found: ${questionId}`);
+      }
+      const layersFile = store.readLayers();
+      const tokensFile = store.readTokens();
+      const subject = layersFile.layers[q.targetId]?.label ?? tokensFile.tokens[q.targetId]?.label ?? q.prompt;
+      const opt = q.options.find(o => o.id === optionId);
+      const choiceLabel = opt?.label ?? customValue ?? optionId;
+      const questionPrompt = subject === q.prompt
+        ? `Answer "${q.prompt}" with "${choiceLabel}"?`
+        : `Answer question for ${subject} with "${choiceLabel}"?`;
+      if (!await requireHumanConfirmation(ctx, questionPrompt)) {
         return 1;
       }
       const res = store.answerQuestion({
@@ -205,9 +274,17 @@ export const figmaCommand: Command = async (args, ctx) => {
         const change = item.before !== undefined && item.after !== undefined
           ? `: ${item.before} -> ${item.after}`
           : '';
-        ctx.out(`  - [${item.id}] (${item.group}) ${item.title}${change} [${item.decision}]`);
+        const groupLabel = DIFF_GROUP_LABELS[item.group] ?? item.group;
+        const decisionLabel = DIFF_DECISION_LABELS[item.decision] ?? item.decision;
+        ctx.out(`  - ${groupLabel} · ${item.title}${change} (${decisionLabel})`);
+        ctx.out(`    ID: ${item.id}`);
         if (item.group === 'needs-match' && item.decision === 'pending') {
-          ctx.out('    Choices: Use this one (rematch) · Keep as a manual rule (manual) · Remove the rule (remove-rule)');
+          const choices: string[] = [];
+          if (item.suggestions?.length) {
+            choices.push('Use this one (rematch)');
+          }
+          choices.push('Keep as a manual rule (manual)', 'Remove the rule (remove-rule)');
+          ctx.out(`    Choices: ${choices.join(' · ')}`);
         }
       }
       return 0;
@@ -257,24 +334,31 @@ export const figmaCommand: Command = async (args, ctx) => {
       }
       const pending = store.readPendingDiff();
       if (itemId && !all) {
-        const target = pending?.items.find(i => i.id === itemId);
-        if (target?.group === 'needs-match') {
-          ctx.err('Needs a match items cannot be accepted. Use `rematch`, `manual`, or `remove-rule`.');
+        if (!pending) throw new FigmaError('No pending Figma re-import diff.');
+        const target = pending.items.find(i => i.id === itemId);
+        if (!target) throw new FigmaError('No matching pending diff items found.');
+        if (target.group === 'needs-match') {
+          const hint = target.suggestions?.length
+            ? 'Use `rematch`, `manual`, or `remove-rule`.'
+            : 'Use `manual` or `remove-rule`.';
+          ctx.err(`Needs a match items cannot be accepted. ${hint}`);
           return 1;
         }
-        if (!await requireHumanConfirmation(ctx, `Accept Figma diff item "${itemId}".`)) {
+        const name = diffItemDisplayName(target, store.readLayers(), store.readTokens());
+        if (!await requireHumanConfirmation(ctx, `Accept Figma change for ${name}?`)) {
           return 1;
         }
         const res = store.decideDiff({ itemId, action: 'accept', role });
-        ctx.out(`Accepted diff item "${itemId}". Remaining items: ${res.remaining}.`);
+        ctx.out(`Accepted Figma change for ${name}. Remaining items: ${res.remaining}.`);
         return 0;
       }
       if (group) {
-        if (!await requireHumanConfirmation(ctx, `Accept Figma diff group "${group}".`)) {
+        const groupLabel = DIFF_GROUP_LABELS[group] ?? group;
+        if (!await requireHumanConfirmation(ctx, `Accept all "${groupLabel}" Figma changes?`)) {
           return 1;
         }
         const res = store.decideDiff({ group, action: 'accept', role });
-        ctx.out(`Accepted group "${group}". Remaining items: ${res.remaining}.`);
+        ctx.out(`Accepted group "${groupLabel}". Remaining items: ${res.remaining}.`);
         return 0;
       }
       if (!pending || !pending.items.length) {
@@ -291,7 +375,7 @@ export const figmaCommand: Command = async (args, ctx) => {
         ctx.out('No acceptable pending Figma diff items.');
         return 0;
       }
-      if (!await requireHumanConfirmation(ctx, `Accept ${acceptable.length} pending Figma diff ${acceptable.length === 1 ? 'item' : 'items'}.`)) {
+      if (!await requireHumanConfirmation(ctx, `Accept ${acceptable.length} pending Figma diff ${acceptable.length === 1 ? 'item' : 'items'}?`)) {
         return 1;
       }
       let remaining = pending.items.length;
@@ -335,10 +419,18 @@ export const figmaCommand: Command = async (args, ctx) => {
         ctx.err(`Usage: ${PRODUCT.command} figma ${sub} <itemId>${sub === 'rematch' ? ' [targetKey] [--swap]' : ''}`);
         return 1;
       }
+      const pending = store.readPendingDiff();
+      if (!pending) throw new FigmaError('No pending Figma re-import diff.');
+      const target = pending.items.find(i => i.id === itemId);
+      if (!target) throw new FigmaError('No matching pending diff items found.');
+      const name = diffItemDisplayName(target, store.readLayers(), store.readTokens());
       if (sub === 'rematch') {
+        if (!targetKey && !(target.suggestions?.length)) {
+          throw new FigmaError('Select a replacement Figma layer or variable.');
+        }
         const confirmed = swap
-          ? await requireHumanConfirmation(ctx, `Swap replacement match onto "${itemId}" (replaces existing binding).`, 'swap')
-          : await requireHumanConfirmation(ctx, `Use replacement match for "${itemId}".`);
+          ? await requireHumanConfirmation(ctx, `Swap replacement match onto ${name} (replaces existing binding)?`, 'swap')
+          : await requireHumanConfirmation(ctx, `Use replacement match for ${name}?`);
         if (!confirmed) return 1;
         const res = store.decideDiff({
           itemId,
@@ -347,18 +439,18 @@ export const figmaCommand: Command = async (args, ctx) => {
           ...(swap ? { confirmSwap: true } : {}),
           role
         });
-        ctx.out(`Used replacement match for "${itemId}". Remaining items: ${res.remaining}.`);
+        ctx.out(`Used replacement match for ${name}. Remaining items: ${res.remaining}.`);
         return 0;
       }
       if (sub === 'manual') {
-        if (!await requireHumanConfirmation(ctx, `Keep "${itemId}" as a manual rule.`)) return 1;
+        if (!await requireHumanConfirmation(ctx, `Keep ${name} as a manual rule?`)) return 1;
         const res = store.decideDiff({ itemId, action: 'manual', role });
-        ctx.out(`Kept "${itemId}" as a manual rule. Remaining items: ${res.remaining}.`);
+        ctx.out(`Kept ${name} as a manual rule. Remaining items: ${res.remaining}.`);
         return 0;
       }
-      if (!await requireHumanConfirmation(ctx, `Remove the rule for "${itemId}" from disk.`, 'remove')) return 1;
+      if (!await requireHumanConfirmation(ctx, `Remove the rule for ${name} from disk?`, 'remove')) return 1;
       const res = store.decideDiff({ itemId, action: 'remove-rule', role });
-      ctx.out(`Removed rule for "${itemId}". Remaining items: ${res.remaining}.`);
+      ctx.out(`Removed rule for ${name}. Remaining items: ${res.remaining}.`);
       return 0;
     }
 
@@ -398,11 +490,16 @@ export const figmaCommand: Command = async (args, ctx) => {
         ctx.err(`Usage: ${PRODUCT.command} figma reject <itemId> --reason <text>`);
         return 1;
       }
-      if (!await requireHumanConfirmation(ctx, `Reject Figma change "${itemId}" and keep local override (${finalReason}).`)) {
+      const pending = store.readPendingDiff();
+      if (!pending) throw new FigmaError('No pending Figma re-import diff.');
+      const target = pending.items.find(i => i.id === itemId);
+      if (!target) throw new FigmaError('No matching pending diff items found.');
+      const name = diffItemDisplayName(target, store.readLayers(), store.readTokens());
+      if (!await requireHumanConfirmation(ctx, `Reject Figma change for ${name} and keep local override (${finalReason})?`)) {
         return 1;
       }
       const res = store.decideDiff({ itemId, action: 'reject', reason: finalReason, role });
-      ctx.out(`Rejected "${itemId}" and recorded local override (${finalReason}). Remaining items: ${res.remaining}.`);
+      ctx.out(`Rejected Figma change for ${name} and recorded local override (${finalReason}). Remaining items: ${res.remaining}.`);
       return 0;
     }
 
@@ -456,11 +553,13 @@ export const figmaCommand: Command = async (args, ctx) => {
         ctx.err(`Usage: ${PRODUCT.command} figma override <ruleFile> --part <part> --property <prop> --value <val> --reason <text>`);
         return 1;
       }
-      if (!await requireHumanConfirmation(ctx, `Save local override on ${ruleFile} (${part} ${property}: ${localValue}).`)) {
+      const mapped = Object.values(store.readLayers().layers).find(l => l.match?.rule === ruleFile);
+      const name = mapped?.label ?? ruleNameFromFile(ruleFile);
+      if (!await requireHumanConfirmation(ctx, `Save local override on ${name} (${part} ${property}: ${localValue})?`)) {
         return 1;
       }
       const ov = store.applyLocalOverride({ ruleFile, part, property, localValue, reason, role });
-      ctx.out(`Saved local override on ${ruleFile} (${ov.part} ${ov.property}: ${ov.localValue} - ${ov.reason}).`);
+      ctx.out(`Saved local override on ${name} (${ov.part} ${ov.property}: ${ov.localValue} - ${ov.reason}).`);
       return 0;
     }
 

@@ -71,14 +71,21 @@ describe('luci figma CLI (v0.8)', () => {
     const fAnswer = fakeContext(dir, { isTTY: true, answers: ['yes'] });
     expect(await run(['figma', 'answer', firstQ.id, waitingOpt.id, '--role', 'Designer'], fAnswer.ctx)).toBe(0);
     expect(fAnswer.text()).toContain(`Answered ${firstQ.id}`);
+    expect(fAnswer.asked[0]).toContain('Stat Card');
+    expect(fAnswer.asked[0]).not.toContain(firstQ.id);
 
     // Re-import with padding change -> diff -> reject (missing reason / non-TTY fail) -> reject with reason -> override
     store.importFrame(makePayload(32), { now: '2026-12-01T11:00:00.000Z' });
     const fDiff = fakeContext(dir);
     expect(await run(['figma', 'diff'], fDiff.ctx)).toBe(0);
     expect(fDiff.text()).toContain('Pending Figma re-import diff');
+    expect(fDiff.text()).toContain('Components changed');
+    expect(fDiff.text()).toContain('Waiting for you');
+    expect(fDiff.text()).not.toContain('(components-changed)');
+    expect(fDiff.text()).not.toContain('[pending]');
 
     const padDiff = store.readPendingDiff()!.items.find(i => i.group === 'components-changed' && i.property === 'padding')!;
+    expect(fDiff.text().split('\n').some(line => line.trim() === `ID: ${padDiff.id}`)).toBe(true);
     const fRejectBad = fakeContext(dir, { isTTY: true, answers: ['yes'] });
     expect(await run(['figma', 'reject', padDiff.id], fRejectBad.ctx)).toBe(1);
 
@@ -88,6 +95,8 @@ describe('luci figma CLI (v0.8)', () => {
     const fRejectOk = fakeContext(dir, { isTTY: true, answers: ['yes'] });
     expect(await run(['figma', 'reject', padDiff.id, '--reason', 'Keep tighter mobile card padding'], fRejectOk.ctx)).toBe(0);
     expect(fRejectOk.text()).toContain('recorded local override');
+    expect(fRejectOk.asked[0]).toContain('Stat Card');
+    expect(fRejectOk.asked[0]).not.toContain(padDiff.id);
 
     // Accept requires TTY + typed confirmation
     const fAcceptNonTty = fakeContext(dir, { isTTY: false, answers: ['yes'] });
@@ -136,18 +145,30 @@ describe('luci figma CLI (v0.8)', () => {
     store.importFrame(orphanPayload, { now: '2026-12-01T11:00:00.000Z' });
     const orphanItem = store.readPendingDiff()!.items.find(i => i.group === 'needs-match')!;
 
-    // Diff shows choices, not accept
+    // Diff shows plain words, ID on its own line, and choices (without Use this one when there is no suggestion)
     const fDiff = fakeContext(dir);
     expect(await run(['figma', 'diff'], fDiff.ctx)).toBe(0);
-    expect(fDiff.text()).toContain('Keep as a manual rule');
+    expect(fDiff.text()).toContain('Needs a match');
+    expect(fDiff.text()).toContain('Waiting for you');
+    expect(fDiff.text()).not.toContain('(needs-match)');
+    expect(fDiff.text()).not.toContain('[pending]');
+    expect(fDiff.text().split('\n').some(line => line.trim() === `ID: ${orphanItem.id}`)).toBe(true);
+    expect(fDiff.text()).toContain('Keep as a manual rule (manual)');
+    if (orphanItem.suggestions?.length) {
+      expect(fDiff.text()).toContain('Use this one (rematch)');
+    } else {
+      expect(fDiff.text()).not.toContain('Use this one (rematch)');
+    }
 
     // Accept rejects needs-match
     const fAcceptOrphan = fakeContext(dir, { isTTY: true, answers: ['yes'] });
     expect(await run(['figma', 'accept', orphanItem.id], fAcceptOrphan.ctx)).toBe(1);
 
-    // Keep as manual rule clears orphan status
+    // Keep as manual rule clears orphan status and prompts with layer name, never raw ID
     const fManual = fakeContext(dir, { isTTY: true, answers: ['yes'] });
     expect(await run(['figma', 'manual', orphanItem.id], fManual.ctx)).toBe(0);
+    expect(fManual.asked[0]).toBe('Keep Stat Card as a manual rule? Type "yes" to confirm: ');
+    expect(fManual.asked[0]).not.toContain(orphanItem.id);
     expect(store.getStatus().orphanedCount).toBe(0);
 
     // Also test remove-rule confirmation ("yes" cancels; "remove" confirms)
@@ -167,7 +188,57 @@ describe('luci figma CLI (v0.8)', () => {
 
     const fConfirmRemove = fakeContext(dir2, { isTTY: true, answers: ['remove'] });
     expect(await run(['figma', 'remove-rule', orphan2.id], fConfirmRemove.ctx)).toBe(0);
+    expect(fConfirmRemove.asked[0]).toBe('Remove the rule for Stat Card from disk? Type "remove" to confirm: ');
+    expect(fConfirmRemove.asked[0]).not.toContain(orphan2.id);
     expect(fs.existsSync(path.join(dir2, '.luci', 'design', 'figma-com.component.stat-card.design.md'))).toBe(false);
+  });
+
+  it('omits Use this one (rematch) when no suggested match exists and names the layer in confirm prompts (Intro Block)', async () => {
+    const dir = tempProject({ 'package.json': JSON.stringify({ name: 'shop' }) });
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+
+    const store = new FigmaStore(dir);
+    store.importFrame({
+      figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '10:1', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } },
+        { id: '30:10', parentId: '10:1', name: 'Intro Block', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 8 } },
+        { id: '30:11', parentId: '30:10', name: 'Headline', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } }
+      ],
+      variables: []
+    }, {
+      codeCandidates: [{ name: 'IntroBlock', file: 'src/IntroBlock.tsx' }],
+      now: '2026-12-01T10:00:00.000Z'
+    });
+
+    // Re-import with the Intro Block layer removed completely (no candidate layers left in frame)
+    store.importFrame({
+      figma: { fileKey: FILE_KEY, frameNodeId: '10:1', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '10:1', name: 'Metrics Frame', type: 'FRAME', layout: { mode: 'HORIZONTAL', gap: 24 } }
+      ],
+      variables: []
+    }, { now: '2026-12-01T11:00:00.000Z' });
+
+    const orphan = store.readPendingDiff()!.items.find(i => i.group === 'needs-match')!;
+    expect(orphan.suggestions ?? []).toHaveLength(0);
+
+    const fDiff = fakeContext(dir);
+    expect(await run(['figma', 'diff'], fDiff.ctx)).toBe(0);
+    const out = fDiff.text();
+    expect(out).toContain('Needs a match');
+    expect(out).toContain('Waiting for you');
+    expect(out).not.toContain('(needs-match)');
+    expect(out).not.toContain('[pending]');
+    expect(out).not.toContain('Use this one (rematch)');
+    expect(out).toContain('Keep as a manual rule (manual) · Remove the rule (remove-rule)');
+    expect(out.split('\n').some(line => line.trim() === `ID: ${orphan.id}`)).toBe(true);
+
+    const fManual = fakeContext(dir, { isTTY: true, answers: ['yes'] });
+    expect(await run(['figma', 'manual', orphan.id], fManual.ctx)).toBe(0);
+    expect(fManual.asked[0]).toBe('Keep Intro Block as a manual rule? Type "yes" to confirm: ');
   });
 
   it('requires --swap + typed swap confirmation when rematching onto an already-mapped layer', async () => {
