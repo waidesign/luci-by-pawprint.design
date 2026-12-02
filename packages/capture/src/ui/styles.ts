@@ -695,7 +695,7 @@ export const ON_SPEC_CSS = `
   background: var(--luci-color-surface-sunken);
   border-radius: var(--luci-radius-md);
 }
-.os-inline-box input:not([type="radio"]):not([type="checkbox"]) {
+:is(.os-inline-box, .confirm-card) input:not([type="radio"]):not([type="checkbox"]) {
   width: 100%;
   box-sizing: border-box;
   padding: 6px var(--luci-space-8);

@@ -1183,7 +1183,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
 
         {isEditingThis && activeAction?.kind === 'update' && comp.ruleFile && (
           meta?.origin === 'figma' ? (
-            <div class="os-inline-box" data-part="figma-update-dialog">
+            <div class="confirm-card" data-part="figma-update-dialog">
               <p class="os-sub">This rule comes from Figma. Update it in Figma, then re-import.</p>
               {!overrideMode ? (
                 <div class="os-actions">

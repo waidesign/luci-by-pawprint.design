@@ -123,17 +123,44 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       expect(savedLayer?.match?.code?.selector).not.toContain('nth-of-type');
       expect(savedLayer?.match?.code?.selector).not.toContain('h2');
 
-      // 1. Update rule on Drift opens Figma dialog cleanly (unconditional, no conditional skip)
+      // 1. Update rule on Drift opens Figma dialog cleanly in the inset confirm card (choice + reason form)
       await page.locator('[data-tab="on-spec"]').click();
       await page.locator('[data-part="on-spec-row"]').first().waitFor();
       expect(await page.locator('[data-part="on-spec-row"]').first().textContent()).toContain('Imported from Figma');
       const driftBtn = page.locator('[data-action="update-rule-open"]').first();
       await driftBtn.waitFor();
       await driftBtn.click();
-      const modalText = await page.locator('[data-part="figma-update-dialog"]').textContent();
+      const figmaDialog = page.locator('[data-part="figma-update-dialog"]');
+      expect(await figmaDialog.getAttribute('class')).toContain('confirm-card');
+      const modalText = await figmaDialog.textContent();
       expect(modalText).toContain('This rule comes from Figma. Update it in Figma, then re-import.');
       expect(modalText).toContain('Copy Figma link');
       expect(modalText).toContain('Keep local override');
+
+      // Choice and reason form stay inside the same inset confirm card (distinct from .os-row in dark mode, no border)
+      const checkConfirmCardInset = async () => page.evaluate(() => {
+        const root = document.querySelector('luci-on-spec')?.shadowRoot;
+        const themeEl = root?.querySelector('.luci-theme') as HTMLElement | null;
+        const row = root?.querySelector('[data-part="on-spec-row"]') as HTMLElement | null;
+        const card = root?.querySelector('[data-part="figma-update-dialog"]') as HTMLElement | null;
+        if (!themeEl || !row || !card) throw new Error('Missing figma-update-dialog');
+        const prevTheme = themeEl.getAttribute('data-theme') ?? 'system';
+        themeEl.setAttribute('data-theme', 'dark');
+        const rowBg = getComputedStyle(row).backgroundColor;
+        const cardStyle = getComputedStyle(card);
+        const cardBg = cardStyle.backgroundColor;
+        const borderNone = cardStyle.borderTopStyle === 'none' && cardStyle.borderTopWidth === '0px';
+        themeEl.setAttribute('data-theme', prevTheme);
+        return { differsFromRow: cardBg !== rowBg, borderNone };
+      });
+      expect(await checkConfirmCardInset()).toEqual({ differsFromRow: true, borderNone: true });
+
+      await figmaDialog.locator('[data-action="keep-local-override-open"]').click();
+      await figmaDialog.locator('[data-part="local-override-reason-input"]').waitFor();
+      expect(await figmaDialog.getAttribute('class')).toContain('confirm-card');
+      expect(await figmaDialog.textContent()).toContain('This rule comes from Figma. Update it in Figma, then re-import.');
+      expect(await checkConfirmCardInset()).toEqual({ differsFromRow: true, borderNone: true });
+      await figmaDialog.locator('button:has-text("Cancel")').click();
 
       // 2. Re-import with renamed layer label + padding change -> Renamed group + Reject with required reason
       store.importFrame(makePayload(32, 'Primary Action'), { now: '2026-12-01T11:00:00.000Z', role: 'Designer' });
