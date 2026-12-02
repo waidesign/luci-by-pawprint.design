@@ -267,6 +267,26 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       await page.waitForTimeout(200);
       expect(readOnSpecConfig(dir)).toEqual({ blockDone: true, hoverBadge: true });
       expect(installedAgentHooks(dir)).toEqual(['claude', 'cursor']);
+      expect(await page.locator('[data-part="on-spec-gate-claim"]').innerText()).toBe('Enforced in Claude Code, best effort elsewhere.');
+
+      // Claim line shows "Best effort in Cursor." when only Cursor hook is installed
+      await page.route('**/spec/settings', async route => {
+        if (route.request().method() === 'GET') {
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ blockDone: true, hoverBadge: true, hooks: ['cursor'], hookFiles: ['.claude/settings.json', '.cursor/hooks.json'] })
+          });
+          return;
+        }
+        await route.continue();
+      });
+      await page.locator('button.menu-btn').click();
+      await page.locator('[data-part="on-spec-settings"]').waitFor({ state: 'detached' });
+      await page.locator('button.menu-btn').click();
+      await page.locator('[data-part="on-spec-settings"]').waitFor();
+      expect(await page.locator('[data-part="on-spec-gate-claim"]').innerText()).toBe('Best effort in Cursor.');
+      await page.unroute('**/spec/settings');
 
       // When server sends no hookFiles, confirm card refuses to turn on and shows fallback message
       await page.route('**/spec/settings', async route => {

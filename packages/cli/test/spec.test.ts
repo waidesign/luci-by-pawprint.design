@@ -42,7 +42,8 @@ describe('luci spec', () => {
     const st = fakeContext(dir);
     expect(await run(['spec', 'status'], st.ctx)).toBe(0);
     expect(st.text()).toContain('1/1 on spec');
-    expect(st.text()).toContain('Enforced in Claude Code, best effort elsewhere.');
+    expect(st.text()).toContain('hooks: none');
+    expect(st.text()).not.toContain('Enforced in Claude Code, best effort elsewhere.');
 
     const rep = fakeContext(dir);
     expect(await run(['spec', 'report'], rep.ctx)).toBe(0);
@@ -62,6 +63,10 @@ describe('luci spec', () => {
     expect(installedAgentHooks(dir)).toEqual([]);
     await run(['init', '--yes', '--hooks'], fakeContext(dir).ctx);
     expect(installedAgentHooks(dir)).toEqual(['claude', 'cursor']);
+    const stInstalled = fakeContext(dir);
+    expect(await run(['spec', 'status'], stInstalled.ctx)).toBe(0);
+    expect(stInstalled.text()).toContain('hooks: Claude Code, Cursor');
+    expect(stInstalled.text()).toContain('Enforced in Claude Code, best effort elsewhere.');
 
     new SpecStore(dir).saveVerdicts({
       components: [
@@ -116,8 +121,16 @@ describe('luci spec', () => {
     expect(await run(['spec', 'gate', '--remove'], fakeContext(dir).ctx)).toBe(0);
     expect(installedAgentHooks(dir)).toEqual([]);
     expect(readOnSpecConfig(dir).blockDone).toBe(false);
-    expect(await run(['spec', 'gate', '--install', '--agent', 'codex'], fakeContext(dir).ctx)).toBe(0);
+    const codexInstall = fakeContext(dir);
+    expect(await run(['spec', 'gate', '--install', '--agent', 'codex'], codexInstall.ctx)).toBe(0);
+    expect(codexInstall.text()).toContain('Best effort in Codex.');
+    expect(codexInstall.text()).not.toContain('Enforced in Claude Code');
     expect(installedAgentHooks(dir)).toEqual(['codex']);
+    const stCodex = fakeContext(dir);
+    expect(await run(['spec', 'status'], stCodex.ctx)).toBe(0);
+    expect(stCodex.text()).toContain('hooks: Codex');
+    expect(stCodex.text()).toContain('Best effort in Codex.');
+    expect(stCodex.text()).not.toContain('Enforced in Claude Code');
 
     // Commented/malformed settings file is left untouched and error is reported
     fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });

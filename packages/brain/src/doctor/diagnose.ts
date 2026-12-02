@@ -20,6 +20,7 @@ import {
   type AgentId
 } from '@luci-dev/format';
 import { SkillRegistry, missingSkillWarnings, projectSkillSet, readLock, type SkillSource } from '@luci-dev/skills';
+import { formatGateAgents } from '@luci-dev/format/capture';
 import { configureAgent, projectAgents } from '../agents/agentFiles.js';
 import { hasCodeFiles, mapFreshness } from '../codemap/codeMap.js';
 import { readAllPackageRules, readPackageRules, readProjectGoal, readProjectRules } from '../context/projectContext.js';
@@ -308,11 +309,11 @@ async function projectChecks(
     add(
       'warn',
       'Agent hooks',
-      `${hooks.installed.length ? `${hooks.installed.join(', ')} installed; ` : ''}couldn't read ${hooks.unparseable.map(u => u.file).join(', ')}`,
+      `${hooks.installed.length ? `${formatGateAgents(hooks.installed)} installed; ` : ''}couldn't read ${hooks.unparseable.map(u => u.file).join(', ')}`,
       hooks.unparseable[0]!.error
     );
   } else if (hooks.installed.length > 0) {
-    add('ok', 'Agent hooks', `${hooks.installed.join(', ')} (remove Luci's only: ${run('doctor --remove-hooks')})`);
+    add('ok', 'Agent hooks', `${formatGateAgents(hooks.installed)} (remove Luci's only: ${run('doctor --remove-hooks')})`);
   } else if (gateExplicitlyOn) {
     add(
       'warn',

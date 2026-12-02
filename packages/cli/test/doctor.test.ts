@@ -241,7 +241,8 @@ describe('every problem has a fix', () => {
     expect(await run(['doctor'], doc.ctx)).toBe(0);
     const hookLines = doc.out.filter(line => line.includes('Agent hooks:'));
     expect(hookLines).toHaveLength(1);
-    expect(hookLines[0]).toContain('[ok]   Agent hooks: claude, cursor');
+    expect(hookLines[0]).toContain('[ok]   Agent hooks: Claude Code, Cursor');
+    expect(hookLines[0]).not.toContain('claude, cursor');
     expect(hookLines[0]).toContain('luci doctor --remove-hooks');
 
     const rem = fakeContext(dir);

@@ -6,6 +6,8 @@ import {
   SPEC_STATES,
   evaluateSpecVerdict,
   formatAgentSummaryLine,
+  formatGateAgents,
+  formatGateClaim,
   formatSpecReport,
   formatSpecSummary,
   getRuleChallengeStatus,
@@ -56,6 +58,11 @@ describe('On spec verdicts ("prefer No rule over a wrong verdict")', () => {
     });
     expect(SPEC_MATCHES_PHRASE).toBe('Matches your rules');
     expect(SPEC_GATE_CLAIM).toBe('Enforced in Claude Code, best effort elsewhere.');
+    expect(formatGateAgents(['claude', 'cursor', 'codex'])).toBe('Claude Code, Cursor, Codex');
+    expect(formatGateClaim(['claude', 'cursor'])).toBe('Enforced in Claude Code, best effort elsewhere.');
+    expect(formatGateClaim(['cursor'])).toBe('Best effort in Cursor.');
+    expect(formatGateClaim(['cursor', 'codex'])).toBe('Best effort in Cursor, Codex.');
+    expect(formatGateClaim([])).toBe('');
     expect(isVerifiedOnSpec({ state: 'on-spec' })).toBe(true);
     expect(isVerifiedOnSpec({ state: 'drift' })).toBe(false);
     expect(isVerifiedOnSpec({ state: 'excused' })).toBe(false);

@@ -2,7 +2,7 @@ import { h } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { Icon, IconCopy, IconReset, IconSuccess, PALETTE, RepoButton, Select } from '@luci-dev/ui';
 import { DETAIL_LEVELS, REVIEWER_ROLES, type DetailLevel, type ReviewerRole } from '@luci-dev/format/feedback';
-import { SPEC_GATE_CLAIM, type CaptureSettings, type OnSpecConfig, type StyleSetting } from '@luci-dev/format/capture';
+import { formatGateClaim, type CaptureSettings, type OnSpecConfig, type StyleSetting } from '@luci-dev/format/capture';
 import { AppearanceControls, type UiPrefs } from './theme.js';
 import { ButtonSpinner } from './loading.js';
 import { TOOLS } from './tools.js';
@@ -664,7 +664,10 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
               {gateHookErrors.map(err => (
                 <p class="error" data-part="on-spec-gate-error" style={{ margin: 0 }}>{err}</p>
               ))}
-              <span class="dim">{SPEC_GATE_CLAIM}</span>
+              {(() => {
+                const claim = formatGateClaim(specCfg.hooks ?? []);
+                return claim ? <span class="dim" data-part="on-spec-gate-claim">{claim}</span> : null;
+              })()}
             </div>
             <div class="stack" data-part="on-spec-hover-badge-toggle">
               <span class="dim">Show On spec badge on hover</span>

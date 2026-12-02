@@ -1,6 +1,7 @@
 import { AGENT_FILES, AGENT_NAMES, PRODUCT, type AgentId } from '@luci-dev/format';
-import { SPEC_GATE_CLAIM } from '@luci-dev/format/capture';
+import { formatGateAgents, formatGateClaim, gateAgentLabel } from '@luci-dev/format/capture';
 import {
+  GATE_HOOK_FILES,
   GLOBAL_INSTALL_TIP,
   WINDOWS_POWERSHELL_TIP,
   initProject,
@@ -9,7 +10,9 @@ import {
   isLuciOnPath,
   partitionTargetHookFiles,
   readBrainJsonObject,
-  writeOnSpecConfig
+  toGateAgent,
+  writeOnSpecConfig,
+  type GateAgent
 } from '@luci-dev/brain';
 import { SkillRegistry } from '@luci-dev/skills';
 import { isHelp, parseFlags, type Command } from '../context.js';
@@ -118,9 +121,12 @@ export const initCommand: Command = async (rawArgs, ctx) => {
   if (dryRun) {
     const { writable, unparseable } = partitionTargetHookFiles(report.projectPath, configuredAgents);
     if (writable.length > 0 || unparseable.length > 0) {
+      const writableSet = new Set(writable);
+      const writableAgents = [...new Set(configuredAgents.map(toGateAgent).filter((a): a is GateAgent => a !== null && writableSet.has(GATE_HOOK_FILES[a])))];
+      const claim = formatGateClaim(writableAgents);
       if (interactive || flags.has('--hooks')) {
         if (writable.length > 0) {
-          ctx.out(`\nOn spec gate (dry run): would install stop hooks in ${writable.join(', ')} (${SPEC_GATE_CLAIM})`);
+          ctx.out(`\nOn spec gate (dry run): would install stop hooks in ${writable.join(', ')}${claim ? ` (${claim})` : ''}`);
         }
       } else if (writable.length > 0) {
         ctx.out(`\nOn spec gate (dry run): hooks not added without --hooks (would change: ${writable.join(', ')})`);
@@ -156,9 +162,11 @@ export const initCommand: Command = async (rawArgs, ctx) => {
       const hasAnyHooks = okResults.length > 0 || installedAgentHooks(report.projectPath).length > 0;
       writeOnSpecConfig(report.projectPath, { blockDone: hasAnyHooks });
       if (okResults.length > 0) {
-        ctx.out(`\nOn spec gate: enabled for ${okResults.map(r => r.agent).join(', ')} (${SPEC_GATE_CLAIM}). Hook files: ${okResults.map(r => r.file).join(', ')}. Change any time: ${PRODUCT.command} spec gate --off`);
+        const okAgents = okResults.map(r => r.agent);
+        const claim = formatGateClaim(okAgents);
+        ctx.out(`\nOn spec gate: enabled for ${formatGateAgents(okAgents)}.${claim ? ` ${claim}` : ''} Hook files: ${okResults.map(r => r.file).join(', ')}. Change any time: ${PRODUCT.command} spec gate --off`);
         for (const r of okResults) {
-          if (r.note) ctx.out(`  Note (${r.agent}): ${r.note}`);
+          if (r.note) ctx.out(`  Note (${gateAgentLabel(r.agent)}): ${r.note}`);
         }
       } else {
         ctx.out('\nOn spec gate: no agent hooks were added.');

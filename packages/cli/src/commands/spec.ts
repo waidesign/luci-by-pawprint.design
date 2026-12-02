@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PRODUCT } from '@luci-dev/format';
 import {
-  SPEC_GATE_CLAIM,
+  formatGateAgents,
+  formatGateClaim,
   formatSpecSummary
 } from '@luci-dev/format/capture';
 import { REVIEWER_ROLES, type ReviewerRole } from '@luci-dev/format/feedback';
@@ -102,8 +103,9 @@ export const specCommand: Command = async (args, ctx) => {
     const state = new SpecStore(root).readState();
     const config = readOnSpecConfig(root);
     const hooks = installedAgentHooks(root);
+    const claim = formatGateClaim(hooks);
     ctx.out(formatSpecSummary(state.components));
-    ctx.out(`Agent gate: ${config.blockDone ? 'on' : 'off'} (hooks: ${hooks.length ? hooks.join(', ') : 'none'}). ${SPEC_GATE_CLAIM}`);
+    ctx.out(`Agent gate: ${config.blockDone ? 'on' : 'off'} (hooks: ${hooks.length ? formatGateAgents(hooks) : 'none'}).${claim ? ` ${claim}` : ''}`);
     return 0;
   }
 
@@ -155,7 +157,9 @@ export const specCommand: Command = async (args, ctx) => {
       const hasAnyHooks = okResults.length > 0 || installedAgentHooks(root).length > 0;
       writeOnSpecConfig(root, { blockDone: hasAnyHooks });
       if (okResults.length > 0) {
-        ctx.out(`On spec gate: enabled for ${okResults.map(r => r.agent).join(', ')} (${SPEC_GATE_CLAIM}).`);
+        const okAgents = okResults.map(r => r.agent);
+        const claim = formatGateClaim(okAgents);
+        ctx.out(`On spec gate: enabled for ${formatGateAgents(okAgents)}.${claim ? ` ${claim}` : ''}`);
         for (const r of okResults) {
           ctx.out(`  ${r.action === 'unchanged' ? '=' : '+'} ${r.file}${r.note ? `: ${r.note}` : ''}`);
         }
@@ -184,7 +188,8 @@ export const specCommand: Command = async (args, ctx) => {
       const okResults = installed.results.filter(r => r.action !== 'error');
       const errResults = installed.results.filter(r => r.action === 'error');
       if (okResults.length > 0) {
-        ctx.out(`Installed On spec gate hooks (${SPEC_GATE_CLAIM}):`);
+        const claim = formatGateClaim(okResults.map(r => r.agent));
+        ctx.out(`Installed On spec gate hooks${claim ? ` (${claim})` : ''}:`);
         for (const r of okResults) {
           ctx.out(`  ${r.action === 'unchanged' ? '=' : '+'} ${r.file} (${r.action})${r.note ? `: ${r.note}` : ''}`);
         }
@@ -228,8 +233,9 @@ export const specCommand: Command = async (args, ctx) => {
     // Direct CLI invocation (`luci spec gate`): always print clear human-readable gate state
     const config = readOnSpecConfig(root);
     const hooks = installedAgentHooks(root);
+    const claim = formatGateClaim(hooks);
     const state = new SpecStore(root).readState();
-    ctx.out(`On spec gate: ${config.blockDone ? 'on' : 'off'} (hooks: ${hooks.length ? hooks.join(', ') : 'none'}). ${SPEC_GATE_CLAIM}`);
+    ctx.out(`On spec gate: ${config.blockDone ? 'on' : 'off'} (hooks: ${hooks.length ? formatGateAgents(hooks) : 'none'}).${claim ? ` ${claim}` : ''}`);
     if (outcome.blocked) {
       if (outcome.stderr) ctx.err(outcome.stderr.trimEnd());
       return outcome.exitCode;

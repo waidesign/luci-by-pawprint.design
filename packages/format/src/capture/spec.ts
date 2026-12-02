@@ -24,6 +24,25 @@ export const SPEC_STATE_LABELS: Record<SpecStateKind, string> = {
 
 export const SPEC_MATCHES_PHRASE = 'Matches your rules';
 export const SPEC_GATE_CLAIM = 'Enforced in Claude Code, best effort elsewhere.';
+export const GATE_AGENT_LABELS = {
+  claude: 'Claude Code',
+  cursor: 'Cursor',
+  codex: 'Codex'
+} as const;
+
+export function gateAgentLabel(agent: string): string {
+  return (GATE_AGENT_LABELS as Record<string, string>)[agent] ?? agent;
+}
+
+export function formatGateAgents(agents: readonly string[]): string {
+  return agents.map(gateAgentLabel).join(', ');
+}
+
+export function formatGateClaim(agents: readonly string[]): string {
+  if (agents.includes('claude')) return SPEC_GATE_CLAIM;
+  if (agents.length === 0) return '';
+  return `Best effort in ${formatGateAgents(agents)}.`;
+}
 export const DEFAULT_SPEC_WIDTHS = [375, 1440] as const;
 export const MAX_AUTO_FIX_ROUNDS = 2;
 

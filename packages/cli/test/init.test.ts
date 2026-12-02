@@ -72,7 +72,9 @@ describe('luci init', () => {
     const f = fakeContext(dir, { isTTY: true });
     expect(await run(['init', '--yes', '--hooks'], f.ctx)).toBe(1);
     expect(f.errors()).toContain("Couldn't read .claude/settings.json, so Luci didn't change it.");
-    expect(f.text()).toContain('On spec gate: enabled for cursor');
+    expect(f.text()).toContain('On spec gate: enabled for Cursor. Best effort in Cursor.');
+    expect(f.text()).not.toContain('Enforced in Claude Code');
+    expect(f.text()).not.toContain('enabled for Claude Code');
     expect(f.text()).not.toContain('enabled for claude');
     expect(f.text()).toContain('Hook files: .cursor/hooks.json.');
     expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe(rawCommented);

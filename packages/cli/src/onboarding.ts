@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { MEMORY_FILES, PRODUCT, PROJECT_GOAL_HEADING, PROJECT_RULES_HEADING, appendToSection, setSection, type AgentId, type SkillPack } from '@luci-dev/format';
+import { formatGateAgents, formatGateClaim, gateAgentLabel } from '@luci-dev/format/capture';
 import { detectProject, installAgentHooks, installedAgentHooks, memoryDir, partitionTargetHookFiles, projectAgents, readBrainJsonObject, writeOnSpecConfig } from '@luci-dev/brain';
 import { SkillDiscovery, addPack, detectPacks, explainMatch, loadPacks, packSkills, readLock, selectSkills, writeCatalog, type SkillSource } from '@luci-dev/skills';
 
@@ -194,11 +195,12 @@ export async function runOnboarding(options: OnboardingOptions): Promise<Onboard
     onSpecBlockDone = okResults.length > 0 || installedAgentHooks(projectDir).length > 0;
     if (okResults.length > 0) {
       const files = okResults.map(r => r.file).join(', ');
-      const okAgents = okResults.map(r => r.agent).join(', ');
+      const okAgents = okResults.map(r => r.agent);
+      const claim = formatGateClaim(okAgents);
       written.push(`On spec gate (${files})`);
-      log(`    Enabled for ${okAgents}. Hook files: ${files}. Change any time in Dev Settings or \`${PRODUCT.command} spec gate --off\`.`);
+      log(`    Enabled for ${formatGateAgents(okAgents)}.${claim ? ` ${claim}` : ''} Hook files: ${files}. Change any time in Dev Settings or \`${PRODUCT.command} spec gate --off\`.`);
       for (const r of okResults) {
-        if (r.note) log(`    Note (${r.agent}): ${r.note}`);
+        if (r.note) log(`    Note (${gateAgentLabel(r.agent)}): ${r.note}`);
       }
     } else {
       log('    No agent hooks were added.');
