@@ -221,4 +221,25 @@ describe('luci figma CLI (v0.8)', () => {
     expect(await run(['figma', 'rematch', orphan.id, targetKey, '--swap'], fOk.ctx)).toBe(0);
     expect(store.getStatus().orphanedCount).toBe(0);
   });
+
+  it('prints auto-accepted summary on `luci figma diff` when nothing is waiting', async () => {
+    const dir = tempProject({ 'package.json': JSON.stringify({ name: 'shop' }) });
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+
+    const store = new FigmaStore(dir);
+    store.importFrame(makePayload(24), {
+      codeCandidates: [{ name: 'StatCard', file: 'src/StatCard.tsx' }],
+      now: '2026-12-01T10:00:00.000Z'
+    });
+
+    // Rename layer in Figma with no other changes -> auto-accepted item only
+    const renamedPayload = makePayload(24);
+    renamedPayload.nodes[1]!.name = 'Metric Tile';
+    store.importFrame(renamedPayload, { now: '2026-12-01T11:00:00.000Z' });
+
+    const fDiff = fakeContext(dir);
+    expect(await run(['figma', 'diff'], fDiff.ctx)).toBe(0);
+    expect(fDiff.text()).toContain('Nothing waiting. Last import: 1 accepted automatically.');
+    expect(fDiff.text()).not.toContain('Pending Figma re-import diff');
+  });
 });

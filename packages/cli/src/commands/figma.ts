@@ -194,7 +194,12 @@ export const figmaCommand: Command = async (args, ctx) => {
         return 0;
       }
       const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-      ctx.out(`Pending Figma re-import diff (${pending.snapshot.frameLabel}, ${plural(pending.items.length, 'item')}):`);
+      const allAutoAccepted = pending.items.every(i => i.decision === 'accepted');
+      if (allAutoAccepted) {
+        ctx.out(`Nothing waiting. Last import: ${pending.items.length} accepted automatically.`);
+      } else {
+        ctx.out(`Pending Figma re-import diff (${pending.snapshot.frameLabel}, ${plural(pending.items.length, 'item')}):`);
+      }
       ctx.out(formatFigmaDiffSummary(pending.items));
       for (const item of pending.items) {
         const change = item.before !== undefined && item.after !== undefined

@@ -129,6 +129,18 @@ const GROUP_LABELS: Readonly<Record<FigmaDiffGroup, string>> = {
   'local-overrides': 'Local overrides'
 };
 
+const DECISION_LABELS: Readonly<Record<Exclude<FigmaDiffItem['decision'], 'pending'>, string>> = {
+  accepted: 'Accepted',
+  rejected: 'Rejected',
+  'kept-override': 'Kept override',
+  'used-figma': 'Used Figma',
+  rematched: 'Rematched',
+  removed: 'Removed',
+  manual: 'Manual rule',
+  restored: 'Restored',
+  'kept-removed': 'Kept removed'
+};
+
 function StatusLabel({ status }: { status: FigmaLayerStatus }) {
   if (status === 'orphaned') {
     return (
@@ -482,7 +494,7 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
                     <div class="os-row-top">
                       <strong>{item.title}</strong>
                       {item.decision !== 'pending' && (
-                        <span class="fg-chip">{item.decision}</span>
+                        <span class="fg-chip">{DECISION_LABELS[item.decision] ?? item.decision}</span>
                       )}
                     </div>
                     <p class="os-sub">{item.detail}</p>

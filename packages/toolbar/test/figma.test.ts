@@ -966,10 +966,64 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       await backGroup.waitFor();
       const text = await backGroup.textContent();
       expect(text).toContain('Back in Figma: Plan Card (same Figma ID)');
-      expect(await backGroup.locator('.fg-chip').textContent()).toBe('accepted');
+      expect(await backGroup.locator('.fg-chip').textContent()).toBe('Accepted');
+
+      // Decided diff chips render plain words ("Kept removed", "Restored", "Accepted"), never raw stored values
+      store.importFrame(basePayload, { now: '2026-12-01T12:00:00.000Z', role: 'Designer' });
+      const currentPending = {
+        version: 1 as const,
+        fileKey: FILE_KEY,
+        frameNodeId: '10:1',
+        importedAt: '2026-12-01T12:05:00.000Z',
+        snapshot: {
+          version: 1 as const,
+          fileKey: FILE_KEY,
+          frameNodeId: '10:1',
+          fileLabel: 'Sample UI',
+          frameLabel: 'Hero Section',
+          importedAt: '2026-12-01T12:05:00.000Z',
+          payload: basePayload
+        },
+        items: [
+          {
+            id: 'diff:removed-1',
+            group: 'removed-in-luci' as const,
+            title: 'Removed in Luci: Plan Card',
+            detail: 'Kept removed',
+            targetKey: 'figma-com.component.plan-card.design.md',
+            decision: 'kept-removed' as const
+          },
+          {
+            id: 'diff:removed-2',
+            group: 'removed-in-luci' as const,
+            title: 'Removed in Luci: Badge',
+            detail: 'Restored',
+            targetKey: 'figma-com.component.badge.design.md',
+            decision: 'restored' as const
+          },
+          {
+            id: 'diff:comp:pending',
+            group: 'components-changed' as const,
+            title: 'Plan Card padding 24px -> 32px',
+            detail: '1 component affected.',
+            targetKey: `node:${FILE_KEY}:10:10`,
+            before: '24px',
+            after: '32px',
+            decision: 'pending' as const
+          }
+        ]
+      };
+      store.writePendingDiff(currentPending);
+      await page.reload();
+      await page.locator('[data-part="on-spec-pill"]').click();
+      await page.locator('[data-tab="figma"]').click();
+      const removedGroup = page.locator('[data-group="removed-in-luci"]');
+      await removedGroup.waitFor();
+      const chipTexts = await removedGroup.locator('.fg-chip').allTextContents();
+      expect(chipTexts).toEqual(['Kept removed', 'Restored']);
 
       // Next clean import clears it
-      store.importFrame(basePayload, { now: '2026-12-01T12:00:00.000Z', role: 'Designer' });
+      store.importFrame(basePayload, { now: '2026-12-01T12:10:00.000Z', role: 'Designer' });
       await page.reload();
       await page.locator('[data-part="on-spec-pill"]').click();
       await page.locator('[data-tab="figma"]').click();
