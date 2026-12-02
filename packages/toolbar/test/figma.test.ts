@@ -968,7 +968,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       expect(text).toContain('Back in Figma: Plan Card (same Figma ID)');
       expect(await backGroup.locator('.fg-chip').textContent()).toBe('Accepted');
 
-      // Decided diff chips render plain words ("Kept removed", "Restored", "Accepted"), never raw stored values
+      // Decided diff chips render plain words matching buttons, never raw stored values
       store.importFrame(basePayload, { now: '2026-12-01T12:00:00.000Z', role: 'Designer' });
       const currentPending = {
         version: 1 as const,
@@ -1002,6 +1002,56 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
             decision: 'restored' as const
           },
           {
+            id: 'diff:ov-1',
+            group: 'local-overrides' as const,
+            title: 'Local override on Plan Card',
+            detail: 'Figma value used',
+            targetKey: `node:${FILE_KEY}:10:10`,
+            decision: 'used-figma' as const
+          },
+          {
+            id: 'diff:ov-2',
+            group: 'local-overrides' as const,
+            title: 'Local override on Badge',
+            detail: 'Local override kept',
+            targetKey: `node:${FILE_KEY}:10:11`,
+            decision: 'kept-override' as const
+          },
+          {
+            id: 'diff:nm-1',
+            group: 'needs-match' as const,
+            title: 'Needs a match: Manual Box',
+            detail: 'Kept as manual rule',
+            targetKey: `node:${FILE_KEY}:10:12`,
+            decision: 'manual' as const
+          },
+          {
+            id: 'diff:nm-2',
+            group: 'needs-match' as const,
+            title: 'Needs a match: Removed Box',
+            detail: 'Rule removed',
+            targetKey: `node:${FILE_KEY}:10:13`,
+            decision: 'removed' as const
+          },
+          {
+            id: 'diff:nm-3',
+            group: 'needs-match' as const,
+            title: 'Needs a match: Rematched Box',
+            detail: 'Matched again',
+            targetKey: `node:${FILE_KEY}:10:14`,
+            decision: 'rematched' as const
+          },
+          {
+            id: 'diff:comp:rejected',
+            group: 'components-changed' as const,
+            title: 'Badge gap 8px -> 12px',
+            detail: '1 component affected.',
+            targetKey: `node:${FILE_KEY}:10:15`,
+            before: '8px',
+            after: '12px',
+            decision: 'rejected' as const
+          },
+          {
             id: 'diff:comp:pending',
             group: 'components-changed' as const,
             title: 'Plan Card padding 24px -> 32px',
@@ -1017,10 +1067,11 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       await page.reload();
       await page.locator('[data-part="on-spec-pill"]').click();
       await page.locator('[data-tab="figma"]').click();
-      const removedGroup = page.locator('[data-group="removed-in-luci"]');
-      await removedGroup.waitFor();
-      const chipTexts = await removedGroup.locator('.fg-chip').allTextContents();
-      expect(chipTexts).toEqual(['Kept removed', 'Restored']);
+      await page.locator('[data-group="removed-in-luci"]').waitFor();
+      expect(await page.locator('[data-group="removed-in-luci"] .fg-chip').allTextContents()).toEqual(['Kept removed', 'Restored']);
+      expect(await page.locator('[data-group="local-overrides"] .fg-chip').allTextContents()).toEqual(['Figma value used', 'Local override kept']);
+      expect(await page.locator('[data-group="needs-match"] .fg-chip').allTextContents()).toEqual(['Kept as manual rule', 'Rule removed', 'Matched again']);
+      expect(await page.locator('[data-group="components-changed"] .fg-chip').allTextContents()).toEqual(['Rejected']);
 
       // Next clean import clears it
       store.importFrame(basePayload, { now: '2026-12-01T12:10:00.000Z', role: 'Designer' });

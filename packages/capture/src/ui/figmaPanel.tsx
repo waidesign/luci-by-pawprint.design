@@ -132,11 +132,11 @@ const GROUP_LABELS: Readonly<Record<FigmaDiffGroup, string>> = {
 const DECISION_LABELS: Readonly<Record<Exclude<FigmaDiffItem['decision'], 'pending'>, string>> = {
   accepted: 'Accepted',
   rejected: 'Rejected',
-  'kept-override': 'Kept override',
-  'used-figma': 'Used Figma',
-  rematched: 'Rematched',
-  removed: 'Removed',
-  manual: 'Manual rule',
+  'kept-override': 'Local override kept',
+  'used-figma': 'Figma value used',
+  rematched: 'Matched again',
+  removed: 'Rule removed',
+  manual: 'Kept as manual rule',
   restored: 'Restored',
   'kept-removed': 'Kept removed'
 };
