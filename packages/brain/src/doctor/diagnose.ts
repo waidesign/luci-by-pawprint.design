@@ -24,6 +24,7 @@ import { configureAgent, projectAgents } from '../agents/agentFiles.js';
 import { hasCodeFiles, mapFreshness } from '../codemap/codeMap.js';
 import { readAllPackageRules, readPackageRules, readProjectGoal, readProjectRules } from '../context/projectContext.js';
 import { detectProject, type WorkspacePackage } from '../detect/detector.js';
+import { inspectAgentHooks } from '../hooks/agentGate.js';
 import { TEMPLATES_DIR, findProjectRoot, memoryDir, memoryPath, readBrainJson } from '../layout/brainLayout.js';
 import { detectProjectRuleConflicts } from '../memory/conflicts.js';
 import { DEFAULT_BRAIN_DIR, userBrainDir } from '../memory/paths.js';
@@ -301,6 +302,19 @@ async function projectChecks(
     : null;
 
   for (const id of projectAgents(dir)) agentCheck(id, dir, info, add);
+  const hooks = inspectAgentHooks(dir);
+  if (hooks.unparseable.length > 0) {
+    add(
+      'warn',
+      'Agent hooks',
+      `${hooks.installed.length ? `${hooks.installed.join(', ')} installed; ` : ''}couldn't read ${hooks.unparseable.map(u => u.file).join(', ')}`,
+      hooks.unparseable[0]!.error
+    );
+  } else if (hooks.installed.length > 0) {
+    add('ok', 'Agent hooks', `${hooks.installed.join(', ')} (remove Luci's only: ${run('doctor --remove-hooks')})`);
+  } else {
+    add('info', 'Agent hooks', 'none');
+  }
   const skills = await skillChecks(dir, registry, add);
 
   const decisionsDir = path.join(root, MEMORY_FILES.decisions);

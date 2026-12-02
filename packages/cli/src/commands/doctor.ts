@@ -1,8 +1,10 @@
 import { PRODUCT } from '@luci-dev/format';
-import { diagnose, type Check, type CheckStatus } from '@luci-dev/brain';
+import { diagnose, findProjectRoot, removeAgentHooks, type Check, type CheckStatus } from '@luci-dev/brain';
 import { isHelp, parseFlags, type Command } from '../context.js';
 
-export const DOCTOR_HELP = `doctor [--json]       Check the install and this project's setup, and say how to fix what is wrong`;
+export const DOCTOR_HELP = `doctor [--json] [--remove-hooks]
+                        Check the install and this project's setup, say how to fix what is wrong,
+                        or remove only Luci's agent hooks.`;
 
 const MARK: Readonly<Record<CheckStatus, string>> = { ok: '[ok]  ', info: '[info]', warn: '[warn]', fail: '[fail]' };
 
@@ -11,11 +13,34 @@ export const doctorCommand: Command = async (args, ctx) => {
     ctx.out(`Usage: ${PRODUCT.command} ${DOCTOR_HELP}`);
     return 0;
   }
-  const { flags, unknown, rest } = parseFlags(args, ['--json']);
+  const { flags, unknown, rest } = parseFlags(args, ['--json', '--remove-hooks']);
   if (unknown.length || rest.length) {
     ctx.err(`Unknown option for doctor: ${[...unknown, ...rest].join(' ')}`);
     ctx.err(`Usage: ${PRODUCT.command} ${DOCTOR_HELP}`);
     return 1;
+  }
+
+  if (flags.has('--remove-hooks')) {
+    const root = findProjectRoot(ctx.cwd).root;
+    const removed = removeAgentHooks(root);
+    if (flags.has('--json')) {
+      ctx.out(JSON.stringify({ removed }, null, 2));
+      return removed.some(r => r.action === 'error') ? 1 : 0;
+    }
+    if (removed.length === 0) {
+      ctx.out('No Luci agent hooks found. Nothing changed.');
+      return 0;
+    }
+    let hasError = false;
+    for (const r of removed) {
+      if (r.action === 'error' && r.error) {
+        ctx.err(r.error);
+        hasError = true;
+      } else {
+        ctx.out(`  - ${r.file} (removed only Luci's hook)`);
+      }
+    }
+    return hasError ? 1 : 0;
   }
 
   const result = await diagnose(ctx.cwd, {

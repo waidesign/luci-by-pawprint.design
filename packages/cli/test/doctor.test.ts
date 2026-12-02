@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { diagnose, initProject, type Check } from '@luci-dev/brain';
+import { diagnose, initProject, installAgentHooks, installedAgentHooks, type Check } from '@luci-dev/brain';
 import { run } from '../src/index.js';
 import { fakeContext, tempDir, tempProject } from './helpers.js';
 
@@ -25,6 +25,7 @@ describe('luci doctor', () => {
     expect(text).toContain('[ok]   Node.js');
     expect(text).toContain('[ok]   CLAUDE.md: Luci section up to date');
     expect(text).toContain('[ok]   .cursorrules: Luci section up to date');
+    expect(text).toContain('[info] Agent hooks: none');
     expect(text).toContain('[warn] Project goal: not written yet');
     expect(text).toContain('Context agents get');
     expect(text).toContain('No problems, 1 warning.');
@@ -219,5 +220,52 @@ describe('every problem has a fix', () => {
     } finally {
       await new Promise(resolve => wrongServer.close(resolve));
     }
+  });
+
+  it('reports installed agent hooks on one line and removes only Luci hooks via --remove-hooks', async () => {
+    const dir = await setUp();
+    write(dir, '.claude/settings.json', JSON.stringify({
+      permissions: { allow: ['Read'] },
+      hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo keep-claude' }] }] }
+    }, null, 2));
+    write(dir, '.cursor/hooks.json', JSON.stringify({
+      version: 1,
+      hooks: { stop: [{ command: 'echo keep-cursor' }] }
+    }, null, 2));
+
+    installAgentHooks(dir, ['claude', 'cursor']);
+    expect(installedAgentHooks(dir)).toEqual(['claude', 'cursor']);
+
+    const doc = fakeContext(dir);
+    expect(await run(['doctor'], doc.ctx)).toBe(0);
+    const hookLines = doc.out.filter(line => line.includes('Agent hooks:'));
+    expect(hookLines).toHaveLength(1);
+    expect(hookLines[0]).toContain('[ok]   Agent hooks: claude, cursor');
+    expect(hookLines[0]).toContain('luci doctor --remove-hooks');
+
+    const rem = fakeContext(dir);
+    expect(await run(['doctor', '--remove-hooks'], rem.ctx)).toBe(0);
+    expect(rem.text()).toContain('.claude/settings.json');
+    expect(rem.text()).toContain('.cursor/hooks.json');
+    expect(installedAgentHooks(dir)).toEqual([]);
+
+    const claudeAfter = JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8'));
+    expect(claudeAfter.permissions).toEqual({ allow: ['Read'] });
+    expect(claudeAfter.hooks.Stop).toEqual([{ hooks: [{ type: 'command', command: 'echo keep-claude' }] }]);
+    const cursorAfter = JSON.parse(fs.readFileSync(path.join(dir, '.cursor', 'hooks.json'), 'utf8'));
+    expect(cursorAfter.version).toBe(1);
+    expect(cursorAfter.hooks.stop).toEqual([{ command: 'echo keep-cursor' }]);
+
+    // Unparseable hook file triggers a warn in doctor and is left untouched by --remove-hooks
+    const rawCommented = '{\n  // comment\n  "permissions": {}\n}\n';
+    write(dir, '.claude/settings.json', rawCommented);
+    const warnDoc = fakeContext(dir);
+    expect(await run(['doctor'], warnDoc.ctx)).toBe(0);
+    expect(warnDoc.text()).toContain("[warn] Agent hooks: couldn't read .claude/settings.json");
+
+    const badRem = fakeContext(dir);
+    expect(await run(['doctor', '--remove-hooks'], badRem.ctx)).toBe(1);
+    expect(badRem.errors()).toContain("Couldn't read .claude/settings.json, so Luci didn't change it.");
+    expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe(rawCommented);
   });
 });
