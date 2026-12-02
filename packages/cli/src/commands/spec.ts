@@ -15,6 +15,7 @@ import {
   installedAgentHooks,
   isGateAgent,
   projectAgents,
+  readBrainJsonObject,
   readOnSpecConfig,
   readUserProfile,
   removeAgentHooks,
@@ -196,6 +197,9 @@ export const specCommand: Command = async (args, ctx) => {
 
     if (mode === 'remove') {
       const removed = removeAgentHooks(root, agent ? [agent] : GATE_AGENTS);
+      if (readBrainJsonObject(root) !== null && installedAgentHooks(root).length === 0) {
+        writeOnSpecConfig(root, { blockDone: false });
+      }
       if (removed.length === 0) {
         ctx.out('No Luci On spec gate hooks found.');
         return 0;

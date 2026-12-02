@@ -115,6 +115,7 @@ describe('luci spec', () => {
     expect(readOnSpecConfig(dir).blockDone).toBe(true);
     expect(await run(['spec', 'gate', '--remove'], fakeContext(dir).ctx)).toBe(0);
     expect(installedAgentHooks(dir)).toEqual([]);
+    expect(readOnSpecConfig(dir).blockDone).toBe(false);
     expect(await run(['spec', 'gate', '--install', '--agent', 'codex'], fakeContext(dir).ctx)).toBe(0);
     expect(installedAgentHooks(dir)).toEqual(['codex']);
 

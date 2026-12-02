@@ -1,5 +1,14 @@
 import { PRODUCT } from '@luci-dev/format';
-import { diagnose, findProjectRoot, removeAgentHooks, type Check, type CheckStatus } from '@luci-dev/brain';
+import {
+  diagnose,
+  findProjectRoot,
+  installedAgentHooks,
+  readBrainJsonObject,
+  removeAgentHooks,
+  writeOnSpecConfig,
+  type Check,
+  type CheckStatus
+} from '@luci-dev/brain';
 import { isHelp, parseFlags, type Command } from '../context.js';
 
 export const DOCTOR_HELP = `doctor [--json] [--remove-hooks]
@@ -23,6 +32,9 @@ export const doctorCommand: Command = async (args, ctx) => {
   if (flags.has('--remove-hooks')) {
     const root = findProjectRoot(ctx.cwd).root;
     const removed = removeAgentHooks(root);
+    if (readBrainJsonObject(root) !== null && installedAgentHooks(root).length === 0) {
+      writeOnSpecConfig(root, { blockDone: false });
+    }
     if (flags.has('--json')) {
       ctx.out(JSON.stringify({ removed }, null, 2));
       return removed.some(r => r.action === 'error') ? 1 : 0;

@@ -303,6 +303,7 @@ async function projectChecks(
 
   for (const id of projectAgents(dir)) agentCheck(id, dir, info, add);
   const hooks = inspectAgentHooks(dir);
+  const gateExplicitlyOn = Boolean(brain?.ok && brain.value.onSpec?.blockDone === true);
   if (hooks.unparseable.length > 0) {
     add(
       'warn',
@@ -312,6 +313,13 @@ async function projectChecks(
     );
   } else if (hooks.installed.length > 0) {
     add('ok', 'Agent hooks', `${hooks.installed.join(', ')} (remove Luci's only: ${run('doctor --remove-hooks')})`);
+  } else if (gateExplicitlyOn) {
+    add(
+      'warn',
+      'Agent hooks',
+      'Gate is on, but no agent hooks are installed.',
+      `Run ${run('spec gate --install')} to install hooks, or ${run('spec gate --off')} to turn the gate off.`
+    );
   } else {
     add('info', 'Agent hooks', 'none');
   }

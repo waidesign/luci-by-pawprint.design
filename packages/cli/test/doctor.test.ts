@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { diagnose, initProject, installAgentHooks, installedAgentHooks, type Check } from '@luci-dev/brain';
+import { diagnose, initProject, installAgentHooks, installedAgentHooks, readOnSpecConfig, writeOnSpecConfig, type Check } from '@luci-dev/brain';
 import { run } from '../src/index.js';
 import { fakeContext, tempDir, tempProject } from './helpers.js';
 
@@ -234,6 +234,7 @@ describe('every problem has a fix', () => {
     }, null, 2));
 
     installAgentHooks(dir, ['claude', 'cursor']);
+    writeOnSpecConfig(dir, { blockDone: true });
     expect(installedAgentHooks(dir)).toEqual(['claude', 'cursor']);
 
     const doc = fakeContext(dir);
@@ -248,6 +249,14 @@ describe('every problem has a fix', () => {
     expect(rem.text()).toContain('.claude/settings.json');
     expect(rem.text()).toContain('.cursor/hooks.json');
     expect(installedAgentHooks(dir)).toEqual([]);
+    expect(readOnSpecConfig(dir).blockDone).toBe(false);
+
+    // If gate is explicitly on in brain.json while no hooks are installed, doctor warns
+    writeOnSpecConfig(dir, { blockDone: true });
+    const orphanDoc = fakeContext(dir);
+    expect(await run(['doctor'], orphanDoc.ctx)).toBe(0);
+    expect(orphanDoc.text()).toContain('[warn] Agent hooks: Gate is on, but no agent hooks are installed.');
+    expect(orphanDoc.text()).toContain('Fix: Run `luci spec gate --install`');
 
     const claudeAfter = JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8'));
     expect(claudeAfter.permissions).toEqual({ allow: ['Read'] });
