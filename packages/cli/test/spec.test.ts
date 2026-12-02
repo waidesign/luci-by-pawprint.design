@@ -126,6 +126,16 @@ describe('luci spec', () => {
     expect(await run(['spec', 'gate', '--install', '--agent', 'claude'], badInstall.ctx)).toBe(1);
     expect(badInstall.errors()).toContain("Couldn't read .claude/settings.json, so Luci didn't change it.");
     expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe(rawCommented);
+
+    // spec on with all target hook files unparseable says no hooks added and does not print enabled
+    expect(await run(['spec', 'gate', '--remove', '--agent', 'codex'], fakeContext(dir).ctx)).toBe(0);
+    fs.mkdirSync(path.join(dir, '.cursor'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.cursor', 'hooks.json'), '{ bad', 'utf8');
+    const badOn = fakeContext(dir);
+    expect(await run(['spec', 'on'], badOn.ctx)).toBe(1);
+    expect(badOn.text()).toContain('On spec gate: no agent hooks were added.');
+    expect(badOn.text()).not.toContain('enabled');
+    expect(readOnSpecConfig(dir).blockDone).toBe(false);
   });
 
   it('reads and updates local user role in ~/.luci/profile.json (roles only)', async () => {

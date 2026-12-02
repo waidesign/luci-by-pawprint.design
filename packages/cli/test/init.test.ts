@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { installedAgentHooks } from '@luci-dev/brain';
+import { installedAgentHooks, readOnSpecConfig } from '@luci-dev/brain';
 import { run } from '../src/index.js';
 import { fakeContext, readMemory, tempProject } from './helpers.js';
 
@@ -39,15 +39,29 @@ describe('luci init', () => {
     expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe('// user comment\n{\n  "permissions": {}\n}\n');
   });
 
-  it('init --yes --hooks exits non-zero when any hook file cannot be parsed', async () => {
+  it('init --yes --hooks exits non-zero when any hook file cannot be parsed and names only added agents', async () => {
     const rawCommented = '// user comment\n{\n  "permissions": {}\n}\n';
     const dir = tempProject({ '.claude/settings.json': rawCommented });
     const f = fakeContext(dir, { isTTY: true });
     expect(await run(['init', '--yes', '--hooks'], f.ctx)).toBe(1);
     expect(f.errors()).toContain("Couldn't read .claude/settings.json, so Luci didn't change it.");
+    expect(f.text()).toContain('On spec gate: enabled for cursor');
+    expect(f.text()).not.toContain('enabled for claude');
+    expect(f.text()).toContain('Hook files: .cursor/hooks.json.');
     expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe(rawCommented);
     expect(fs.existsSync(path.join(dir, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(true);
     expect(installedAgentHooks(dir)).toEqual(['cursor']);
+
+    // When no hooks can be added, never say "enabled" and keep gate off
+    const dirNone = tempProject({
+      '.claude/settings.json': '// comment\n{}\n',
+      '.cursor/hooks.json': '{ broken'
+    });
+    const fn = fakeContext(dirNone, { isTTY: true });
+    expect(await run(['init', '--yes', '--hooks'], fn.ctx)).toBe(1);
+    expect(fn.text()).toContain('On spec gate: no agent hooks were added.');
+    expect(fn.text()).not.toContain('enabled');
+    expect(readOnSpecConfig(dirNone).blockDone).toBe(false);
   });
 
   it('asks for the goal and rules in a terminal', async () => {

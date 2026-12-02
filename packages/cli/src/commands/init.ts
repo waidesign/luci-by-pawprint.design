@@ -148,15 +148,18 @@ export const initCommand: Command = async (rawArgs, ctx) => {
   } else {
     const targetFiles = targetGateHookFiles(configuredAgents);
     if (flags.has('--hooks')) {
-      writeOnSpecConfig(report.projectPath, { blockDone: true });
       const installed = installAgentHooks(report.projectPath, configuredAgents);
       const okResults = installed.results.filter(r => r.action !== 'error');
       const errResults = installed.results.filter(r => r.action === 'error');
+      const hasAnyHooks = okResults.length > 0 || installedAgentHooks(report.projectPath).length > 0;
+      writeOnSpecConfig(report.projectPath, { blockDone: hasAnyHooks });
       if (okResults.length > 0) {
-        ctx.out(`\nOn spec gate: enabled (${SPEC_GATE_CLAIM}). Hook files: ${okResults.map(r => r.file).join(', ')}. Change any time: ${PRODUCT.command} spec gate --off`);
+        ctx.out(`\nOn spec gate: enabled for ${okResults.map(r => r.agent).join(', ')} (${SPEC_GATE_CLAIM}). Hook files: ${okResults.map(r => r.file).join(', ')}. Change any time: ${PRODUCT.command} spec gate --off`);
         for (const r of okResults) {
           if (r.note) ctx.out(`  Note (${r.agent}): ${r.note}`);
         }
+      } else {
+        ctx.out('\nOn spec gate: no agent hooks were added.');
       }
       if (errResults.length > 0) {
         hookInstallFailed = true;

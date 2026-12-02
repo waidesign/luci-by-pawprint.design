@@ -147,15 +147,24 @@ export const specCommand: Command = async (args, ctx) => {
     }
 
     if (mode === 'on') {
-      writeOnSpecConfig(root, { blockDone: true });
       const targets = agent ? [agent] : projectAgents(root);
       const installed = installAgentHooks(root, targets);
-      ctx.out(`On spec agent gate enabled. ${SPEC_GATE_CLAIM}`);
-      for (const r of installed.results) {
-        if (r.action === 'error' && r.error) ctx.err(r.error);
-        else ctx.out(`  ${r.action === 'unchanged' ? '=' : '+'} ${r.file}${r.note ? `: ${r.note}` : ''}`);
+      const okResults = installed.results.filter(r => r.action !== 'error');
+      const errResults = installed.results.filter(r => r.action === 'error');
+      const hasAnyHooks = okResults.length > 0 || installedAgentHooks(root).length > 0;
+      writeOnSpecConfig(root, { blockDone: hasAnyHooks });
+      if (okResults.length > 0) {
+        ctx.out(`On spec gate: enabled for ${okResults.map(r => r.agent).join(', ')} (${SPEC_GATE_CLAIM}).`);
+        for (const r of okResults) {
+          ctx.out(`  ${r.action === 'unchanged' ? '=' : '+'} ${r.file}${r.note ? `: ${r.note}` : ''}`);
+        }
+      } else {
+        ctx.out('On spec gate: no agent hooks were added.');
       }
-      return installed.results.some(r => r.action === 'error') ? 1 : 0;
+      for (const r of errResults) {
+        if (r.error) ctx.err(r.error);
+      }
+      return errResults.length > 0 ? 1 : 0;
     }
 
     if (mode === 'off') {

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { MEMORY_FILES, PRODUCT, PROJECT_GOAL_HEADING, PROJECT_RULES_HEADING, appendToSection, setSection, type AgentId, type SkillPack } from '@luci-dev/format';
-import { detectProject, installAgentHooks, memoryDir, projectAgents, readBrainJsonObject, targetGateHookFiles, writeOnSpecConfig } from '@luci-dev/brain';
+import { detectProject, installAgentHooks, installedAgentHooks, memoryDir, projectAgents, readBrainJsonObject, targetGateHookFiles, writeOnSpecConfig } from '@luci-dev/brain';
 import { SkillDiscovery, addPack, detectPacks, explainMatch, loadPacks, packSkills, readLock, selectSkills, writeCatalog, type SkillSource } from '@luci-dev/skills';
 
 const MAX_RULES = 20;
@@ -182,30 +182,32 @@ export async function runOnboarding(options: OnboardingOptions): Promise<Onboard
     log(`    This changes: ${targetFiles.join(', ')}.`);
   }
   const gateAnswer = String((await ask('    (Y/n, Enter = Yes) > ')) ?? '').trim().toLowerCase();
-  const onSpecBlockDone = !(gateAnswer === 'n' || gateAnswer === 'no');
-  const hasBrainJson = readBrainJsonObject(projectDir) !== null;
-  if (hasBrainJson) {
-    writeOnSpecConfig(projectDir, { blockDone: onSpecBlockDone });
-  }
-  if (onSpecBlockDone) {
+  const wantsGate = !(gateAnswer === 'n' || gateAnswer === 'no');
+  let onSpecBlockDone = false;
+  if (wantsGate) {
     const installed = installAgentHooks(projectDir, agents);
     const okResults = installed.results.filter(r => r.action !== 'error');
     const errResults = installed.results.filter(r => r.action === 'error');
+    onSpecBlockDone = okResults.length > 0 || installedAgentHooks(projectDir).length > 0;
     if (okResults.length > 0) {
       const files = okResults.map(r => r.file).join(', ');
+      const okAgents = okResults.map(r => r.agent).join(', ');
       written.push(`On spec gate (${files})`);
-      log(`    Enabled. Hook files: ${files}. Change any time in Dev Settings or \`${PRODUCT.command} spec gate --off\`.`);
+      log(`    Enabled for ${okAgents}. Hook files: ${files}. Change any time in Dev Settings or \`${PRODUCT.command} spec gate --off\`.`);
       for (const r of okResults) {
         if (r.note) log(`    Note (${r.agent}): ${r.note}`);
       }
-    } else if (errResults.length === 0) {
-      log(`    Enabled. Change any time in Dev Settings or \`${PRODUCT.command} spec gate --off\`.`);
+    } else {
+      log('    No agent hooks were added.');
     }
     for (const r of errResults) {
       if (r.error) log(`    ! ${r.error}`);
     }
   } else {
     log(`    Off. Enable any time in Dev Settings or \`${PRODUCT.command} spec gate --on\`.`);
+  }
+  if (readBrainJsonObject(projectDir) !== null) {
+    writeOnSpecConfig(projectDir, { blockDone: onSpecBlockDone });
   }
 
   log('\nOnboarding complete.');
