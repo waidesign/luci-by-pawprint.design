@@ -264,6 +264,21 @@ describe('installAgentHooks & removeAgentHooks', () => {
     expect(hasManualGateHook('/* "command": "node .luci/local/on-spec-gate.mjs" */\n{}\n')).toBe(false);
     expect(hasManualGateHook('{ "note": "see on-spec-gate.mjs", // comment\n}\n')).toBe(false);
     expect(hasManualGateHook('{\n  // hand-added\n  "url": "https://example.com",\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/local/on-spec-gate.mjs --agent claude" }] }] },\n}\n')).toBe(true);
+
+    // removeAgentHooks on an unparseable file with a hand-added hook gives the manual-remove message
+    const dir = makeProject();
+    const manualRaw = '{\n  // hand-added\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/local/on-spec-gate.mjs --agent claude" }] }] }\n}\n';
+    fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), manualRaw, 'utf8');
+    expect(removeAgentHooks(dir, ['claude'])).toEqual([
+      {
+        agent: 'claude',
+        file: '.claude/settings.json',
+        action: 'error',
+        error: "Luci can't edit .claude/settings.json. Remove Luci's hook from it by hand: the entry that runs on-spec-gate.mjs."
+      }
+    ]);
+    expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe(manualRaw);
   });
 });
 

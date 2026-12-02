@@ -202,6 +202,7 @@ export {
   gateHookCommand,
   isLuciGateCommand,
   hookParseErrorMessage,
+  hookManualRemoveMessage,
   hasManualGateHook,
   targetGateHookFiles,
   partitionTargetHookFiles,

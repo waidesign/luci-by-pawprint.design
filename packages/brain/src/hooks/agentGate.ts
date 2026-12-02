@@ -181,6 +181,10 @@ export function hookParseErrorMessage(file: string): string {
   return `Couldn't read ${file}, so Luci didn't change it. Fix the file, or add Luci's hook by hand: ${HOOKS_DOCS_URL}.`;
 }
 
+export function hookManualRemoveMessage(file: string): string {
+  return `Luci can't edit ${file}. Remove Luci's hook from it by hand: the entry that runs ${GATE_SHIM_FILE}.`;
+}
+
 /** Project-relative hook config files for the given agents (deduplicated, in agent order). */
 export function targetGateHookFiles(agents: readonly (AgentId | GateAgent)[]): string[] {
   const targets = [...new Set(agents.map(toGateAgent).filter((a): a is GateAgent => a !== null))];
@@ -430,7 +434,14 @@ export function removeAgentHooks(
     const read = readJsonObject(full);
     if (!read.exists) continue;
     if (!read.ok) {
-      results.push({ agent, file: rel, action: 'error', error: hookParseErrorMessage(rel) });
+      results.push({
+        agent,
+        file: rel,
+        action: 'error',
+        error: hasManualGateHook(read.raw)
+          ? hookManualRemoveMessage(rel)
+          : hookParseErrorMessage(rel)
+      });
       continue;
     }
     const { data } = read;

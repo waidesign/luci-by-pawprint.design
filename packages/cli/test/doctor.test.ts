@@ -277,5 +277,16 @@ describe('every problem has a fix', () => {
     expect(await run(['doctor', '--remove-hooks'], badRem.ctx)).toBe(1);
     expect(badRem.errors()).toContain("Couldn't read .claude/settings.json, so Luci didn't change it.");
     expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe(rawCommented);
+
+    // Unparseable file with a hand-added hook gives manual removal instructions and keeps gate On
+    const manualCommented = '{\n  // hand-added\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/local/on-spec-gate.mjs --agent claude" }] }] }\n}\n';
+    write(dir, '.claude/settings.json', manualCommented);
+    writeOnSpecConfig(dir, { blockDone: true });
+    const manualRem = fakeContext(dir);
+    expect(await run(['doctor', '--remove-hooks'], manualRem.ctx)).toBe(1);
+    expect(manualRem.errors()).toContain("Luci can't edit .claude/settings.json. Remove Luci's hook from it by hand: the entry that runs on-spec-gate.mjs.");
+    expect(manualRem.errors()).not.toContain('add Luci\'s hook by hand');
+    expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe(manualCommented);
+    expect(readOnSpecConfig(dir).blockDone).toBe(true);
   });
 });
