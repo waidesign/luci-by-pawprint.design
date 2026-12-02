@@ -2,6 +2,15 @@
 
 All notable changes to Luci will be documented in this file.
 
+## 0.8.1 (2026-12-03)
+
+### Hook installer safety & fixes
+- **Never overwrites settings files it can't read:** If an existing Claude Code, Cursor, or Codex settings file cannot be read as standard JSON (for example, because it has comments or trailing commas), Luci leaves it untouched and explains how to fix it or add the hook by hand.
+- **Asks before adding hooks:** Interactive setup (`luci init`) and Dev Settings list the files Luci will edit and ask before writing agent hooks. Non-interactive setup leaves hooks off unless `luci init --hooks` is passed.
+- **Inspect and remove hooks with `luci doctor`:** `luci doctor` lists installed agent hooks, warns when the On spec gate is turned on without hooks, and `luci doctor --remove-hooks` removes only Luci's hooks while keeping everything else in your settings file.
+- **Recognises hooks you add by hand:** When you add Luci's hook yourself to a settings file Luci can't edit, Luci detects it (ignoring commented-out text), lists it separately as added by hand, and lets you enable the gate without touching your file.
+- **Clearer agent messages:** Gate messages and setup output name `Claude Code`, `Cursor`, and `Codex` clearly, state accurately where stopping is enforced vs. best effort, and note that Codex asks you to approve new hooks with `/hooks`.
+
 ## 0.8.0 (2026-12-02)
 
 ### Added
