@@ -117,6 +117,18 @@ Check whether changed components match your saved rules, print the Spec report, 
 | `luci spec gate --install\|--remove` | Install (`--install`) or remove (`--remove`) Luci's On spec stop hooks in `.claude/settings.json`, `.cursor/hooks.json`, and `.codex/hooks.json`. |
 | `luci spec role [role]` | Show or save your local role (`Designer`, `Developer`, `PM`, `Client`, or `Stakeholder`) in `~/.luci/profile.json`. Roles only, never personal names. |
 
+To add Luci's stop hook by hand (for example, if your settings file uses comments or trailing commas):
+
+- **Claude Code** (`.claude/settings.json`) and **Codex** (`.codex/hooks.json`, approve new hooks in Codex with `/hooks`):
+  ```json
+  { "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/local/on-spec-gate.mjs --agent claude", "timeout": 15 }] }] } }
+  ```
+  (Use `--agent codex` in `.codex/hooks.json`.)
+- **Cursor** (`.cursor/hooks.json`):
+  ```json
+  { "version": 1, "hooks": { "stop": [{ "command": "node .luci/local/on-spec-gate.mjs --agent cursor", "loop_limit": 2 }] } }
+  ```
+
 ### Maintenance
 
 | Command | What it does |

@@ -6,12 +6,15 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { LAYOUT_VERSION } from '@luci-dev/format';
 import type { SpecComponent } from '@luci-dev/format/capture';
 import {
+  HOOKS_DOCS_URL,
   SpecStore,
   evaluateAgentGate,
+  inspectAgentHooks,
   installAgentHooks,
   installedAgentHooks,
   readOnSpecConfig,
   removeAgentHooks,
+  targetGateHookFiles,
   writeGateShim,
   writeOnSpecConfig
 } from '../src/index.js';
@@ -132,6 +135,10 @@ describe('installAgentHooks & removeAgentHooks', () => {
     // Re-running is idempotent
     const second = installAgentHooks(dir, ['claude', 'cursor', 'codex']);
     expect(second.results.every(r => r.action === 'unchanged')).toBe(true);
+    expect(second.results.find(r => r.agent === 'codex')?.note).toBe(
+      'Best effort: Codex asks you to approve new hooks with /hooks.'
+    );
+    expect(second.results.find(r => r.agent === 'codex')?.note).not.toContain('hooks = true');
 
     // Removing removes only Luci's entries
     const removed = removeAgentHooks(dir);
@@ -143,6 +150,111 @@ describe('installAgentHooks & removeAgentHooks', () => {
     const cursorAfter = JSON.parse(fs.readFileSync(path.join(dir, '.cursor', 'hooks.json'), 'utf8'));
     expect(cursorAfter.hooks.stop).toHaveLength(1);
     expect(cursorAfter.hooks.stop[0].command).toBe('echo cursor-user');
+  });
+
+  it('never overwrites unparseable, commented, or trailing-comma settings files and reports the docs link', () => {
+    const dir = makeProject();
+    const claudeCommented = '{\n  // user comment\n  "permissions": { "allow": ["Read"] }\n}\n';
+    const cursorTrailingComma = '{\n  "version": 1,\n  "hooks": { "stop": [{ "command": "echo keep" },] },\n}\n';
+    const codexMalformed = '{ not valid json';
+
+    fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), claudeCommented, 'utf8');
+    fs.mkdirSync(path.join(dir, '.cursor'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.cursor', 'hooks.json'), cursorTrailingComma, 'utf8');
+    fs.mkdirSync(path.join(dir, '.codex'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.codex', 'hooks.json'), codexMalformed, 'utf8');
+
+    const res = installAgentHooks(dir, ['claude', 'cursor', 'codex']);
+    expect(res.shim).toBeNull();
+    expect(res.results).toEqual([
+      {
+        agent: 'claude',
+        file: '.claude/settings.json',
+        action: 'error',
+        error: `Couldn't read .claude/settings.json, so Luci didn't change it. Fix the file, or add Luci's hook by hand: ${HOOKS_DOCS_URL}.`
+      },
+      {
+        agent: 'cursor',
+        file: '.cursor/hooks.json',
+        action: 'error',
+        error: `Couldn't read .cursor/hooks.json, so Luci didn't change it. Fix the file, or add Luci's hook by hand: ${HOOKS_DOCS_URL}.`
+      },
+      {
+        agent: 'codex',
+        file: '.codex/hooks.json',
+        action: 'error',
+        error: `Couldn't read .codex/hooks.json, so Luci didn't change it. Fix the file, or add Luci's hook by hand: ${HOOKS_DOCS_URL}.`
+      }
+    ]);
+
+    expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe(claudeCommented);
+    expect(fs.readFileSync(path.join(dir, '.cursor', 'hooks.json'), 'utf8')).toBe(cursorTrailingComma);
+    expect(fs.readFileSync(path.join(dir, '.codex', 'hooks.json'), 'utf8')).toBe(codexMalformed);
+    expect(fs.existsSync(path.join(dir, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(false);
+
+    // Removal also leaves unparseable files untouched and reports error
+    const rem = removeAgentHooks(dir);
+    expect(rem.every(r => r.action === 'error')).toBe(true);
+    expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe(claudeCommented);
+    expect(fs.readFileSync(path.join(dir, '.cursor', 'hooks.json'), 'utf8')).toBe(cursorTrailingComma);
+    expect(fs.readFileSync(path.join(dir, '.codex', 'hooks.json'), 'utf8')).toBe(codexMalformed);
+
+    expect(inspectAgentHooks(dir)).toEqual({
+      installed: [],
+      unparseable: [
+        {
+          agent: 'claude',
+          file: '.claude/settings.json',
+          error: `Couldn't read .claude/settings.json, so Luci didn't change it. Fix the file, or add Luci's hook by hand: ${HOOKS_DOCS_URL}.`
+        },
+        {
+          agent: 'cursor',
+          file: '.cursor/hooks.json',
+          error: `Couldn't read .cursor/hooks.json, so Luci didn't change it. Fix the file, or add Luci's hook by hand: ${HOOKS_DOCS_URL}.`
+        },
+        {
+          agent: 'codex',
+          file: '.codex/hooks.json',
+          error: `Couldn't read .codex/hooks.json, so Luci didn't change it. Fix the file, or add Luci's hook by hand: ${HOOKS_DOCS_URL}.`
+        }
+      ]
+    });
+  });
+
+  it('preserves non-hook keys, other hook events, and sibling hooks inside the same Stop entry on install and removal', () => {
+    const dir = makeProject();
+    fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), JSON.stringify({
+      model: 'claude-sonnet',
+      hooks: {
+        PreToolUse: [{ hooks: [{ type: 'command', command: 'echo pre' }] }],
+        Stop: [{ matcher: 'custom', hooks: [{ type: 'command', command: 'echo sibling-stop' }] }]
+      }
+    }, null, 2));
+
+    expect(targetGateHookFiles(['claudeCode', 'cursor', 'gemini'])).toEqual(['.claude/settings.json', '.cursor/hooks.json']);
+
+    installAgentHooks(dir, ['claude']);
+    const afterInstall = fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8');
+    // Running twice changes nothing on disk
+    const second = installAgentHooks(dir, ['claude']);
+    expect(second.results[0]?.action).toBe('unchanged');
+    expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe(afterInstall);
+
+    // Also test removal when a user hook shares the same Stop item array as Luci's hook
+    const parsed = JSON.parse(afterInstall);
+    parsed.hooks.Stop[0].hooks.push({ type: 'command', command: 'node .luci/local/on-spec-gate.mjs --agent claude', timeout: 15 });
+    fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), JSON.stringify(parsed, null, 2));
+
+    const removed = removeAgentHooks(dir, ['claude']);
+    expect(removed).toEqual([{ agent: 'claude', file: '.claude/settings.json', action: 'removed' }]);
+    const afterRemove = JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8'));
+    expect(afterRemove.model).toBe('claude-sonnet');
+    expect(afterRemove.hooks.PreToolUse).toEqual([{ hooks: [{ type: 'command', command: 'echo pre' }] }]);
+    expect(afterRemove.hooks.Stop).toEqual([
+      { matcher: 'custom', hooks: [{ type: 'command', command: 'echo sibling-stop' }] }
+    ]);
   });
 });
 

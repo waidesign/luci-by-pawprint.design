@@ -175,37 +175,67 @@ export const GATE_HOOK_FILES: Readonly<Record<GateAgent, string>> = {
   codex: '.codex/hooks.json'
 };
 
+export const HOOKS_DOCS_URL = 'https://github.com/waidesign/luci-by-pawprint.design/blob/main/docs/COMMANDS.md#on-spec';
+
+export function hookParseErrorMessage(file: string): string {
+  return `Couldn't read ${file}, so Luci didn't change it. Fix the file, or add Luci's hook by hand: ${HOOKS_DOCS_URL}.`;
+}
+
+/** Project-relative hook config files for the given agents (deduplicated, in agent order). */
+export function targetGateHookFiles(agents: readonly (AgentId | GateAgent)[]): string[] {
+  const targets = [...new Set(agents.map(toGateAgent).filter((a): a is GateAgent => a !== null))];
+  return targets.map(a => GATE_HOOK_FILES[a]);
+}
+
 export interface HookInstallResult {
   agent: GateAgent;
   file: string;
-  action: 'created' | 'updated' | 'unchanged' | 'removed';
+  action: 'created' | 'updated' | 'unchanged' | 'removed' | 'error';
   note?: string;
+  error?: string;
 }
 
-function readJsonObjectOrEmpty(file: string): { exists: boolean; data: Record<string, unknown> } {
-  if (!fs.existsSync(file)) return { exists: false, data: {} };
+export interface HookInspection {
+  installed: GateAgent[];
+  unparseable: { agent: GateAgent; file: string; error: string }[];
+}
+
+type JsonObjectRead =
+  | { exists: false }
+  | { exists: true; ok: true; data: Record<string, unknown> }
+  | { exists: true; ok: false };
+
+function readJsonObject(file: string): JsonObjectRead {
+  if (!fs.existsSync(file)) return { exists: false };
   try {
     const parsed = JSON.parse(stripBom(fs.readFileSync(file, 'utf8')));
-    return { exists: true, data: isRecord(parsed) ? parsed : {} };
+    if (!isRecord(parsed)) return { exists: true, ok: false };
+    return { exists: true, ok: true, data: parsed };
   } catch {
-    return { exists: true, data: {} };
+    return { exists: true, ok: false };
   }
 }
 
-function upsertClaudeOrCodexHook(file: string, agent: 'claude' | 'codex'): HookInstallResult['action'] {
-  const { exists, data } = readJsonObjectOrEmpty(file);
+function upsertClaudeOrCodexHook(
+  file: string,
+  rel: string,
+  agent: 'claude' | 'codex'
+): { action: 'created' | 'updated' | 'unchanged' | 'error'; error?: string } {
+  const read = readJsonObject(file);
+  if (read.exists && !read.ok) {
+    return { action: 'error', error: hookParseErrorMessage(rel) };
+  }
+  const exists = read.exists;
+  const data = read.exists ? read.data : {};
   const hooks = isRecord(data['hooks']) ? { ...data['hooks'] } : {};
   const existingStop = Array.isArray(hooks['Stop']) ? [...hooks['Stop']] : [];
 
-  const desiredEntry = {
-    hooks: [
-      {
-        type: 'command',
-        command: gateHookCommand(agent),
-        timeout: 15
-      }
-    ]
+  const desiredHook = {
+    type: 'command',
+    command: gateHookCommand(agent),
+    timeout: 15
   };
+  const desiredEntry = { hooks: [desiredHook] };
 
   let foundIdx = -1;
   for (let i = 0; i < existingStop.length; i++) {
@@ -220,21 +250,33 @@ function upsertClaudeOrCodexHook(file: string, agent: 'claude' | 'codex'): HookI
 
   const prevJson = exists ? JSON.stringify(data) : '';
   if (foundIdx >= 0) {
-    existingStop[foundIdx] = desiredEntry;
+    const existingItem = existingStop[foundIdx] as Record<string, unknown>;
+    const otherHooks = (existingItem['hooks'] as unknown[]).filter(h => !(isRecord(h) && isLuciGateCommand(h['command'])));
+    existingStop[foundIdx] = otherHooks.length > 0
+      ? { ...existingItem, hooks: [...otherHooks, desiredHook] }
+      : desiredEntry;
   } else {
     existingStop.push(desiredEntry);
   }
   hooks['Stop'] = existingStop;
   const next = { ...data, hooks };
-  if (exists && JSON.stringify(next) === prevJson) return 'unchanged';
+  if (exists && JSON.stringify(next) === prevJson) return { action: 'unchanged' };
 
   fs.mkdirSync(path.dirname(file), { recursive: true });
   writeAtomic(file, `${JSON.stringify(next, null, 2)}\n`);
-  return exists ? 'updated' : 'created';
+  return { action: exists ? 'updated' : 'created' };
 }
 
-function upsertCursorHook(file: string): HookInstallResult['action'] {
-  const { exists, data } = readJsonObjectOrEmpty(file);
+function upsertCursorHook(
+  file: string,
+  rel: string
+): { action: 'created' | 'updated' | 'unchanged' | 'error'; error?: string } {
+  const read = readJsonObject(file);
+  if (read.exists && !read.ok) {
+    return { action: 'error', error: hookParseErrorMessage(rel) };
+  }
+  const exists = read.exists;
+  const data = read.exists ? read.data : {};
   const hooks = isRecord(data['hooks']) ? { ...data['hooks'] } : {};
   const existingStop = Array.isArray(hooks['stop']) ? [...hooks['stop']] : [];
 
@@ -252,11 +294,11 @@ function upsertCursorHook(file: string): HookInstallResult['action'] {
   }
   hooks['stop'] = existingStop;
   const next = { version: 1, ...data, hooks };
-  if (exists && JSON.stringify(next) === prevJson) return 'unchanged';
+  if (exists && JSON.stringify(next) === prevJson) return { action: 'unchanged' };
 
   fs.mkdirSync(path.dirname(file), { recursive: true });
   writeAtomic(file, `${JSON.stringify(next, null, 2)}\n`);
-  return exists ? 'updated' : 'created';
+  return { action: exists ? 'updated' : 'created' };
 }
 
 /** Install On spec stop hooks for the requested agents without clobbering existing hooks. */
@@ -267,21 +309,30 @@ export function installAgentHooks(
   const targets = [...new Set(agents.map(toGateAgent).filter((a): a is GateAgent => a !== null))];
   if (targets.length === 0) return { shim: null, results: [] };
 
-  const shim = writeGateShim(projectDir);
   const results: HookInstallResult[] = [];
   for (const agent of targets) {
     const rel = GATE_HOOK_FILES[agent];
     const full = path.join(projectDir, rel);
-    const action = agent === 'cursor'
-      ? upsertCursorHook(full)
-      : upsertClaudeOrCodexHook(full, agent);
-    const note = agent === 'codex'
-      ? 'Best effort: approve local hooks in Codex with /hooks (and hooks = true in .codex/config.toml).'
-      : agent === 'cursor'
-        ? 'Best effort: runs in local Cursor desktop IDE (not Cloud Agents).'
-        : undefined;
-    results.push({ agent, file: rel, action, ...(note ? { note } : {}) });
+    const outcome = agent === 'cursor'
+      ? upsertCursorHook(full, rel)
+      : upsertClaudeOrCodexHook(full, rel, agent);
+    const note = outcome.action === 'error'
+      ? undefined
+      : agent === 'codex'
+        ? 'Best effort: Codex asks you to approve new hooks with /hooks.'
+        : agent === 'cursor'
+          ? 'Best effort: runs in local Cursor desktop IDE (not Cloud Agents).'
+          : undefined;
+    results.push({
+      agent,
+      file: rel,
+      action: outcome.action,
+      ...(note ? { note } : {}),
+      ...(outcome.error ? { error: outcome.error } : {})
+    });
   }
+  const anySucceeded = results.some(r => r.action !== 'error');
+  const shim = anySucceeded ? writeGateShim(projectDir) : null;
   return { shim, results };
 }
 
@@ -294,8 +345,13 @@ export function removeAgentHooks(
   for (const agent of agents) {
     const rel = GATE_HOOK_FILES[agent];
     const full = path.join(projectDir, rel);
-    if (!fs.existsSync(full)) continue;
-    const { data } = readJsonObjectOrEmpty(full);
+    const read = readJsonObject(full);
+    if (!read.exists) continue;
+    if (!read.ok) {
+      results.push({ agent, file: rel, action: 'error', error: hookParseErrorMessage(rel) });
+      continue;
+    }
+    const { data } = read;
     if (!isRecord(data['hooks'])) continue;
     const hooks = { ...data['hooks'] };
 
@@ -307,41 +363,66 @@ export function removeAgentHooks(
       else delete hooks['stop'];
     } else {
       const list = Array.isArray(hooks['Stop']) ? hooks['Stop'] : [];
-      const filtered = list.filter(item => {
-        if (!isRecord(item) || !Array.isArray(item['hooks'])) return true;
-        return !item['hooks'].some(h => isRecord(h) && isLuciGateCommand(h['command']));
-      });
-      if (filtered.length === list.length) continue;
+      let changed = false;
+      const filtered: unknown[] = [];
+      for (const item of list) {
+        if (!isRecord(item) || !Array.isArray(item['hooks'])) {
+          filtered.push(item);
+          continue;
+        }
+        const inner = item['hooks'].filter(h => !(isRecord(h) && isLuciGateCommand(h['command'])));
+        if (inner.length === item['hooks'].length) {
+          filtered.push(item);
+        } else {
+          changed = true;
+          if (inner.length > 0) filtered.push({ ...item, hooks: inner });
+        }
+      }
+      if (!changed) continue;
       if (filtered.length > 0) hooks['Stop'] = filtered;
       else delete hooks['Stop'];
     }
 
-    const next = { ...data, hooks };
+    const next: Record<string, unknown> = { ...data };
+    if (Object.keys(hooks).length > 0) next['hooks'] = hooks;
+    else delete next['hooks'];
     writeAtomic(full, `${JSON.stringify(next, null, 2)}\n`);
     results.push({ agent, file: rel, action: 'removed' });
   }
   return results;
 }
 
-/** List which agents currently have Luci's On spec gate hook installed. */
-export function installedAgentHooks(projectDir: string): GateAgent[] {
-  const found: GateAgent[] = [];
+/** Inspect installed Luci On spec hooks and any unparseable hook/settings files. */
+export function inspectAgentHooks(projectDir: string): HookInspection {
+  const installed: GateAgent[] = [];
+  const unparseable: { agent: GateAgent; file: string; error: string }[] = [];
   for (const agent of GATE_AGENTS) {
-    const full = path.join(projectDir, GATE_HOOK_FILES[agent]);
-    if (!fs.existsSync(full)) continue;
-    const { data } = readJsonObjectOrEmpty(full);
+    const rel = GATE_HOOK_FILES[agent];
+    const full = path.join(projectDir, rel);
+    const read = readJsonObject(full);
+    if (!read.exists) continue;
+    if (!read.ok) {
+      unparseable.push({ agent, file: rel, error: hookParseErrorMessage(rel) });
+      continue;
+    }
+    const { data } = read;
     if (!isRecord(data['hooks'])) continue;
     if (agent === 'cursor') {
       const list = Array.isArray(data['hooks']['stop']) ? data['hooks']['stop'] : [];
-      if (list.some(item => isRecord(item) && isLuciGateCommand(item['command']))) found.push(agent);
+      if (list.some(item => isRecord(item) && isLuciGateCommand(item['command']))) installed.push(agent);
     } else {
       const list = Array.isArray(data['hooks']['Stop']) ? data['hooks']['Stop'] : [];
       if (list.some(item => isRecord(item) && Array.isArray(item['hooks']) && item['hooks'].some(h => isRecord(h) && isLuciGateCommand(h['command'])))) {
-        found.push(agent);
+        installed.push(agent);
       }
     }
   }
-  return found;
+  return { installed, unparseable };
+}
+
+/** List which agents currently have Luci's On spec gate hook installed. */
+export function installedAgentHooks(projectDir: string): GateAgent[] {
+  return inspectAgentHooks(projectDir).installed;
 }
 
 export interface GateEvalOptions {
