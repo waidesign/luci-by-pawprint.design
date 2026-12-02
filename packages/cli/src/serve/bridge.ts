@@ -665,12 +665,23 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
       }
       if (route === '/spec/settings' && req.method === 'PATCH') {
         const body = parse(onSpecConfigSchema, await readBody(req, res));
-        const settings = writeOnSpecConfig(options.projectDir, body);
         let hookErrors: string[] = [];
+        let effectiveBlockDone = body.blockDone;
         if (body.blockDone === true) {
           const installed = installAgentHooks(options.projectDir, projectAgents(options.projectDir));
-          hookErrors = installed.results.filter(r => r.error).map(r => r.error!);
+          const errMessages = installed.results.filter(r => r.error).map(r => r.error!);
+          const hooksAfter = installedAgentHooks(options.projectDir);
+          if (hooksAfter.length === 0) {
+            effectiveBlockDone = false;
+            hookErrors = ['On spec gate: no agent hooks were added.', ...errMessages];
+          } else {
+            hookErrors = errMessages;
+          }
         }
+        const settings = writeOnSpecConfig(options.projectDir, {
+          ...body,
+          ...(effectiveBlockDone !== undefined ? { blockDone: effectiveBlockDone } : {})
+        });
         const partitioned = partitionTargetHookFiles(options.projectDir, projectAgents(options.projectDir));
         send(200, {
           ...settings,

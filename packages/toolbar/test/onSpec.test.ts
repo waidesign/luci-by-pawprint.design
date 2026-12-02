@@ -345,6 +345,51 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       await page.click('[data-action="on-spec-gate-cancel"]');
       await page.unroute('**/spec/settings');
 
+      // When all hooks fail on PATCH /spec/settings (and none were added by hand), Dev Settings keeps gate Off and shows "no agent hooks were added"
+      await page.route('**/spec/settings', async route => {
+        if (route.request().method() === 'GET') {
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              blockDone: false,
+              hoverBadge: true,
+              hooks: [],
+              hookFiles: ['.claude/settings.json']
+            })
+          });
+          return;
+        }
+        if (route.request().method() === 'PATCH') {
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              blockDone: false,
+              hoverBadge: true,
+              hooks: [],
+              hookFiles: [],
+              hookErrors: ['On spec gate: no agent hooks were added.', "Couldn't read .claude/settings.json, so Luci didn't change it."]
+            })
+          });
+          return;
+        }
+        await route.continue();
+      });
+      await page.locator('button.menu-btn').click();
+      await page.locator('[data-part="on-spec-settings"]').waitFor({ state: 'detached' });
+      await page.locator('button.menu-btn').click();
+      await page.locator('[data-part="on-spec-settings"]').waitFor();
+      await page.click('[data-action="on-spec-gate-on"]');
+      await confirmGateBox.waitFor();
+      await page.click('[data-action="on-spec-gate-confirm"]');
+      await confirmGateBox.waitFor({ state: 'detached' });
+      await page.locator('[data-part="on-spec-gate-error"]').first().waitFor();
+      expect(await page.locator('[data-part="on-spec-block-done"]').innerText()).toContain('no agent hooks were added');
+      expect(await page.locator('[data-action="on-spec-gate-on"]').getAttribute('aria-pressed')).toBe('false');
+      expect(await page.locator('[data-action="on-spec-gate-off"]').getAttribute('aria-pressed')).toBe('true');
+      await page.unroute('**/spec/settings');
+
       // Close settings and verify optional on-page hover badge now shows on hover
       await page.locator('button.menu-btn').click();
       await page.hover('main a.cta');

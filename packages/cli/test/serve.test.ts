@@ -379,6 +379,31 @@ describe('luci serve: the bridge (M6.3)', () => {
       expect(gateOn.json().hookErrors?.[0]).toContain("Couldn't read .claude/settings.json, so Luci didn't change it.");
       expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe(rawCommented);
 
+      // When EVERY hook file fails (and none was added by hand), blockDone is not saved as true
+      const rawCursorBad = '{\n  // broken\n  "version": 1,\n}\n';
+      fs.mkdirSync(path.join(dir, '.cursor'), { recursive: true });
+      fs.writeFileSync(path.join(dir, '.cursor', 'hooks.json'), rawCursorBad, 'utf8');
+      const gateNone = await request(bridge, 'PATCH', '/spec/settings', { body: { blockDone: true } });
+      expect(gateNone.status).toBe(200);
+      expect(gateNone.json().blockDone).toBe(false);
+      expect(gateNone.json().hooks).toEqual([]);
+      expect(gateNone.json().hookErrors).toContain('On spec gate: no agent hooks were added.');
+      expect(fs.readFileSync(path.join(dir, '.cursor', 'hooks.json'), 'utf8')).toBe(rawCursorBad);
+      expect((await request(bridge, 'GET', '/spec/settings')).json().blockDone).toBe(false);
+
+      // When commented files contain hand-added on-spec-gate.mjs hooks, PATCH turns gate On
+      const claudeManual = '{\n  // hand-added\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/local/on-spec-gate.mjs --agent claude" }] }] }\n}\n';
+      const cursorManual = '{\n  // hand-added\n  "version": 1,\n  "hooks": { "stop": [{ "command": "node .luci/local/on-spec-gate.mjs --agent cursor" }] }\n}\n';
+      fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), claudeManual, 'utf8');
+      fs.writeFileSync(path.join(dir, '.cursor', 'hooks.json'), cursorManual, 'utf8');
+      const gateManual = await request(bridge, 'PATCH', '/spec/settings', { body: { blockDone: true } });
+      expect(gateManual.status).toBe(200);
+      expect(gateManual.json().blockDone).toBe(true);
+      expect(gateManual.json().hooks).toEqual(['claude', 'cursor']);
+      expect(gateManual.json().hookErrors).toBeUndefined();
+      expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe(claudeManual);
+      expect(fs.readFileSync(path.join(dir, '.cursor', 'hooks.json'), 'utf8')).toBe(cursorManual);
+
       // Save verdicts
       const comp = {
         id: '.card::/',

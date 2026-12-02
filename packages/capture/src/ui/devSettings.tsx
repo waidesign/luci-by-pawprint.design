@@ -585,7 +585,9 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
                         void props.onSpecSettings?.setSettings({ blockDone: true }).then(next => {
                           setSpecCfg(next);
                           setGateHookErrors(next.hookErrors ?? []);
-                        }, () => undefined);
+                        }, () => {
+                          setSpecCfg(prev => ({ ...prev, blockDone: false }));
+                        });
                       } else {
                         setConfirmGateOn(true);
                         setGateHookErrors([]);
@@ -631,7 +633,9 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
                                   void props.onSpecSettings?.setSettings({ blockDone: true }).then(next => {
                                     setSpecCfg(next);
                                     setGateHookErrors(next.hookErrors ?? []);
-                                  }, () => undefined);
+                                  }, () => {
+                                    setSpecCfg(prev => ({ ...prev, blockDone: false }));
+                                  });
                                 }}
                               >
                                 Turn on
