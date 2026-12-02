@@ -205,8 +205,54 @@ export interface PartitionedHookTargets {
   unparseable: { agent: GateAgent; file: string; error: string }[];
 }
 
+function stripJsonComments(raw: string): string {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]!;
+    if (inString) {
+      out += ch;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+    const next = raw[i + 1];
+    if (ch === '/' && next === '/') {
+      i += 2;
+      while (i < raw.length && raw[i] !== '\n' && raw[i] !== '\r') i++;
+      if (i < raw.length) out += raw[i];
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < raw.length && !(raw[i] === '*' && raw[i + 1] === '/')) i++;
+      i += 1;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
 export function hasManualGateHook(raw: string): boolean {
-  return raw.includes(GATE_SHIM_FILE);
+  const stripped = stripJsonComments(raw);
+  const commandPattern = /"command"\s*:\s*"((?:[^"\\]|\\.)*)"/g;
+  for (const match of stripped.matchAll(commandPattern)) {
+    const value = match[1] ?? '';
+    if (value.includes(GATE_SHIM_FILE)) return true;
+  }
+  return false;
 }
 
 /** Split target hook config files into ones Luci can write/merge and ones that cannot be parsed. */

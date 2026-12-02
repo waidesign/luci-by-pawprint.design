@@ -9,6 +9,7 @@ import {
   HOOKS_DOCS_URL,
   SpecStore,
   evaluateAgentGate,
+  hasManualGateHook,
   inspectAgentHooks,
   installAgentHooks,
   installedAgentHooks,
@@ -256,6 +257,13 @@ describe('installAgentHooks & removeAgentHooks', () => {
     expect(afterRemove.hooks.Stop).toEqual([
       { matcher: 'custom', hooks: [{ type: 'command', command: 'echo sibling-stop' }] }
     ]);
+  });
+
+  it('hasManualGateHook ignores comments and non-command fields, and matches command string values', () => {
+    expect(hasManualGateHook('// old: node .luci/local/on-spec-gate.mjs\n{ "permissions": {} }\n')).toBe(false);
+    expect(hasManualGateHook('/* "command": "node .luci/local/on-spec-gate.mjs" */\n{}\n')).toBe(false);
+    expect(hasManualGateHook('{ "note": "see on-spec-gate.mjs", // comment\n}\n')).toBe(false);
+    expect(hasManualGateHook('{\n  // hand-added\n  "url": "https://example.com",\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/local/on-spec-gate.mjs --agent claude" }] }] },\n}\n')).toBe(true);
   });
 });
 

@@ -209,6 +209,23 @@ describe('luci spec', () => {
     expect(gate.errors()).toContain('Pricing Card');
   });
 
+  it('does not count a commented-out mention of on-spec-gate.mjs as an installed hook', async () => {
+    const commentedOnly = '{\n  // old: node .luci/local/on-spec-gate.mjs\n  "permissions": {}\n}\n';
+    const dir = tempProject({
+      '.claude/settings.json': commentedOnly,
+      '.cursor/hooks.json': '{ broken'
+    });
+    expect(await run(['init', '--yes'], fakeContext(dir).ctx)).toBe(0);
+    expect(installedAgentHooks(dir)).toEqual([]);
+    expect(readOnSpecConfig(dir).blockDone).toBe(false);
+
+    const onRes = fakeContext(dir);
+    expect(await run(['spec', 'gate', '--on'], onRes.ctx)).toBe(1);
+    expect(installedAgentHooks(dir)).toEqual([]);
+    expect(readOnSpecConfig(dir).blockDone).toBe(false);
+    expect(fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8')).toBe(commentedOnly);
+  });
+
   it('reads and updates local user role in ~/.luci/profile.json (roles only)', async () => {
     const dir = tempProject();
     const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'luci-role-home-'));
