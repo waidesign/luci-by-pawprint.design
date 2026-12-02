@@ -152,9 +152,10 @@ export const specCommand: Command = async (args, ctx) => {
       const installed = installAgentHooks(root, targets);
       ctx.out(`On spec agent gate enabled. ${SPEC_GATE_CLAIM}`);
       for (const r of installed.results) {
-        ctx.out(`  ${r.action === 'unchanged' ? '=' : '+'} ${r.file}${r.note ? `: ${r.note}` : ''}`);
+        if (r.action === 'error' && r.error) ctx.err(r.error);
+        else ctx.out(`  ${r.action === 'unchanged' ? '=' : '+'} ${r.file}${r.note ? `: ${r.note}` : ''}`);
       }
-      return 0;
+      return installed.results.some(r => r.action === 'error') ? 1 : 0;
     }
 
     if (mode === 'off') {
@@ -170,21 +171,36 @@ export const specCommand: Command = async (args, ctx) => {
         ctx.out('No hook-capable agents configured (Claude Code, Cursor, or Codex).');
         return 0;
       }
-      ctx.out(`Installed On spec gate hooks (${SPEC_GATE_CLAIM}):`);
-      for (const r of installed.results) {
-        ctx.out(`  ${r.action === 'unchanged' ? '=' : '+'} ${r.file} (${r.action})${r.note ? `: ${r.note}` : ''}`);
+      const okResults = installed.results.filter(r => r.action !== 'error');
+      const errResults = installed.results.filter(r => r.action === 'error');
+      if (okResults.length > 0) {
+        ctx.out(`Installed On spec gate hooks (${SPEC_GATE_CLAIM}):`);
+        for (const r of okResults) {
+          ctx.out(`  ${r.action === 'unchanged' ? '=' : '+'} ${r.file} (${r.action})${r.note ? `: ${r.note}` : ''}`);
+        }
       }
-      return 0;
+      for (const r of errResults) {
+        if (r.error) ctx.err(r.error);
+      }
+      return errResults.length > 0 ? 1 : 0;
     }
 
     if (mode === 'remove') {
       const removed = removeAgentHooks(root, agent ? [agent] : GATE_AGENTS);
       if (removed.length === 0) {
         ctx.out('No Luci On spec gate hooks found.');
-      } else {
-        for (const r of removed) ctx.out(`  - ${r.file} (removed Luci On spec hook)`);
+        return 0;
       }
-      return 0;
+      let hasError = false;
+      for (const r of removed) {
+        if (r.action === 'error' && r.error) {
+          ctx.err(r.error);
+          hasError = true;
+        } else {
+          ctx.out(`  - ${r.file} (removed Luci On spec hook)`);
+        }
+      }
+      return hasError ? 1 : 0;
     }
 
     const stdinText = (agent || ctx.stdinText !== undefined) ? await readStdin(ctx.stdinText) : '';

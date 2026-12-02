@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { MEMORY_FILES, PRODUCT, PROJECT_GOAL_HEADING, PROJECT_RULES_HEADING, appendToSection, setSection, type AgentId, type SkillPack } from '@luci-dev/format';
-import { detectProject, installAgentHooks, memoryDir, projectAgents, readBrainJsonObject, writeOnSpecConfig } from '@luci-dev/brain';
+import { detectProject, installAgentHooks, memoryDir, projectAgents, readBrainJsonObject, targetGateHookFiles, writeOnSpecConfig } from '@luci-dev/brain';
 import { SkillDiscovery, addPack, detectPacks, explainMatch, loadPacks, packSkills, readLock, selectSkills, writeCatalog, type SkillSource } from '@luci-dev/skills';
 
 const MAX_RULES = 20;
@@ -173,9 +173,14 @@ export async function runOnboarding(options: OnboardingOptions): Promise<Onboard
     log('    Skipped.');
   }
 
+  const agents = options.agents && options.agents.length > 0 ? options.agents : projectAgents(projectDir);
+  const targetFiles = targetGateHookFiles(agents);
   step(5, 'Stop your agent from finishing while components drift?');
   log('    Should Luci stop your agent from finishing until every changed component matches your rules?');
   log('    Enforced in Claude Code; best effort in Cursor and Codex; MCP instructions only elsewhere.');
+  if (targetFiles.length > 0) {
+    log(`    This changes: ${targetFiles.join(', ')}.`);
+  }
   const gateAnswer = String((await ask('    (Y/n, Enter = Yes) > ')) ?? '').trim().toLowerCase();
   const onSpecBlockDone = !(gateAnswer === 'n' || gateAnswer === 'no');
   const hasBrainJson = readBrainJsonObject(projectDir) !== null;
@@ -183,17 +188,21 @@ export async function runOnboarding(options: OnboardingOptions): Promise<Onboard
     writeOnSpecConfig(projectDir, { blockDone: onSpecBlockDone });
   }
   if (onSpecBlockDone) {
-    const agents = options.agents && options.agents.length > 0 ? options.agents : projectAgents(projectDir);
     const installed = installAgentHooks(projectDir, agents);
-    if (installed.results.length > 0) {
-      const files = installed.results.map(r => r.file).join(', ');
+    const okResults = installed.results.filter(r => r.action !== 'error');
+    const errResults = installed.results.filter(r => r.action === 'error');
+    if (okResults.length > 0) {
+      const files = okResults.map(r => r.file).join(', ');
       written.push(`On spec gate (${files})`);
       log(`    Enabled. Hook files: ${files}. Change any time in Dev Settings or \`${PRODUCT.command} spec gate --off\`.`);
-      for (const r of installed.results) {
+      for (const r of okResults) {
         if (r.note) log(`    Note (${r.agent}): ${r.note}`);
       }
-    } else {
+    } else if (errResults.length === 0) {
       log(`    Enabled. Change any time in Dev Settings or \`${PRODUCT.command} spec gate --off\`.`);
+    }
+    for (const r of errResults) {
+      if (r.error) log(`    ! ${r.error}`);
     }
   } else {
     log(`    Off. Enable any time in Dev Settings or \`${PRODUCT.command} spec gate --on\`.`);

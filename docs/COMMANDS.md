@@ -19,7 +19,8 @@ Run these in your project folder. With Luci installed (`npm install -g @luci-dev
 
 | Command | What it does |
 | :--- | :--- |
-| `luci init` | Set up this project: `.luci/`, your Global Brain, starter skills and the Luci section of each agent's file. In a terminal it asks for the goal, matching skills, packs and rules, and offers to add the dev toolbar to your app. |
+| `luci init` | Set up this project: `.luci/`, your Global Brain, starter skills and the Luci section of each agent's file. In a terminal it asks for the goal, matching skills, packs and rules, and offers to add agent hooks and the dev toolbar to your app. |
+| `luci init --hooks` | Also install On spec agent stop hooks without asking (in non-interactive mode). |
 | `luci init --toolbar` | Also add the dev toolbar without asking. |
 | `luci init --yes` | Take the defaults without asking, and never edit your app's files (`--non-interactive` is the same). `-i` (`--interactive`) asks the questions even outside a terminal. |
 | `luci init --agents codex,gemini,copilot,generic` | Write agent files for these agents too (`all` for every one). Claude Code and Cursor are always set up, and any agent whose file the project already has. |

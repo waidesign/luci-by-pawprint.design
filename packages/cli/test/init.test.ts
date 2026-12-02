@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { installedAgentHooks } from '@luci-dev/brain';
 import { run } from '../src/index.js';
 import { fakeContext, readMemory, tempProject } from './helpers.js';
 
 describe('luci init', () => {
-  it('--yes sets the project up without questions', async () => {
+  it('--yes sets the project up without questions and installs no hooks unless --hooks is passed', async () => {
     const dir = tempProject();
     const f = fakeContext(dir, { isTTY: true });
     expect(await run(['init', '--yes'], f.ctx)).toBe(0);
@@ -15,6 +16,27 @@ describe('luci init', () => {
     expect(f.text()).toContain('+ .luci/rules.md');
     expect(f.text()).toContain('+ CLAUDE.md');
     expect(f.text()).toContain('Your agents read .luci/ through CLAUDE.md and .cursorrules');
+    expect(f.text()).toContain('Hooks not added. Run luci init --hooks to add them (changes: .claude/settings.json, .cursor/hooks.json).');
+    expect(installedAgentHooks(dir)).toEqual([]);
+    expect(fs.existsSync(path.join(dir, '.claude', 'settings.json'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, '.cursor', 'hooks.json'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(false);
+
+    // Passing --hooks installs hooks in non-interactive mode
+    const dirHooks = tempProject();
+    const fh = fakeContext(dirHooks, { isTTY: true });
+    expect(await run(['init', '--yes', '--hooks'], fh.ctx)).toBe(0);
+    expect(installedAgentHooks(dirHooks)).toEqual(['claude', 'cursor']);
+    expect(fh.text()).toContain('Hook files: .claude/settings.json, .cursor/hooks.json');
+  });
+
+  it('non-TTY init without --hooks installs no hooks and leaves existing settings files untouched', async () => {
+    const dir = tempProject({ '.claude/settings.json': '// user comment\n{\n  "permissions": {}\n}\n' });
+    const f = fakeContext(dir, { isTTY: false });
+    expect(await run(['init'], f.ctx)).toBe(0);
+    expect(f.text()).toContain('Hooks not added. Run luci init --hooks to add them (changes: .claude/settings.json, .cursor/hooks.json).');
+    expect(installedAgentHooks(dir)).toEqual([]);
+    expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe('// user comment\n{\n  "permissions": {}\n}\n');
   });
 
   it('asks for the goal and rules in a terminal', async () => {

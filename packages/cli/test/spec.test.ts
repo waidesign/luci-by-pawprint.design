@@ -59,6 +59,8 @@ describe('luci spec', () => {
   it('toggles, installs, removes, and executes the agent gate', async () => {
     const dir = tempProject();
     await run(['init', '--yes'], fakeContext(dir).ctx);
+    expect(installedAgentHooks(dir)).toEqual([]);
+    await run(['init', '--yes', '--hooks'], fakeContext(dir).ctx);
     expect(installedAgentHooks(dir)).toEqual(['claude', 'cursor']);
 
     new SpecStore(dir).saveVerdicts({
@@ -115,6 +117,15 @@ describe('luci spec', () => {
     expect(installedAgentHooks(dir)).toEqual([]);
     expect(await run(['spec', 'gate', '--install', '--agent', 'codex'], fakeContext(dir).ctx)).toBe(0);
     expect(installedAgentHooks(dir)).toEqual(['codex']);
+
+    // Commented/malformed settings file is left untouched and error is reported
+    fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
+    const rawCommented = '{\n  // keep me\n  "permissions": {}\n}\n';
+    fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), rawCommented, 'utf8');
+    const badInstall = fakeContext(dir);
+    expect(await run(['spec', 'gate', '--install', '--agent', 'claude'], badInstall.ctx)).toBe(1);
+    expect(badInstall.errors()).toContain("Couldn't read .claude/settings.json, so Luci didn't change it.");
+    expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe(rawCommented);
   });
 
   it('reads and updates local user role in ~/.luci/profile.json (roles only)', async () => {

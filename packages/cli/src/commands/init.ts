@@ -1,15 +1,15 @@
 import { AGENT_FILES, AGENT_NAMES, PRODUCT, type AgentId } from '@luci-dev/format';
 import { SPEC_GATE_CLAIM } from '@luci-dev/format/capture';
 import {
-  GATE_HOOK_FILES,
   GLOBAL_INSTALL_TIP,
   WINDOWS_POWERSHELL_TIP,
   initProject,
   installAgentHooks,
+  installedAgentHooks,
   isLuciOnPath,
-  toGateAgent,
-  writeOnSpecConfig,
-  type GateAgent
+  readBrainJsonObject,
+  targetGateHookFiles,
+  writeOnSpecConfig
 } from '@luci-dev/brain';
 import { SkillRegistry } from '@luci-dev/skills';
 import { isHelp, parseFlags, type Command } from '../context.js';
@@ -19,14 +19,14 @@ import { detectWrapperFolder, toolbarInstalledIn } from '../toolbarSetup.js';
 import { offerToolbar, toolbarCommand } from './toolbar.js';
 import { maybePromptForUpdate } from './upgrade.js';
 
-export const INIT_FLAGS = ['--dry-run', '--force', '--yes', '--non-interactive', '-i', '--interactive', '--toolbar'] as const;
+export const INIT_FLAGS = ['--dry-run', '--force', '--yes', '--non-interactive', '-i', '--interactive', '--hooks', '--toolbar'] as const;
 
-export const INIT_HELP = `init [--dry-run] [--force] [--yes | -i] [--agents <list>] [--toolbar]
+export const INIT_HELP = `init [--dry-run] [--force] [--yes | -i] [--agents <list>] [--hooks] [--toolbar]
                         Set up this project: ${PRODUCT.projectDir}/, your Global Brain, starter skills and the
                         agent files. In a terminal it asks for the goal, matching skills, packs and rules,
-                        and offers to add the dev toolbar to your app (--toolbar adds it without asking).
-                        Agent files: Claude Code and Cursor, any agent whose file the project has, and
-                        --agents codex,gemini,copilot,generic (or all).`;
+                        and offers to add agent hooks (--hooks adds them without asking) and the dev toolbar
+                        (--toolbar adds it without asking). Agent files: Claude Code and Cursor, any agent
+                        whose file the project has, and --agents codex,gemini,copilot,generic (or all).`;
 
 /** "--agents codex,gemini" or "--agents=all": the agents asked for, or an error. */
 export function parseAgents(args: readonly string[]): { args: string[]; agents: AgentId[]; error?: string } {
@@ -116,9 +116,13 @@ export const initCommand: Command = async (rawArgs, ctx) => {
   const configuredAgents = Object.keys(report.agents) as AgentId[];
 
   if (dryRun) {
-    const hookAgents = [...new Set(configuredAgents.map(toGateAgent).filter((a): a is GateAgent => a !== null))];
-    if (hookAgents.length > 0) {
-      ctx.out(`\nOn spec gate (dry run): would install stop hooks in ${hookAgents.map(a => GATE_HOOK_FILES[a]).join(', ')} (${SPEC_GATE_CLAIM})`);
+    const targetFiles = targetGateHookFiles(configuredAgents);
+    if (targetFiles.length > 0) {
+      if (interactive || flags.has('--hooks')) {
+        ctx.out(`\nOn spec gate (dry run): would install stop hooks in ${targetFiles.join(', ')} (${SPEC_GATE_CLAIM})`);
+      } else {
+        ctx.out(`\nOn spec gate (dry run): hooks not added without --hooks (would change: ${targetFiles.join(', ')})`);
+      }
     }
     if (flags.has('--toolbar')) {
       ctx.out('');
@@ -140,12 +144,27 @@ export const initCommand: Command = async (rawArgs, ctx) => {
       asker?.close();
     }
   } else {
-    writeOnSpecConfig(report.projectPath, { blockDone: true });
-    const installed = installAgentHooks(report.projectPath, configuredAgents);
-    if (installed.results.length > 0) {
-      ctx.out(`\nOn spec gate: enabled (${SPEC_GATE_CLAIM}). Hook files: ${installed.results.map(r => r.file).join(', ')}. Change any time: ${PRODUCT.command} spec gate --off`);
-      for (const r of installed.results) {
-        if (r.note) ctx.out(`  Note (${r.agent}): ${r.note}`);
+    const targetFiles = targetGateHookFiles(configuredAgents);
+    if (flags.has('--hooks')) {
+      writeOnSpecConfig(report.projectPath, { blockDone: true });
+      const installed = installAgentHooks(report.projectPath, configuredAgents);
+      const okResults = installed.results.filter(r => r.action !== 'error');
+      const errResults = installed.results.filter(r => r.action === 'error');
+      if (okResults.length > 0) {
+        ctx.out(`\nOn spec gate: enabled (${SPEC_GATE_CLAIM}). Hook files: ${okResults.map(r => r.file).join(', ')}. Change any time: ${PRODUCT.command} spec gate --off`);
+        for (const r of okResults) {
+          if (r.note) ctx.out(`  Note (${r.agent}): ${r.note}`);
+        }
+      }
+      for (const r of errResults) {
+        if (r.error) ctx.err(r.error);
+      }
+    } else {
+      if (readBrainJsonObject(report.projectPath)?.['onSpec'] === undefined) {
+        writeOnSpecConfig(report.projectPath, { blockDone: false });
+      }
+      if (targetFiles.length > 0 && installedAgentHooks(report.projectPath).length === 0) {
+        ctx.out(`\nHooks not added. Run ${PRODUCT.command} init --hooks to add them (changes: ${targetFiles.join(', ')}).`);
       }
     }
     if (report.packsSuggested.length) {

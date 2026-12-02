@@ -87,6 +87,7 @@ describe('onboarding', () => {
     expect(res.onSpecBlockDone).toBe(true);
     expect(logs.join('\n')).toContain('Should Luci stop your agent from finishing until every changed component matches your rules?');
     expect(logs.join('\n')).toContain('Enforced in Claude Code; best effort in Cursor and Codex; MCP instructions only elsewhere.');
+    expect(logs.join('\n')).toContain('This changes: .claude/settings.json, .cursor/hooks.json.');
     expect(fs.existsSync(path.join(dir, '.claude', 'settings.json'))).toBe(true);
     expect(fs.existsSync(path.join(dir, '.cursor', 'hooks.json'))).toBe(true);
     expect(fs.existsSync(path.join(dir, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(true);
