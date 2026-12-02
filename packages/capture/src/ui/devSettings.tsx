@@ -579,8 +579,17 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
                   aria-pressed={specCfg.blockDone}
                   onClick={() => {
                     if (!specCfg.blockDone) {
-                      setConfirmGateOn(true);
-                      setGateHookErrors([]);
+                      if ((specCfg.hookFiles?.length ?? 0) === 0 && (specCfg.hooks?.length ?? 0) > 0) {
+                        setGateHookErrors([]);
+                        setSpecCfg(prev => ({ ...prev, blockDone: true }));
+                        void props.onSpecSettings?.setSettings({ blockDone: true }).then(next => {
+                          setSpecCfg(next);
+                          setGateHookErrors(next.hookErrors ?? []);
+                        }, () => undefined);
+                      } else {
+                        setConfirmGateOn(true);
+                        setGateHookErrors([]);
+                      }
                     }
                   }}
                 >

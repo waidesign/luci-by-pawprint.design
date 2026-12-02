@@ -139,6 +139,63 @@ describe('luci spec', () => {
     expect(readOnSpecConfig(dir).blockDone).toBe(false);
   });
 
+  it('treats hand-added on-spec-gate.mjs hooks in commented files as installed and blocks on drift', async () => {
+    const claudeManual = '{\n  // hand-added hook\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/local/on-spec-gate.mjs --agent claude" }] }] }\n}\n';
+    const cursorManual = '{\n  // hand-added hook\n  "version": 1,\n  "hooks": { "stop": [{ "command": "node .luci/local/on-spec-gate.mjs --agent cursor" }] }\n}\n';
+    const dir = tempProject({
+      '.claude/settings.json': claudeManual,
+      '.cursor/hooks.json': cursorManual
+    });
+    expect(await run(['init', '--yes'], fakeContext(dir).ctx)).toBe(0);
+    expect(installedAgentHooks(dir)).toEqual(['claude', 'cursor']);
+    expect(readOnSpecConfig(dir).blockDone).toBe(false);
+
+    // spec gate --on enables the gate without modifying commented files
+    const onRes = fakeContext(dir);
+    expect(await run(['spec', 'gate', '--on'], onRes.ctx)).toBe(0);
+    expect(readOnSpecConfig(dir).blockDone).toBe(true);
+    expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe(claudeManual);
+    expect(fs.readFileSync(path.join(dir, '.cursor', 'hooks.json'), 'utf8')).toBe(cursorManual);
+    expect(fs.existsSync(path.join(dir, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(true);
+
+    // doctor recognizes installed hooks without parse warnings
+    const doc = fakeContext(dir);
+    expect(await run(['doctor'], doc.ctx)).toBe(0);
+    expect(doc.text()).not.toContain("Couldn't read");
+    expect(doc.text()).not.toContain("add Luci's hook by hand");
+
+    // Drifting component is blocked by the gate
+    new SpecStore(dir).saveVerdicts({
+      components: [{
+        id: '.card::/',
+        name: 'Pricing Card',
+        selector: '.card',
+        page: 'http://127.0.0.1:3000/',
+        ruleFile: '.luci/design/card.design.md',
+        state: 'drift',
+        checkedAt: '2026-11-29T12:00:00.000Z',
+        widthsChecked: [1440],
+        matches: 4,
+        differences: [{
+          kind: 'style',
+          part: 'container',
+          property: 'padding',
+          expected: '16px',
+          actual: '12px',
+          comment: 'padding 12px, rule says 16px',
+          priority: 'medium'
+        }],
+        fixRounds: 0,
+        needsHuman: false
+      }],
+      at: '2026-11-29T12:00:00.000Z'
+    });
+    const gate = fakeContext(dir);
+    gate.ctx.stdinText = JSON.stringify({ stop_hook_active: false });
+    expect(await run(['spec', 'gate', '--agent', 'claude'], gate.ctx)).toBe(2);
+    expect(gate.errors()).toContain('Pricing Card');
+  });
+
   it('reads and updates local user role in ~/.luci/profile.json (roles only)', async () => {
     const dir = tempProject();
     const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'luci-role-home-'));

@@ -51,6 +51,19 @@ describe('luci init', () => {
     expect(fAll.text()).not.toContain('(changes:');
     expect(fAll.text()).toContain("Couldn't read .claude/settings.json, so Luci didn't change it.");
     expect(fAll.text()).toContain("Couldn't read .cursor/hooks.json, so Luci didn't change it.");
+
+    // When both commented files already have on-spec-gate.mjs added by hand, init --yes --hooks succeeds without writing them
+    const claudeHand = '{\n  // hand-added\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/local/on-spec-gate.mjs --agent claude" }] }] }\n}\n';
+    const cursorHand = '{\n  // hand-added\n  "version": 1,\n  "hooks": { "stop": [{ "command": "node .luci/local/on-spec-gate.mjs --agent cursor" }] }\n}\n';
+    const dirHand = tempProject({
+      '.claude/settings.json': claudeHand,
+      '.cursor/hooks.json': cursorHand
+    });
+    const fHand = fakeContext(dirHand, { isTTY: true });
+    expect(await run(['init', '--yes', '--hooks'], fHand.ctx)).toBe(0);
+    expect(readOnSpecConfig(dirHand).blockDone).toBe(true);
+    expect(fs.readFileSync(path.join(dirHand, '.claude', 'settings.json'), 'utf8')).toBe(claudeHand);
+    expect(fs.readFileSync(path.join(dirHand, '.cursor', 'hooks.json'), 'utf8')).toBe(cursorHand);
   });
 
   it('init --yes --hooks exits non-zero when any hook file cannot be parsed and names only added agents', async () => {

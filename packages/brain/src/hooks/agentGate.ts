@@ -205,6 +205,10 @@ export interface PartitionedHookTargets {
   unparseable: { agent: GateAgent; file: string; error: string }[];
 }
 
+export function hasManualGateHook(raw: string): boolean {
+  return raw.includes(GATE_SHIM_FILE);
+}
+
 /** Split target hook config files into ones Luci can write/merge and ones that cannot be parsed. */
 export function partitionTargetHookFiles(
   projectDir: string,
@@ -218,7 +222,9 @@ export function partitionTargetHookFiles(
     const full = path.join(projectDir, rel);
     const read = readJsonObject(full);
     if (read.exists && !read.ok) {
-      unparseable.push({ agent, file: rel, error: hookParseErrorMessage(rel) });
+      if (!hasManualGateHook(read.raw)) {
+        unparseable.push({ agent, file: rel, error: hookParseErrorMessage(rel) });
+      }
     } else {
       writable.push(rel);
     }
@@ -229,16 +235,17 @@ export function partitionTargetHookFiles(
 type JsonObjectRead =
   | { exists: false }
   | { exists: true; ok: true; data: Record<string, unknown> }
-  | { exists: true; ok: false };
+  | { exists: true; ok: false; raw: string };
 
 function readJsonObject(file: string): JsonObjectRead {
   if (!fs.existsSync(file)) return { exists: false };
+  const raw = stripBom(fs.readFileSync(file, 'utf8'));
   try {
-    const parsed = JSON.parse(stripBom(fs.readFileSync(file, 'utf8')));
-    if (!isRecord(parsed)) return { exists: true, ok: false };
+    const parsed = JSON.parse(raw);
+    if (!isRecord(parsed)) return { exists: true, ok: false, raw };
     return { exists: true, ok: true, data: parsed };
   } catch {
-    return { exists: true, ok: false };
+    return { exists: true, ok: false, raw };
   }
 }
 
@@ -249,7 +256,9 @@ function upsertClaudeOrCodexHook(
 ): { action: 'created' | 'updated' | 'unchanged' | 'error'; error?: string } {
   const read = readJsonObject(file);
   if (read.exists && !read.ok) {
-    return { action: 'error', error: hookParseErrorMessage(rel) };
+    return hasManualGateHook(read.raw)
+      ? { action: 'unchanged' }
+      : { action: 'error', error: hookParseErrorMessage(rel) };
   }
   const exists = read.exists;
   const data = read.exists ? read.data : {};
@@ -299,7 +308,9 @@ function upsertCursorHook(
 ): { action: 'created' | 'updated' | 'unchanged' | 'error'; error?: string } {
   const read = readJsonObject(file);
   if (read.exists && !read.ok) {
-    return { action: 'error', error: hookParseErrorMessage(rel) };
+    return hasManualGateHook(read.raw)
+      ? { action: 'unchanged' }
+      : { action: 'error', error: hookParseErrorMessage(rel) };
   }
   const exists = read.exists;
   const data = read.exists ? read.data : {};
@@ -427,7 +438,11 @@ export function inspectAgentHooks(projectDir: string): HookInspection {
     const read = readJsonObject(full);
     if (!read.exists) continue;
     if (!read.ok) {
-      unparseable.push({ agent, file: rel, error: hookParseErrorMessage(rel) });
+      if (hasManualGateHook(read.raw)) {
+        installed.push(agent);
+      } else {
+        unparseable.push({ agent, file: rel, error: hookParseErrorMessage(rel) });
+      }
       continue;
     }
     const { data } = read;
