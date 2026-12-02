@@ -131,6 +131,8 @@ export const initCommand: Command = async (rawArgs, ctx) => {
     return 0;
   }
 
+  let hookInstallFailed = false;
+
   if (interactive) {
     const asker = ctx.ask ? null : createLineAsker();
     const ask = ctx.ask ?? asker!.ask;
@@ -156,8 +158,11 @@ export const initCommand: Command = async (rawArgs, ctx) => {
           if (r.note) ctx.out(`  Note (${r.agent}): ${r.note}`);
         }
       }
-      for (const r of errResults) {
-        if (r.error) ctx.err(r.error);
+      if (errResults.length > 0) {
+        hookInstallFailed = true;
+        for (const r of errResults) {
+          if (r.error) ctx.err(r.error);
+        }
       }
     } else {
       if (readBrainJsonObject(report.projectPath)?.['onSpec'] === undefined) {
@@ -196,5 +201,5 @@ export const initCommand: Command = async (rawArgs, ctx) => {
     ctx.out(GLOBAL_INSTALL_TIP);
     if (platform === 'win32') ctx.out(WINDOWS_POWERSHELL_TIP);
   }
-  return 0;
+  return hookInstallFailed ? 1 : 0;
 };

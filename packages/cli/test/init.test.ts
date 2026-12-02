@@ -39,6 +39,17 @@ describe('luci init', () => {
     expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe('// user comment\n{\n  "permissions": {}\n}\n');
   });
 
+  it('init --yes --hooks exits non-zero when any hook file cannot be parsed', async () => {
+    const rawCommented = '// user comment\n{\n  "permissions": {}\n}\n';
+    const dir = tempProject({ '.claude/settings.json': rawCommented });
+    const f = fakeContext(dir, { isTTY: true });
+    expect(await run(['init', '--yes', '--hooks'], f.ctx)).toBe(1);
+    expect(f.errors()).toContain("Couldn't read .claude/settings.json, so Luci didn't change it.");
+    expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe(rawCommented);
+    expect(fs.existsSync(path.join(dir, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(true);
+    expect(installedAgentHooks(dir)).toEqual(['cursor']);
+  });
+
   it('asks for the goal and rules in a terminal', async () => {
     const dir = tempProject();
     // Goal, then the skills question (nothing matches this goal, so it isn't asked), packs (none fit), rules
