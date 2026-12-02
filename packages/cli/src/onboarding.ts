@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { MEMORY_FILES, PRODUCT, PROJECT_GOAL_HEADING, PROJECT_RULES_HEADING, appendToSection, setSection, type AgentId, type SkillPack } from '@luci-dev/format';
-import { detectProject, installAgentHooks, installedAgentHooks, memoryDir, projectAgents, readBrainJsonObject, targetGateHookFiles, writeOnSpecConfig } from '@luci-dev/brain';
+import { detectProject, installAgentHooks, installedAgentHooks, memoryDir, partitionTargetHookFiles, projectAgents, readBrainJsonObject, writeOnSpecConfig } from '@luci-dev/brain';
 import { SkillDiscovery, addPack, detectPacks, explainMatch, loadPacks, packSkills, readLock, selectSkills, writeCatalog, type SkillSource } from '@luci-dev/skills';
 
 const MAX_RULES = 20;
@@ -174,12 +174,15 @@ export async function runOnboarding(options: OnboardingOptions): Promise<Onboard
   }
 
   const agents = options.agents && options.agents.length > 0 ? options.agents : projectAgents(projectDir);
-  const targetFiles = targetGateHookFiles(agents);
+  const { writable: writableHookFiles, unparseable: unparseableHookFiles } = partitionTargetHookFiles(projectDir, agents);
   step(5, 'Stop your agent from finishing while components drift?');
   log('    Should Luci stop your agent from finishing until every changed component matches your rules?');
   log('    Enforced in Claude Code; best effort in Cursor and Codex; MCP instructions only elsewhere.');
-  if (targetFiles.length > 0) {
-    log(`    This changes: ${targetFiles.join(', ')}.`);
+  if (writableHookFiles.length > 0) {
+    log(`    This changes: ${writableHookFiles.join(', ')}.`);
+  }
+  for (const u of unparseableHookFiles) {
+    log(`    ${u.error}`);
   }
   const gateAnswer = String((await ask('    (Y/n, Enter = Yes) > ')) ?? '').trim().toLowerCase();
   const wantsGate = !(gateAnswer === 'n' || gateAnswer === 'no');

@@ -369,8 +369,13 @@ describe('luci serve: the bridge (M6.3)', () => {
       const rawCommented = '{\n  // keep me\n  "permissions": {}\n}\n';
       fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
       fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), rawCommented, 'utf8');
+      expect((await request(bridge, 'GET', '/spec/settings')).json()).toMatchObject({
+        hookFiles: ['.cursor/hooks.json'],
+        hookErrors: [expect.stringContaining("Couldn't read .claude/settings.json, so Luci didn't change it.")]
+      });
       const gateOn = await request(bridge, 'PATCH', '/spec/settings', { body: { blockDone: true } });
       expect(gateOn.status).toBe(200);
+      expect(gateOn.json().hookFiles).toEqual(['.cursor/hooks.json']);
       expect(gateOn.json().hookErrors?.[0]).toContain("Couldn't read .claude/settings.json, so Luci didn't change it.");
       expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe(rawCommented);
 

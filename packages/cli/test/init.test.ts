@@ -30,13 +30,27 @@ describe('luci init', () => {
     expect(fh.text()).toContain('Hook files: .claude/settings.json, .cursor/hooks.json');
   });
 
-  it('non-TTY init without --hooks installs no hooks and leaves existing settings files untouched', async () => {
+  it('non-TTY init without --hooks installs no hooks, lists only writable files, and names unreadable ones separately', async () => {
     const dir = tempProject({ '.claude/settings.json': '// user comment\n{\n  "permissions": {}\n}\n' });
     const f = fakeContext(dir, { isTTY: false });
     expect(await run(['init'], f.ctx)).toBe(0);
-    expect(f.text()).toContain('Hooks not added. Run luci init --hooks to add them (changes: .claude/settings.json, .cursor/hooks.json).');
+    expect(f.text()).toContain('Hooks not added. Run luci init --hooks to add them (changes: .cursor/hooks.json).');
+    expect(f.text()).not.toContain('changes: .claude/settings.json');
+    expect(f.text()).toContain("Couldn't read .claude/settings.json, so Luci didn't change it.");
     expect(installedAgentHooks(dir)).toEqual([]);
     expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe('// user comment\n{\n  "permissions": {}\n}\n');
+
+    // When all target hook files are unreadable, no "(changes: ...)" list is printed
+    const dirAllBad = tempProject({
+      '.claude/settings.json': '// comment\n{}\n',
+      '.cursor/hooks.json': '{ broken'
+    });
+    const fAll = fakeContext(dirAllBad, { isTTY: false });
+    expect(await run(['init'], fAll.ctx)).toBe(0);
+    expect(fAll.text()).toContain('Hooks not added.');
+    expect(fAll.text()).not.toContain('(changes:');
+    expect(fAll.text()).toContain("Couldn't read .claude/settings.json, so Luci didn't change it.");
+    expect(fAll.text()).toContain("Couldn't read .cursor/hooks.json, so Luci didn't change it.");
   });
 
   it('init --yes --hooks exits non-zero when any hook file cannot be parsed and names only added agents', async () => {

@@ -31,13 +31,13 @@ import {
   getUpdateStatus,
   installAgentHooks,
   installedAgentHooks,
+  partitionTargetHookFiles,
   projectAgents,
   proposeCaptureRule,
   readOnSpecConfig,
   readUserProfile,
   readUserRole,
   runCliUpgrade,
-  targetGateHookFiles,
   writeOnSpecConfig,
   writeUpdatePreferences,
   writeUserRole,
@@ -654,10 +654,12 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
         return;
       }
       if (route === '/spec/settings' && req.method === 'GET') {
+        const partitioned = partitionTargetHookFiles(options.projectDir, projectAgents(options.projectDir));
         send(200, {
           ...readOnSpecConfig(options.projectDir),
           hooks: installedAgentHooks(options.projectDir),
-          hookFiles: targetGateHookFiles(projectAgents(options.projectDir))
+          hookFiles: partitioned.writable,
+          ...(partitioned.unparseable.length ? { hookErrors: partitioned.unparseable.map(u => u.error) } : {})
         });
         return;
       }
@@ -669,10 +671,11 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
           const installed = installAgentHooks(options.projectDir, projectAgents(options.projectDir));
           hookErrors = installed.results.filter(r => r.error).map(r => r.error!);
         }
+        const partitioned = partitionTargetHookFiles(options.projectDir, projectAgents(options.projectDir));
         send(200, {
           ...settings,
           hooks: installedAgentHooks(options.projectDir),
-          hookFiles: targetGateHookFiles(projectAgents(options.projectDir)),
+          hookFiles: partitioned.writable,
           ...(hookErrors.length ? { hookErrors } : {})
         });
         return;

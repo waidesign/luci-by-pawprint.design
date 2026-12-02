@@ -200,6 +200,32 @@ export interface HookInspection {
   unparseable: { agent: GateAgent; file: string; error: string }[];
 }
 
+export interface PartitionedHookTargets {
+  writable: string[];
+  unparseable: { agent: GateAgent; file: string; error: string }[];
+}
+
+/** Split target hook config files into ones Luci can write/merge and ones that cannot be parsed. */
+export function partitionTargetHookFiles(
+  projectDir: string,
+  agents: readonly (AgentId | GateAgent)[]
+): PartitionedHookTargets {
+  const targets = [...new Set(agents.map(toGateAgent).filter((a): a is GateAgent => a !== null))];
+  const writable: string[] = [];
+  const unparseable: { agent: GateAgent; file: string; error: string }[] = [];
+  for (const agent of targets) {
+    const rel = GATE_HOOK_FILES[agent];
+    const full = path.join(projectDir, rel);
+    const read = readJsonObject(full);
+    if (read.exists && !read.ok) {
+      unparseable.push({ agent, file: rel, error: hookParseErrorMessage(rel) });
+    } else {
+      writable.push(rel);
+    }
+  }
+  return { writable, unparseable };
+}
+
 type JsonObjectRead =
   | { exists: false }
   | { exists: true; ok: true; data: Record<string, unknown> }

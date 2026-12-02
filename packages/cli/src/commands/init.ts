@@ -7,8 +7,8 @@ import {
   installAgentHooks,
   installedAgentHooks,
   isLuciOnPath,
+  partitionTargetHookFiles,
   readBrainJsonObject,
-  targetGateHookFiles,
   writeOnSpecConfig
 } from '@luci-dev/brain';
 import { SkillRegistry } from '@luci-dev/skills';
@@ -116,13 +116,16 @@ export const initCommand: Command = async (rawArgs, ctx) => {
   const configuredAgents = Object.keys(report.agents) as AgentId[];
 
   if (dryRun) {
-    const targetFiles = targetGateHookFiles(configuredAgents);
-    if (targetFiles.length > 0) {
+    const { writable, unparseable } = partitionTargetHookFiles(report.projectPath, configuredAgents);
+    if (writable.length > 0 || unparseable.length > 0) {
       if (interactive || flags.has('--hooks')) {
-        ctx.out(`\nOn spec gate (dry run): would install stop hooks in ${targetFiles.join(', ')} (${SPEC_GATE_CLAIM})`);
-      } else {
-        ctx.out(`\nOn spec gate (dry run): hooks not added without --hooks (would change: ${targetFiles.join(', ')})`);
+        if (writable.length > 0) {
+          ctx.out(`\nOn spec gate (dry run): would install stop hooks in ${writable.join(', ')} (${SPEC_GATE_CLAIM})`);
+        }
+      } else if (writable.length > 0) {
+        ctx.out(`\nOn spec gate (dry run): hooks not added without --hooks (would change: ${writable.join(', ')})`);
       }
+      for (const u of unparseable) ctx.out(`  ${u.error}`);
     }
     if (flags.has('--toolbar')) {
       ctx.out('');
@@ -146,7 +149,6 @@ export const initCommand: Command = async (rawArgs, ctx) => {
       asker?.close();
     }
   } else {
-    const targetFiles = targetGateHookFiles(configuredAgents);
     if (flags.has('--hooks')) {
       const installed = installAgentHooks(report.projectPath, configuredAgents);
       const okResults = installed.results.filter(r => r.action !== 'error');
@@ -171,8 +173,16 @@ export const initCommand: Command = async (rawArgs, ctx) => {
       if (readBrainJsonObject(report.projectPath)?.['onSpec'] === undefined) {
         writeOnSpecConfig(report.projectPath, { blockDone: false });
       }
-      if (targetFiles.length > 0 && installedAgentHooks(report.projectPath).length === 0) {
-        ctx.out(`\nHooks not added. Run ${PRODUCT.command} init --hooks to add them (changes: ${targetFiles.join(', ')}).`);
+      const { writable, unparseable } = partitionTargetHookFiles(report.projectPath, configuredAgents);
+      if (installedAgentHooks(report.projectPath).length === 0) {
+        if (writable.length > 0) {
+          ctx.out(`\nHooks not added. Run ${PRODUCT.command} init --hooks to add them (changes: ${writable.join(', ')}).`);
+        } else if (unparseable.length > 0) {
+          ctx.out('\nHooks not added.');
+        }
+        for (const u of unparseable) {
+          ctx.out(`  ${u.error}`);
+        }
       }
     }
     if (report.packsSuggested.length) {
