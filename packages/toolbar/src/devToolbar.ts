@@ -823,13 +823,13 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
               const s = await backend.getSpecSettings!();
               onSpecSettings = { blockDone: s.blockDone, hoverBadge: s.hoverBadge };
               onSpecUi?.update({ settings: onSpecSettings });
-              return onSpecSettings;
+              return s;
             },
             setSettings: async (patch) => {
               const s = await backend.setSpecSettings!(patch);
               onSpecSettings = { blockDone: s.blockDone, hoverBadge: s.hoverBadge };
               onSpecUi?.update({ settings: onSpecSettings });
-              return onSpecSettings;
+              return s;
             },
             getProfile: async () => {
               const p = await backend.getUserProfile!();

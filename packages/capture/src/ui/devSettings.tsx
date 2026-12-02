@@ -70,9 +70,15 @@ function writeSettings<T>(store: StorageLike | undefined, key: string, val: T): 
 
 export type DevToolTab = 'feedback' | 'layout' | 'capture';
 
+export interface OnSpecSettingsView extends Required<OnSpecConfig> {
+  hooks?: string[];
+  hookFiles?: string[];
+  hookErrors?: string[];
+}
+
 export interface OnSpecSettingsBridge {
-  getSettings: () => Promise<Required<OnSpecConfig>>;
-  setSettings: (patch: Partial<OnSpecConfig>) => Promise<Required<OnSpecConfig>>;
+  getSettings: () => Promise<OnSpecSettingsView>;
+  setSettings: (patch: Partial<OnSpecConfig>) => Promise<OnSpecSettingsView>;
   getProfile: () => Promise<{ role: ReviewerRole; saved: boolean }>;
   setRole: (role: ReviewerRole) => Promise<{ role: ReviewerRole; saved: boolean }>;
 }
@@ -464,7 +470,9 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
   }, []);
 
   // On spec settings & local user role (v0.7)
-  const [specCfg, setSpecCfg] = useState<Required<OnSpecConfig>>({ blockDone: true, hoverBadge: false });
+  const [specCfg, setSpecCfg] = useState<OnSpecSettingsView>({ blockDone: true, hoverBadge: false });
+  const [confirmGateOn, setConfirmGateOn] = useState(false);
+  const [gateHookErrors, setGateHookErrors] = useState<string[]>([]);
   const [userRole, setUserRole] = useState<ReviewerRole>('Designer');
   useEffect(() => {
     if (!props.onSpecSettings) return;
@@ -570,8 +578,10 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
                   data-action="on-spec-gate-on"
                   aria-pressed={specCfg.blockDone}
                   onClick={() => {
-                    setSpecCfg(prev => ({ ...prev, blockDone: true }));
-                    void props.onSpecSettings?.setSettings({ blockDone: true }).then(setSpecCfg, () => undefined);
+                    if (!specCfg.blockDone) {
+                      setConfirmGateOn(true);
+                      setGateHookErrors([]);
+                    }
                   }}
                 >
                   On
@@ -581,6 +591,8 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
                   data-action="on-spec-gate-off"
                   aria-pressed={!specCfg.blockDone}
                   onClick={() => {
+                    setConfirmGateOn(false);
+                    setGateHookErrors([]);
                     setSpecCfg(prev => ({ ...prev, blockDone: false }));
                     void props.onSpecSettings?.setSettings({ blockDone: false }).then(setSpecCfg, () => undefined);
                   }}
@@ -588,6 +600,41 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
                   Off
                 </button>
               </div>
+              {confirmGateOn && (
+                <div class="confirm-card" data-part="on-spec-gate-confirm-box">
+                  <p class="dim" style={{ margin: 0 }}>
+                    This changes: {(specCfg.hookFiles && specCfg.hookFiles.length > 0 ? specCfg.hookFiles : ['.claude/settings.json', '.cursor/hooks.json']).join(', ')}.
+                  </p>
+                  <div class="row">
+                    <button
+                      type="button"
+                      class="btn-primary btn-sm"
+                      data-action="on-spec-gate-confirm"
+                      onClick={() => {
+                        setConfirmGateOn(false);
+                        setSpecCfg(prev => ({ ...prev, blockDone: true }));
+                        void props.onSpecSettings?.setSettings({ blockDone: true }).then(next => {
+                          setSpecCfg(next);
+                          setGateHookErrors(next.hookErrors ?? []);
+                        }, () => undefined);
+                      }}
+                    >
+                      Turn on
+                    </button>
+                    <button
+                      type="button"
+                      class="btn-ghost btn-sm"
+                      data-action="on-spec-gate-cancel"
+                      onClick={() => setConfirmGateOn(false)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+              {gateHookErrors.map(err => (
+                <p class="error" data-part="on-spec-gate-error" style={{ margin: 0 }}>{err}</p>
+              ))}
               <span class="dim">{SPEC_GATE_CLAIM}</span>
             </div>
             <div class="stack" data-part="on-spec-hover-badge-toggle">

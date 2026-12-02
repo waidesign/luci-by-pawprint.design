@@ -358,8 +358,21 @@ describe('luci serve: the bridge (M6.3)', () => {
       expect((await request(bridge, 'PUT', '/profile', { body: { role: 'Bob' } })).status).toBe(400);
 
       // Settings get/patch
-      expect((await request(bridge, 'GET', '/spec/settings')).json()).toMatchObject({ blockDone: true, hoverBadge: false });
+      expect((await request(bridge, 'GET', '/spec/settings')).json()).toMatchObject({
+        blockDone: true,
+        hoverBadge: false,
+        hookFiles: ['.claude/settings.json', '.cursor/hooks.json']
+      });
       expect((await request(bridge, 'PATCH', '/spec/settings', { body: { hoverBadge: true } })).json()).toMatchObject({ blockDone: true, hoverBadge: true });
+
+      // PATCH /spec/settings with blockDone: true leaves commented settings file untouched and returns hookErrors
+      const rawCommented = '{\n  // keep me\n  "permissions": {}\n}\n';
+      fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
+      fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), rawCommented, 'utf8');
+      const gateOn = await request(bridge, 'PATCH', '/spec/settings', { body: { blockDone: true } });
+      expect(gateOn.status).toBe(200);
+      expect(gateOn.json().hookErrors?.[0]).toContain("Couldn't read .claude/settings.json, so Luci didn't change it.");
+      expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe(rawCommented);
 
       // Save verdicts
       const comp = {

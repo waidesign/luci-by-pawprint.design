@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
 import { chromium, type Browser } from 'playwright';
-import { DesignStore, FigmaStore, SpecStore, initProject, readOnSpecConfig, readUpdatePreferences, readUserRole } from '@luci-dev/brain';
+import { DesignStore, FigmaStore, SpecStore, initProject, installedAgentHooks, readOnSpecConfig, readUpdatePreferences, readUserRole } from '@luci-dev/brain';
 import { SkillRegistry } from '@luci-dev/skills';
 import { startBridge } from '../../cli/src/serve/bridge.js';
 import { serveApp, type AppServer } from '../../feedback/test/app.js';
@@ -247,6 +247,26 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       await page.waitForTimeout(200);
       expect(readUserRole(fakeHome)).toBe('PM');
       expect(readOnSpecConfig(dir)).toEqual({ blockDone: false, hoverBadge: true });
+
+      // Turning gate back on asks for confirmation naming every hook file before installing hooks
+      await page.click('[data-action="on-spec-gate-on"]');
+      const confirmGateBox = page.locator('[data-part="on-spec-gate-confirm-box"]');
+      await confirmGateBox.waitFor();
+      expect(await confirmGateBox.innerText()).toContain('This changes: .claude/settings.json, .cursor/hooks.json.');
+      expect(readOnSpecConfig(dir).blockDone).toBe(false);
+      expect(installedAgentHooks(dir)).toEqual([]);
+
+      await page.click('[data-action="on-spec-gate-cancel"]');
+      await confirmGateBox.waitFor({ state: 'detached' });
+      expect(readOnSpecConfig(dir).blockDone).toBe(false);
+
+      await page.click('[data-action="on-spec-gate-on"]');
+      await confirmGateBox.waitFor();
+      await page.click('[data-action="on-spec-gate-confirm"]');
+      await confirmGateBox.waitFor({ state: 'detached' });
+      await page.waitForTimeout(200);
+      expect(readOnSpecConfig(dir)).toEqual({ blockDone: true, hoverBadge: true });
+      expect(installedAgentHooks(dir)).toEqual(['claude', 'cursor']);
 
       // Close settings and verify optional on-page hover badge now shows on hover
       await page.locator('button.menu-btn').click();

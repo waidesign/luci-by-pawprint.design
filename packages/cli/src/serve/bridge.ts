@@ -37,6 +37,7 @@ import {
   readUserProfile,
   readUserRole,
   runCliUpgrade,
+  targetGateHookFiles,
   writeOnSpecConfig,
   writeUpdatePreferences,
   writeUserRole,
@@ -653,16 +654,27 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
         return;
       }
       if (route === '/spec/settings' && req.method === 'GET') {
-        send(200, { ...readOnSpecConfig(options.projectDir), hooks: installedAgentHooks(options.projectDir) });
+        send(200, {
+          ...readOnSpecConfig(options.projectDir),
+          hooks: installedAgentHooks(options.projectDir),
+          hookFiles: targetGateHookFiles(projectAgents(options.projectDir))
+        });
         return;
       }
       if (route === '/spec/settings' && req.method === 'PATCH') {
         const body = parse(onSpecConfigSchema, await readBody(req, res));
         const settings = writeOnSpecConfig(options.projectDir, body);
+        let hookErrors: string[] = [];
         if (body.blockDone === true) {
-          installAgentHooks(options.projectDir, projectAgents(options.projectDir));
+          const installed = installAgentHooks(options.projectDir, projectAgents(options.projectDir));
+          hookErrors = installed.results.filter(r => r.error).map(r => r.error!);
         }
-        send(200, { ...settings, hooks: installedAgentHooks(options.projectDir) });
+        send(200, {
+          ...settings,
+          hooks: installedAgentHooks(options.projectDir),
+          hookFiles: targetGateHookFiles(projectAgents(options.projectDir)),
+          ...(hookErrors.length ? { hookErrors } : {})
+        });
         return;
       }
       // Figma import review (v0.8): status, questions, human answers, pending diff decisions & local overrides
