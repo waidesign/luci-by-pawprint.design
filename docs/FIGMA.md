@@ -64,11 +64,21 @@ Answer waiting questions and review diffs in the dev toolbar's **Figma** tab (in
 
 ## What Luci stores and shares
 
-Luci stores only design structure and matching metadata, saved in `.luci/figma/` and `.luci/design/`, which are committed to git and shared with your team:
+Figma import files in `.luci/figma/` and the imported rule files in `.luci/design/` are saved with the project and committed to git by default so teammates share the same rules.
 
-- **Committed and shared with the team:** `.luci/design/*.design.md` (`origin: figma`), `.luci/design/rules-meta.json`, `.luci/figma/layers.json`, `.luci/figma/tokens.json`, and `.luci/figma/imports/*.json`.
-- **Names and values kept in those files:** Figma file labels, frame labels, frame URLs (`frameUrl`), layer names (`label` and `labelHistory`), variable names, collection and resolved mode names, style/layout/token values, matched code component names, source file paths, CSS selectors, and reviewer roles + timestamps + reasons on local overrides.
+- **If your repository is public:** anything committed in `.luci/figma/` and `.luci/design/` becomes public too, including Figma file keys, frame links, layer names, variable names, and design values.
+- **How to keep them out of git:** add these lines to your project's `.gitignore` (remember `.luci/.ignore` is only for bundler scanners, not git):
+
+  ```gitignore
+  .luci/figma/
+  .luci/design/figma-com.*.design.md
+  .luci/design/rules-meta.json
+  ```
+
+  Luci still works as normal locally (checks, Undo/Restore, `luci figma`, and `luci-mcp` all read from disk and never require git tracking); teammates simply will not receive imported Figma rules through git. (Omit `.luci/design/rules-meta.json` if you want non-Figma rule history committed, though note `rules-meta.json` includes the Figma file and frame labels for imported rules.)
+- **Committed by default:** `.luci/design/figma-com.*.design.md` (`origin: figma`), `.luci/design/rules-meta.json`, `.luci/figma/layers.json`, `.luci/figma/tokens.json`, and `.luci/figma/imports/*.json`.
+- **Names and values kept in those files:** Figma file labels, frame labels, frame URLs (`frameUrl`), layer names (`label` and `labelHistory`), variable IDs and names, collection and resolved mode names, style/layout/token values, matched code component names, source file paths, CSS selectors, removed-rule restore records, and reviewer roles + timestamps + reasons on local overrides.
 - **Never read or stored:** layer text copy (`characters`), screenshots, or Figma API credentials.
-- **Local only (git-ignored):** `.luci/local/figma-questions.json` and `.luci/local/figma-pending.json`.
+- **Local only (always git-ignored):** `.luci/local/figma-questions.json`, `.luci/local/figma-pending.json`, and `.luci/local/on-spec.json`.
 
 Exporting a combined `DESIGN.md` with Stitch includes imported Figma rules cleanly alongside browser captures.
