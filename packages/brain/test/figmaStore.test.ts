@@ -1189,4 +1189,58 @@ describe('FigmaStore', () => {
       note: 'Restored from Figma re-import'
     });
   });
+
+  it('does not rewrite unchanged rule files or add updated history when import and question answer span UTC midnight', () => {
+    const dir = makeProject();
+    const store = new FigmaStore(dir);
+    const payload: FigmaImportPayload = {
+      figma: { fileKey: FILE_KEY, frameNodeId: '30:544', fileLabel: 'Product UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '30:544', name: 'Metrics Section', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 32 } },
+        { id: '30:550', parentId: '30:544', name: 'Intro Content', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 12 } },
+        { id: '30:551', parentId: '30:550', name: 'Heading', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 36 } },
+        { id: '30:601', parentId: '30:544', name: 'Metric Card', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 16, padding: [24, 24, 24, 24] } },
+        { id: '30:701', parentId: '30:601', name: 'Metric Number', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 32 } },
+        { id: '30:602', parentId: '30:544', name: 'Metric Card', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 20, padding: [24, 24, 24, 24] } },
+        { id: '30:702', parentId: '30:602', name: 'Metric Number', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 32 } }
+      ],
+      variables: []
+    };
+
+    const report = store.importFrame(payload, {
+      codeCandidates: [{ name: 'MetricCard', file: 'src/MetricCard.tsx' }],
+      now: '2026-12-01T23:55:00.000Z',
+      role: 'Designer'
+    });
+
+    const introPath = path.join(dir, '.luci', 'design', 'figma-com.component.intro-content.design.md');
+    const typoPath = path.join(dir, '.luci', 'design', 'figma-com.system.typography.design.md');
+    const introBefore = fs.readFileSync(introPath, 'utf8');
+    const typoBefore = fs.readFileSync(typoPath, 'utf8');
+    expect(introBefore).toContain('captured: 2026-12-01');
+    expect(typoBefore).toContain('captured: 2026-12-01');
+
+    const groupQ = report.questions.find(q => q.kind === 'group-frames')!;
+    expect(groupQ).toBeDefined();
+
+    // Answer on the next UTC day
+    store.answerQuestion({
+      questionId: groupQ.id,
+      optionId: 'one-component',
+      role: 'Designer',
+      at: '2026-12-02T00:05:00.000Z'
+    });
+
+    expect(fs.readFileSync(introPath, 'utf8')).toBe(introBefore);
+    expect(fs.readFileSync(typoPath, 'utf8')).toBe(typoBefore);
+
+    const meta = new SpecStore(dir).listRulesMeta();
+    expect(meta['figma-com.component.intro-content.design.md']?.history.map(h => h.kind)).toEqual(['created']);
+    expect(meta['figma-com.system.typography.design.md']?.history.map(h => h.kind)).toEqual(['created']);
+    // The grouped rule itself actually changed (gained variants), so it gets updated on the new day
+    expect(meta['figma-com.component.metric-card.design.md']?.history.map(h => h.kind)).toEqual(['created', 'updated']);
+    const cardMd = fs.readFileSync(path.join(dir, '.luci', 'design', 'figma-com.component.metric-card.design.md'), 'utf8');
+    expect(cardMd).toContain('captured: 2026-12-02');
+  });
 });

@@ -550,6 +550,7 @@ export class FigmaStore {
     const specStore = new SpecStore(this.projectDir);
     const rulesMetaFile = structuredClone(specStore.readRulesMetaFile());
     const pendingLayerMatches: { layerKey: string; rule: string }[] = [];
+    let metaDirty = false;
 
     const stageCapture = (fileName: string, md: string) => {
       if (options.dryRun) {
@@ -571,7 +572,7 @@ export class FigmaStore {
         throw new FigmaError(`No ${PRODUCT.projectDir}/ in ${this.projectDir}. Run \`${PRODUCT.command} init\` there first.`);
       }
       const existingRaw = designStore.read(fileName);
-      const contentChanged = existingRaw === null || existingRaw.replace(/\r\n/g, '\n') !== normalizedMd.replace(/\r\n/g, '\n');
+      const contentChanged = ruleContentChanged(existingRaw, normalizedMd);
       if (contentChanged) {
         specStore.prepareRuleCreated(rulesMetaFile, fileName, {
           origin: 'figma',
@@ -582,6 +583,7 @@ export class FigmaStore {
           contentChanged: true
         });
         writes.push({ filePath: path.join(designStore.dir, fileName), content: normalizedMd });
+        metaDirty = true;
       } else if (!rulesMetaFile.rules[fileName]) {
         specStore.prepareRuleCreated(rulesMetaFile, fileName, {
           origin: 'figma',
@@ -590,6 +592,7 @@ export class FigmaStore {
           note: `Imported from Figma frame ${frameLabel}`,
           at: options.now
         });
+        metaDirty = true;
       }
       writtenPaths.push(`${PRODUCT.projectDir}/${MEMORY_FILES.design}/${fileName}`);
     };
@@ -648,7 +651,7 @@ export class FigmaStore {
       stageCapture(figmaCaptureFileName('system', 'spacing'), formatCapture(mergedSpacing, { units: 'px', colors: 'hex' }));
     }
 
-    if (!options.dryRun && writes.length > 0) {
+    if (!options.dryRun && (writes.length > 0 || metaDirty)) {
       const validMeta = rulesMetaFileSchema.parse(rulesMetaFile);
       writes.push({ filePath: specStore.metaFile, content: `${JSON.stringify(validMeta, null, 2)}\n` });
     }
@@ -1570,7 +1573,7 @@ export class FigmaStore {
           const nextFormatted = formatCapture(compOut.capture, { units: 'px', colors: 'hex' });
           const nextNorm = (nextFormatted.endsWith('\n') ? nextFormatted : `${nextFormatted}\n`).replace(/\r\n/g, '\n');
           const prevRaw = designStore.read(ruleFile);
-          if (prevRaw === null || prevRaw.replace(/\r\n/g, '\n') !== nextNorm) {
+          if (ruleContentChanged(prevRaw, nextNorm)) {
             designStore.save(ruleFile, nextFormatted);
             specStore.recordRuleCreated(ruleFile, { origin: 'figma', role, note: 'Accepted Figma re-import change', at });
           }
@@ -2082,4 +2085,19 @@ function replacePropertyInMarkdown(markdown: string, part: string, property: str
     break;
   }
   return lines.join('\n');
+}
+
+/** Strip frontmatter `captured:` so date-only differences do not count as rule content changes. */
+function stripFrontmatterCaptured(markdown: string): string {
+  const norm = markdown.replace(/\r\n/g, '\n');
+  const withTrailing = norm.endsWith('\n') ? norm : `${norm}\n`;
+  const m = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(withTrailing);
+  if (!m) return withTrailing;
+  const fmLines = m[1]!.split('\n').filter(line => !/^captured:\s*/.test(line));
+  return `---\n${fmLines.join('\n')}\n---\n${m[2]!}`;
+}
+
+function ruleContentChanged(existingRaw: string | null, nextMarkdown: string): boolean {
+  if (existingRaw === null) return true;
+  return stripFrontmatterCaptured(existingRaw) !== stripFrontmatterCaptured(nextMarkdown);
 }
