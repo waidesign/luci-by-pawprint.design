@@ -166,7 +166,7 @@ describe('installAgentHooks & removeAgentHooks', () => {
     fs.writeFileSync(path.join(dir, '.codex', 'hooks.json'), codexMalformed, 'utf8');
 
     const res = installAgentHooks(dir, ['claude', 'cursor', 'codex']);
-    expect(res.shim).toBeNull();
+    expect(res.shim).toBe('.luci/local/on-spec-gate.mjs');
     expect(res.results).toEqual([
       {
         agent: 'claude',
@@ -191,7 +191,8 @@ describe('installAgentHooks & removeAgentHooks', () => {
     expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe(claudeCommented);
     expect(fs.readFileSync(path.join(dir, '.cursor', 'hooks.json'), 'utf8')).toBe(cursorTrailingComma);
     expect(fs.readFileSync(path.join(dir, '.codex', 'hooks.json'), 'utf8')).toBe(codexMalformed);
-    expect(fs.existsSync(path.join(dir, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(false);
+    // The git-ignored gate shim is still written so manual hook setup from docs works
+    expect(fs.existsSync(path.join(dir, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(true);
 
     // Removal also leaves unparseable files untouched and reports error
     const rem = removeAgentHooks(dir);

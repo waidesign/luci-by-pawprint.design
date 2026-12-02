@@ -309,6 +309,7 @@ export function installAgentHooks(
   const targets = [...new Set(agents.map(toGateAgent).filter((a): a is GateAgent => a !== null))];
   if (targets.length === 0) return { shim: null, results: [] };
 
+  const shim = writeGateShim(projectDir);
   const results: HookInstallResult[] = [];
   for (const agent of targets) {
     const rel = GATE_HOOK_FILES[agent];
@@ -331,8 +332,6 @@ export function installAgentHooks(
       ...(outcome.error ? { error: outcome.error } : {})
     });
   }
-  const anySucceeded = results.some(r => r.action !== 'error');
-  const shim = anySucceeded ? writeGateShim(projectDir) : null;
   return { shim, results };
 }
 
