@@ -385,7 +385,7 @@ describe('MetricsSection Figma import regression (round 2)', { timeout: 90_000 }
 
     const groupQ = report.questions.find(q => q.kind === 'group-frames')!;
     expect(groupQ).toBeDefined();
-    store.answerQuestion({ questionId: groupQ.id, optionId: 'one-component', role: 'Designer' });
+    store.answerQuestion({ questionId: groupQ.id, optionId: 'one-component', role: 'Designer', at: '2026-12-01T10:05:00.000Z' });
 
     const designFiles = fs.readdirSync(path.join(dir, '.luci', 'design')).filter(f => f.startsWith('figma-com.component.metric-card'));
     expect(designFiles).toEqual(['figma-com.component.metric-card.design.md']);
@@ -469,7 +469,7 @@ describe('MetricsSection Figma import regression (round 2)', { timeout: 90_000 }
       expect(rowText).not.toContain('375px');
 
       // 2. Production build case (no React component names): bind shared .metric-card selector -> still finds all 4 cards
-      store.changeLayerMatch({ layerKey: `node:${FILE_KEY}:30:9`, selector: '.metric-card', role: 'Designer' });
+      store.changeLayerMatch({ layerKey: `node:${FILE_KEY}:30:9`, selector: '.metric-card', role: 'Designer', at: '2026-12-01T10:10:00.000Z' });
       const ctxProd = await browser.newContext({ viewport: { width: 1440, height: 900 } });
       await ctxProd.addInitScript({
         content: `window.__LUCI_BRIDGE__ = ${JSON.stringify(bridge.url)};\nwindow.__LUCI_FIGMA_TOKEN__ = ${JSON.stringify(bridge.figmaToken)};\n${bundle}`
@@ -504,9 +504,9 @@ describe('MetricsSection Figma import regression (round 2)', { timeout: 90_000 }
     const varStore = new FigmaStore(dirVar);
     const varReport = varStore.importFrame(makeMetricsPayload({ mossValueHex: '#14532d' }), { now: '2026-12-01T10:00:00.000Z', role: 'Designer' });
     const varGroupQ = varReport.questions.find(q => q.kind === 'group-frames')!;
-    varStore.answerQuestion({ questionId: varGroupQ.id, optionId: 'one-component', role: 'Designer' });
+    varStore.answerQuestion({ questionId: varGroupQ.id, optionId: 'one-component', role: 'Designer', at: '2026-12-01T10:05:00.000Z' });
     const varIntroQ = varStore.readQuestions().questions.find(q => q.kind === 'layer-match')!;
-    varStore.answerQuestion({ questionId: varIntroQ.id, optionId: 'point', selector: '.metrics-section__intro', role: 'Designer' });
+    varStore.answerQuestion({ questionId: varIntroQ.id, optionId: 'point', selector: '.metrics-section__intro', role: 'Designer', at: '2026-12-01T10:06:00.000Z' });
 
     const varRuleMd = fs.readFileSync(path.join(dirVar, '.luci', 'design', 'figma-com.component.metric-card.design.md'), 'utf8');
     expect(varRuleMd).toContain('metric-value color #14532d');

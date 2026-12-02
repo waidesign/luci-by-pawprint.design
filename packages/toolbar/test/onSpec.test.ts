@@ -671,7 +671,7 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
     }, { now: '2026-12-01T10:00:00.000Z', role: 'Designer' });
     const q = figmaStore.readQuestions().questions.find(x => x.kind === 'layer-match');
     expect(q).toBeDefined();
-    figmaStore.answerQuestion({ questionId: q!.id, optionId: 'point', selector: 'main a.cta', component: 'PrimaryCta', role: 'Designer' });
+    figmaStore.answerQuestion({ questionId: q!.id, optionId: 'point', selector: 'main a.cta', component: 'PrimaryCta', role: 'Designer', at: '2026-12-01T10:05:00.000Z' });
     const assignedRule = Object.values(figmaStore.readLayers().layers)[0]!.match!.rule;
     figmaStore.applyLocalOverride({
       ruleFile: assignedRule,
@@ -679,7 +679,8 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       property: 'padding',
       localValue: '12px 20px',
       reason: 'Keep tighter CTA padding locally',
-      role: 'Designer'
+      role: 'Designer',
+      at: '2026-12-01T10:06:00.000Z'
     });
 
     const bridge = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => bundle });

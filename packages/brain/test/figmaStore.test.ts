@@ -130,7 +130,8 @@ describe('FigmaStore', () => {
       property: 'border-radius',
       localValue: '8px',
       reason: 'Aligned to DS radius',
-      role: 'Developer'
+      role: 'Developer',
+      at: '2026-12-01T11:10:00.000Z'
     });
     expect(ov.localValue).toBe('8px');
     const ruleWithOverride = fs.readFileSync(path.join(dir, '.luci', 'design', 'figma-com.component.stat-card.design.md'), 'utf8');
@@ -178,7 +179,7 @@ describe('FigmaStore', () => {
     const dupReport = store.importFrame(makeRemotePayload(dupKey), { codeCandidates: [], now: '2026-12-01T10:05:00.000Z' });
     const dupQ = dupReport.questions.find(q => q.kind === 'duplicate-file')!;
     expect(dupQ).toBeDefined();
-    store.answerQuestion({ questionId: dupQ.id, optionId: 'reuse', role: 'Designer' });
+    store.answerQuestion({ questionId: dupQ.id, optionId: 'reuse', role: 'Designer', at: '2026-12-01T10:06:00.000Z' });
 
     const layersAfter = store.readLayers();
     // component:<key> MUST preserve original fileKey
@@ -314,7 +315,7 @@ describe('FigmaStore', () => {
     expect(pillGapDiff).toBeDefined();
 
     // Accept ONLY Status Pill gap -> Stat Card (undecided) must remain untouched at padding 24px
-    store.decideDiff({ itemId: pillGapDiff.id, action: 'accept', role: 'Designer' });
+    store.decideDiff({ itemId: pillGapDiff.id, action: 'accept', role: 'Designer', at: '2026-12-01T11:05:00.000Z' });
     expect(fs.readFileSync(path.join(dir, '.luci', 'design', 'figma-com.component.status-pill.design.md'), 'utf8')).toContain('gap 14px');
     expect(fs.readFileSync(path.join(dir, '.luci', 'design', 'figma-com.component.stat-card.design.md'), 'utf8')).toContain('padding 24px');
 
@@ -325,7 +326,8 @@ describe('FigmaStore', () => {
       itemId: tokDiff.id,
       action: 'reject',
       reason: 'Keep 24px grid token for dense cards',
-      role: 'Designer'
+      role: 'Designer',
+      at: '2026-12-01T11:06:00.000Z'
     });
 
     const tokensAfter = store.readTokens();
@@ -346,7 +348,7 @@ describe('FigmaStore', () => {
     const cardPadDiff = reimport.diffItems.find(
       i => i.group === 'components-changed' && i.ruleFile === 'figma-com.component.stat-card.design.md' && i.property === 'padding'
     )!;
-    store.decideDiff({ itemId: cardPadDiff.id, action: 'reject', reason: 'Same dense card rule', role: 'Designer' });
+    store.decideDiff({ itemId: cardPadDiff.id, action: 'reject', reason: 'Same dense card rule', role: 'Designer', at: '2026-12-01T11:07:00.000Z' });
 
     const thirdImport = store.importFrame(makeTwoCardPayload({ cardPad: 32, badgeGap: 14, tokenVal: 36 }), {
       now: '2026-12-01T12:00:00.000Z',
@@ -466,7 +468,7 @@ describe('FigmaStore', () => {
     expect(() => store.decideDiff({ group: 'needs-match', action: 'accept', role: 'Designer' }))
       .toThrow(/Needs a match/);
 
-    store.decideDiff({ itemId: orphanItemA.id, action: 'manual', role: 'Designer' });
+    store.decideDiff({ itemId: orphanItemA.id, action: 'manual', role: 'Designer', at: '2026-12-01T11:05:00.000Z' });
     expect(store.getStatus().orphanedCount).toBe(0);
     const manualRulePath = path.join(dir, '.luci', 'design', 'figma-com.component.stat-card.design.md');
     expect(fs.existsSync(manualRulePath)).toBe(true);
@@ -488,7 +490,7 @@ describe('FigmaStore', () => {
     const reimportB = storeB.importFrame(detachedPayload, { now: '2026-12-01T11:00:00.000Z', role: 'Designer' });
     const orphanB = reimportB.diffItems.find(i => i.group === 'needs-match' && i.id.startsWith('diff:layer-orphan:'))!;
     const newTargetKey = layerIdentityKey(FILE_KEY, detachedPayload.nodes[1]!);
-    storeB.decideDiff({ itemId: orphanB.id, action: 'rematch', rematchTargetKey: newTargetKey, role: 'Designer' });
+    storeB.decideDiff({ itemId: orphanB.id, action: 'rematch', rematchTargetKey: newTargetKey, role: 'Designer', at: '2026-12-01T11:05:00.000Z' });
     expect(storeB.getStatus().orphanedCount).toBe(0);
     const rematchedLayer = storeB.readLayers().layers[newTargetKey];
     expect(rematchedLayer?.status).toBe('matched');
@@ -504,7 +506,7 @@ describe('FigmaStore', () => {
     });
     const reimportC = storeC.importFrame(detachedPayload, { now: '2026-12-01T11:00:00.000Z', role: 'Designer' });
     const orphanC = reimportC.diffItems.find(i => i.group === 'needs-match' && i.id.startsWith('diff:layer-orphan:'))!;
-    storeC.decideDiff({ itemId: orphanC.id, action: 'remove-rule', role: 'Designer' });
+    storeC.decideDiff({ itemId: orphanC.id, action: 'remove-rule', role: 'Designer', at: '2026-12-01T11:05:00.000Z' });
     expect(storeC.getStatus().orphanedCount).toBe(0);
     expect(fs.existsSync(path.join(dirC, '.luci', 'design', 'figma-com.component.stat-card.design.md'))).toBe(false);
   });
@@ -534,7 +536,7 @@ describe('FigmaStore', () => {
     expect(store.readLayers().layers[`node:${FILE_KEY}:30:10`]?.status).toBe('unmatched');
 
     // Confirming restores matched status and updates the file path
-    store.answerQuestion({ questionId: movedQ!.id, optionId: 'confirm', customValue: 'src/components/StatCard.tsx', role: 'Designer' });
+    store.answerQuestion({ questionId: movedQ!.id, optionId: 'confirm', customValue: 'src/components/StatCard.tsx', role: 'Designer', at: '2026-12-01T11:05:00.000Z' });
     const afterConfirm = store.readLayers().layers[`node:${FILE_KEY}:30:10`];
     expect(afterConfirm?.status).toBe('matched');
     expect(afterConfirm?.match?.code?.file).toBe('src/components/StatCard.tsx');
@@ -551,7 +553,7 @@ describe('FigmaStore', () => {
     const renamedQ = import2.questions.find(q => q.kind === 'code-renamed');
     expect(renamedQ).toBeDefined();
     expect(store.readLayers().layers[`node:${FILE_KEY}:30:10`]?.status).toBe('unmatched');
-    store.answerQuestion({ questionId: renamedQ!.id, optionId: 'confirm', role: 'Designer' });
+    store.answerQuestion({ questionId: renamedQ!.id, optionId: 'confirm', role: 'Designer', at: '2026-12-01T12:05:00.000Z' });
     expect(store.readLayers().layers[`node:${FILE_KEY}:30:10`]?.match?.code?.component).toBe('MetricCard');
     expect(store.readLayers().layers[`node:${FILE_KEY}:30:10`]?.status).toBe('matched');
   });
@@ -704,7 +706,8 @@ describe('FigmaStore', () => {
       action: 'rematch',
       rematchTargetKey: frame2LayerKey,
       confirmSwap: true,
-      role: 'Designer'
+      role: 'Designer',
+      at: '2026-12-01T11:05:00.000Z'
     });
     expect(store.readLayers().layers[frame2LayerKey]?.match?.rule).toBe('figma-com.component.stat-card.design.md');
     expect(store.readLayers().layers[`node:${FILE_KEY}:30:10`]).toBeUndefined();
@@ -721,7 +724,8 @@ describe('FigmaStore', () => {
       action: 'rematch',
       rematchTargetKey: frame2TokKey,
       confirmSwap: true,
-      role: 'Designer'
+      role: 'Designer',
+      at: '2026-12-01T11:06:00.000Z'
     });
     expect(store.readTokens().tokens[frame2TokKey]?.code?.token).toBe('--color-accent');
     expect(store.readTokens().tokens[`var:${FILE_KEY}:VariableID:1:1`]).toBeUndefined();
@@ -789,7 +793,8 @@ describe('FigmaStore', () => {
       itemId: tokChange!.id,
       action: 'reject',
       reason: 'Keep compact spacing for unmapped token',
-      role: 'Designer'
+      role: 'Designer',
+      at: '2026-12-01T11:05:00.000Z'
     });
 
     const secondReimport = store.importFrame(makeUnmappedPayload(32), {
@@ -870,7 +875,7 @@ describe('FigmaStore', () => {
     });
 
     // Confirming one-component binds all 4 member layers to the group rule and deletes metric-card-2/3/4
-    store.answerQuestion({ questionId: groupQuestions[0]!.id, optionId: 'one-component', role: 'Designer' });
+    store.answerQuestion({ questionId: groupQuestions[0]!.id, optionId: 'one-component', role: 'Designer', at: '2026-12-01T10:05:00.000Z' });
     const designFiles = fs.readdirSync(path.join(dir, '.luci', 'design'));
     const metricCardRules = designFiles.filter(f => f.startsWith('figma-com.component.metric-card'));
     expect(metricCardRules).toEqual(['figma-com.component.metric-card.design.md']);
@@ -924,7 +929,7 @@ describe('FigmaStore', () => {
       role: 'Designer'
     });
     const groupQ = report.questions.find(q => q.kind === 'group-frames')!;
-    store.answerQuestion({ questionId: groupQ.id, optionId: 'one-component', role: 'Designer' });
+    store.answerQuestion({ questionId: groupQ.id, optionId: 'one-component', role: 'Designer', at: '2026-12-01T10:05:00.000Z' });
 
     const sizes = store.layerSizes();
     expect(sizes[`node:${FILE_KEY}:30:601`]).toEqual({
@@ -961,7 +966,8 @@ describe('FigmaStore', () => {
       optionId: 'point',
       selector: '.metrics-section__intro',
       customValue: '.metrics-section__intro',
-      role: 'Designer'
+      role: 'Designer',
+      at: '2026-12-01T10:05:00.000Z'
     });
     let entry = store.readLayers().layers[`node:${FILE_KEY}:30:5`];
     expect(entry?.match?.code?.selector).toBe('.metrics-section__intro');
@@ -971,7 +977,8 @@ describe('FigmaStore', () => {
     store.changeLayerMatch({
       layerKey: `node:${FILE_KEY}:30:5`,
       selector: 'section > div > div:nth-of-type(1)',
-      role: 'Designer'
+      role: 'Designer',
+      at: '2026-12-01T10:06:00.000Z'
     });
     entry = store.readLayers().layers[`node:${FILE_KEY}:30:5`];
     expect(entry?.match?.code?.selector).toBe('section > div > div:nth-of-type(1)');

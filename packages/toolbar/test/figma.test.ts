@@ -374,7 +374,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
     }, { now: '2026-12-01T10:00:00.000Z', role: 'Designer' });
 
     const groupQ = report.questions.find(q => q.kind === 'group-frames')!;
-    store.answerQuestion({ questionId: groupQ.id, optionId: 'one-component', role: 'Designer' });
+    store.answerQuestion({ questionId: groupQ.id, optionId: 'one-component', role: 'Designer', at: '2026-12-01T10:05:00.000Z' });
 
     const bridge = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => bundle });
     bridges.push(bridge);
@@ -435,7 +435,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
 
     const [layerKey] = Object.entries(store.readLayers().layers)[0]!;
     // Intentionally bind to the mismatched <h1> element to trigger a low-confidence-match
-    store.changeLayerMatch({ layerKey, selector: 'section > h1', role: 'Designer' });
+    store.changeLayerMatch({ layerKey, selector: 'section > h1', role: 'Designer', at: '2026-12-01T10:05:00.000Z' });
 
     const specStore = new SpecStore(dir);
     const bridge = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => bundle });
@@ -765,7 +765,8 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       optionId: 'point',
       selector: '.plan',
       component: 'PlanCard',
-      role: 'Designer'
+      role: 'Designer',
+      at: '2026-12-01T10:05:00.000Z'
     });
 
     const bridge = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => bundle });
@@ -840,10 +841,10 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
     store.importFrame(groupedPayload, { now: '2026-12-01T10:00:00.000Z', role: 'Designer' });
     const qGroup = store.readQuestions().questions.find(q => q.kind === 'group-frames');
     expect(qGroup).toBeDefined();
-    store.answerQuestion({ questionId: qGroup!.id, optionId: 'one-component', role: 'Designer' });
+    store.answerQuestion({ questionId: qGroup!.id, optionId: 'one-component', role: 'Designer', at: '2026-12-01T10:05:00.000Z' });
     const qLayer = store.readQuestions().questions.find(q => q.kind === 'layer-match');
     expect(qLayer).toBeDefined();
-    store.answerQuestion({ questionId: qLayer!.id, optionId: 'point', selector: '.plan', component: 'PlanCard', role: 'Designer' });
+    store.answerQuestion({ questionId: qLayer!.id, optionId: 'point', selector: '.plan', component: 'PlanCard', role: 'Designer', at: '2026-12-01T10:06:00.000Z' });
 
     const ruleFile = Object.values(store.readLayers().layers).find(l => l.group)?.match?.rule!;
     expect(ruleFile).toBeTruthy();
