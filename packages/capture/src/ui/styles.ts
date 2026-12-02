@@ -532,6 +532,7 @@ export const ON_SPEC_CSS = `
 }
 .luci-theme button.os-pill[data-side="right"] { left: auto; right: var(--luci-space-12); }
 .luci-theme button.os-pill:hover:not(:disabled) { background: var(--luci-color-bar-hover); }
+.luci-theme button.os-pill:focus:not(:focus-visible) { outline: none; }
 .luci-theme button.os-pill:focus-visible { outline: 2px solid var(--luci-color-focus); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .luci-theme button.os-pill { transition: none; } }
 
@@ -573,6 +574,7 @@ export const ON_SPEC_CSS = `
 .luci-theme button.os-pin[data-spec-state="on-spec"]:hover:not(:disabled) { background: var(--luci-color-success-bg); }
 .luci-theme button.os-pin[data-spec-state="drift"]:hover:not(:disabled) { background: var(--luci-color-warning-bg); }
 .luci-theme button.os-pin[data-selected="true"] { box-shadow: 0 0 0 2px var(--luci-color-focus), var(--luci-shadow-float); }
+.luci-theme button.os-pin:focus:not(:focus-visible) { outline: none; }
 .luci-theme button.os-pin:focus-visible { outline: 2px solid var(--luci-color-focus); outline-offset: 2px; }
 .os-pin-count { font-weight: 700; line-height: 1; }
 @media (prefers-reduced-motion: reduce) { .luci-theme button.os-pin { transition: none; } }

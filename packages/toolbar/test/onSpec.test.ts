@@ -1004,4 +1004,95 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       await bridge.close();
     }
   });
+
+  it('shows focus rings only for keyboard focus (:focus-visible), not after mouse clicks on Remove rule and On spec tab', async () => {
+    const dir = makeTempDir('luci-focus-visible-');
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'demo' }));
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+
+    const figmaStore = new FigmaStore(dir);
+    figmaStore.importFrame({
+      figma: { fileKey: 'SampleFileKey12345678901', frameNodeId: '10:1', fileLabel: 'Sample UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '10:1', name: 'Hero', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 16 } },
+        { id: '10:10', parentId: '10:1', name: 'Primary CTA', type: 'FRAME', size: { width: 320, height: 48, sizingH: 'FIXED', sizingV: 'FIXED' }, layout: { mode: 'HORIZONTAL', padding: [12, 20, 12, 20] } },
+        { id: '10:11', parentId: '10:10', name: 'Label', type: 'TEXT', text: { fontFamily: 'Inter', fontSize: 16 } }
+      ],
+      variables: []
+    }, { now: '2026-12-01T10:00:00.000Z', role: 'Designer' });
+    const q = figmaStore.readQuestions().questions.find(x => x.kind === 'layer-match');
+    expect(q).toBeDefined();
+    figmaStore.answerQuestion({ questionId: q!.id, optionId: 'point', selector: 'main a.cta', component: 'PrimaryCta', role: 'Designer', at: '2026-12-01T10:05:00.000Z' });
+
+    const bridge = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => bundle });
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await ctx.addInitScript({ content: `window.__LUCI_BRIDGE__ = ${JSON.stringify(bridge.url)};\n${bundle}` });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(8000);
+
+    try {
+      await page.goto(`${app.origin}/`, { waitUntil: 'load' });
+      await page.locator('[data-part="on-spec-pill"]').waitFor();
+      await page.locator('[data-part="on-spec-pill"]').click();
+
+      const onSpecTab = page.locator('[data-tab="on-spec"]');
+      const figmaTab = page.locator('[data-tab="figma"]');
+      await onSpecTab.waitFor();
+      await figmaTab.click();
+      await onSpecTab.click();
+
+      const tabMouse = await onSpecTab.evaluate(el => {
+        const s = getComputedStyle(el);
+        return { focus: el.matches(':focus'), focusVisible: el.matches(':focus-visible'), outlineStyle: s.outlineStyle };
+      });
+      expect(tabMouse.focus).toBe(true);
+      expect(tabMouse.focusVisible).toBe(false);
+      expect(tabMouse.outlineStyle).toBe('none');
+
+      const removeBtn = page.locator('[data-action="remove-rule-open"]').first();
+      await removeBtn.waitFor();
+      await removeBtn.click();
+
+      const removeMouse = await removeBtn.evaluate(el => {
+        const s = getComputedStyle(el);
+        return { focus: el.matches(':focus'), focusVisible: el.matches(':focus-visible'), outlineStyle: s.outlineStyle };
+      });
+      expect(removeMouse.focus).toBe(true);
+      expect(removeMouse.focusVisible).toBe(false);
+      expect(removeMouse.outlineStyle).toBe('none');
+
+      // Keyboard Tab restores :focus-visible using BRAND.md's focus ring (2px solid, 2px offset)
+      await onSpecTab.focus();
+      await page.keyboard.press('Tab');
+      await expect.poll(async () => page.evaluate(() => {
+        const root = document.querySelector('luci-on-spec')?.shadowRoot;
+        const active = root?.activeElement as HTMLElement | null;
+        if (!active) return false;
+        const s = getComputedStyle(active);
+        return active.matches(':focus-visible') && s.outlineStyle === 'solid' && s.outlineWidth === '2px' && s.outlineOffset === '2px';
+      })).toBe(true);
+
+      const lightColor = await page.evaluate(() => {
+        const root = document.querySelector('luci-on-spec')?.shadowRoot;
+        const themeEl = root?.querySelector('.luci-theme') as HTMLElement;
+        themeEl.setAttribute('data-theme', 'light');
+        const active = root?.activeElement as HTMLElement;
+        return getComputedStyle(active).outlineColor;
+      });
+      expect(lightColor).toBe('rgb(43, 43, 43)');
+
+      const darkColor = await page.evaluate(() => {
+        const root = document.querySelector('luci-on-spec')?.shadowRoot;
+        const themeEl = root?.querySelector('.luci-theme') as HTMLElement;
+        themeEl.setAttribute('data-theme', 'dark');
+        const active = root?.activeElement as HTMLElement;
+        return getComputedStyle(active).outlineColor;
+      });
+      expect(darkColor).toBe('rgb(245, 239, 234)');
+    } finally {
+      await ctx.close();
+      await bridge.close();
+    }
+  });
 });

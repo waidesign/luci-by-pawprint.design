@@ -161,6 +161,7 @@ export const FEEDBACK_CSS = `${TOOLBAR_CSS}
   border: 2px dashed var(--luci-color-muzzle-400); border-radius: var(--luci-radius-sm); background: var(--luci-color-muzzle-0); cursor: pointer; text-align: center; }
 .wf-block:hover { border-color: var(--luci-color-muzzle-600); }
 .wf-block[aria-selected="true"] { border: 2px solid var(--luci-color-muzzle-600); background: var(--luci-color-ginger-50); }
+.wf-block:focus:not(:focus-visible) { outline: none; }
 .wf-block:focus-visible { outline: 2px solid var(--luci-color-muzzle-900); outline-offset: 2px; }
 .wf-share { color: var(--luci-color-muzzle-600); font: 11px var(--luci-font-code); }
 .wf-divider { flex: none; width: 10px; cursor: ew-resize; border-radius: 4px; touch-action: none; }
@@ -181,6 +182,7 @@ export const FEEDBACK_CSS = `${TOOLBAR_CSS}
   background: var(--luci-color-surface-sunken); }
 .tf-review-box { width: 100%; box-sizing: border-box; min-height: 140px; max-height: 240px; padding: var(--luci-space-12); border: 0; border-radius: var(--luci-radius-md);
   background: var(--luci-color-surface-sunken); color: var(--luci-color-ink); font: 400 12px/1.45 var(--luci-font-code); resize: vertical; }
+.tf-review-box:focus:not(:focus-visible) { outline: none; }
 .tf-review-box:focus-visible { outline: 2px solid var(--luci-color-focus); outline-offset: 2px; }
 .tf-mode-btn { padding: 0 var(--luci-space-12); font-size: var(--luci-type-small-size); font-weight: 500; }
 .tf-note-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--luci-space-8); }

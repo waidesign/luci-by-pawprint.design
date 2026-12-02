@@ -63,6 +63,7 @@ function inlineLoaderCode(port: number, checkHost: boolean): string {
     `'.sub{margin:0;color:#C2BCB8;font-size:12px;line-height:16px}'+`,
     `'.actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:2px}'+`,
     `'button{appearance:none;border:0;margin:0;font:600 12px/16px Inter,system-ui,-apple-system,sans-serif;cursor:pointer;border-radius:8px;padding:6px 10px;transition:background-color .15s ease-out}'+`,
+    `'button:focus:not(:focus-visible){outline:none}'+`,
     `'button:focus-visible{outline:2px solid #F5EFEA;outline-offset:2px}'+`,
     `'.copy{background:#EC862B;color:#2B2B2B}.copy:hover{background:#D86D1D}'+`,
     `'.retry{background:#3B3A39;color:#F5EFEA;font-weight:500}.retry:hover{background:#4F4D4B}'+`,

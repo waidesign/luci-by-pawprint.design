@@ -30,6 +30,9 @@ export const BASE_CSS = `
 .luci-theme *, .luci-theme *::before, .luci-theme *::after { box-sizing: border-box; }
 .luci-theme :where(button, input, select, textarea) { font: inherit; color: inherit; }
 .luci-theme :where(code, kbd, pre, samp) { font-family: var(--luci-font-code); }
+.luci-theme :where(a, button, input, select, textarea, summary, [tabindex]):focus:not(:focus-visible) {
+  outline: none;
+}
 .luci-theme :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--luci-color-focus);
   outline-offset: 2px;
@@ -209,6 +212,7 @@ export const COMPONENTS_CSS = `
 .luci-theme .repo-btn .repo-beta { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: var(--luci-radius-full);
   background: var(--luci-color-primary-soft); color: var(--luci-color-link); font: 700 10px/1.2 var(--luci-font-body); text-transform: uppercase; letter-spacing: 0.04em; margin-left: 2px; }
 .luci-theme a.repo-btn:hover { background: var(--luci-color-ghost-hover); }
+.luci-theme a.repo-btn:focus:not(:focus-visible) { outline: none; }
 .luci-theme a.repo-btn:focus-visible { outline: 2px solid var(--luci-color-focus); outline-offset: 2px; }
 .luci-theme .repo-btn .gh-mark { display: block; width: 16px; height: 16px; line-height: 0; }
 .luci-theme .repo-btn .gh-mark svg { display: block; width: 16px; height: 16px; }

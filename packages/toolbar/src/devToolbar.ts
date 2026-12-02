@@ -592,6 +592,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
       button{position:fixed;${cornerCss(place, 48)};z-index:2147483647;display:flex;align-items:center;justify-content:center;width:48px;height:48px;padding:0;border:0;
         border-radius:var(--luci-radius-full);background:var(--luci-color-primary);cursor:pointer;box-shadow:var(--luci-shadow-float);transition:background-color var(--luci-motion-fast)}
       button:hover{background:var(--luci-color-primary-hover)}
+      button:focus:not(:focus-visible){outline:none}
       button:focus-visible{outline:2px solid var(--luci-color-focus);outline-offset:2px}
       button span{display:block;width:38px;line-height:0} svg{display:block;width:100%;height:auto}
       @media (prefers-reduced-motion: reduce){button{transition:none}}
