@@ -164,6 +164,12 @@ export const COMPONENTS_CSS = `
 .status-msg.warning { --status: var(--luci-color-warning); --status-bg: var(--luci-color-warning-bg); }
 .status-msg.danger { --status: var(--luci-color-danger); --status-bg: var(--luci-color-danger-bg); }
 .status-msg.info { --status: var(--luci-color-info); --status-bg: var(--luci-color-info-bg); }
+.status-msg:is(.info, .success, .warning) {
+  --luci-color-ink: var(--luci-color-muzzle-900);
+  --luci-color-link: var(--luci-color-ginger-700);
+  --luci-color-focus: var(--luci-color-muzzle-900);
+  --luci-color-ghost-hover: color-mix(in srgb, var(--luci-color-muzzle-900) 6%, transparent);
+}
 .status-msg > .icon { color: var(--status); margin-top: 2px; }
 .status-msg .status-body { display: flex; flex-direction: column; gap: var(--luci-space-4); min-width: 0; }
 .status-msg .status-title { margin: 0; color: var(--status); font-size: var(--luci-type-heading-size); line-height: var(--luci-type-heading-line); font-weight: var(--luci-type-heading-weight); }

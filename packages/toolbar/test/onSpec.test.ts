@@ -495,7 +495,7 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
         container.className = 'os-row';
         panel.appendChild(container);
 
-        const cases: { theme: string; kind: string; ratio: number; differsFromRow?: boolean; borderNone?: boolean }[] = [];
+        const cases: { theme: string; kind: string; ratio: number; differsFromRow?: boolean; borderNone?: boolean; isInfo100?: boolean; minRatio?: number }[] = [];
         try {
           for (const theme of list) {
             themeEl.setAttribute('data-theme', theme);
@@ -568,6 +568,41 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
               || Math.round(ccbg[2]) !== Math.round(rowBg[2]);
             const borderNone = ccs.borderTopStyle === 'none' && ccs.borderTopWidth === '0px';
             cases.push({ theme: themeLabel, kind: 'confirm-card', ratio: Number(ratio(ccfg, ccbg).toFixed(2)), differsFromRow, borderNone });
+
+            const infoBanner = document.createElement('div');
+            infoBanner.className = 'status-msg info os-status-banner';
+            const infoLine = document.createElement('div');
+            infoLine.className = 'os-on-spec-line';
+            const infoSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            infoSvg.setAttribute('class', 'icon');
+            const infoDetail = document.createElement('span');
+            infoDetail.className = 'status-detail';
+            infoDetail.textContent = 'Rule removed ·';
+            const undoBtn = document.createElement('button');
+            undoBtn.className = 'btn-link btn-sm';
+            undoBtn.textContent = 'Undo';
+            infoLine.append(infoSvg, infoDetail, undoBtn);
+            const closeBtn = document.createElement('button');
+            closeBtn.className = 'btn-ghost btn-sm btn-icon';
+            const closeSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            closeSvg.setAttribute('class', 'icon');
+            closeBtn.appendChild(closeSvg);
+            infoBanner.append(infoLine, closeBtn);
+            container.appendChild(infoBanner);
+
+            const ibs = getComputedStyle(infoBanner);
+            const ibg = blend(parseRgba(ibs.backgroundColor), rowBg);
+            const infoTextFg = parseRgba(getComputedStyle(infoDetail).color);
+            const infoIconFg = parseRgba(getComputedStyle(infoSvg).color);
+            const undoFg = parseRgba(getComputedStyle(undoBtn).color);
+            const closeBtnFg = parseRgba(getComputedStyle(closeBtn).color);
+            const closeIconFg = parseRgba(getComputedStyle(closeSvg).color);
+            const isInfo100 = Math.round(ibg[0]) === 217 && Math.round(ibg[1]) === 240 && Math.round(ibg[2]) === 243;
+            cases.push({ theme: themeLabel, kind: 'info-banner-text', ratio: Number(ratio(infoTextFg, ibg).toFixed(2)), isInfo100 });
+            cases.push({ theme: themeLabel, kind: 'info-banner-undo', ratio: Number(ratio(undoFg, ibg).toFixed(2)), isInfo100 });
+            cases.push({ theme: themeLabel, kind: 'info-banner-close-text', ratio: Number(ratio(closeBtnFg, ibg).toFixed(2)), isInfo100 });
+            cases.push({ theme: themeLabel, kind: 'info-banner-close-icon', ratio: Number(ratio(closeIconFg, ibg).toFixed(2)), minRatio: 3, isInfo100 });
+            cases.push({ theme: themeLabel, kind: 'info-banner-icon', ratio: Number(ratio(infoIconFg, ibg).toFixed(2)), minRatio: 3, isInfo100 });
           }
         } finally {
           container.remove();
@@ -579,6 +614,7 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       await page.emulateMedia({ colorScheme: 'dark' });
       const systemDarkOs = await measure(['system'], '+dark-os');
       await page.emulateMedia({ colorScheme: 'light' });
+      const systemLightOs = await measure(['system'], '+light-os');
 
       const measureHover = async (theme: string, colorScheme: 'light' | 'dark', label: string) => {
         await page.emulateMedia({ colorScheme });
@@ -658,7 +694,7 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
         document.querySelector('luci-on-spec')?.shadowRoot?.querySelector('[data-part="test-hover-row"]')?.remove();
       });
 
-      const results = [...lightDark, ...systemDarkOs];
+      const results = [...lightDark, ...systemDarkOs, ...systemLightOs];
 
       expect(results.length).toBeGreaterThan(0);
       expect(systemDarkOs.some(c => c.kind === 'os-badge[no-rule]' && c.ratio >= 4.5)).toBe(true);
@@ -678,8 +714,15 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       expect(results.some(c => c.theme === 'light' && c.kind === 'confirm-card' && c.ratio >= 4.5 && c.differsFromRow && c.borderNone)).toBe(true);
       expect(results.some(c => c.theme === 'dark' && c.kind === 'confirm-card' && c.ratio >= 4.5 && c.differsFromRow && c.borderNone)).toBe(true);
       expect(results.some(c => c.theme === 'system+dark-os' && c.kind === 'confirm-card' && c.ratio >= 4.5 && c.differsFromRow && c.borderNone)).toBe(true);
+      for (const themeLabel of ['light', 'dark', 'system+dark-os', 'system+light-os']) {
+        expect(results.some(c => c.theme === themeLabel && c.kind === 'info-banner-text' && c.isInfo100 && c.ratio >= 4.5), `${themeLabel} info-banner-text`).toBe(true);
+        expect(results.some(c => c.theme === themeLabel && c.kind === 'info-banner-undo' && c.isInfo100 && c.ratio >= 4.5), `${themeLabel} info-banner-undo`).toBe(true);
+        expect(results.some(c => c.theme === themeLabel && c.kind === 'info-banner-close-text' && c.isInfo100 && c.ratio >= 4.5), `${themeLabel} info-banner-close-text`).toBe(true);
+        expect(results.some(c => c.theme === themeLabel && c.kind === 'info-banner-close-icon' && c.isInfo100 && c.ratio >= 3), `${themeLabel} info-banner-close-icon`).toBe(true);
+        expect(results.some(c => c.theme === themeLabel && c.kind === 'info-banner-icon' && c.isInfo100 && c.ratio >= 3), `${themeLabel} info-banner-icon`).toBe(true);
+      }
       for (const c of results) {
-        expect(c.ratio, `${c.theme} ${c.kind}`).toBeGreaterThanOrEqual(4.5);
+        expect(c.ratio, `${c.theme} ${c.kind}`).toBeGreaterThanOrEqual(c.minRatio ?? 4.5);
       }
     } finally {
       await ctx.close();
@@ -913,6 +956,49 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       await reopenedHeadingRow.locator('[data-action="remove-rule-confirm"]').click();
       await page.locator(`[data-part="on-spec-row"][data-component-id="${headingCompId}"][data-spec-state="no-rule"]`).waitFor();
       expect(await reopenedHeadingRow.locator('[data-part="rule-removed-undo"]').count()).toBe(0);
+    } finally {
+      await ctx.close();
+      await bridge.close();
+    }
+  });
+
+  it('keeps Rule removed · Undo banner open past 10 seconds until dismissed or next panel action', async () => {
+    const dir = makeTempDir('luci-remove-undo-persist-');
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'demo' }));
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+
+    const ctaRuleFile = 'example-com.component.primary-cta.design.md';
+    new DesignStore(dir).save(ctaRuleFile, SAMPLE_CTA_RULE);
+    new SpecStore(dir).recordRuleCreated(ctaRuleFile, { origin: 'capture', originDetail: 'https://example.com', role: 'Designer' });
+
+    const bridge = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => bundle });
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await ctx.addInitScript({ content: `window.__LUCI_BRIDGE__ = ${JSON.stringify(bridge.url)};\n${bundle}` });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(8000);
+
+    try {
+      await page.clock.install();
+      await page.goto(`${app.origin}/`, { waitUntil: 'load' });
+      await page.clock.runFor(500);
+      await page.locator('[data-part="on-spec-pill"]').waitFor();
+      await page.locator('[data-part="on-spec-pill"]').click();
+
+      const row = page.locator('[data-part="on-spec-row"]').first();
+      await row.waitFor();
+      await row.locator('[data-action="remove-rule-open"]').click();
+      await row.locator('[data-action="remove-rule-confirm"]').click();
+      const undoBanner = page.locator('[data-part="rule-removed-undo"]');
+      await undoBanner.waitFor();
+
+      // Advance past 10 seconds -> banner must remain visible
+      await page.clock.runFor(15_000);
+      expect(await undoBanner.count()).toBe(1);
+
+      // Taking the next action in the panel dismisses the banner
+      await page.locator('[data-action="check-now"]').click();
+      await page.clock.runFor(400);
+      await undoBanner.waitFor({ state: 'detached' });
     } finally {
       await ctx.close();
       await bridge.close();

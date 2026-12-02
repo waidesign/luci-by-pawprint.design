@@ -211,7 +211,6 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
   const [addedUndo, setAddedUndo] = useState<{ id: string; selector: string; ruleFile: string } | null>(null);
   const addedUndoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [removedUndo, setRemovedUndo] = useState<OnSpecRemovedRuleUndo | null>(null);
-  const removedUndoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [excuseReason, setExcuseReason] = useState('');
   const [sendBackNote, setSendBackNote] = useState('');
   const [overrideMode, setOverrideMode] = useState(false);
@@ -384,6 +383,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
   const activeHighlight = (hoveredId ? pinById.get(hoveredId) : null) ?? selectedPin ?? null;
 
   const withRoleCheck = async (label: string, run: (role: ReviewerRole) => Promise<void>) => {
+    dismissRemovedUndo();
     if (!profile.saved) {
       setPendingRole({ label, run });
       return;
@@ -418,24 +418,14 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
   useEffect(() => () => {
     if (checkDoneTimerRef.current) clearTimeout(checkDoneTimerRef.current);
     if (addedUndoTimerRef.current) clearTimeout(addedUndoTimerRef.current);
-    if (removedUndoTimerRef.current) clearTimeout(removedUndoTimerRef.current);
   }, []);
 
   const dismissRemovedUndo = () => {
-    if (removedUndoTimerRef.current) {
-      clearTimeout(removedUndoTimerRef.current);
-      removedUndoTimerRef.current = null;
-    }
     setRemovedUndo(null);
   };
 
   const showRuleRemovedUndo = (undo: OnSpecRemovedRuleUndo) => {
-    if (removedUndoTimerRef.current) clearTimeout(removedUndoTimerRef.current);
     setRemovedUndo(undo);
-    removedUndoTimerRef.current = setTimeout(() => {
-      removedUndoTimerRef.current = null;
-      setRemovedUndo(null);
-    }, 10_000);
   };
 
   const matchesRemovedUndo = (comp: SpecComponent) => Boolean(
@@ -502,6 +492,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
 
   const undoAddedRule = async () => {
     if (!addedUndo || !callbacks.onRemoveRule) return;
+    dismissRemovedUndo();
     if (addedUndoTimerRef.current) {
       clearTimeout(addedUndoTimerRef.current);
       addedUndoTimerRef.current = null;
@@ -540,6 +531,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
 
   const runCheckNow = async () => {
     if (busy || checkState === 'checking') return;
+    dismissRemovedUndo();
     if (checkDoneTimerRef.current) {
       clearTimeout(checkDoneTimerRef.current);
       checkDoneTimerRef.current = null;
@@ -566,6 +558,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
   };
 
   const copyReport = async () => {
+    dismissRemovedUndo();
     const md = report || formatSpecReport(state, rulesMeta);
     try {
       await win.navigator.clipboard?.writeText(md);
@@ -628,8 +621,14 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
     ) : null
   );
 
+  const openAction = (next: { id: string; kind: 'excuse' | 'update' | 'send-back' | 'remove' | 'choose-figma-rule' }) => {
+    dismissRemovedUndo();
+    setActiveAction(next);
+  };
+
   const startChangeMatchPicker = (candidate: FigmaMatchedRuleView) => {
     if (!callbacks.onStartFigmaPicker || !callbacks.onChangeFigmaMatch) return;
+    dismissRemovedUndo();
     const role = profile.role;
     const hint = figma?.layerSizes?.[candidate.layerKey];
     const label = hint?.label ?? candidate.label;
@@ -782,7 +781,10 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                     data-action="why-rule"
                     title="Inspect where this saved rule came from and its decision history"
                     aria-expanded={isWhyOpen}
-                    onClick={() => setWhyOpenId(isWhyOpen ? null : comp.id)}
+                    onClick={() => {
+                      dismissRemovedUndo();
+                      setWhyOpenId(isWhyOpen ? null : comp.id);
+                    }}
                   >
                     Why this rule?
                   </button>
@@ -793,7 +795,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                       data-action="remove-rule-open"
                       title="Delete this rule file and its history entry"
                       disabled={busy}
-                      onClick={() => setActiveAction({ id: comp.id, kind: 'remove' })}
+                      onClick={() => openAction({ id: comp.id, kind: 'remove' })}
                     >
                       Remove rule
                     </button>
@@ -838,7 +840,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 data-action="excuse-open"
                 title="Allow this drift with a required reason (records your role and clears the gate for this item)"
                 onClick={() => {
-                  setActiveAction({ id: comp.id, kind: 'excuse' });
+                  openAction({ id: comp.id, kind: 'excuse' });
                   setExcuseReason('');
                 }}
               >
@@ -858,7 +860,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                     setOverrideProp(firstDiff?.property || 'padding');
                     setOverrideVal(firstDiff?.actual || '');
                     setOverrideReason('');
-                    setActiveAction({ id: comp.id, kind: 'update' });
+                    openAction({ id: comp.id, kind: 'update' });
                   }}
                 >
                   Update rule
@@ -870,7 +872,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 data-action="send-back-open"
                 title="Queue a Feedback fix note for your agent and reset its 2 automatic fix rounds"
                 onClick={() => {
-                  setActiveAction({ id: comp.id, kind: 'send-back' });
+                  openAction({ id: comp.id, kind: 'send-back' });
                   setSendBackNote('');
                 }}
               >
@@ -884,7 +886,10 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                     data-action="why-rule"
                     title="Inspect where this saved rule came from and its decision history"
                     aria-expanded={isWhyOpen}
-                    onClick={() => setWhyOpenId(isWhyOpen ? null : comp.id)}
+                    onClick={() => {
+                      dismissRemovedUndo();
+                      setWhyOpenId(isWhyOpen ? null : comp.id);
+                    }}
                   >
                     Why this rule?
                   </button>
@@ -895,7 +900,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                       data-action="remove-rule-open"
                       title="Delete this rule file and its history entry"
                       disabled={busy}
-                      onClick={() => setActiveAction({ id: comp.id, kind: 'remove' })}
+                      onClick={() => openAction({ id: comp.id, kind: 'remove' })}
                     >
                       Remove rule
                     </button>
@@ -923,7 +928,10 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                   class="btn-ghost btn-sm"
                   data-action="why-rule"
                   aria-expanded={isWhyOpen}
-                  onClick={() => setWhyOpenId(isWhyOpen ? null : comp.id)}
+                  onClick={() => {
+                    dismissRemovedUndo();
+                    setWhyOpenId(isWhyOpen ? null : comp.id);
+                  }}
                 >
                   Why this rule?
                 </button>
@@ -934,7 +942,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                     data-action="remove-rule-open"
                     title="Delete this rule file and its history entry"
                     disabled={busy}
-                    onClick={() => setActiveAction({ id: comp.id, kind: 'remove' })}
+                    onClick={() => openAction({ id: comp.id, kind: 'remove' })}
                   >
                     Remove rule
                   </button>
@@ -956,7 +964,10 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                   class="btn-ghost btn-sm"
                   data-action="why-rule"
                   aria-expanded={isWhyOpen}
-                  onClick={() => setWhyOpenId(isWhyOpen ? null : comp.id)}
+                  onClick={() => {
+                    dismissRemovedUndo();
+                    setWhyOpenId(isWhyOpen ? null : comp.id);
+                  }}
                 >
                   Why this rule?
                 </button>
@@ -967,7 +978,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                     data-action="remove-rule-open"
                     title="Delete this rule file and its history entry"
                     disabled={busy}
-                    onClick={() => setActiveAction({ id: comp.id, kind: 'remove' })}
+                    onClick={() => openAction({ id: comp.id, kind: 'remove' })}
                   >
                     Remove rule
                   </button>
@@ -987,6 +998,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 data-action="open-figma-questions"
                 disabled={busy}
                 onClick={() => {
+                  dismissRemovedUndo();
                   setSelectedPinId(null);
                   setOpen(true);
                   setPanelTab('figma');
@@ -1007,7 +1019,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                     startChangeMatchPicker(figmaCandidate);
                   } else if (figmaRules.length > 0) {
                     setChosenFigmaLayerKey('');
-                    setActiveAction({ id: comp.id, kind: 'choose-figma-rule' });
+                    openAction({ id: comp.id, kind: 'choose-figma-rule' });
                   }
                 }}
               >
@@ -1035,6 +1047,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 title="Capture this component right now as a saved rule in .luci/design/"
                 disabled={busy}
                 onClick={async () => {
+                  dismissRemovedUndo();
                   setBusy(true);
                   setErrorMsg(null);
                   try {
@@ -1065,7 +1078,10 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 class="btn-secondary btn-sm"
                 data-action="challenge-update-rule"
                 title="Replace the saved rule with this component's current live styles"
-                onClick={() => setActiveAction({ id: comp.id, kind: 'update' })}
+                onClick={() => {
+                  setOverrideMode(false);
+                  openAction({ id: comp.id, kind: 'update' });
+                }}
               >
                 Update rule
               </button>
@@ -1292,6 +1308,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 data-action="send-back-confirm"
                 disabled={busy}
                 onClick={async () => {
+                  dismissRemovedUndo();
                   setBusy(true);
                   setErrorMsg(null);
                   try {
@@ -1330,6 +1347,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 data-action="remove-rule-confirm"
                 disabled={busy}
                 onClick={async () => {
+                  dismissRemovedUndo();
                   setBusy(true);
                   setErrorMsg(null);
                   try {
@@ -1575,6 +1593,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 aria-label={pinsVisible ? 'Hide pins on page' : 'Show pins on page'}
                 title={pinsVisible ? 'Hide on-page component pins' : 'Show on-page component pins'}
                 onClick={() => {
+                  dismissRemovedUndo();
                   setPinsVisible(v => {
                     const next = !v;
                     if (!next) setSelectedPinId(null);
@@ -1618,7 +1637,10 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 class="os-tab"
                 data-tab="on-spec"
                 aria-selected={panelTab === 'on-spec'}
-                onClick={() => setPanelTab('on-spec')}
+                onClick={() => {
+                  dismissRemovedUndo();
+                  setPanelTab('on-spec');
+                }}
               >
                 <span>On spec</span>
               </button>
@@ -1628,7 +1650,10 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 class="os-tab"
                 data-tab="figma"
                 aria-selected={panelTab === 'figma'}
-                onClick={() => setPanelTab('figma')}
+                onClick={() => {
+                  dismissRemovedUndo();
+                  setPanelTab('figma');
+                }}
               >
                 <span>Figma{figmaReviewCount > 0 ? ` (${figmaReviewCount})` : ''}</span>
               </button>
@@ -1661,11 +1686,19 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
               role={profile.role}
               onPointingChange={setFigmaPointing}
               callbacks={{
-                onAnswerQuestion: callbacks.onAnswerFigmaQuestion,
-                onDecideDiff: callbacks.onDecideFigmaDiff,
-                onChangeLayerMatch: callbacks.onChangeFigmaMatch,
-                onStartPicker: callbacks.onStartFigmaPicker,
-                onCancelPicker: callbacks.onCancelFigmaPicker
+                ...(callbacks.onAnswerFigmaQuestion
+                  ? { onAnswerQuestion: async input => { dismissRemovedUndo(); await callbacks.onAnswerFigmaQuestion?.(input); } }
+                  : {}),
+                ...(callbacks.onDecideFigmaDiff
+                  ? { onDecideDiff: async input => { dismissRemovedUndo(); await callbacks.onDecideFigmaDiff?.(input); } }
+                  : {}),
+                ...(callbacks.onChangeFigmaMatch
+                  ? { onChangeLayerMatch: async input => { dismissRemovedUndo(); await callbacks.onChangeFigmaMatch?.(input); } }
+                  : {}),
+                ...(callbacks.onStartFigmaPicker
+                  ? { onStartPicker: req => { dismissRemovedUndo(); callbacks.onStartFigmaPicker?.(req); } }
+                  : {}),
+                ...(callbacks.onCancelFigmaPicker ? { onCancelPicker: callbacks.onCancelFigmaPicker } : {})
               }}
             />
           ) : (
