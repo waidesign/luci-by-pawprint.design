@@ -90,7 +90,8 @@ describe('onboarding', () => {
     expect(logs.join('\n')).toContain('This changes: .claude/settings.json, .cursor/hooks.json.');
     expect(fs.existsSync(path.join(dir, '.claude', 'settings.json'))).toBe(true);
     expect(fs.existsSync(path.join(dir, '.cursor', 'hooks.json'))).toBe(true);
-    expect(fs.existsSync(path.join(dir, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(true);
+    expect(fs.existsSync(path.join(dir, '.luci', 'hooks', 'on-spec-gate.mjs'))).toBe(true);
+    expect(fs.existsSync(path.join(dir, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(false);
   });
 
   it('running twice does not duplicate rules', async () => {
