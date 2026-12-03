@@ -280,4 +280,29 @@ describe('luci init', () => {
     expect(fAccept.text()).toContain("[warn] Git ignores .luci/hooks/, so other copies won't run Luci's hooks. Stop ignoring it, or run luci doctor --remove-hooks.");
     expect(fs.existsSync(path.join(dirInt, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(false);
   });
+
+  it('Saved: summary omits hand-added hook files in interactive init', async () => {
+    const claudeHand = '{\n  // hand-added\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node \\"${CLAUDE_PROJECT_DIR}/.luci/hooks/on-spec-gate.mjs\\" --agent claude" }] }] }\n}\n';
+    const cursorHand = '{\n  // hand-added\n  "version": 1,\n  "hooks": { "stop": [{ "command": "node .luci/hooks/on-spec-gate.mjs --agent cursor" }] }\n}\n';
+
+    // Mixed: Claude Code added by hand, Cursor written by Luci -> Saved: lists only .cursor/hooks.json
+    const dirMix = tempProject({ '.claude/settings.json': claudeHand });
+    const fMix = fakeContext(dirMix, { isTTY: true, answers: ['', 'n', '', ''] });
+    expect(await run(['init', '-i'], fMix.ctx)).toBe(0);
+    const savedMix = fMix.text().slice(fMix.text().indexOf('Saved:'));
+    expect(savedMix).toContain('- On spec gate (.cursor/hooks.json)');
+    expect(savedMix).not.toContain('.claude/settings.json');
+
+    // Manual only: both added by hand -> Saved: shows (enabled; hooks added by hand)
+    const dirManual = tempProject({
+      '.claude/settings.json': claudeHand,
+      '.cursor/hooks.json': cursorHand
+    });
+    const fManual = fakeContext(dirManual, { isTTY: true, answers: ['', 'n', '', ''] });
+    expect(await run(['init', '-i'], fManual.ctx)).toBe(0);
+    const savedManual = fManual.text().slice(fManual.text().indexOf('Saved:'));
+    expect(savedManual).toContain('- On spec gate (enabled; hooks added by hand)');
+    expect(savedManual).not.toContain('.claude/settings.json');
+    expect(savedManual).not.toContain('.cursor/hooks.json');
+  });
 });

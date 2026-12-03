@@ -235,8 +235,11 @@ export async function runOnboarding(options: OnboardingOptions): Promise<Onboard
         const claim = formatGateClaim(okAgents);
         const writtenFiles = okResults.filter(r => !r.manual).map(r => r.file);
         const manualFiles = okResults.filter(r => r.manual).map(r => r.file);
-        const savedList = [...writtenFiles, ...manualFiles].join(', ');
-        written.push(`On spec gate (${savedList})`);
+        if (writtenFiles.length > 0) {
+          written.push(`On spec gate (${writtenFiles.join(', ')})`);
+        } else if (manualFiles.length > 0) {
+          written.push('On spec gate (enabled; hooks added by hand)');
+        }
         const parts = [
           `Enabled for ${formatGateAgents(okAgents)}.`,
           ...(claim ? [claim] : []),
