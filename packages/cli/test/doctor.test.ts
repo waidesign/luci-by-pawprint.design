@@ -369,4 +369,22 @@ describe('every problem has a fix', () => {
     expect(await run(['doctor'], ignoredDoc.ctx)).toBe(0);
     expect(ignoredDoc.text()).toContain("[warn] Git ignores .luci/hooks/, so other copies won't run Luci's hooks. Stop ignoring it, or run luci doctor --remove-hooks.");
   });
+
+  it('reports hand-added and mixed agent hooks cleanly on the ok line', async () => {
+    const dir = await setUp();
+    // All hand-added (commented file with Luci hook)
+    write(dir, '.claude/settings.json', '{\n  // hand-added\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node \\"${CLAUDE_PROJECT_DIR}/.luci/hooks/on-spec-gate.mjs\\" --agent claude" }] }] }\n}\n');
+    const allManualDoc = fakeContext(dir);
+    expect(await run(['doctor'], allManualDoc.ctx)).toBe(0);
+    expect(allManualDoc.text()).toContain('[ok]   Agent hooks: Claude Code (added by hand)');
+    expect(allManualDoc.text()).not.toContain('luci doctor --remove-hooks');
+
+    // Mixed: Claude Code added by Luci (valid JSON), Codex added by hand (commented JSON)
+    write(dir, '.claude/settings.json', '{}');
+    installAgentHooks(dir, ['claude']);
+    write(dir, '.codex/hooks.json', '{\n  // hand-added\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/hooks/on-spec-gate.mjs --agent codex" }] }] }\n}\n');
+    const mixedDoc = fakeContext(dir);
+    expect(await run(['doctor'], mixedDoc.ctx)).toBe(0);
+    expect(mixedDoc.text()).toContain('[ok]   Agent hooks: Claude Code (added by Luci), Codex (added by hand)');
+  });
 });

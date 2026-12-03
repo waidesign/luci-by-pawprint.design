@@ -230,6 +230,7 @@ export interface LegacyGateHookLocation {
 
 export interface HookInspection {
   installed: GateAgent[];
+  manual: GateAgent[];
   unparseable: { agent: GateAgent; file: string; error: string }[];
   legacy: LegacyGateHookLocation[];
 }
@@ -535,6 +536,7 @@ export function removeAgentHooks(
 /** Inspect installed Luci On spec hooks, legacy .luci/local/ hooks, and unparseable files. */
 export function inspectAgentHooks(projectDir: string): HookInspection {
   const installed: GateAgent[] = [];
+  const manual: GateAgent[] = [];
   const unparseable: { agent: GateAgent; file: string; error: string }[] = [];
   const legacy: LegacyGateHookLocation[] = [];
   for (const agent of GATE_AGENTS) {
@@ -545,6 +547,7 @@ export function inspectAgentHooks(projectDir: string): HookInspection {
     if (!read.ok) {
       if (hasManualGateHook(read.raw)) {
         installed.push(agent);
+        manual.push(agent);
         if (hasLegacyManualGateHook(read.raw)) {
           legacy.push({ agent, file: rel, writable: false });
         }
@@ -572,7 +575,7 @@ export function inspectAgentHooks(projectDir: string): HookInspection {
       if (hasCommand(isLegacyLuciGateCommand)) legacy.push({ agent, file: rel, writable: true });
     }
   }
-  return { installed, unparseable, legacy };
+  return { installed, manual, unparseable, legacy };
 }
 
 export interface HookMigrationResult {

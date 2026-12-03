@@ -209,6 +209,7 @@ describe('installAgentHooks & removeAgentHooks', () => {
 
     expect(inspectAgentHooks(dir)).toEqual({
       installed: [],
+      manual: [],
       legacy: [],
       unparseable: [
         {

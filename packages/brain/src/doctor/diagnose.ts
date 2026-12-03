@@ -20,7 +20,7 @@ import {
   type AgentId
 } from '@luci-dev/format';
 import { SkillRegistry, missingSkillWarnings, projectSkillSet, readLock, type SkillSource } from '@luci-dev/skills';
-import { formatGateAgents } from '@luci-dev/format/capture';
+import { formatGateAgents, gateAgentLabel } from '@luci-dev/format/capture';
 import { configureAgent, projectAgents } from '../agents/agentFiles.js';
 import { hasCodeFiles, mapFreshness } from '../codemap/codeMap.js';
 import { readAllPackageRules, readPackageRules, readProjectGoal, readProjectRules } from '../context/projectContext.js';
@@ -322,7 +322,20 @@ async function projectChecks(
     );
   } else if (hooks.legacy.length === 0) {
     if (hooks.installed.length > 0) {
-      add('ok', 'Agent hooks', `${formatGateAgents(hooks.installed)} (remove Luci's only: ${run('doctor --remove-hooks')})`);
+      const manualSet = new Set(hooks.manual);
+      const allManual = hooks.installed.every(a => manualSet.has(a));
+      const anyManual = hooks.installed.some(a => manualSet.has(a));
+      if (allManual) {
+        add('ok', 'Agent hooks', hooks.installed.map(a => `${gateAgentLabel(a)} (added by hand)`).join(', '));
+      } else if (anyManual) {
+        add(
+          'ok',
+          'Agent hooks',
+          hooks.installed.map(a => `${gateAgentLabel(a)} (${manualSet.has(a) ? 'added by hand' : 'added by Luci'})`).join(', ')
+        );
+      } else {
+        add('ok', 'Agent hooks', `${formatGateAgents(hooks.installed)} (remove Luci's only: ${run('doctor --remove-hooks')})`);
+      }
     } else if (gateExplicitlyOn) {
       add(
         'warn',
