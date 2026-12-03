@@ -153,8 +153,8 @@ describe('luci spec', () => {
   });
 
   it('treats hand-added on-spec-gate.mjs hooks in commented files as installed and blocks on drift', async () => {
-    const claudeManual = '{\n  // hand-added hook\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/local/on-spec-gate.mjs --agent claude" }] }] }\n}\n';
-    const cursorManual = '{\n  // hand-added hook\n  "version": 1,\n  "hooks": { "stop": [{ "command": "node .luci/local/on-spec-gate.mjs --agent cursor" }] }\n}\n';
+    const claudeManual = '{\n  // hand-added hook\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/hooks/on-spec-gate.mjs --agent claude" }] }] }\n}\n';
+    const cursorManual = '{\n  // hand-added hook\n  "version": 1,\n  "hooks": { "stop": [{ "command": "node .luci/hooks/on-spec-gate.mjs --agent cursor" }] }\n}\n';
     const dir = tempProject({
       '.claude/settings.json': claudeManual,
       '.cursor/hooks.json': cursorManual
@@ -171,7 +171,7 @@ describe('luci spec', () => {
     expect(readOnSpecConfig(dir).blockDone).toBe(true);
     expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe(claudeManual);
     expect(fs.readFileSync(path.join(dir, '.cursor', 'hooks.json'), 'utf8')).toBe(cursorManual);
-    expect(fs.existsSync(path.join(dir, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(true);
+    expect(fs.existsSync(path.join(dir, '.luci', 'hooks', 'on-spec-gate.mjs'))).toBe(true);
 
     // doctor recognizes installed hooks without parse warnings
     const doc = fakeContext(dir);

@@ -392,8 +392,8 @@ describe('luci serve: the bridge (M6.3)', () => {
       expect((await request(bridge, 'GET', '/spec/settings')).json().blockDone).toBe(false);
 
       // When commented files contain hand-added on-spec-gate.mjs hooks, PATCH turns gate On
-      const claudeManual = '{\n  // hand-added\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/local/on-spec-gate.mjs --agent claude" }] }] }\n}\n';
-      const cursorManual = '{\n  // hand-added\n  "version": 1,\n  "hooks": { "stop": [{ "command": "node .luci/local/on-spec-gate.mjs --agent cursor" }] }\n}\n';
+      const claudeManual = '{\n  // hand-added\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/hooks/on-spec-gate.mjs --agent claude" }] }] }\n}\n';
+      const cursorManual = '{\n  // hand-added\n  "version": 1,\n  "hooks": { "stop": [{ "command": "node .luci/hooks/on-spec-gate.mjs --agent cursor" }] }\n}\n';
       fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), claudeManual, 'utf8');
       fs.writeFileSync(path.join(dir, '.cursor', 'hooks.json'), cursorManual, 'utf8');
       const gateManual = await request(bridge, 'PATCH', '/spec/settings', { body: { blockDone: true } });

@@ -3,7 +3,19 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { MEMORY_FILES, PRODUCT, PROJECT_GOAL_HEADING, PROJECT_RULES_HEADING, appendToSection, setSection, type AgentId, type SkillPack } from '@luci-dev/format';
 import { formatGateAgents, formatGateClaim, gateAgentLabel } from '@luci-dev/format/capture';
-import { detectProject, installAgentHooks, installedAgentHooks, memoryDir, partitionTargetHookFiles, projectAgents, readBrainJsonObject, writeOnSpecConfig } from '@luci-dev/brain';
+import {
+  detectProject,
+  inspectAgentHooks,
+  installAgentHooks,
+  installedAgentHooks,
+  memoryDir,
+  migrateAgentHooks,
+  partitionTargetHookFiles,
+  projectAgents,
+  readBrainJsonObject,
+  readOnSpecConfig,
+  writeOnSpecConfig
+} from '@luci-dev/brain';
 import { SkillDiscovery, addPack, detectPacks, explainMatch, loadPacks, packSkills, readLock, selectSkills, writeCatalog, type SkillSource } from '@luci-dev/skills';
 
 const MAX_RULES = 20;
@@ -175,50 +187,76 @@ export async function runOnboarding(options: OnboardingOptions): Promise<Onboard
   }
 
   const agents = options.agents && options.agents.length > 0 ? options.agents : projectAgents(projectDir);
+  const hookInspection = inspectAgentHooks(projectDir);
+  const writableLegacy = hookInspection.legacy.filter(l => l.writable);
   const { writable: writableHookFiles, unparseable: unparseableHookFiles } = partitionTargetHookFiles(projectDir, agents);
   step(5, 'Stop your agent from finishing while components drift?');
-  log('    Should Luci stop your agent from finishing until every changed component matches your rules?');
-  log('    Enforced in Claude Code; best effort in Cursor and Codex; MCP instructions only elsewhere.');
-  if (writableHookFiles.length > 0) {
-    log(`    This changes: ${writableHookFiles.join(', ')}.`);
-  }
-  for (const u of unparseableHookFiles) {
-    log(`    ${u.error}`);
-  }
-  const gateAnswer = String((await ask('    (Y/n, Enter = Yes) > ')) ?? '').trim().toLowerCase();
-  const wantsGate = !(gateAnswer === 'n' || gateAnswer === 'no');
   let onSpecBlockDone = false;
-  if (wantsGate) {
-    const installed = installAgentHooks(projectDir, agents);
-    const okResults = installed.results.filter(r => r.action !== 'error');
-    const errResults = installed.results.filter(r => r.action === 'error');
-    onSpecBlockDone = okResults.length > 0 || installedAgentHooks(projectDir).length > 0;
-    if (okResults.length > 0) {
-      const okAgents = okResults.map(r => r.agent);
-      const claim = formatGateClaim(okAgents);
-      const writtenFiles = okResults.filter(r => !r.manual).map(r => r.file);
-      const manualFiles = okResults.filter(r => r.manual).map(r => r.file);
-      const savedList = [...writtenFiles, ...manualFiles].join(', ');
-      written.push(`On spec gate (${savedList})`);
-      const parts = [
-        `Enabled for ${formatGateAgents(okAgents)}.`,
-        ...(claim ? [claim] : []),
-        ...(writtenFiles.length > 0 ? [`Hook files: ${writtenFiles.join(', ')}.`] : []),
-        ...(manualFiles.length > 0 ? [`Added by hand: ${manualFiles.join(', ')}.`] : []),
-        `Change any time in Dev Settings or \`${PRODUCT.command} spec gate --off\`.`
-      ];
-      log(`    ${parts.join(' ')}`);
-      for (const r of okResults) {
-        if (r.note) log(`    Note (${gateAgentLabel(r.agent)}): ${r.note}`);
-      }
-    } else {
-      log('    No agent hooks were added.');
+  if (writableLegacy.length > 0) {
+    for (const u of unparseableHookFiles) {
+      log(`    ${u.error}`);
     }
-    for (const r of errResults) {
-      if (r.error) log(`    ! ${r.error}`);
+    const moveAnswer = await ask(`    Move Luci's hooks to .luci/hooks/? This changes: ${writableLegacy.map(l => l.file).join(', ')}. [Y/n] `);
+    const consented = moveAnswer !== null && moveAnswer !== undefined && !/^\s*n/i.test(String(moveAnswer));
+    if (consented) {
+      const migrated = migrateAgentHooks(projectDir);
+      if (migrated.movedFiles.length > 0) {
+        log("    Moved Luci's hooks to .luci/hooks/.");
+        written.push(`On spec gate (${migrated.movedFiles.join(', ')})`);
+      }
+      for (const u of migrated.unparseable) {
+        log(`    ${u.error}`);
+      }
+      for (const r of migrated.results) {
+        if (r.action === 'error' && r.error) log(`    ! ${r.error}`);
+      }
+      onSpecBlockDone = installedAgentHooks(projectDir).length > 0;
+    } else {
+      onSpecBlockDone = readOnSpecConfig(projectDir).blockDone;
     }
   } else {
-    log(`    Off. Enable any time in Dev Settings or \`${PRODUCT.command} spec gate --on\`.`);
+    log('    Should Luci stop your agent from finishing until every changed component matches your rules?');
+    log('    Enforced in Claude Code; best effort in Cursor and Codex; MCP instructions only elsewhere.');
+    if (writableHookFiles.length > 0) {
+      log(`    This changes: ${writableHookFiles.join(', ')}.`);
+    }
+    for (const u of unparseableHookFiles) {
+      log(`    ${u.error}`);
+    }
+    const gateAnswer = String((await ask('    (Y/n, Enter = Yes) > ')) ?? '').trim().toLowerCase();
+    const wantsGate = !(gateAnswer === 'n' || gateAnswer === 'no');
+    if (wantsGate) {
+      const installed = installAgentHooks(projectDir, agents);
+      const okResults = installed.results.filter(r => r.action !== 'error');
+      const errResults = installed.results.filter(r => r.action === 'error');
+      onSpecBlockDone = okResults.length > 0 || installedAgentHooks(projectDir).length > 0;
+      if (okResults.length > 0) {
+        const okAgents = okResults.map(r => r.agent);
+        const claim = formatGateClaim(okAgents);
+        const writtenFiles = okResults.filter(r => !r.manual).map(r => r.file);
+        const manualFiles = okResults.filter(r => r.manual).map(r => r.file);
+        const savedList = [...writtenFiles, ...manualFiles].join(', ');
+        written.push(`On spec gate (${savedList})`);
+        const parts = [
+          `Enabled for ${formatGateAgents(okAgents)}.`,
+          ...(claim ? [claim] : []),
+          ...(writtenFiles.length > 0 ? [`Hook files: ${writtenFiles.join(', ')}.`] : []),
+          ...(manualFiles.length > 0 ? [`Added by hand: ${manualFiles.join(', ')}.`] : []),
+          `Change any time in Dev Settings or \`${PRODUCT.command} spec gate --off\`.`
+        ];
+        log(`    ${parts.join(' ')}`);
+        for (const r of okResults) {
+          if (r.note) log(`    Note (${gateAgentLabel(r.agent)}): ${r.note}`);
+        }
+      } else {
+        log('    No agent hooks were added.');
+      }
+      for (const r of errResults) {
+        if (r.error) log(`    ! ${r.error}`);
+      }
+    } else {
+      log(`    Off. Enable any time in Dev Settings or \`${PRODUCT.command} spec gate --on\`.`);
+    }
   }
   if (readBrainJsonObject(projectDir) !== null) {
     writeOnSpecConfig(projectDir, { blockDone: onSpecBlockDone });

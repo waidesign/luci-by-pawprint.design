@@ -39,7 +39,9 @@ export const MEMORY_FILES = {
   /** Design captures saved from the toolbar (*.design.md). */
   design: 'design',
   /** Feedback items, one JSON file each. */
-  feedback: 'feedback'
+  feedback: 'feedback',
+  /** Agent hook scripts committed with the project. */
+  hooks: 'hooks'
 } as const;
 
 /** Markdown files every project gets from the templates. */

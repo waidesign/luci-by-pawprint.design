@@ -318,7 +318,7 @@ export function readBrainJsonObject(projectDir: string): Record<string, unknown>
  */
 export const LUCI_SCANNER_IGNORE = [
   '# Keep CSS and bundler content scanners (e.g. Tailwind CSS v4) from watching Luci files.',
-  '# Git does not read .ignore, so tracked files like .luci/design/ stay in version control.',
+  '# Git does not read .ignore, so tracked files like .luci/design/ and .luci/hooks/ stay in version control.',
   '*',
   ''
 ].join('\n');

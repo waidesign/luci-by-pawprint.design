@@ -1,13 +1,18 @@
-import { AGENT_FILES, AGENT_NAMES, PRODUCT, type AgentId } from '@luci-dev/format';
+import fs from 'node:fs';
+import path from 'node:path';
+import { AGENT_FILES, AGENT_NAMES, MEMORY_FILES, PRODUCT, type AgentId } from '@luci-dev/format';
 import { formatGateAgents, formatGateClaim, gateAgentLabel } from '@luci-dev/format/capture';
 import {
   GATE_HOOK_FILES,
   GLOBAL_INSTALL_TIP,
   WINDOWS_POWERSHELL_TIP,
   initProject,
+  inspectAgentHooks,
   installAgentHooks,
   installedAgentHooks,
+  isHooksDirGitIgnored,
   isLuciOnPath,
+  migrateAgentHooks,
   partitionTargetHookFiles,
   readBrainJsonObject,
   toGateAgent,
@@ -156,6 +161,18 @@ export const initCommand: Command = async (rawArgs, ctx) => {
     }
   } else {
     if (flags.has('--hooks')) {
+      const preLegacy = inspectAgentHooks(report.projectPath).legacy.filter(l => l.writable);
+      let migratedMovedFiles: string[] = [];
+      if (preLegacy.length > 0) {
+        const migrated = migrateAgentHooks(report.projectPath);
+        migratedMovedFiles = migrated.movedFiles;
+        if (migrated.movedFiles.length > 0) {
+          ctx.out("\nMoved Luci's hooks to .luci/hooks/.");
+        }
+        if (migrated.results.some(r => r.action === 'error')) {
+          hookInstallFailed = true;
+        }
+      }
       const installed = installAgentHooks(report.projectPath, configuredAgents);
       const okResults = installed.results.filter(r => r.action !== 'error');
       const errResults = installed.results.filter(r => r.action === 'error');
@@ -164,7 +181,7 @@ export const initCommand: Command = async (rawArgs, ctx) => {
       if (okResults.length > 0) {
         const okAgents = okResults.map(r => r.agent);
         const claim = formatGateClaim(okAgents);
-        const writtenFiles = okResults.filter(r => !r.manual).map(r => r.file);
+        const writtenFiles = [...new Set([...migratedMovedFiles, ...okResults.filter(r => !r.manual).map(r => r.file)])];
         const manualFiles = okResults.filter(r => r.manual).map(r => r.file);
         const parts = [
           `On spec gate: enabled for ${formatGateAgents(okAgents)}.`,
@@ -215,6 +232,14 @@ export const initCommand: Command = async (rawArgs, ctx) => {
     // The dev toolbar: added on request, offered in a terminal, else one line on how to add it later
     if (flags.has('--toolbar')) await toolbarCommand([], targetCtx);
     else if (!toolbarInstalledIn(targetDir)) ctx.out(`\nDev toolbar (notes, layout plans and captures in your running app): ${PRODUCT.command} toolbar`);
+  }
+
+  if (
+    (installedAgentHooks(report.projectPath).length > 0
+      || fs.existsSync(path.join(report.projectPath, PRODUCT.projectDir, MEMORY_FILES.hooks)))
+    && isHooksDirGitIgnored(report.projectPath)
+  ) {
+    ctx.out("\n[warn] Git ignores .luci/hooks/, so other copies won't run Luci's hooks. Stop ignoring it, or run luci doctor --remove-hooks.");
   }
 
   // The design baseline (B14): what init read from the project's stylesheets

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -279,7 +280,7 @@ describe('every problem has a fix', () => {
     expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe(rawCommented);
 
     // Unparseable file with a hand-added hook gives manual removal instructions and keeps gate On
-    const manualCommented = '{\n  // hand-added\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/local/on-spec-gate.mjs --agent claude" }] }] }\n}\n';
+    const manualCommented = '{\n  // hand-added\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/hooks/on-spec-gate.mjs --agent claude" }] }] }\n}\n';
     write(dir, '.claude/settings.json', manualCommented);
     writeOnSpecConfig(dir, { blockDone: true });
     const manualRem = fakeContext(dir);
@@ -288,5 +289,56 @@ describe('every problem has a fix', () => {
     expect(manualRem.errors()).not.toContain('add Luci\'s hook by hand');
     expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe(manualCommented);
     expect(readOnSpecConfig(dir).blockDone).toBe(true);
+  });
+
+  it('detects old .luci/local/ hooks, migrates only with consent, never overwrites malformed files, and warns if git ignores .luci/hooks/', async () => {
+    const dir = await setUp();
+    write(dir, '.luci/local/on-spec-gate.mjs', '// old shim\n');
+    write(dir, '.claude/settings.json', JSON.stringify({
+      hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node .luci/local/on-spec-gate.mjs --agent claude', timeout: 15 }] }] }
+    }, null, 2));
+    const cursorMalformed = '{\n  // malformed\n  "version": 1,\n  "hooks": { "stop": [{ "command": "node .luci/local/on-spec-gate.mjs --agent cursor" }] }\n}\n';
+    write(dir, '.cursor/hooks.json', cursorMalformed);
+
+    // Non-TTY doctor warns and does not change anything
+    const nonTty = fakeContext(dir, { isTTY: false });
+    expect(await run(['doctor'], nonTty.ctx)).toBe(0);
+    expect(nonTty.text()).toContain('[warn] Agent hooks: old hook location. Run luci init to move them.');
+    expect(nonTty.asked).toEqual([]);
+    expect(fs.existsSync(path.join(dir, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(true);
+
+    // TTY doctor with 'n' declines and leaves files untouched
+    const decline = fakeContext(dir, { isTTY: true, answers: ['n'] });
+    expect(await run(['doctor'], decline.ctx)).toBe(0);
+    expect(decline.asked[0]).toContain("Move Luci's hooks to .luci/hooks/? This changes: .claude/settings.json.");
+    expect(decline.asked[0]).not.toContain('.cursor/hooks.json');
+    expect(decline.text()).not.toContain("Moved Luci's hooks to .luci/hooks/.");
+
+    // TTY doctor with 'y' moves writable Claude Code hook, leaves malformed Cursor untouched, keeps old shim while Cursor references it
+    const consent = fakeContext(dir, { isTTY: true, answers: ['y'] });
+    expect(await run(['doctor'], consent.ctx)).toBe(0);
+    expect(consent.text()).toContain("Moved Luci's hooks to .luci/hooks/.");
+    expect(fs.existsSync(path.join(dir, '.luci', 'hooks', 'on-spec-gate.mjs'))).toBe(true);
+    expect(fs.readFileSync(path.join(dir, '.cursor', 'hooks.json'), 'utf8')).toBe(cursorMalformed);
+    expect(fs.existsSync(path.join(dir, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(true);
+    const claudeCfg = JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8'));
+    expect(claudeCfg.hooks.Stop[0].hooks[0].command).toBe('node "${CLAUDE_PROJECT_DIR}/.luci/hooks/on-spec-gate.mjs" --agent claude');
+
+    // Fix Cursor to writable old path -> consent moves Cursor and removes stale .luci/local/on-spec-gate.mjs
+    write(dir, '.cursor/hooks.json', JSON.stringify({
+      version: 1,
+      hooks: { stop: [{ command: 'node .luci/local/on-spec-gate.mjs --agent cursor', loop_limit: 2 }] }
+    }, null, 2));
+    const consent2 = fakeContext(dir, { isTTY: true, answers: ['y'] });
+    expect(await run(['doctor'], consent2.ctx)).toBe(0);
+    expect(consent2.text()).toContain("Moved Luci's hooks to .luci/hooks/.");
+    expect(fs.existsSync(path.join(dir, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(false);
+
+    // Git ignoring .luci/hooks/ produces warning
+    execFileSync('git', ['init'], { cwd: dir, stdio: 'pipe' });
+    write(dir, '.gitignore', '.luci/hooks/\n');
+    const ignoredDoc = fakeContext(dir);
+    expect(await run(['doctor'], ignoredDoc.ctx)).toBe(0);
+    expect(ignoredDoc.text()).toContain("[warn] Git ignores .luci/hooks/, so other copies won't run Luci's hooks. Stop ignoring it, or run luci doctor --remove-hooks.");
   });
 });

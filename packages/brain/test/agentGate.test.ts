@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,8 +13,12 @@ import {
   inspectAgentHooks,
   installAgentHooks,
   installedAgentHooks,
+  isHooksDirGitIgnored,
+  migrateAgentHooks,
+  readJsonObject,
   readOnSpecConfig,
   removeAgentHooks,
+  stripJsonComments,
   targetGateHookFiles,
   writeGateShim,
   writeOnSpecConfig
@@ -108,8 +112,9 @@ describe('installAgentHooks & removeAgentHooks', () => {
     }, null, 2));
 
     const first = installAgentHooks(dir, ['claude', 'cursor', 'codex', 'gemini']);
-    expect(first.shim).toBe('.luci/local/on-spec-gate.mjs');
-    expect(fs.existsSync(path.join(dir, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(true);
+    expect(first.shim).toBe('.luci/hooks/on-spec-gate.mjs');
+    expect(fs.existsSync(path.join(dir, '.luci', 'hooks', 'on-spec-gate.mjs'))).toBe(true);
+    expect(fs.existsSync(path.join(dir, '.luci', '.ignore'))).toBe(true);
     expect(first.results.map(r => [r.agent, r.action])).toEqual([
       ['claude', 'updated'],
       ['cursor', 'updated'],
@@ -120,18 +125,18 @@ describe('installAgentHooks & removeAgentHooks', () => {
     const claudeCfg = JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8'));
     expect(claudeCfg.permissions).toEqual({ allow: ['Read'] });
     expect(claudeCfg.hooks.Stop).toHaveLength(2);
-    expect(claudeCfg.hooks.Stop[1].hooks[0].command).toBe('node .luci/local/on-spec-gate.mjs --agent claude');
+    expect(claudeCfg.hooks.Stop[1].hooks[0].command).toBe('node "${CLAUDE_PROJECT_DIR}/.luci/hooks/on-spec-gate.mjs" --agent claude');
 
     const cursorCfg = JSON.parse(fs.readFileSync(path.join(dir, '.cursor', 'hooks.json'), 'utf8'));
     expect(cursorCfg.version).toBe(1);
     expect(cursorCfg.hooks.stop).toHaveLength(2);
     expect(cursorCfg.hooks.stop[1]).toEqual({
-      command: 'node .luci/local/on-spec-gate.mjs --agent cursor',
+      command: 'node .luci/hooks/on-spec-gate.mjs --agent cursor',
       loop_limit: 2
     });
 
     const codexCfg = JSON.parse(fs.readFileSync(path.join(dir, '.codex', 'hooks.json'), 'utf8'));
-    expect(codexCfg.hooks.Stop[0].hooks[0].command).toBe('node .luci/local/on-spec-gate.mjs --agent codex');
+    expect(codexCfg.hooks.Stop[0].hooks[0].command).toBe('node .luci/hooks/on-spec-gate.mjs --agent codex');
 
     // Re-running is idempotent
     const second = installAgentHooks(dir, ['claude', 'cursor', 'codex']);
@@ -167,7 +172,7 @@ describe('installAgentHooks & removeAgentHooks', () => {
     fs.writeFileSync(path.join(dir, '.codex', 'hooks.json'), codexMalformed, 'utf8');
 
     const res = installAgentHooks(dir, ['claude', 'cursor', 'codex']);
-    expect(res.shim).toBe('.luci/local/on-spec-gate.mjs');
+    expect(res.shim).toBe('.luci/hooks/on-spec-gate.mjs');
     expect(res.results).toEqual([
       {
         agent: 'claude',
@@ -192,8 +197,8 @@ describe('installAgentHooks & removeAgentHooks', () => {
     expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe(claudeCommented);
     expect(fs.readFileSync(path.join(dir, '.cursor', 'hooks.json'), 'utf8')).toBe(cursorTrailingComma);
     expect(fs.readFileSync(path.join(dir, '.codex', 'hooks.json'), 'utf8')).toBe(codexMalformed);
-    // The git-ignored gate shim is still written so manual hook setup from docs works
-    expect(fs.existsSync(path.join(dir, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(true);
+    // The committed gate shim is still written so manual hook setup from docs works
+    expect(fs.existsSync(path.join(dir, '.luci', 'hooks', 'on-spec-gate.mjs'))).toBe(true);
 
     // Removal also leaves unparseable files untouched and reports error
     const rem = removeAgentHooks(dir);
@@ -204,6 +209,7 @@ describe('installAgentHooks & removeAgentHooks', () => {
 
     expect(inspectAgentHooks(dir)).toEqual({
       installed: [],
+      legacy: [],
       unparseable: [
         {
           agent: 'claude',
@@ -246,7 +252,7 @@ describe('installAgentHooks & removeAgentHooks', () => {
 
     // Also test removal when a user hook shares the same Stop item array as Luci's hook
     const parsed = JSON.parse(afterInstall);
-    parsed.hooks.Stop[0].hooks.push({ type: 'command', command: 'node .luci/local/on-spec-gate.mjs --agent claude', timeout: 15 });
+    parsed.hooks.Stop[0].hooks.push({ type: 'command', command: 'node "${CLAUDE_PROJECT_DIR}/.luci/hooks/on-spec-gate.mjs" --agent claude', timeout: 15 });
     fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), JSON.stringify(parsed, null, 2));
 
     const removed = removeAgentHooks(dir, ['claude']);
@@ -260,14 +266,14 @@ describe('installAgentHooks & removeAgentHooks', () => {
   });
 
   it('hasManualGateHook ignores comments and non-command fields, and matches command string values', () => {
-    expect(hasManualGateHook('// old: node .luci/local/on-spec-gate.mjs\n{ "permissions": {} }\n')).toBe(false);
-    expect(hasManualGateHook('/* "command": "node .luci/local/on-spec-gate.mjs" */\n{}\n')).toBe(false);
+    expect(hasManualGateHook('// old: node .luci/hooks/on-spec-gate.mjs\n{ "permissions": {} }\n')).toBe(false);
+    expect(hasManualGateHook('/* "command": "node .luci/hooks/on-spec-gate.mjs" */\n{}\n')).toBe(false);
     expect(hasManualGateHook('{ "note": "see on-spec-gate.mjs", // comment\n}\n')).toBe(false);
-    expect(hasManualGateHook('{\n  // hand-added\n  "url": "https://example.com",\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/local/on-spec-gate.mjs --agent claude" }] }] },\n}\n')).toBe(true);
+    expect(hasManualGateHook('{\n  // hand-added\n  "url": "https://example.com",\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node \\"${CLAUDE_PROJECT_DIR}/.luci/hooks/on-spec-gate.mjs\\" --agent claude" }] }] },\n}\n')).toBe(true);
 
     // removeAgentHooks on an unparseable file with a hand-added hook gives the manual-remove message
     const dir = makeProject();
-    const manualRaw = '{\n  // hand-added\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/local/on-spec-gate.mjs --agent claude" }] }] }\n}\n';
+    const manualRaw = '{\n  // hand-added\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/hooks/on-spec-gate.mjs --agent claude" }] }] }\n}\n';
     fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
     fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), manualRaw, 'utf8');
     expect(removeAgentHooks(dir, ['claude'])).toEqual([
@@ -279,6 +285,57 @@ describe('installAgentHooks & removeAgentHooks', () => {
       }
     ]);
     expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe(manualRaw);
+  });
+
+  it('detects legacy .luci/local/ hooks, migrates writable ones, never overwrites malformed files, and checks git ignore', () => {
+    const dir = makeProject();
+    const oldShimPath = path.join(dir, '.luci', 'local', 'on-spec-gate.mjs');
+    fs.writeFileSync(oldShimPath, '// old shim\n', 'utf8');
+    fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), JSON.stringify({
+      hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node .luci/local/on-spec-gate.mjs --agent claude', timeout: 15 }] }] }
+    }, null, 2));
+    const cursorCommented = '{\n  // commented\n  "version": 1,\n  "hooks": { "stop": [{ "command": "node .luci/local/on-spec-gate.mjs --agent cursor" }] }\n}\n';
+    fs.mkdirSync(path.join(dir, '.cursor'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.cursor', 'hooks.json'), cursorCommented, 'utf8');
+
+    const insp = inspectAgentHooks(dir);
+    expect(insp.legacy).toEqual([
+      { agent: 'claude', file: '.claude/settings.json', writable: true },
+      { agent: 'cursor', file: '.cursor/hooks.json', writable: false }
+    ]);
+
+    // Migrating moves Claude Code, leaves commented Cursor untouched, and keeps old shim while Cursor still references it
+    const partialMig = migrateAgentHooks(dir);
+    expect(partialMig.movedFiles).toEqual(['.claude/settings.json']);
+    expect(partialMig.removedLegacyShim).toBe(false);
+    expect(fs.existsSync(path.join(dir, '.luci', 'hooks', 'on-spec-gate.mjs'))).toBe(true);
+    expect(fs.existsSync(oldShimPath)).toBe(true);
+    expect(fs.readFileSync(path.join(dir, '.cursor', 'hooks.json'), 'utf8')).toBe(cursorCommented);
+    const claudeMigrated = JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8'));
+    expect(claudeMigrated.hooks.Stop[0].hooks[0].command).toBe('node "${CLAUDE_PROJECT_DIR}/.luci/hooks/on-spec-gate.mjs" --agent claude');
+
+    // Fix Cursor to valid JSON at old path -> now migrating removes old shim after updating Cursor
+    fs.writeFileSync(path.join(dir, '.cursor', 'hooks.json'), JSON.stringify({
+      version: 1,
+      hooks: { stop: [{ command: 'node .luci/local/on-spec-gate.mjs --agent cursor', loop_limit: 2 }] }
+    }, null, 2));
+    const fullMig = migrateAgentHooks(dir);
+    expect(fullMig.movedFiles).toEqual(['.cursor/hooks.json']);
+    expect(fullMig.removedLegacyShim).toBe(true);
+    expect(fs.existsSync(oldShimPath)).toBe(false);
+    expect(inspectAgentHooks(dir).legacy).toEqual([]);
+
+    // Exported stripJsonComments and readJsonObject helpers
+    expect(stripJsonComments('{ /* c */ "a": 1 // x\n}')).toContain('"a": 1');
+    expect(readJsonObject(path.join(dir, '.claude', 'settings.json'))).toMatchObject({ exists: true, ok: true });
+    expect(readJsonObject(path.join(dir, 'missing.json'))).toEqual({ exists: false });
+
+    // git check-ignore detection
+    execFileSync('git', ['init'], { cwd: dir, stdio: 'pipe' });
+    expect(isHooksDirGitIgnored(dir)).toBe(false);
+    fs.writeFileSync(path.join(dir, '.gitignore'), '.luci/hooks/\n', 'utf8');
+    expect(isHooksDirGitIgnored(dir)).toBe(true);
   });
 });
 
@@ -390,12 +447,34 @@ describe('evaluateAgentGate', () => {
     expect(clean.reason).toBe('no-drift');
   });
 
-  it('gate shim invokes luci and npx fallbacks cleanly without Node DEP0190 warnings', () => {
+  it('gate shim invokes luci and npx fallbacks cleanly without Node DEP0190 warnings and exits quietly when .luci/local/ or brain.json is missing', () => {
     const dir = makeProject();
     const shimRel = writeGateShim(dir);
     const shimPath = path.join(dir, shimRel);
     const shimSource = fs.readFileSync(shimPath, 'utf8');
     expect(shimSource).not.toMatch(/spawnSync\([^,]+,\s*[^,]+,\s*\{\s*\.\.\.opts,\s*shell:/);
+    expect(shimSource).not.toContain('git-ignored');
+
+    // Missing .luci/local/ exits quietly for claude/codex and prints {} for cursor
+    const cloneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'luci gate clone '));
+    temps.push(cloneDir);
+    const cloneShim = path.join(cloneDir, writeGateShim(cloneDir));
+    const claudeNoLocal = spawnSync(process.execPath, [cloneShim, '--agent', 'claude'], { cwd: cloneDir, encoding: 'utf8' });
+    expect(claudeNoLocal.status).toBe(0);
+    expect(claudeNoLocal.stdout).toBe('');
+    expect(claudeNoLocal.stderr).toBe('');
+
+    const cursorNoLocal = spawnSync(process.execPath, [cloneShim, '--agent', 'cursor'], { cwd: cloneDir, encoding: 'utf8' });
+    expect(cursorNoLocal.status).toBe(0);
+    expect(cursorNoLocal.stdout).toBe('{}\n');
+    expect(cursorNoLocal.stderr).toBe('');
+
+    // When .luci/local/ exists without .luci/brain.json (Luci isn't set up), still exits quietly
+    fs.mkdirSync(path.join(cloneDir, '.luci', 'local'), { recursive: true });
+    const codexNoBrain = spawnSync(process.execPath, [cloneShim, '--agent', 'codex'], { cwd: cloneDir, encoding: 'utf8' });
+    expect(codexNoBrain.status).toBe(0);
+    expect(codexNoBrain.stdout).toBe('');
+    expect(codexNoBrain.stderr).toBe('');
 
     const isWin = process.platform === 'win32';
     const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'luci-gate-bin-'));

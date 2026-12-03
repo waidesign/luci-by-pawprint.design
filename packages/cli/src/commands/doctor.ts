@@ -2,7 +2,9 @@ import { PRODUCT } from '@luci-dev/format';
 import {
   diagnose,
   findProjectRoot,
+  inspectAgentHooks,
   installedAgentHooks,
+  migrateAgentHooks,
   readBrainJsonObject,
   removeAgentHooks,
   writeOnSpecConfig,
@@ -10,6 +12,7 @@ import {
   type CheckStatus
 } from '@luci-dev/brain';
 import { isHelp, parseFlags, type Command } from '../context.js';
+import { createLineAsker } from '../onboarding.js';
 
 export const DOCTOR_HELP = `doctor [--json] [--remove-hooks]
                         Check the install and this project's setup, say how to fix what is wrong,
@@ -98,5 +101,36 @@ export const doctorCommand: Command = async (args, ctx) => {
   const fails = result.checks.filter(c => c.status === 'fail').length;
   const warns = result.checks.filter(c => c.status === 'warn').length;
   ctx.out(`\n${fails ? `${fails} problem${fails > 1 ? 's' : ''} to fix` : 'No problems'}${warns ? `, ${warns} warning${warns > 1 ? 's' : ''}` : ''}.`);
+
+  if (ctx.isTTY) {
+    const root = findProjectRoot(ctx.cwd).root;
+    const writableLegacy = inspectAgentHooks(root).legacy.filter(l => l.writable);
+    if (writableLegacy.length > 0) {
+      const asker = ctx.ask ? null : createLineAsker();
+      let answer: string | null | undefined;
+      try {
+        answer = await (ctx.ask ?? asker!.ask)(`\nMove Luci's hooks to .luci/hooks/? This changes: ${writableLegacy.map(l => l.file).join(', ')}. [Y/n] `);
+      } finally {
+        asker?.close();
+      }
+      const consented = answer !== null && answer !== undefined && !/^\s*n/i.test(String(answer));
+      if (consented) {
+        const migrated = migrateAgentHooks(root);
+        if (migrated.movedFiles.length > 0) {
+          ctx.out("Moved Luci's hooks to .luci/hooks/.");
+        }
+        for (const u of migrated.unparseable) {
+          ctx.err(u.error);
+        }
+        if (migrated.results.some(r => r.action === 'error')) {
+          for (const r of migrated.results) {
+            if (r.action === 'error' && r.error) ctx.err(r.error);
+          }
+          return 1;
+        }
+      }
+    }
+  }
+
   return result.ok ? 0 : 1;
 };

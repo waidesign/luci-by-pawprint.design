@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -21,12 +22,14 @@ describe('luci init', () => {
     expect(fs.existsSync(path.join(dir, '.claude', 'settings.json'))).toBe(false);
     expect(fs.existsSync(path.join(dir, '.cursor', 'hooks.json'))).toBe(false);
     expect(fs.existsSync(path.join(dir, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, '.luci', 'hooks', 'on-spec-gate.mjs'))).toBe(false);
 
     // Passing --hooks installs hooks in non-interactive mode
     const dirHooks = tempProject();
     const fh = fakeContext(dirHooks, { isTTY: true });
     expect(await run(['init', '--yes', '--hooks'], fh.ctx)).toBe(0);
     expect(installedAgentHooks(dirHooks)).toEqual(['claude', 'cursor']);
+    expect(fs.existsSync(path.join(dirHooks, '.luci', 'hooks', 'on-spec-gate.mjs'))).toBe(true);
     expect(fh.text()).toContain('Hook files: .claude/settings.json, .cursor/hooks.json');
   });
 
@@ -53,8 +56,8 @@ describe('luci init', () => {
     expect(fAll.text()).toContain("Couldn't read .cursor/hooks.json, so Luci didn't change it.");
 
     // When both commented files already have on-spec-gate.mjs added by hand, init --yes --hooks lists them under "Added by hand:" and omits "Hook files:"
-    const claudeHand = '{\n  // hand-added\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/local/on-spec-gate.mjs --agent claude" }] }] }\n}\n';
-    const cursorHand = '{\n  // hand-added\n  "version": 1,\n  "hooks": { "stop": [{ "command": "node .luci/local/on-spec-gate.mjs --agent cursor" }] }\n}\n';
+    const claudeHand = '{\n  // hand-added\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/hooks/on-spec-gate.mjs --agent claude" }] }] }\n}\n';
+    const cursorHand = '{\n  // hand-added\n  "version": 1,\n  "hooks": { "stop": [{ "command": "node .luci/hooks/on-spec-gate.mjs --agent cursor" }] }\n}\n';
     const dirHand = tempProject({
       '.claude/settings.json': claudeHand,
       '.cursor/hooks.json': cursorHand
@@ -88,7 +91,7 @@ describe('luci init', () => {
     expect(f.text()).not.toContain('enabled for claude');
     expect(f.text()).toContain('Hook files: .cursor/hooks.json.');
     expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe(rawCommented);
-    expect(fs.existsSync(path.join(dir, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(true);
+    expect(fs.existsSync(path.join(dir, '.luci', 'hooks', 'on-spec-gate.mjs'))).toBe(true);
     expect(installedAgentHooks(dir)).toEqual(['cursor']);
 
     // When no hooks can be added, never say "enabled" and keep gate off
@@ -235,5 +238,46 @@ describe('luci init', () => {
     expect(fs.existsSync(path.join(dirInt, 'my-app-main', '.luci', 'brain.json'))).toBe(true);
     expect(fs.existsSync(path.join(dirInt, '.luci'))).toBe(false);
     expect(fs.readFileSync(path.join(dirInt, 'my-app-main', 'index.html'), 'utf8')).toContain('luci:toolbar');
+  });
+
+  it('migrates old .luci/local/ hooks with --hooks or interactive consent, never overwrites malformed files, and warns when git ignores .luci/hooks/', async () => {
+    const claudeOld = JSON.stringify({
+      hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node .luci/local/on-spec-gate.mjs --agent claude', timeout: 15 }] }] }
+    }, null, 2);
+    const dirNoFlag = tempProject({
+      '.luci/local/on-spec-gate.mjs': '// old\n',
+      '.claude/settings.json': claudeOld
+    });
+    // Non-interactive without --hooks does not migrate
+    expect(await run(['init', '--yes'], fakeContext(dirNoFlag).ctx)).toBe(0);
+    expect(fs.readFileSync(path.join(dirNoFlag, '.claude', 'settings.json'), 'utf8')).toBe(claudeOld);
+    expect(fs.existsSync(path.join(dirNoFlag, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(true);
+
+    // Non-interactive with --hooks migrates writable files and removes old shim
+    const fYesHooks = fakeContext(dirNoFlag);
+    expect(await run(['init', '--yes', '--hooks'], fYesHooks.ctx)).toBe(0);
+    expect(fYesHooks.text()).toContain("Moved Luci's hooks to .luci/hooks/.");
+    expect(fs.existsSync(path.join(dirNoFlag, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(false);
+    expect(fs.existsSync(path.join(dirNoFlag, '.luci', 'hooks', 'on-spec-gate.mjs'))).toBe(true);
+    const claudeUpdated = JSON.parse(fs.readFileSync(path.join(dirNoFlag, '.claude', 'settings.json'), 'utf8'));
+    expect(claudeUpdated.hooks.Stop[0].hooks[0].command).toBe('node "${CLAUDE_PROJECT_DIR}/.luci/hooks/on-spec-gate.mjs" --agent claude');
+
+    // Interactive init asks approved wording and respects 'n' vs 'y', plus git check-ignore warning
+    const dirInt = tempProject({
+      '.luci/local/on-spec-gate.mjs': '// old\n',
+      '.claude/settings.json': claudeOld,
+      '.gitignore': '.luci/hooks/\n'
+    });
+    execFileSync('git', ['init'], { cwd: dirInt, stdio: 'pipe' });
+    const fDecline = fakeContext(dirInt, { isTTY: true, answers: ['', 'n', '', 'n'] });
+    expect(await run(['init', '-i'], fDecline.ctx)).toBe(0);
+    expect(fDecline.asked.some(q => q.includes("Move Luci's hooks to .luci/hooks/? This changes: .claude/settings.json."))).toBe(true);
+    expect(fs.readFileSync(path.join(dirInt, '.claude', 'settings.json'), 'utf8')).toBe(claudeOld);
+
+    const fAccept = fakeContext(dirInt, { isTTY: true, answers: ['', 'n', '', 'y'] });
+    expect(await run(['init', '-i'], fAccept.ctx)).toBe(0);
+    expect(fAccept.text()).toContain("Moved Luci's hooks to .luci/hooks/.");
+    expect(fAccept.text()).toContain("[warn] Git ignores .luci/hooks/, so other copies won't run Luci's hooks. Stop ignoring it, or run luci doctor --remove-hooks.");
+    expect(fs.existsSync(path.join(dirInt, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(false);
   });
 });

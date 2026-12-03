@@ -25,7 +25,7 @@ import { configureAgent, projectAgents } from '../agents/agentFiles.js';
 import { hasCodeFiles, mapFreshness } from '../codemap/codeMap.js';
 import { readAllPackageRules, readPackageRules, readProjectGoal, readProjectRules } from '../context/projectContext.js';
 import { detectProject, type WorkspacePackage } from '../detect/detector.js';
-import { inspectAgentHooks } from '../hooks/agentGate.js';
+import { inspectAgentHooks, isHooksDirGitIgnored } from '../hooks/agentGate.js';
 import { TEMPLATES_DIR, findProjectRoot, memoryDir, memoryPath, readBrainJson } from '../layout/brainLayout.js';
 import { detectProjectRuleConflicts } from '../memory/conflicts.js';
 import { DEFAULT_BRAIN_DIR, userBrainDir } from '../memory/paths.js';
@@ -305,6 +305,14 @@ async function projectChecks(
   for (const id of projectAgents(dir)) agentCheck(id, dir, info, add);
   const hooks = inspectAgentHooks(dir);
   const gateExplicitlyOn = Boolean(brain?.ok && brain.value.onSpec?.blockDone === true);
+  if (hooks.legacy.length > 0) {
+    add(
+      'warn',
+      'Agent hooks',
+      'old hook location. Run luci init to move them.',
+      `Run ${run('init --hooks')} (or ${run('doctor')}) to move them to ${memoryPath(MEMORY_FILES.hooks)}/.`
+    );
+  }
   if (hooks.unparseable.length > 0) {
     add(
       'warn',
@@ -312,17 +320,27 @@ async function projectChecks(
       `${hooks.installed.length ? `${formatGateAgents(hooks.installed)} installed; ` : ''}couldn't read ${hooks.unparseable.map(u => u.file).join(', ')}`,
       hooks.unparseable[0]!.error
     );
-  } else if (hooks.installed.length > 0) {
-    add('ok', 'Agent hooks', `${formatGateAgents(hooks.installed)} (remove Luci's only: ${run('doctor --remove-hooks')})`);
-  } else if (gateExplicitlyOn) {
+  } else if (hooks.legacy.length === 0) {
+    if (hooks.installed.length > 0) {
+      add('ok', 'Agent hooks', `${formatGateAgents(hooks.installed)} (remove Luci's only: ${run('doctor --remove-hooks')})`);
+    } else if (gateExplicitlyOn) {
+      add(
+        'warn',
+        'Agent hooks',
+        'Gate is on, but no agent hooks are installed.',
+        `Run ${run('spec gate --install')} to install hooks, or ${run('spec gate --off')} to turn the gate off.`
+      );
+    } else {
+      add('info', 'Agent hooks', 'none');
+    }
+  }
+  if ((hooks.installed.length > 0 || fs.existsSync(path.join(root, MEMORY_FILES.hooks))) && isHooksDirGitIgnored(dir)) {
     add(
       'warn',
-      'Agent hooks',
-      'Gate is on, but no agent hooks are installed.',
-      `Run ${run('spec gate --install')} to install hooks, or ${run('spec gate --off')} to turn the gate off.`
+      "Git ignores .luci/hooks/, so other copies won't run Luci's hooks. Stop ignoring it, or run luci doctor --remove-hooks.",
+      undefined,
+      'Stop ignoring `.luci/hooks/` in `.gitignore`, or run `luci doctor --remove-hooks`.'
     );
-  } else {
-    add('info', 'Agent hooks', 'none');
   }
   const skills = await skillChecks(dir, registry, add);
 
