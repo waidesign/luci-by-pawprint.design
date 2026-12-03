@@ -2,7 +2,6 @@ import { PRODUCT } from '@luci-dev/format';
 import { REVIEWER_ROLES, type ReviewerRole } from '@luci-dev/format/feedback';
 import {
   FIGMA_DIFF_GROUPS,
-  formatFigmaDiffSummary,
   type FigmaDiffGroup,
   type FigmaDiffItem,
   type FigmaLayersFile,
@@ -269,22 +268,33 @@ export const figmaCommand: Command = async (args, ctx) => {
       } else {
         ctx.out(`Pending Figma re-import diff (${pending.snapshot.frameLabel}, ${plural(pending.items.length, 'item')}):`);
       }
-      ctx.out(formatFigmaDiffSummary(pending.items));
-      for (const item of pending.items) {
-        const change = item.before !== undefined && item.after !== undefined
-          ? `: ${item.before} -> ${item.after}`
-          : '';
-        const groupLabel = DIFF_GROUP_LABELS[item.group] ?? item.group;
-        const decisionLabel = DIFF_DECISION_LABELS[item.decision] ?? item.decision;
-        ctx.out(`  - ${groupLabel} · ${item.title}${change} (${decisionLabel})`);
-        ctx.out(`    ID: ${item.id}`);
-        if (item.group === 'needs-match' && item.decision === 'pending') {
-          const choices: string[] = [];
+      for (const group of Object.keys(DIFF_GROUP_LABELS) as FigmaDiffGroup[]) {
+        const groupItems = pending.items.filter(i => i.group === group);
+        if (!groupItems.length) continue;
+        const groupLabel = DIFF_GROUP_LABELS[group] ?? group;
+        ctx.out(`${groupLabel} (${groupItems.length}):`);
+        const redundantPrefix = `${groupLabel}: `;
+        for (const item of groupItems) {
+          const title = item.title.startsWith(redundantPrefix)
+            ? item.title.slice(redundantPrefix.length)
+            : item.title;
+          const change = item.before !== undefined && item.after !== undefined
+            ? `: ${item.before} -> ${item.after}`
+            : '';
+          const decisionLabel = DIFF_DECISION_LABELS[item.decision] ?? item.decision;
+          ctx.out(`  - ${title}${change} (${decisionLabel})`);
+          ctx.out(`    ID: ${item.id}`);
           if (item.suggestions?.length) {
-            choices.push('Use this one (rematch)');
+            ctx.out(`    Suggestions: ${item.suggestions.map(s => `${s.label} (${s.detail ?? ''})`).join('; ')}`);
           }
-          choices.push('Keep as a manual rule (manual)', 'Remove the rule (remove-rule)');
-          ctx.out(`    Choices: ${choices.join(' · ')}`);
+          if (item.group === 'needs-match' && item.decision === 'pending') {
+            const choices: string[] = [];
+            if (item.suggestions?.length) {
+              choices.push('Use this one (rematch)');
+            }
+            choices.push('Keep as a manual rule (manual)', 'Remove the rule (remove-rule)');
+            ctx.out(`    Choices: ${choices.join(' · ')}`);
+          }
         }
       }
       return 0;

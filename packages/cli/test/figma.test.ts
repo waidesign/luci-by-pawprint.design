@@ -149,6 +149,7 @@ describe('luci figma CLI (v0.8)', () => {
     const fDiff = fakeContext(dir);
     expect(await run(['figma', 'diff'], fDiff.ctx)).toBe(0);
     expect(fDiff.text()).toContain('Needs a match');
+    expect(fDiff.text().match(/Needs a match/g)).toHaveLength(1);
     expect(fDiff.text()).toContain('Waiting for you');
     expect(fDiff.text()).not.toContain('(needs-match)');
     expect(fDiff.text()).not.toContain('[pending]');
