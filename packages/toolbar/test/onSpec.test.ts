@@ -253,7 +253,46 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       await page.click('[data-action="on-spec-gate-on"]');
       const confirmGateBox = page.locator('[data-part="on-spec-gate-confirm-box"]');
       await confirmGateBox.waitFor();
+      expect(await confirmGateBox.getAttribute('class')).toContain('confirm-card');
       expect(await confirmGateBox.innerText()).toContain('This changes: .claude/settings.json, .cursor/hooks.json.');
+      const confirmInset = await page.evaluate(() => {
+        const hosts = ['luci-feedback', 'luci-layout', 'luci-toolbar', 'luci-on-spec'];
+        let root: ShadowRoot | null = null;
+        let box: HTMLElement | null = null;
+        for (const tag of hosts) {
+          const sr = document.querySelector(tag)?.shadowRoot ?? null;
+          const found = sr?.querySelector('[data-part="on-spec-gate-confirm-box"]') as HTMLElement | null;
+          if (sr && found) {
+            root = sr;
+            box = found;
+            break;
+          }
+        }
+        const themeEl = root?.querySelector('.luci-theme') as HTMLElement | null;
+        const panel = root?.querySelector('[data-part="settings"]') as HTMLElement | null;
+        if (!themeEl || !panel || !box) return null;
+        const prev = themeEl.getAttribute('data-theme');
+        const readFor = (mode: string) => {
+          themeEl.setAttribute('data-theme', mode);
+          const boxCs = getComputedStyle(box!);
+          const panelCs = getComputedStyle(panel!);
+          return {
+            boxBg: boxCs.backgroundColor,
+            panelBg: panelCs.backgroundColor,
+            borderStyle: boxCs.borderTopStyle
+          };
+        };
+        const light = readFor('light');
+        const dark = readFor('dark');
+        if (prev === null) themeEl.removeAttribute('data-theme');
+        else themeEl.setAttribute('data-theme', prev);
+        return { light, dark };
+      });
+      expect(confirmInset).not.toBeNull();
+      expect(confirmInset!.light.boxBg).not.toBe(confirmInset!.light.panelBg);
+      expect(confirmInset!.light.borderStyle).toBe('none');
+      expect(confirmInset!.dark.boxBg).not.toBe(confirmInset!.dark.panelBg);
+      expect(confirmInset!.dark.borderStyle).toBe('none');
       expect(readOnSpecConfig(dir).blockDone).toBe(false);
       expect(installedAgentHooks(dir)).toEqual([]);
 

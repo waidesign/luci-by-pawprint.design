@@ -145,6 +145,14 @@ export const COMPONENTS_CSS = `
 @media (prefers-color-scheme: dark) {
   .luci-theme:not([data-theme="light"]) .confirm-card { background: var(--luci-color-surface); }
 }
+.luci-theme[data-theme="dark"] .panel .confirm-card:not(:is(.os-row, .selected-card, .project-actions, .items li) .confirm-card) {
+  background: var(--luci-color-surface-sunken);
+}
+@media (prefers-color-scheme: dark) {
+  .luci-theme:not([data-theme="light"]) .panel .confirm-card:not(:is(.os-row, .selected-card, .project-actions, .items li) .confirm-card) {
+    background: var(--luci-color-surface-sunken);
+  }
+}
 .luci-theme .btn-link { min-height: 0; padding: 0; border-radius: var(--luci-radius-sm); background: transparent; color: var(--luci-color-link);
   font-weight: 500; text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 3px;
   transition: text-decoration-color var(--luci-motion-fast); }
