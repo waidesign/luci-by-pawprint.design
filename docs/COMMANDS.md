@@ -120,21 +120,24 @@ Check whether changed components match your saved rules, print the Spec report, 
 
 To add Luci's stop hook by hand (for example, if your settings file uses comments or trailing commas):
 
-- **Claude Code** (`.claude/settings.json`) and **Codex** (`.codex/hooks.json`, approve new hooks in Codex with `/hooks`):
+- **Claude Code** (`.claude/settings.json`):
   ```json
-  { "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/local/on-spec-gate.mjs --agent claude", "timeout": 15 }] }] } }
+  { "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PROJECT_DIR}/.luci/hooks/on-spec-gate.mjs\" --agent claude", "timeout": 15 }] }] } }
   ```
-  (Use `--agent codex` in `.codex/hooks.json`.)
+- **Codex** (`.codex/hooks.json`, approve new hooks in Codex with `/hooks`):
+  ```json
+  { "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/hooks/on-spec-gate.mjs --agent codex", "timeout": 15 }] }] } }
+  ```
 - **Cursor** (`.cursor/hooks.json`):
   ```json
-  { "version": 1, "hooks": { "stop": [{ "command": "node .luci/local/on-spec-gate.mjs --agent cursor", "loop_limit": 2 }] } }
+  { "version": 1, "hooks": { "stop": [{ "command": "node .luci/hooks/on-spec-gate.mjs --agent cursor", "loop_limit": 2 }] } }
   ```
 
 ### Maintenance
 
 | Command | What it does |
 | :--- | :--- |
-| `luci doctor` | Check the install and this project's setup, and say how to fix what is wrong. `--json` for scripts; `--remove-hooks` removes only Luci's agent hooks and keeps everything else in the file. |
+| `luci doctor` | Check the install and this project's setup, and say how to fix what is wrong (including old hook locations, hand-added vs. Luci-added hooks, and whether Git ignores `.luci/hooks/`). Offers to move old hooks with your consent; `--json` for scripts; `--remove-hooks` asks before removing only Luci's agent hooks and keeping everything else in the file (`--yes` skips the prompt). |
 | `luci update` | Refresh the files Luci wrote into this project: auto-detected sections, `brain.json`, agent files and the skill catalog. Your own rules, decisions and notes stay as they are. It does not update Luci itself. |
 | `luci upgrade` | Check for a newer Luci CLI release, show What's new highlights, and prompt to update (`--check`, `--notes`, `--yes`, `--auto on\|off`, `--check-updates on\|off`). Honors `LUCI_NO_UPDATE_CHECK=1`. |
 | `luci map` | The code map's status. `--update` builds or refreshes it; `--install` installs Graphify. |

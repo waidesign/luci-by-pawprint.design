@@ -2,6 +2,14 @@
 
 All notable changes to Luci will be documented in this file.
 
+## 0.8.2 (2026-12-04)
+
+### Small fixes
+- **Committed stop hook folder (`.luci/hooks/`):** Moves `on-spec-gate.mjs` out of git-ignored `.luci/local/` into committed `.luci/hooks/` (kept out of CSS content scanners via `.luci/.ignore`), quotes `${CLAUDE_PROJECT_DIR}` for Claude Code projects with spaces in their paths, exits quietly when `.luci/local/` or `.luci/brain.json` is missing (while keeping `{}` for Cursor), and warns in `luci init` and `luci doctor` if Git ignores `.luci/hooks/`.
+- **Safe migration from `.luci/local/`:** `luci doctor` warns when hooks still point to the old path, and `luci init` and `luci doctor` offer to move writable hook entries to `.luci/hooks/` with your consent (never overwriting malformed settings files, and removing the old script only after new hooks are written).
+- **Safer `luci doctor --remove-hooks` and clearer status:** `luci doctor --remove-hooks` lists Luci's hooks and asks for confirmation in a terminal (use `--yes` non-interactively), `luci doctor` distinguishes hooks added by hand from hooks added by Luci, and `luci init`'s `Saved:` summary leaves out files added by hand.
+- **Dev Settings and CLI polish:** Fixes dark-mode inset contrast on the Dev Settings gate confirmation card, stops `luci figma diff` from repeating diff group headings, and stabilizes toolbar Playwright tests by waiting for `/health` before navigation.
+
 ## 0.8.1 (2026-12-03)
 
 ### Hook installer safety & fixes
