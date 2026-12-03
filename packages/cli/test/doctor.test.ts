@@ -246,10 +246,38 @@ describe('every problem has a fix', () => {
     expect(hookLines[0]).not.toContain('claude, cursor');
     expect(hookLines[0]).toContain('luci doctor --remove-hooks');
 
-    const rem = fakeContext(dir);
-    expect(await run(['doctor', '--remove-hooks'], rem.ctx)).toBe(0);
-    expect(rem.text()).toContain('.claude/settings.json');
-    expect(rem.text()).toContain('.cursor/hooks.json');
+    // Non-TTY without --yes lists hooks, changes nothing, and prints hint
+    const remNoYes = fakeContext(dir, { isTTY: false });
+    expect(await run(['doctor', '--remove-hooks'], remNoYes.ctx)).toBe(1);
+    expect(remNoYes.text()).toContain('.claude/settings.json');
+    expect(remNoYes.text()).toContain('.cursor/hooks.json');
+    expect(remNoYes.text()).toContain('Run again with --yes to remove them.');
+    expect(installedAgentHooks(dir)).toEqual(['claude', 'cursor']);
+    expect(readOnSpecConfig(dir).blockDone).toBe(true);
+
+    // TTY prompt shows files + hook list and defaults to No on Enter / 'n'
+    const remTtyNo = fakeContext(dir, { isTTY: true, answers: [''] });
+    expect(await run(['doctor', '--remove-hooks'], remTtyNo.ctx)).toBe(0);
+    expect(remTtyNo.asked[0]).toBe("This removes Luci's hooks from: .claude/settings.json, .cursor/hooks.json (Claude Code Stop, Cursor stop). Other hooks stay. Remove? [y/N] ");
+    expect(remTtyNo.text()).toContain('Nothing changed.');
+    expect(installedAgentHooks(dir)).toEqual(['claude', 'cursor']);
+
+    // TTY with 'y' removes only Luci's hooks (reinstall after? No, remove here, then test --yes below)
+    const remTtyYes = fakeContext(dir, { isTTY: true, answers: ['y'] });
+    expect(await run(['doctor', '--remove-hooks'], remTtyYes.ctx)).toBe(0);
+    expect(remTtyYes.asked[0]).toBe("This removes Luci's hooks from: .claude/settings.json, .cursor/hooks.json (Claude Code Stop, Cursor stop). Other hooks stay. Remove? [y/N] ");
+    expect(remTtyYes.text()).toContain('.claude/settings.json');
+    expect(remTtyYes.text()).toContain('.cursor/hooks.json');
+    expect(installedAgentHooks(dir)).toEqual([]);
+    expect(readOnSpecConfig(dir).blockDone).toBe(false);
+
+    // Reinstall and verify --yes removes non-interactively
+    installAgentHooks(dir, ['claude', 'cursor']);
+    writeOnSpecConfig(dir, { blockDone: true });
+    const remYes = fakeContext(dir, { isTTY: false });
+    expect(await run(['doctor', '--remove-hooks', '--yes'], remYes.ctx)).toBe(0);
+    expect(remYes.text()).toContain('.claude/settings.json');
+    expect(remYes.text()).toContain('.cursor/hooks.json');
     expect(installedAgentHooks(dir)).toEqual([]);
     expect(readOnSpecConfig(dir).blockDone).toBe(false);
 

@@ -197,6 +197,7 @@ export {
   type LegacyGateHookLocation,
   type HookInspection,
   type HookMigrationResult,
+  type RemovableHookEntry,
   type PartitionedHookTargets,
   type GateEvalOptions,
   type GateOutcome,
@@ -223,6 +224,7 @@ export {
   removeAgentHooks,
   inspectAgentHooks,
   installedAgentHooks,
+  listRemovableAgentHooks,
   isHooksDirGitIgnored,
   evaluateAgentGate
 } from './hooks/agentGate.js';

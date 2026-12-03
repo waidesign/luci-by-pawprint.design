@@ -1,9 +1,11 @@
 import { PRODUCT } from '@luci-dev/format';
+import { gateAgentLabel } from '@luci-dev/format/capture';
 import {
   diagnose,
   findProjectRoot,
   inspectAgentHooks,
   installedAgentHooks,
+  listRemovableAgentHooks,
   migrateAgentHooks,
   readBrainJsonObject,
   removeAgentHooks,
@@ -14,7 +16,7 @@ import {
 import { isHelp, parseFlags, type Command } from '../context.js';
 import { createLineAsker } from '../onboarding.js';
 
-export const DOCTOR_HELP = `doctor [--json] [--remove-hooks]
+export const DOCTOR_HELP = `doctor [--json] [--remove-hooks] [--yes]
                         Check the install and this project's setup, say how to fix what is wrong,
                         or remove only Luci's agent hooks.`;
 
@@ -25,7 +27,7 @@ export const doctorCommand: Command = async (args, ctx) => {
     ctx.out(`Usage: ${PRODUCT.command} ${DOCTOR_HELP}`);
     return 0;
   }
-  const { flags, unknown, rest } = parseFlags(args, ['--json', '--remove-hooks']);
+  const { flags, unknown, rest } = parseFlags(args, ['--json', '--remove-hooks', '--yes']);
   if (unknown.length || rest.length) {
     ctx.err(`Unknown option for doctor: ${[...unknown, ...rest].join(' ')}`);
     ctx.err(`Usage: ${PRODUCT.command} ${DOCTOR_HELP}`);
@@ -34,6 +36,38 @@ export const doctorCommand: Command = async (args, ctx) => {
 
   if (flags.has('--remove-hooks')) {
     const root = findProjectRoot(ctx.cwd).root;
+    const removable = listRemovableAgentHooks(root);
+    const skipConfirm = flags.has('--yes');
+    if (removable.length > 0 && !skipConfirm) {
+      if (!ctx.isTTY) {
+        if (flags.has('--json')) {
+          ctx.out(JSON.stringify({ hooks: removable, removed: [], message: 'Run again with --yes to remove them.' }, null, 2));
+          return 1;
+        }
+        for (const h of removable) {
+          ctx.out(`  - ${h.file}: ${h.event} (${h.command})`);
+        }
+        ctx.out('Run again with --yes to remove them.');
+        return 1;
+      }
+      const files = [...new Set(removable.map(r => r.file))];
+      const hookList = removable.map(r => `${gateAgentLabel(r.agent)} ${r.event}`).join(', ');
+      const asker = ctx.ask ? null : createLineAsker();
+      let answer: string | null | undefined;
+      try {
+        answer = await (ctx.ask ?? asker!.ask)(
+          `This removes Luci's hooks from: ${files.join(', ')} (${hookList}). Other hooks stay. Remove? [y/N] `
+        );
+      } finally {
+        asker?.close();
+      }
+      const normalized = String(answer ?? '').trim().toLowerCase();
+      if (normalized !== 'y' && normalized !== 'yes') {
+        ctx.out('Nothing changed.');
+        return 0;
+      }
+    }
+
     const removed = removeAgentHooks(root);
     if (readBrainJsonObject(root) !== null && installedAgentHooks(root).length === 0) {
       writeOnSpecConfig(root, { blockDone: false });

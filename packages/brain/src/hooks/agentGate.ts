@@ -663,6 +663,48 @@ export function installedAgentHooks(projectDir: string): GateAgent[] {
   return inspectAgentHooks(projectDir).installed;
 }
 
+export interface RemovableHookEntry {
+  agent: GateAgent;
+  file: string;
+  event: 'Stop' | 'stop';
+  command: string;
+}
+
+/** List every Luci hook entry in writable settings files that `removeAgentHooks` can remove. */
+export function listRemovableAgentHooks(
+  projectDir: string,
+  agents: readonly GateAgent[] = GATE_AGENTS
+): RemovableHookEntry[] {
+  const entries: RemovableHookEntry[] = [];
+  for (const agent of agents) {
+    const rel = GATE_HOOK_FILES[agent];
+    const full = path.join(projectDir, rel);
+    const read = readJsonObject(full);
+    if (!read.exists || !read.ok) continue;
+    const { data } = read;
+    if (!isRecord(data['hooks'])) continue;
+    if (agent === 'cursor') {
+      const list = Array.isArray(data['hooks']['stop']) ? data['hooks']['stop'] : [];
+      for (const item of list) {
+        if (isRecord(item) && isLuciGateCommand(item['command'])) {
+          entries.push({ agent, file: rel, event: 'stop', command: String(item['command']) });
+        }
+      }
+    } else {
+      const list = Array.isArray(data['hooks']['Stop']) ? data['hooks']['Stop'] : [];
+      for (const item of list) {
+        if (!isRecord(item) || !Array.isArray(item['hooks'])) continue;
+        for (const h of item['hooks']) {
+          if (isRecord(h) && isLuciGateCommand(h['command'])) {
+            entries.push({ agent, file: rel, event: 'Stop', command: String(h['command']) });
+          }
+        }
+      }
+    }
+  }
+  return entries;
+}
+
 export interface GateEvalOptions {
   agent: GateAgent;
   stdinText?: string;
