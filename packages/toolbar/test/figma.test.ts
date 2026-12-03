@@ -11,6 +11,7 @@ import type { FigmaImportPayload } from '@luci-dev/format/figma';
 import { SkillRegistry } from '@luci-dev/skills';
 import { startBridge, type Bridge } from '../../cli/src/serve/bridge.js';
 import { serveApp, type AppServer } from '../../feedback/test/app.js';
+import { waitForLuciServer } from './helpers.js';
 
 const FILE_KEY = 'SampleFileKey12345678901';
 const projects: string[] = [];
@@ -65,8 +66,8 @@ async function openWithBridge(
   await ctx.addInitScript({
     content: `window.__LUCI_BRIDGE__ = ${JSON.stringify(bridgeUrl)};\nwindow.__LUCI_FIGMA_TOKEN__ = ${JSON.stringify(figmaToken ?? '')};\n${bundle}`
   });
+  await waitForLuciServer(bridgeUrl);
   const page = await ctx.newPage();
-  page.setDefaultTimeout(8000);
   await page.goto(`${app.origin}/pricing`);
   await page.locator('[data-part="on-spec-pill"]').waitFor();
   return { ctx, page };

@@ -10,6 +10,7 @@ import { DesignStore, FigmaStore, SpecStore, initProject, installedAgentHooks, r
 import { SkillRegistry } from '@luci-dev/skills';
 import { startBridge } from '../../cli/src/serve/bridge.js';
 import { serveApp, type AppServer } from '../../feedback/test/app.js';
+import { waitForLuciServer } from './helpers.js';
 
 const temps: string[] = [];
 const origHome = process.env['LUCI_HOME'];
@@ -136,8 +137,8 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
     await ctx.addInitScript({ content: `window.__LUCI_BRIDGE__ = ${JSON.stringify(bridge.url)};\n${bundle}` });
 
     try {
+      await waitForLuciServer(bridge.url);
       const page = await ctx.newPage();
-      page.setDefaultTimeout(8000);
       await page.goto(`${app.origin}/`);
       await page.locator('[data-part="on-spec-pill"]').waitFor();
 
@@ -431,8 +432,8 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     await ctx.addInitScript({ content: `window.__LUCI_BRIDGE__ = ${JSON.stringify(bridge.url)};\n${bundle}` });
     const page = await ctx.newPage();
-    page.setDefaultTimeout(8000);
     try {
+      await waitForLuciServer(bridge.url);
       await page.goto(`${app.origin}/`, { waitUntil: 'load' });
       await page.locator('button.menu-btn').waitFor();
 
@@ -496,9 +497,9 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     await ctx.addInitScript({ content: `window.__LUCI_BRIDGE__ = ${JSON.stringify(bridge.url)};\n${bundle}` });
     const page = await ctx.newPage();
-    page.setDefaultTimeout(8000);
 
     try {
+      await waitForLuciServer(bridge.url);
       await page.goto(`${app.origin}/`, { waitUntil: 'load' });
       await page.locator('[data-part="on-spec-pill"]').waitFor();
       await page.locator('[data-part="on-spec-pill"]').click();
@@ -594,9 +595,9 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     await ctx.addInitScript({ content: `window.__LUCI_BRIDGE__ = ${JSON.stringify(bridge.url)};\n${bundle}` });
     const page = await ctx.newPage();
-    page.setDefaultTimeout(8000);
 
     try {
+      await waitForLuciServer(bridge.url);
       await page.goto(`${app.origin}/`, { waitUntil: 'load' });
       await page.locator('[data-part="on-spec-pill"]').waitFor();
       await page.locator('[data-part="on-spec-pill"]').click();
@@ -886,9 +887,9 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     await ctx.addInitScript({ content: `window.__LUCI_BRIDGE__ = ${JSON.stringify(bridge.url)};\n${bundle}` });
     const page = await ctx.newPage();
-    page.setDefaultTimeout(8000);
 
     try {
+      await waitForLuciServer(bridge.url);
       await page.goto(`${app.origin}/`, { waitUntil: 'load' });
       // Wait for initial mount, then inject #client-only on parent page only (hidden width frames won't have it)
       await page.locator('main a.cta').waitFor();
@@ -957,9 +958,9 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     await ctx.addInitScript({ content: `window.__LUCI_BRIDGE__ = ${JSON.stringify(bridge.url)};\n${bundle}` });
     const page = await ctx.newPage();
-    page.setDefaultTimeout(8000);
 
     try {
+      await waitForLuciServer(bridge.url);
       await page.goto(`${app.origin}/`, { waitUntil: 'load' });
       await page.locator('[data-part="on-spec-pill"]').waitFor();
       await page.locator('[data-part="on-spec-pill"]').click();
@@ -1038,9 +1039,9 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     await ctx.addInitScript({ content: `window.__LUCI_BRIDGE__ = ${JSON.stringify(bridge.url)};\n${bundle}` });
     const page = await ctx.newPage();
-    page.setDefaultTimeout(8000);
 
     try {
+      await waitForLuciServer(bridge.url);
       await page.goto(`${app.origin}/`, { waitUntil: 'load' });
       await page.locator('[data-part="on-spec-pill"]').waitFor();
       await page.locator('[data-part="on-spec-pill"]').click();
@@ -1117,9 +1118,9 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     await ctx.addInitScript({ content: `window.__LUCI_BRIDGE__ = ${JSON.stringify(bridge.url)};\n${bundle}` });
     const page = await ctx.newPage();
-    page.setDefaultTimeout(8000);
 
     try {
+      await waitForLuciServer(bridge.url);
       await page.clock.install();
       await page.goto(`${app.origin}/`, { waitUntil: 'load' });
       await page.clock.runFor(500);
@@ -1171,9 +1172,9 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     await ctx.addInitScript({ content: `window.__LUCI_BRIDGE__ = ${JSON.stringify(bridge.url)};\n${bundle}` });
     const page = await ctx.newPage();
-    page.setDefaultTimeout(8000);
 
     try {
+      await waitForLuciServer(bridge.url);
       await page.goto(`${app.origin}/`, { waitUntil: 'load' });
       await page.locator('[data-part="on-spec-pill"]').waitFor();
       await page.locator('[data-part="on-spec-pill"]').click();

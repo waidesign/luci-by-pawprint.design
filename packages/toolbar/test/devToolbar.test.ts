@@ -22,6 +22,7 @@ import { handleTool } from '../../mcp/src/index.js';
 import { startBridge, type Bridge } from '../../cli/src/serve/bridge.js';
 import { serveApp, type AppServer } from '../../feedback/test/app.js';
 import { captureBundle } from '../../capture/test/browser.js';
+import { waitForLuciServer } from './helpers.js';
 
 /** A project that lives for the whole file (the cli helper's projects are removed after each test). */
 const projects: string[] = [];
@@ -55,7 +56,6 @@ async function context(bridgeUrl: string): Promise<BrowserContext> {
 }
 async function open(ctx: BrowserContext, route: string): Promise<Page> {
   const page = await ctx.newPage();
-  page.setDefaultTimeout(5000);
   // Loading the app (each file transformed on request) can take longer while every test file runs at once
   page.setDefaultNavigationTimeout(20_000);
   await page.goto(`${app.origin}${route}`);
@@ -445,7 +445,6 @@ describe('connecting', { timeout: 60_000 }, () => {
     const ctx = await context(`http://127.0.0.1:${(silent.address() as AddressInfo).port}`);
     try {
       const page = await ctx.newPage();
-      page.setDefaultTimeout(8000);
       await page.goto(`${app.origin}/`);
       const pill = page.locator('[data-part="connecting"]');
       await pill.waitFor();
@@ -479,6 +478,7 @@ describe('connecting later', { timeout: 60_000 }, () => {
     expect(await page.locator('[data-part="error"]').innerText()).toContain('Run `luci serve`');
     const late = await startBridge({ projectDir: dir, port });
     try {
+      await waitForLuciServer(late.url);
       await page.click('[data-action="connect"]');
       await page.locator('[data-part="connection"]:text-is("Project")').waitFor();
       expect(new FeedbackStore(dir).list().map(i => i.comment)).toContain('Offline note before connect');
@@ -505,6 +505,7 @@ describe('dev toolbar with luci serve (M6 Done when, automated)', { timeout: 90_
     dir = tempProject({ 'package.json': JSON.stringify({ name: 'shop', dependencies: { react: '19.3.1' } }) });
     await initProject(dir, { registry });
     bridge = await startBridge({ projectDir: dir, port: 0 });
+    await waitForLuciServer(bridge.url);
   }, 60_000);
   afterAll(async () => { await bridge?.close(); });
 

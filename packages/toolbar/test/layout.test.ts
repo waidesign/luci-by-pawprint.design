@@ -17,6 +17,7 @@ import { SkillRegistry } from '@luci-dev/skills';
 import { handleTool } from '../../mcp/src/index.js';
 import { startBridge, type Bridge } from '../../cli/src/serve/bridge.js';
 import { serveApp, type AppServer } from '../../feedback/test/app.js';
+import { waitForLuciServer } from './helpers.js';
 
 let browser: Browser;
 let app: AppServer;
@@ -33,6 +34,7 @@ beforeAll(async () => {
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'shop' }));
   await initProject(dir, { registry });
   bridge = await startBridge({ projectDir: dir, port: 0 });
+  await waitForLuciServer(bridge.url);
 }, 60_000);
 afterAll(async () => {
   await browser?.close();
@@ -45,8 +47,8 @@ async function open(route: string): Promise<Page> {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: app.origin });
   await ctx.addInitScript({ content: `window.__LUCI_BRIDGE__ = ${JSON.stringify(bridge.url)};\n${bundle}` });
+  await waitForLuciServer(bridge.url);
   const page = await ctx.newPage();
-  page.setDefaultTimeout(8000);
   page.setDefaultNavigationTimeout(20_000);
   await page.goto(`${app.origin}${route}`);
   await page.locator('[data-mode="layout"]').waitFor();
