@@ -754,5 +754,61 @@ describe('dev toolbar with luci serve (M6 Done when, automated)', { timeout: 90_
     expect(await page.locator('[data-part="check-auto"]').innerText()).toContain(`resolved automatically (${ref})`);
     await ctx.close();
   });
+
+  it('shows unsupported-server line on non-Vite project, stores pageUrl without query/hash in blink.json, and updates Settings edit-tracking line when context arrives', async () => {
+    const ctx = await context(bridge.url);
+    const page = await ctx.newPage();
+    page.setDefaultNavigationTimeout(20_000);
+
+    // Delay GET /blink/context slightly so Feedback Settings mounts before the context arrives
+    let releaseContext!: () => void;
+    const contextGate = new Promise<void>(resolve => { releaseContext = resolve; });
+    let sawContextReq = false;
+    await page.route('**/blink/context', async route => {
+      if (route.request().method() === 'GET') {
+        sawContextReq = true;
+        await contextGate;
+      }
+      await route.continue();
+    });
+
+    await page.goto(`${app.origin}/pricing?plan=pro#details`);
+    await page.locator('luci-feedback [data-action="settings"]').waitFor();
+    await page.click('luci-feedback [data-action="settings"]');
+    await page.locator('luci-feedback [data-part="side-effect-check-setting"]').waitFor();
+    // Before GET /blink/context returns, the missing-hooks hint is not yet shown
+    expect(await page.locator('luci-feedback [data-part="side-effect-edit-tracking-note"]').count()).toBe(0);
+
+    await expect.poll(() => sawContextReq).toBe(true);
+    releaseContext();
+
+    // Once GET /blink/context returns editTracking.active = false, the hint appears live without remounting
+    await page.locator('luci-feedback [data-part="side-effect-edit-tracking-note"]').waitFor();
+    expect(await page.locator('luci-feedback [data-part="side-effect-edit-tracking-note"]').textContent()).toBe(
+      'Edit tracking works with Claude Code, Codex and Antigravity. Run luci init to turn it on.'
+    );
+    await page.click('luci-feedback [data-action="settings"]');
+
+    // Pill shows Changes not checked; clicking opens Changes tab with unsupported-server wording
+    const pill = page.locator('[data-part="on-spec-pill"]');
+    await pill.waitFor();
+    expect((await pill.textContent())?.trim()).toContain('Changes not checked');
+    await pill.click();
+    await page.locator('[data-part="changes-panel"]').waitFor();
+    expect(await page.locator('[data-tab="changes"]').getAttribute('aria-selected')).toBe('true');
+    expect(await page.locator('[data-part="changes-summary"]').textContent()).toBe(
+      'Changes not checked: side effects work with Vite apps for now.'
+    );
+
+    // blink.json stores pageUrl without query string and hash
+    const blinkJsonPath = path.join(dir, '.luci', 'local', 'blink.json');
+    await expect.poll(() => fs.existsSync(blinkJsonPath)).toBe(true);
+    const savedBlink = JSON.parse(fs.readFileSync(blinkJsonPath, 'utf8')) as { pageUrl?: string };
+    expect(savedBlink.pageUrl).toBe(`${app.origin}/pricing`);
+    expect(savedBlink.pageUrl).not.toContain('?');
+    expect(savedBlink.pageUrl).not.toContain('#');
+
+    await ctx.close();
+  });
 });
 

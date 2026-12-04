@@ -296,7 +296,7 @@ describe('edit-record reader, piece lifecycle, and Windows rename retries (v0.9 
     const shim = path.join(dir, BLINK_SHIM_REL);
     const activePath = path.join(dir, '.luci', 'local', EDITED_FILES_FILE);
     const startMs = Date.now();
-    const seedCount = 6;
+    const seedCount = 2;
     writeJsonl(
       activePath,
       Array.from({ length: seedCount }, (_, i) => ({
@@ -331,15 +331,26 @@ describe('edit-record reader, piece lifecycle, and Windows rename retries (v0.9 
     });
 
     let trimCount = 0;
+    let trimAfterFirstRace = 0;
+    let sawRaceRecord = false;
     let loopReads = 0;
-    while (!allWritersDone) {
+    while (!allWritersDone || trimAfterFirstRace === 0) {
       const loopRes = await readBlinkEditRecords(dir, startMs - 5_000, {
         trimLineThreshold: 2,
         maxMemoryRecords: 100
       });
       expect(loopRes.ok).toBe(true);
-      if (loopRes.ok && loopRes.trimmedToPiece) trimCount += 1;
+      if (loopRes.ok) {
+        if (loopRes.records.some(r => r.file.startsWith('src/Race'))) {
+          sawRaceRecord = true;
+        }
+        if (loopRes.trimmedToPiece) {
+          trimCount += 1;
+          if (sawRaceRecord) trimAfterFirstRace += 1;
+        }
+      }
       loopReads += 1;
+      if (allWritersDone && trimAfterFirstRace > 0) break;
       await new Promise(resolve => setTimeout(resolve, 2));
     }
 
@@ -347,6 +358,7 @@ describe('edit-record reader, piece lifecycle, and Windows rename retries (v0.9 
     expect(codes).toEqual(writerNames.map(() => 0));
     expect(loopReads).toBeGreaterThanOrEqual(1);
     expect(trimCount).toBeGreaterThanOrEqual(1);
+    expect(trimAfterFirstRace).toBeGreaterThanOrEqual(1);
 
     const afterRes = await readBlinkEditRecords(dir, startMs - 5_000, {
       trimLineThreshold: 100,

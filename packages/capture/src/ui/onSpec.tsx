@@ -93,7 +93,6 @@ export interface BlinkChangesViewData {
   supported: boolean;
   disconnected?: boolean;
   editTrackingActive: boolean;
-  waiting?: boolean;
   classification: BlinkClassificationResult | null;
   peekStylesByKey?: Readonly<Record<string, Record<string, StyleChange>>>;
 }
@@ -253,6 +252,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
 
   // Track newly earned On spec IDs & drift transitions
   const prevStatesRef = useRef<Map<string, SpecStateKind>>(new Map());
+  const pendingRevealSelectorRef = useRef<string | null>(null);
   const [earnedIds, setEarnedIds] = useState<Set<string>>(new Set());
   const [pillEarned, setPillEarned] = useState(false);
 
@@ -310,12 +310,28 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
       if (el && revealReq.openPopover) {
         try { (el as HTMLElement).scrollIntoView?.({ behavior: 'smooth', block: 'center' }); } catch { /* ignore */ }
       }
-      if (targetComp && revealReq.openPopover) {
-        setOpen(false);
-        setSelectedPinId(targetComp.id);
+      if (revealReq.openPopover) {
+        if (targetComp) {
+          pendingRevealSelectorRef.current = null;
+          setOpen(false);
+          setSelectedPinId(targetComp.id);
+        } else {
+          // On Spec check may still be finishing when Show on page is clicked (e.g. right after Save to project)
+          pendingRevealSelectorRef.current = revealReq.selector;
+        }
       }
     }
   }, [revealReq?.seq]);
+
+  useEffect(() => {
+    const sel = pendingRevealSelectorRef.current;
+    if (!sel) return;
+    const targetComp = components.find(c => c.selector === sel) ?? null;
+    if (!targetComp) return;
+    pendingRevealSelectorRef.current = null;
+    setOpen(false);
+    setSelectedPinId(targetComp.id);
+  }, [components]);
 
   // Keep pin coordinates synced with page scroll & resize while pins or highlight are active
   useEffect(() => {
@@ -399,6 +415,26 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
   }, [doc, components, layoutTick]);
 
   const pinById = useMemo(() => new Map(livePins.map(p => [p.comp.id, p])), [livePins]);
+
+  // Notice when an SPA mounts missing pinned elements after getSpec() already loaded
+  useEffect(() => {
+    if (!pinsVisible || components.length === 0 || livePins.length >= components.length) return;
+    if (typeof MutationObserver === 'undefined' || !doc.body) return;
+    let raf = 0;
+    const obs = new MutationObserver((records) => {
+      if (!records.some(r => !(r.target instanceof Element && r.target.closest('[data-luci-ui]')))) return;
+      if (raf) return;
+      raf = win.requestAnimationFrame(() => {
+        raf = 0;
+        setLayoutTick(t => t + 1);
+      });
+    });
+    obs.observe(doc.body, { childList: true, subtree: true });
+    return () => {
+      if (raf) win.cancelAnimationFrame(raf);
+      obs.disconnect();
+    };
+  }, [doc, win, pinsVisible, components.length, livePins.length]);
   const selectedPin = selectedPinId ? pinById.get(selectedPinId) ?? null : null;
   const changesHighlightRect = useMemo(() => {
     void layoutTick;
@@ -1555,7 +1591,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
     || open
     || figmaReviewCount > 0
     || hasFigmaContent
-    || (blinkEnabled && (sideEffectCount > 0 || Boolean(blinkResult?.changesNotChecked) || Boolean(blinkResult?.partlyChecked) || Boolean(blink?.disconnected)));
+    || (blinkEnabled && (sideEffectCount > 0 || Boolean(blinkResult?.changesNotChecked) || Boolean(blinkResult?.partlyChecked) || Boolean(blink?.disconnected) || Boolean(blink && !blink.supported)));
 
   useEffect(() => {
     if (!blinkEnabled && panelTab === 'changes') {
@@ -1678,11 +1714,27 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           onClick={() => {
             const nextOpen = !open;
             setSelectedPinId(null);
-            if (nextOpen && components.length === 0) {
-              if (blinkEnabled && (sideEffectCount > 0 || blinkResult?.changesNotChecked || blink?.disconnected || !hasFigmaContent)) {
+            if (nextOpen) {
+              const pillShowsSideEffects = blinkEnabled && (
+                sideEffectCount > 0 || urgentPill.parts.some(p => /side effects?$/.test(p))
+              );
+              const pillShowsChangesNotChecked = blinkEnabled && (
+                urgentPill.parts.includes('Changes not checked')
+                || Boolean(blink?.disconnected)
+                || Boolean(blink && !blink.supported)
+              );
+              if (pillShowsSideEffects) {
                 setPanelTab('changes');
-              } else if (hasFigmaContent) {
+              } else if (pendingFigmaQuestionsCount > 0) {
                 setPanelTab('figma');
+              } else if (pillShowsChangesNotChecked) {
+                setPanelTab('changes');
+              } else if (components.length === 0) {
+                if (hasFigmaContent) {
+                  setPanelTab('figma');
+                } else if (blinkEnabled) {
+                  setPanelTab('changes');
+                }
               }
             }
             setOpen(nextOpen);
@@ -1851,8 +1903,6 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 <p class="os-summary" data-part="changes-summary">
                   {blinkResult?.summaryLine ?? BLINK_TEXT.unsupportedDevServer}
                 </p>
-              ) : blink?.waiting && !blinkResult ? (
-                <p class="os-summary" data-part="changes-waiting">Waiting for you</p>
               ) : !blinkResult ? (
                 blink && !blink.editTrackingActive ? (
                   <>

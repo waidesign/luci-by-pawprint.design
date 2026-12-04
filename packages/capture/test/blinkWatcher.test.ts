@@ -16,6 +16,7 @@ import {
   packRollingBaseline,
   selectCappedElements,
   startBlinkWatcher,
+  stripUrlQueryAndHash,
   unpackRollingBaseline,
   type BlinkStoredBaseline
 } from '../src/ui/blinkWatcher.js';
@@ -180,7 +181,15 @@ describe('blinkWatcher pure helpers', () => {
         hasAttribute: (k: string) => k in attrs,
         closest: (sel: string) => {
           if (sel === '[data-luci-ui]' || sel === '[data-luci-feedback]') return opts.inLuci ? {} : null;
-          if (sel === '[aria-hidden="true"]') return opts.inAriaHidden ? {} : null;
+          if (sel === '[aria-hidden="true"]') {
+            return opts.inAriaHidden
+              ? {
+                  hasAttribute: (k: string) => k in attrs,
+                  getAttribute: (k: string) => (k in attrs ? attrs[k]! : null),
+                  className: attrs.class ?? ''
+                }
+              : null;
+          }
           if (sel === 'svg') return opts.inSvg ? {} : null;
           return null;
         }
@@ -190,7 +199,7 @@ describe('blinkWatcher pure helpers', () => {
       return { el, doc, cs, rect };
     }
 
-    it('filters invisible, inline-formatting, svg-internal, aria-hidden and Luci elements unless forceInclude', () => {
+    it('filters invisible, inline-formatting, svg-internal, aria-hidden skeletons and Luci elements unless forceInclude', () => {
       const normal = fakeEl({ tag: 'div' });
       expect(isEligibleBlinkElement(normal.el, normal.doc, normal)).toBe(true);
 
@@ -213,9 +222,12 @@ describe('blinkWatcher pure helpers', () => {
       const span = fakeEl({ tag: 'span' });
       expect(isEligibleBlinkElement(span.el, span.doc, span)).toBe(true);
 
-      const ariaHidden = fakeEl({ tag: 'div', inAriaHidden: true });
-      expect(isEligibleBlinkElement(ariaHidden.el, ariaHidden.doc, ariaHidden)).toBe(false);
-      expect(isEligibleBlinkElement(ariaHidden.el, ariaHidden.doc, { ...ariaHidden, forceInclude: true })).toBe(true);
+      const ariaHiddenPlain = fakeEl({ tag: 'div', inAriaHidden: true });
+      expect(isEligibleBlinkElement(ariaHiddenPlain.el, ariaHiddenPlain.doc, ariaHiddenPlain)).toBe(true);
+
+      const ariaHiddenSkeleton = fakeEl({ tag: 'div', inAriaHidden: true, attrs: { class: 'card-skeleton' } });
+      expect(isEligibleBlinkElement(ariaHiddenSkeleton.el, ariaHiddenSkeleton.doc, ariaHiddenSkeleton)).toBe(false);
+      expect(isEligibleBlinkElement(ariaHiddenSkeleton.el, ariaHiddenSkeleton.doc, { ...ariaHiddenSkeleton, forceInclude: true })).toBe(true);
 
       const svgOuter = fakeEl({ tag: 'svg', namespaceURI: 'http://www.w3.org/2000/svg' });
       expect(isEligibleBlinkElement(svgOuter.el, svgOuter.doc, svgOuter)).toBe(true);
@@ -421,15 +433,23 @@ describe('blinkWatcher pure helpers', () => {
   });
 
   describe('computeOldestTabBaselineAt', () => {
-    it('picks the oldest non-stale tab baseline and never returns newer than selfBaselineAt', () => {
-      const now = 100_000;
+    it('keeps live hidden tabs well past 35s (5-minute limit), picks the older baseline, and never returns newer than selfBaselineAt', () => {
+      const now = 500_000;
+      expect(BLINK_TAB_STALE_MS).toBeGreaterThanOrEqual(5 * 60_000);
       const map = {
         'tab-a': { baselineAt: 90_000, lastSeenAt: now - 5_000 },
-        'tab-b': { baselineAt: 70_000, lastSeenAt: now - 2_000 },
+        'tab-hidden-90s': { baselineAt: 70_000, lastSeenAt: now - 90_000 },
         'tab-stale': { baselineAt: 10_000, lastSeenAt: now - (BLINK_TAB_STALE_MS + 100) }
       };
       expect(computeOldestTabBaselineAt(map, 95_000, now)).toBe(70_000);
       expect(computeOldestTabBaselineAt(map, 50_000, now)).toBe(50_000);
+    });
+  });
+
+  describe('stripUrlQueryAndHash', () => {
+    it('strips query string and hash from pageUrl while keeping origin and pathname', () => {
+      expect(stripUrlQueryAndHash('http://localhost:5173/pricing?plan=pro#details')).toBe('http://localhost:5173/pricing');
+      expect(stripUrlQueryAndHash('http://localhost:5173/?a=1#top')).toBe('http://localhost:5173/');
     });
   });
 
@@ -839,5 +859,175 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
 
     watcher.stop();
     watcher2.stop();
+  });
+
+  it('clears Luci performance marks and measures after each capture', async () => {
+    const { doc } = installDomHarness({ viteSupported: true });
+    const watcher = startBlinkWatcher({
+      doc,
+      skipSettleWait: true,
+      bridge: {
+        getBlinkContext: async () => ({
+          supported: true,
+          framework: 'react',
+          buildSystem: 'vite',
+          editTracking: { active: true, agents: ['claude'] },
+          serverBaselineAt: 1_000
+        }),
+        postBlinkContext: async () => ({
+          editedFiles: [],
+          externalEditedFiles: [],
+          sharedFileEdited: null,
+          singleComponentStylesheets: [],
+          noRecords: false,
+          guardError: false,
+          editTrackingActive: true
+        }),
+        postBlinkSummary: async () => ({ ok: true })
+      },
+      onUpdate: () => {}
+    });
+
+    await watcher.run();
+    expect(performance.getEntriesByType('mark').filter(m => m.name.startsWith('luci:blink:'))).toHaveLength(0);
+    expect(performance.getEntriesByType('measure').filter(m => m.name.startsWith('luci:blink:'))).toHaveLength(0);
+    watcher.stop();
+  });
+
+  it('hidden older tab keeps oldestTabBaselineAt across bfcache pagehide, and drops out on non-persisted pagehide / bye', async () => {
+    const { doc, win } = installDomHarness({ viteSupported: true });
+    const local = (win as unknown as { localStorage: Storage }).localStorage;
+    const listeners = new Map<string, Set<(e?: unknown) => void>>();
+    (win as unknown as { addEventListener: (t: string, fn: (e?: unknown) => void) => void }).addEventListener = (t, fn) => {
+      const s = listeners.get(t) ?? new Set();
+      s.add(fn);
+      listeners.set(t, s);
+    };
+    (win as unknown as { removeEventListener: (t: string, fn: (e?: unknown) => void) => void }).removeEventListener = (t, fn) => {
+      listeners.get(t)?.delete(fn);
+    };
+
+    const nowMs = 500_000;
+    // Hidden older tab last heartbeated 90s ago (survives > 35s, under 5m limit)
+    local.setItem('luci.blink.tabBaselines', JSON.stringify({
+      'older-hidden-tab': { baselineAt: 120_000, lastSeenAt: nowMs - 90_000 }
+    }));
+
+    const posted: BlinkContextPostRequest[] = [];
+    const watcher = startBlinkWatcher({
+      doc,
+      skipSettleWait: true,
+      now: () => nowMs,
+      bridge: {
+        getBlinkContext: async () => ({
+          supported: true,
+          framework: 'react',
+          buildSystem: 'vite',
+          editTracking: { active: true, agents: ['claude'] },
+          serverBaselineAt: 400_000
+        }),
+        postBlinkContext: async req => {
+          posted.push(req);
+          return {
+            editedFiles: [],
+            externalEditedFiles: [],
+            sharedFileEdited: null,
+            singleComponentStylesheets: [],
+            noRecords: false,
+            guardError: false,
+            editTrackingActive: true
+          };
+        },
+        postBlinkSummary: async () => ({ ok: true })
+      },
+      onUpdate: () => {}
+    });
+
+    await watcher.run();
+    await watcher.run({ force: true });
+    expect(posted.at(-1)?.oldestTabBaselineAt).toBe(120_000);
+
+    // Suppose older tab navigates into bfcache (persisted: true) -> does NOT drop out
+    // And when a tab removes itself via bye (e.g. non-persisted pagehide / storage removal), oldestTabBaselineAt moves forward
+    local.setItem('luci.blink.tabBaselines', JSON.stringify({}));
+    await watcher.run({ force: true });
+    expect(posted.at(-1)?.oldestTabBaselineAt).toBe(400_000);
+
+    // Persisted pagehide on current watcher does NOT remove self from storage; non-persisted pagehide DOES remove self
+    for (const fn of listeners.get('pagehide') ?? []) fn({ persisted: true });
+    expect(JSON.parse(local.getItem('luci.blink.tabBaselines') || '{}')).not.toEqual({});
+    for (const fn of listeners.get('pagehide') ?? []) fn({ persisted: false });
+    expect(JSON.parse(local.getItem('luci.blink.tabBaselines') || '{}')).toEqual({});
+
+    watcher.stop();
+  });
+
+  it('capped page does after-pass work only for locked keys and keeps the same element set before and after', async () => {
+    const { doc, primaryEl, cardEl, body } = installDomHarness({ viteSupported: true });
+    // Add a 3rd eligible element by cloning structure from cardEl
+    const extraEl = Object.assign(Object.create(Object.getPrototypeOf(cardEl)), cardEl);
+    extraEl.attributes = { id: 'extra-card', class: 'card' };
+    extraEl.id = 'extra-card';
+    extraEl.textContent = 'Extra';
+    extraEl.children = [];
+    extraEl.childNodes = [];
+    extraEl.setRect(20, 1200, 300, 120); // below fold
+    body.appendChild(extraEl);
+
+    const detailCallsByPass: string[][] = [];
+    let currentPass: string[] = [];
+    const bridge = {
+      getBlinkContext: async () => ({
+        supported: true,
+        framework: 'react',
+        buildSystem: 'vite',
+        editTracking: { active: true, agents: ['claude'] },
+        serverBaselineAt: 1_000
+      }),
+      postBlinkContext: async () => ({
+        editedFiles: ['src/Primary.tsx'],
+        externalEditedFiles: [],
+        sharedFileEdited: null,
+        singleComponentStylesheets: [],
+        noRecords: false,
+        guardError: false,
+        editTrackingActive: true
+      }),
+      postBlinkSummary: async () => ({ ok: true })
+    };
+
+    const watcher = startBlinkWatcher({
+      doc,
+      elementCap: 2,
+      skipSettleWait: true,
+      projectDir: 'E:/app',
+      getFrameworkDetails: async (el) => {
+        currentPass.push(el.id || el.tagName);
+        return {
+          components: [el.id || 'Item'],
+          source: { file: 'E:/app/src/Primary.tsx', line: 10 },
+          componentFiles: ['E:/app/src/Primary.tsx']
+        };
+      },
+      bridge,
+      onUpdate: () => {}
+    });
+
+    await watcher.run();
+    detailCallsByPass.push(currentPass);
+    currentPass = [];
+
+    // Mutate locked element and run compare: unlocked element (extra-card) must NOT have getFrameworkDetails called in after-pass
+    primaryEl.setComputed('background-color', 'rgb(219, 234, 254)');
+    const after = await watcher.run({ force: true });
+    detailCallsByPass.push(currentPass);
+
+    expect(detailCallsByPass[0]).toHaveLength(2);
+    expect(detailCallsByPass[1]).toEqual(detailCallsByPass[0]);
+    expect(detailCallsByPass[1]).not.toContain('extra-card');
+    expect(after.classification?.partlyChecked).toBe(true);
+    expect(after.classification?.coverageLine).toBe('Checked 2 of 3 elements (the rest are below the fold).');
+
+    watcher.stop();
   });
 });

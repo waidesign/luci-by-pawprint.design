@@ -438,6 +438,8 @@ export interface DevSettingsPanelProps {
   /** Blink 0.9 side-effect check state and edit-tracking hint. */
   blinkSettings?: {
     editTrackingActive?: boolean;
+    getEditTrackingActive?: () => boolean | undefined;
+    subscribe?: (listener: (editTrackingActive: boolean | undefined) => void) => () => void;
     onChange?: (next: BlinkClientSettings) => void;
   };
   /** Luci CLI update check, release notes, and opt-in auto-update bridge. */
@@ -509,6 +511,9 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
   const [gateHookErrors, setGateHookErrors] = useState<string[]>([]);
   const [userRole, setUserRole] = useState<ReviewerRole>('Designer');
   const [blinkCfg, setBlinkCfg] = useState<BlinkClientSettings>(() => readBlinkSettings(props.store));
+  const [blinkEditTracking, setBlinkEditTracking] = useState<boolean | undefined>(
+    () => props.blinkSettings?.getEditTrackingActive?.() ?? props.blinkSettings?.editTrackingActive
+  );
   const updateBlinkCfg = (next: BlinkClientSettings) => {
     const normalized: BlinkClientSettings = { sideEffectCheck: next.sideEffectCheck !== false };
     setBlinkCfg(normalized);
@@ -521,6 +526,14 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
     window.addEventListener(BLINK_SETTINGS_EVENT, onBlinkChange);
     return () => window.removeEventListener(BLINK_SETTINGS_EVENT, onBlinkChange);
   }, [props.store]);
+  useEffect(() => {
+    if (!props.blinkSettings) {
+      setBlinkEditTracking(undefined);
+      return;
+    }
+    setBlinkEditTracking(props.blinkSettings.getEditTrackingActive?.() ?? props.blinkSettings.editTrackingActive);
+    return props.blinkSettings.subscribe?.(setBlinkEditTracking);
+  }, [props.blinkSettings]);
   useEffect(() => {
     if (!props.onSpecSettings) return;
     void props.onSpecSettings.getSettings().then(setSpecCfg, () => undefined);
@@ -765,32 +778,36 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
         </>
       )}
 
-      <hr class="settings-divider" />
-      <div class="field" data-part="side-effect-check-setting">
-        <span class="field-label">Side effect check</span>
-        <div class="seg" role="group" aria-label="Side effect check">
-          <button
-            type="button"
-            data-action="side-effect-check-on"
-            aria-pressed={blinkCfg.sideEffectCheck}
-            onClick={() => updateBlinkCfg({ sideEffectCheck: true })}
-          >
-            On
-          </button>
-          <button
-            type="button"
-            data-action="side-effect-check-off"
-            aria-pressed={!blinkCfg.sideEffectCheck}
-            onClick={() => updateBlinkCfg({ sideEffectCheck: false })}
-          >
-            Off
-          </button>
-        </div>
-        <span class="dim">Watches for changes outside the files your agent edited.</span>
-        {props.blinkSettings?.editTrackingActive === false && (
-          <span class="dim" data-part="side-effect-edit-tracking-note">{BLINK_TEXT.hooksMissingHint}</span>
-        )}
-      </div>
+      {props.blinkSettings && (
+        <>
+          <hr class="settings-divider" />
+          <div class="field" data-part="side-effect-check-setting">
+            <span class="field-label">Side effect check</span>
+            <div class="seg" role="group" aria-label="Side effect check">
+              <button
+                type="button"
+                data-action="side-effect-check-on"
+                aria-pressed={blinkCfg.sideEffectCheck}
+                onClick={() => updateBlinkCfg({ sideEffectCheck: true })}
+              >
+                On
+              </button>
+              <button
+                type="button"
+                data-action="side-effect-check-off"
+                aria-pressed={!blinkCfg.sideEffectCheck}
+                onClick={() => updateBlinkCfg({ sideEffectCheck: false })}
+              >
+                Off
+              </button>
+            </div>
+            <span class="dim">Watches for changes outside the files your agent edited.</span>
+            {blinkEditTracking === false && (
+              <span class="dim" data-part="side-effect-edit-tracking-note">{BLINK_TEXT.hooksMissingHint}</span>
+            )}
+          </div>
+        </>
+      )}
 
       {props.updates && (
         <>

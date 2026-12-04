@@ -270,7 +270,7 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
     try {
       const fullResult: BlinkClassificationResult = {
         status: 'side-effects',
-        summaryLine: BLINK_TEXT.headingSideEffects(1),
+        summaryLine: null,
         coverageLine: BLINK_TEXT.coverageLine(5000, 6200, 'the rest are below the fold'),
         changesNotChecked: true,
         partlyChecked: true,
@@ -376,7 +376,8 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
       expect(await changesTab.locator('svg').count()).toBe(0);
       expect(await changesTab.getAttribute('aria-selected')).toBe('true');
 
-      // Section order & singular forms
+      // Section order & singular forms (no duplicate summary line when sections carry counts)
+      expect(await page.locator('[data-part="changes-summary"]').count()).toBe(0);
       const headings = await page.locator('[data-part="changes-panel"] .os-changes-heading').allInnerTexts();
       expect(headings).toEqual([
         'Side effects (1)',
@@ -470,12 +471,6 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
 
       await page.evaluate(() => {
         const H = (window as any).__handle;
-        H.update({ blink: { enabled: true, supported: true, editTrackingActive: true, waiting: true, classification: null } });
-      });
-      expect(await page.locator('[data-part="changes-waiting"]').textContent()).toBe('Waiting for you');
-
-      await page.evaluate(() => {
-        const H = (window as any).__handle;
         H.update({ blink: { enabled: true, supported: true, editTrackingActive: true, disconnected: true, classification: null } });
       });
       expect(await page.locator('[data-part="changes-disconnected"]').textContent()).toBe("Luci isn't running");
@@ -544,12 +539,13 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
     const page = await openTestPage('reduce');
     try {
       // 1. Reduced-motion transitions & keyboard navigation on Changes UI
-      await page.evaluate(() => {
+      const specState = makeSpecState([makeSpecComponent('side', 'on-spec')]);
+      await page.evaluate((initialSpecState) => {
         const L = (window as any).LuciCapture;
         const noop = async () => {};
         (window as any).__handle = L.mountOnSpec({
           initial: {
-            state: { version: 1, taskKey: 't', updatedAt: '2026-12-05T00:00:00.000Z', widths: [1280], components: [] },
+            state: initialSpecState,
             rulesMeta: {},
             report: '',
             settings: { blockDone: true, hoverBadge: false },
@@ -560,7 +556,7 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
               editTrackingActive: true,
               classification: {
                 status: 'side-effects',
-                summaryLine: '1 side effect',
+                summaryLine: null,
                 changesNotChecked: false,
                 partlyChecked: false,
                 canShowCleanLine: false,
@@ -591,13 +587,20 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
             onKeepChanges: noop
           }
         });
-      });
+      }, specState);
 
       const pill = page.locator('[data-part="on-spec-pill"]');
       await pill.waitFor();
+      expect((await pill.textContent())?.trim()).toContain('1 side effect');
       expect(await pill.evaluate(el => getComputedStyle(el).transitionDuration)).toBe('0s');
 
-      // Keyboard reachability: focus pill -> Enter opens panel -> Tab reaches Keep changes, Changes tab, Show on page, Blink before/after
+      // Clicking a "1 side effect" pill opens Changes even when on-spec components are present
+      await pill.click();
+      await page.locator('[data-part="on-spec-panel"]').waitFor();
+      expect(await page.locator('[data-tab="changes"]').getAttribute('aria-selected')).toBe('true');
+      await page.locator('[data-action="close-on-spec"]').click();
+
+      // Keyboard order: focus pill -> Enter opens panel -> Tab traverses header controls, tabs, then Blink row actions in DOM order
       await pill.focus();
       await page.keyboard.press('Enter');
       await page.locator('[data-part="on-spec-panel"]').waitFor();
@@ -612,19 +615,47 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
         });
         if (info && !reached.includes(info)) reached.push(info);
       }
-      expect(reached).toContain('keep-changes');
-      expect(reached).toContain('changes');
-      expect(reached).toContain('blink-show-on-page');
-      expect(reached).toContain('blink-peek');
+      expect(reached).toEqual([
+        'check-now',
+        'toggle-pins',
+        'copy-spec-report',
+        'keep-changes',
+        'close-on-spec',
+        'on-spec',
+        'changes',
+        'blink-show-on-page',
+        'blink-peek'
+      ]);
 
-      // 2. Dev Settings toggle + missing edit-tracking note
+      // 2. Dev Settings block absent without blinkSettings, and edit-tracking line appears live when context arrives
+      await page.evaluate(() => {
+        const L = (window as any).LuciCapture;
+        const tb = L.mountToolbar({
+          modes: { current: 'capture', modes: [{ id: 'capture', label: 'Capture', title: 'Capture' }], onSelect: () => {} }
+        });
+        (window as any).__tbNoBlink = tb;
+      });
+      await page.locator('button.menu-btn').click();
+      expect(await page.locator('[data-part="side-effect-check-setting"]').count()).toBe(0);
+      await page.evaluate(() => (window as any).__tbNoBlink?.unmount?.());
+
       await page.evaluate(() => {
         const L = (window as any).LuciCapture;
         (window as any).__blinkChanges = [];
+        let active = true;
+        const listeners = new Set<(next: boolean) => void>();
+        (window as any).__setBlinkEditTracking = (next: boolean) => {
+          active = next;
+          for (const fn of listeners) fn(next);
+        };
         const tb = L.mountToolbar({
           modes: { current: 'capture', modes: [{ id: 'capture', label: 'Capture', title: 'Capture' }], onSelect: () => {} },
           blinkSettings: {
-            editTrackingActive: false,
+            getEditTrackingActive: () => active,
+            subscribe: (fn: (next: boolean) => void) => {
+              listeners.add(fn);
+              return () => listeners.delete(fn);
+            },
             onChange: (next: unknown) => (window as any).__blinkChanges.push(next)
           }
         });
@@ -636,6 +667,11 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
       await settingBox.waitFor();
       expect(await settingBox.innerText()).toContain('Side effect check');
       expect(await settingBox.innerText()).toContain('Watches for changes outside the files your agent edited.');
+      expect(await settingBox.locator('[data-part="side-effect-edit-tracking-note"]').count()).toBe(0);
+
+      // Context arrives with editTrackingActive: false -> note appears without remounting
+      await page.evaluate(() => (window as any).__setBlinkEditTracking(false));
+      await settingBox.locator('[data-part="side-effect-edit-tracking-note"]').waitFor();
       expect(await settingBox.locator('[data-part="side-effect-edit-tracking-note"]').textContent()).toBe(
         'Edit tracking works with Claude Code, Codex and Antigravity. Run luci init to turn it on.'
       );
@@ -649,6 +685,223 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
       }));
       expect(JSON.parse(stored.raw!)).toEqual({ sideEffectCheck: false });
       expect(stored.events).toEqual([{ sideEffectCheck: false }]);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('keeps non-edit mutations quiet, runs 1 compare per CSS HMR edit (kept 2s later), handles looping animations, twice-edited styles, keepChanges race, and SPA routes', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    try {
+      await page.goto(`${origin}/items?sort=asc#top`);
+      await page.addScriptTag({ content: bundle });
+
+      await page.evaluate(async () => {
+        const styleEl = document.createElement('style');
+        styleEl.id = 'app-css';
+        styleEl.setAttribute('data-vite-dev-id', 'E:/proj/src/Hero.css');
+        styleEl.textContent = '.card{padding:12px;color:#222;background:#fff;}';
+        document.head.appendChild(styleEl);
+
+        document.body.innerHTML =
+          '<main><div id="hero" class="card">Hero</div><div id="clock">00:00</div><div id="sk" aria-hidden="true">Loading...</div><div id="anim" style="transform:translateX(0px)">Spin</div></main>';
+        (document.getElementById('hero') as any)['__reactFiber$test'] = { type: 'div' };
+
+        const L = (window as any).LuciCapture;
+        (window as any).__blinkPosts = [];
+        (window as any).__blinkSummaries = [];
+        (window as any).__blinkUpdates = [];
+        (window as any).__blinkContextDelayMs = 0;
+        (window as any).__blinkEditedFiles = ['src/Hero.css'];
+
+        (window as any).__watcher = L.startBlinkWatcher({
+          projectDir: 'E:/proj',
+          debounceMs: 60,
+          stylesheetFollowupMs: 140,
+          transitionCapMs: 50,
+          rafCapMs: 50,
+          fontsCapMs: 50,
+          imgCapMs: 50,
+          inputGuardMs: 50,
+          getFrameworkDetails: async (el: Element) => ({
+            components: [el.id || 'Item'],
+            source: { file: 'E:/proj/src/Hero.css', line: 1 },
+            componentFiles: ['E:/proj/src/Hero.css']
+          }),
+          getAnnotations: () => null,
+          bridge: {
+            getBlinkContext: async () => ({
+              supported: true,
+              framework: 'react',
+              buildSystem: 'vite',
+              editTracking: { active: true, agents: ['claude'] },
+              serverBaselineAt: 1000
+            }),
+            postBlinkContext: async (body: unknown) => {
+              const delay = (window as any).__blinkContextDelayMs || 0;
+              if (delay > 0) await new Promise(r => setTimeout(r, delay));
+              (window as any).__blinkPosts.push(body);
+              return {
+                editedFiles: (window as any).__blinkEditedFiles,
+                externalEditedFiles: [],
+                sharedFileEdited: null,
+                singleComponentStylesheets: [],
+                noRecords: (window as any).__blinkEditedFiles.length === 0,
+                guardError: false,
+                editTrackingActive: true
+              };
+            },
+            postBlinkSummary: async (body: unknown) => {
+              (window as any).__blinkSummaries.push(body);
+              return { ok: true };
+            }
+          },
+          onUpdate: (data: any) => {
+            (window as any).__blinkUpdates.push(data);
+          }
+        });
+        await (window as any).__watcher.run();
+        (window as any).__blinkPosts.length = 0;
+        (window as any).__blinkSummaries.length = 0;
+      });
+
+      // 1. Non-edit mutations (timer text + aria-hidden skeleton swap + class switch) stay quiet: 0 posts
+      await page.evaluate(() => {
+        document.getElementById('clock')!.textContent = '00:01';
+        document.getElementById('sk')!.textContent = 'Still loading...';
+        document.getElementById('clock')!.className = 'tick';
+      });
+      await page.waitForTimeout(250);
+      expect(
+        await page.evaluate(() => ({
+          posts: (window as any).__blinkPosts.length,
+          summaries: (window as any).__blinkSummaries.length
+        }))
+      ).toEqual({ posts: 0, summaries: 0 });
+
+      // 2. CSS HMR edit runs exactly 1 compare, strips query+hash in blink.json pageUrl, and result persists 2s later
+      await page.evaluate(() => {
+        document.getElementById('app-css')!.textContent = '.card{padding:28px;color:#222;background:#eef;}';
+      });
+      await page.waitForTimeout(400);
+      const afterCssEdit = await page.evaluate(() => ({
+        posts: (window as any).__blinkPosts.length,
+        summaries: (window as any).__blinkSummaries.length,
+        pageUrl: (window as any).__blinkSummaries[0]?.pageUrl,
+        lastStatus: (window as any).__blinkUpdates.at(-1)?.classification?.status,
+        lastCount:
+          ((window as any).__blinkUpdates.at(-1)?.classification?.askedFor?.length ?? 0) +
+          ((window as any).__blinkUpdates.at(-1)?.classification?.sideEffects?.length ?? 0)
+      }));
+      expect(afterCssEdit.posts).toBe(1);
+      expect(afterCssEdit.summaries).toBe(1);
+      expect(afterCssEdit.pageUrl).toBe(`${origin}/items`);
+      expect(afterCssEdit.lastCount).toBeGreaterThan(0);
+
+      // Wait 2 full seconds: no 800ms follow-up second compare wiped the result
+      await page.waitForTimeout(2000);
+      const afterTwoSeconds = await page.evaluate(() => ({
+        posts: (window as any).__blinkPosts.length,
+        summaries: (window as any).__blinkSummaries.length,
+        lastStatus: (window as any).__blinkUpdates.at(-1)?.classification?.status
+      }));
+      expect(afterTwoSeconds).toEqual({
+        posts: 1,
+        summaries: 1,
+        lastStatus: afterCssEdit.lastStatus
+      });
+
+      // 3. Looping inline-style animation on #anim does not stop another CSS edit from settling
+      await page.evaluate(() => {
+        let step = 0;
+        const anim = document.getElementById('anim')!;
+        const tick = () => {
+          if ((window as any).__stopRaf) return;
+          step = (step + 1) % 30;
+          anim.style.transform = `translateX(${step}px)`;
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+      await page.waitForTimeout(900);
+      expect(await page.evaluate(() => (window as any).__blinkSummaries.length)).toBe(1);
+      await page.evaluate(() => {
+        document.getElementById('app-css')!.textContent = '.card{padding:40px;color:#111;background:#dde;}';
+      });
+      await page.waitForTimeout(400);
+      await page.evaluate(() => {
+        (window as any).__stopRaf = true;
+      });
+      expect(await page.evaluate(() => (window as any).__blinkSummaries.length)).toBe(2);
+
+      // 4. An element whose inline style an edit changed twice is still classified (not skipped)
+      await page.evaluate(() => {
+        const hero = document.getElementById('hero')!;
+        hero.style.marginTop = '12px';
+        hero.style.marginTop = '24px';
+        document.getElementById('app-css')!.textContent = '.card{padding:40px;color:#111;background:#dde;border:1px solid #000;}';
+      });
+      await page.waitForTimeout(400);
+      const afterTwiceStyle = await page.evaluate(() => {
+        const last = (window as any).__blinkUpdates.at(-1)?.classification;
+        const all = [
+          ...(last?.sideEffects || []),
+          ...(last?.askedFor || []),
+          ...(last?.movedAlong || []),
+          ...(last?.unattributedNotChecked || [])
+        ];
+        return {
+          summaries: (window as any).__blinkSummaries.length,
+          hasHero: all.some((item: any) => item.selector?.includes('hero') || item.name === 'Hero')
+        };
+      });
+      expect(afterTwiceStyle.summaries).toBe(3);
+      expect(afterTwiceStyle.hasHero).toBe(true);
+
+      // 5. Keep changes while a compare is running: in-flight compare must not overwrite the kept result
+      await page.evaluate(() => {
+        (window as any).__blinkContextDelayMs = 250;
+        document.getElementById('app-css')!.textContent = '.card{padding:48px;color:#111;background:#ccd;}';
+      });
+      await page.waitForTimeout(180); // now awaiting postBlinkContext
+      await page.evaluate(async () => {
+        await (window as any).__watcher.keepChanges();
+      });
+      await page.waitForTimeout(300);
+      const afterKeep = await page.evaluate(() => ({
+        summaries: (window as any).__blinkSummaries.length,
+        lastSummaryStatus: (window as any).__blinkSummaries.at(-1)?.status,
+        status: (window as any).__watcher.getState().classification?.status,
+        askedForLen: (window as any).__watcher.getState().classification?.askedFor?.length ?? -1,
+        sideEffectsLen: (window as any).__watcher.getState().classification?.sideEffects?.length ?? -1
+      }));
+      expect(afterKeep).toEqual({
+        summaries: 4,
+        lastSummaryStatus: 'no-change',
+        status: 'no-change',
+        askedForLen: 0,
+        sideEffectsLen: 0
+      });
+
+      // 6. SPA pushState drops an in-flight compare for the old route and keeps baseline quiet with no summary
+      await page.evaluate(() => {
+        (window as any).__blinkContextDelayMs = 250;
+        document.getElementById('app-css')!.textContent = '.card{padding:52px;color:#111;background:#bbc;}';
+      });
+      await page.waitForTimeout(180);
+      await page.evaluate(() => {
+        history.pushState({}, '', '/next-route?tab=2#sec');
+        document.getElementById('hero')!.textContent = 'Next Route Hero';
+      });
+      await page.waitForTimeout(300);
+      const afterRoute = await page.evaluate(() => ({
+        summaries: (window as any).__blinkSummaries.length,
+        lastClassification: (window as any).__blinkUpdates.at(-1)?.classification ?? null
+      }));
+      expect(afterRoute.summaries).toBe(4);
+      expect(afterRoute.lastClassification).toBeNull();
+
+      await page.evaluate(() => (window as any).__watcher?.stop?.());
     } finally {
       await page.close();
     }

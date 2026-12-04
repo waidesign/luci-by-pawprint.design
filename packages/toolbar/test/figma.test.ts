@@ -672,6 +672,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
     const { ctx: ctx2, page: page2 } = await openWithBridge(bridge.url, bridge.figmaToken);
     try {
       await page2.locator('[data-part="on-spec-pill"]').click();
+      await page2.locator('[data-tab="on-spec"]').click();
       const row = page2.locator('[data-part="on-spec-row"]').first();
       await row.waitFor();
       expect(await row.locator('[data-action="add-rule"]').count()).toBe(0);
@@ -708,6 +709,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
     const { ctx: ctx3, page: page3 } = await openWithBridge(bridge.url, bridge.figmaToken);
     try {
       await page3.locator('[data-part="on-spec-pill"]').click();
+      await page3.locator('[data-tab="on-spec"]').click();
       const row = page3.locator('[data-part="on-spec-row"]').first();
       await row.waitFor();
       await row.locator('[data-action="change-figma-match"]').click();
@@ -1108,6 +1110,68 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       await page.locator('[data-tab="figma"]').click();
       await page.locator('[data-part="figma-panel"]').waitFor();
       expect(await page.locator('[data-group="back-in-figma"]').count()).toBe(0);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it('shows plural "<N> Figma changes" pill when multiple pending diff items exist', async () => {
+    const dir = tempProject();
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+
+    const store = new FigmaStore(dir);
+    store.importFrame(makePayload(24, 'Plan Card'), {
+      codeCandidates: [{ name: 'PlanCard', file: 'src/PlanCard.tsx' }],
+      now: '2026-12-01T10:00:00.000Z',
+      role: 'Designer'
+    });
+    const payload = makePayload(32, 'Plan Card');
+    store.writePendingDiff({
+      version: 1,
+      importedAt: '2026-12-01T11:00:00.000Z',
+      fileKey: FILE_KEY,
+      frameNodeId: '10:1',
+      snapshot: {
+        version: 1,
+        fileKey: FILE_KEY,
+        frameNodeId: '10:1',
+        fileLabel: 'Sample UI',
+        frameLabel: 'Hero Section',
+        importedAt: '2026-12-01T11:00:00.000Z',
+        payload
+      },
+      items: [
+        {
+          id: 'diff:comp:pending-1',
+          group: 'components-changed',
+          title: 'Plan Card padding 24px -> 32px',
+          detail: '1 component affected.',
+          targetKey: `node:${FILE_KEY}:10:10`,
+          before: '24px',
+          after: '32px',
+          decision: 'pending'
+        },
+        {
+          id: 'diff:comp:pending-2',
+          group: 'components-changed',
+          title: 'Plan Card radius 8px -> 12px',
+          detail: '1 component affected.',
+          targetKey: `node:${FILE_KEY}:10:10`,
+          before: '8px',
+          after: '12px',
+          decision: 'pending'
+        }
+      ]
+    });
+    expect(store.getStatus().pendingDiffCount).toBe(2);
+
+    const bridge = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => bundle });
+    bridges.push(bridge);
+
+    const { ctx, page } = await openWithBridge(bridge.url, bridge.figmaToken);
+    try {
+      const pill = page.locator('[data-part="on-spec-pill"]');
+      await expect.poll(async () => (await pill.textContent()) ?? '', { timeout: 5_000 }).toMatch(/\b2 Figma changes\b/);
     } finally {
       await ctx.close();
     }

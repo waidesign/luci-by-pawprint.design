@@ -1196,10 +1196,10 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
 
   if (sideEffects.length > 0) {
     status = 'side-effects';
-    summaryLine = BLINK_TEXT.headingSideEffects(sideEffects.length);
+    summaryLine = null;
   } else if (notCheckedCount > 0) {
     status = 'not-checked';
-    summaryLine = unattributedMessage ?? externalNotChecked[0]?.message ?? BLINK_TEXT.guardError;
+    summaryLine = null;
   } else if (annotatedMissing) {
     status = 'missing-annotated';
     summaryLine = BLINK_TEXT.missingAnnotated(input.annotatedName ?? '');

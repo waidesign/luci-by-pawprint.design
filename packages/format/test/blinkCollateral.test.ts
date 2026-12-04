@@ -1053,6 +1053,7 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
       ]
     });
     expect(untracedAfterAsked.status).toBe('not-checked');
+    expect(untracedAfterAsked.summaryLine).toBeNull();
     expect(untracedAfterAsked.sideEffects).toHaveLength(0);
     expect(untracedAfterAsked.movedAlong).toHaveLength(0);
     expect(untracedAfterAsked.unattributedNotChecked.map(u => u.selector)).toEqual(['#footer']);

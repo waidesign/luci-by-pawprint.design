@@ -792,6 +792,8 @@ export interface MatchRulesOptions {
   chunkMs?: number;
   /** Optional custom async yield function (defaults to setTimeout(0)). */
   yieldFn?: () => Promise<void>;
+  /** Optional element filter (used on capped pages to collect matches only for locked elements). */
+  targetElements?: ReadonlySet<Element>;
 }
 
 const defaultYield = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
@@ -806,9 +808,11 @@ function applyCollectedRule(
   win: Window,
   rootFontSize: number,
   containerCache: WeakMap<Element, ContainerMetrics>,
-  map: Map<Element, CascadeMatch[]>
+  map: Map<Element, CascadeMatch[]>,
+  targetElements?: ReadonlySet<Element>
 ): void {
   const pushMatch = (el: Element, specificityValue: number) => {
+    if (targetElements && !targetElements.has(el)) return;
     let unsupportedContainer = false;
     if (item.containers.length > 0) {
       const verdict = evaluateContainerStack(el, item.containers, win, rootFontSize, containerCache);
@@ -884,7 +888,7 @@ export async function matchRulesChunked(
       chunkStart = nowMs();
     }
     const order = state.order++;
-    applyCollectedRule(root, host, item, order, win, rootFontSize, containerCache, map);
+    applyCollectedRule(root, host, item, order, win, rootFontSize, containerCache, map, options.targetElements);
   }
   return map;
 }
