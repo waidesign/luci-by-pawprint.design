@@ -8,7 +8,7 @@
  * - Cross-platform runner: writes .luci/hooks/on-spec-gate.mjs (committed in git) invoked via `node`,
  *   avoiding Windows PowerShell execution-policy blocks and missing global PATH entries.
  */
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -646,19 +646,15 @@ export function migrateAgentHooks(projectDir: string): HookMigrationResult {
   };
 }
 
-/** Check whether `.git` exists and Git ignores `.luci/hooks/`. */
+/** Check whether Git ignores `.luci/hooks/` (including from a parent repository). */
 export function isHooksDirGitIgnored(projectDir: string): boolean {
-  if (!fs.existsSync(path.join(projectDir, '.git'))) return false;
-  try {
-    execFileSync('git', ['check-ignore', `${PRODUCT.projectDir}/${MEMORY_FILES.hooks}/`], {
-      cwd: projectDir,
-      stdio: 'pipe',
-      windowsHide: true
-    });
-    return true;
-  } catch {
-    return false;
-  }
+  const res = spawnSync('git', ['check-ignore', '-q', `${PRODUCT.projectDir}/${MEMORY_FILES.hooks}/`], {
+    cwd: projectDir,
+    stdio: 'ignore',
+    windowsHide: true,
+    shell: false
+  });
+  return !res.error && res.status === 0;
 }
 
 /** List which agents currently have Luci's On spec gate hook installed. */

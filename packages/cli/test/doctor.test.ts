@@ -387,4 +387,31 @@ describe('every problem has a fix', () => {
     expect(await run(['doctor'], mixedDoc.ctx)).toBe(0);
     expect(mixedDoc.text()).toContain('[ok]   Agent hooks: Claude Code (added by Luci), Codex (added by hand)');
   });
+
+  it('checks git ignore for an app subfolder inside a parent repo (with spaces) and stays quiet outside git', async () => {
+    const outer = tempDir('luci-mono-doc ');
+    const appDir = path.join(outer, 'apps', 'my app');
+    fs.mkdirSync(appDir, { recursive: true });
+    fs.writeFileSync(path.join(appDir, 'package.json'), JSON.stringify({ name: 'web-app' }), 'utf8');
+    await initProject(appDir);
+    installAgentHooks(appDir, ['claude']);
+
+    // Outside any git repo -> no warning, no error
+    const noGit = fakeContext(appDir);
+    expect(await run(['doctor'], noGit.ctx)).toBe(0);
+    expect(noGit.text()).not.toContain('Git ignores .luci/hooks/');
+    expect(noGit.errors()).toBe('');
+
+    // Top-level git init without ignore line -> no warning
+    execFileSync('git', ['init'], { cwd: outer, stdio: 'pipe' });
+    const notIgnored = fakeContext(appDir);
+    expect(await run(['doctor'], notIgnored.ctx)).toBe(0);
+    expect(notIgnored.text()).not.toContain('Git ignores .luci/hooks/');
+
+    // Top-level .gitignore ignores .luci/hooks/ -> warning shown
+    fs.writeFileSync(path.join(outer, '.gitignore'), '**/.luci/hooks/\n', 'utf8');
+    const ignored = fakeContext(appDir);
+    expect(await run(['doctor'], ignored.ctx)).toBe(0);
+    expect(ignored.text()).toContain("[warn] Git ignores .luci/hooks/, so other copies won't run Luci's hooks. Stop ignoring it, or run luci doctor --remove-hooks.");
+  });
 });

@@ -338,6 +338,34 @@ describe('installAgentHooks & removeAgentHooks', () => {
     fs.writeFileSync(path.join(dir, '.gitignore'), '.luci/hooks/\n', 'utf8');
     expect(isHooksDirGitIgnored(dir)).toBe(true);
   });
+
+  it('checks git ignore for subfolder apps in a parent repo (including spaces), non-git folders, and missing git', () => {
+    const outer = fs.mkdtempSync(path.join(os.tmpdir(), 'luci git mono '));
+    temps.push(outer);
+    const appDir = path.join(outer, 'apps', 'web app');
+    fs.mkdirSync(path.join(appDir, '.luci', 'hooks'), { recursive: true });
+
+    // 1. Not in any git repo -> false, no throw
+    expect(isHooksDirGitIgnored(appDir)).toBe(false);
+
+    // 2. Top-level git init without ignore rule -> false
+    execFileSync('git', ['init'], { cwd: outer, stdio: 'pipe' });
+    expect(isHooksDirGitIgnored(appDir)).toBe(false);
+
+    // 3. Top-level .gitignore ignores .luci/hooks/ -> true for subfolder with spaces
+    fs.writeFileSync(path.join(outer, '.gitignore'), '**/.luci/hooks/\n', 'utf8');
+    expect(isHooksDirGitIgnored(appDir)).toBe(true);
+
+    // 4. git not installed (empty PATH) -> false, no throw
+    const prevPath = process.env.PATH;
+    try {
+      process.env.PATH = '';
+      expect(isHooksDirGitIgnored(appDir)).toBe(false);
+    } finally {
+      if (prevPath === undefined) delete process.env.PATH;
+      else process.env.PATH = prevPath;
+    }
+  });
 });
 
 describe('evaluateAgentGate', () => {

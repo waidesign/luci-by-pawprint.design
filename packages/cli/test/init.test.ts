@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { installedAgentHooks, readOnSpecConfig } from '@luci-dev/brain';
 import { run } from '../src/index.js';
-import { fakeContext, readMemory, tempProject } from './helpers.js';
+import { fakeContext, readMemory, tempDir, tempProject } from './helpers.js';
 
 describe('luci init', () => {
   it('--yes sets the project up without questions and installs no hooks unless --hooks is passed', async () => {
@@ -304,5 +304,30 @@ describe('luci init', () => {
     expect(savedManual).toContain('- On spec gate (enabled; hooks added by hand)');
     expect(savedManual).not.toContain('.claude/settings.json');
     expect(savedManual).not.toContain('.cursor/hooks.json');
+  });
+
+  it('checks git ignore in init for an app subfolder inside a parent repo (with spaces) and stays quiet outside git', async () => {
+    const outer = tempDir('luci-mono-init ');
+    const appDir = path.join(outer, 'apps', 'my app');
+    fs.mkdirSync(appDir, { recursive: true });
+    fs.writeFileSync(path.join(appDir, 'package.json'), JSON.stringify({ name: 'web-app' }), 'utf8');
+
+    // Outside any git repo -> no warning, no error
+    const noGit = fakeContext(appDir);
+    expect(await run(['init', '--yes', '--hooks'], noGit.ctx)).toBe(0);
+    expect(noGit.text()).not.toContain('Git ignores .luci/hooks/');
+    expect(noGit.errors()).toBe('');
+
+    // Top-level git init without ignore line -> no warning
+    execFileSync('git', ['init'], { cwd: outer, stdio: 'pipe' });
+    const notIgnored = fakeContext(appDir);
+    expect(await run(['init', '--yes', '--hooks'], notIgnored.ctx)).toBe(0);
+    expect(notIgnored.text()).not.toContain('Git ignores .luci/hooks/');
+
+    // Top-level .gitignore ignores .luci/hooks/ -> warning shown
+    fs.writeFileSync(path.join(outer, '.gitignore'), '**/.luci/hooks/\n', 'utf8');
+    const ignored = fakeContext(appDir);
+    expect(await run(['init', '--yes', '--hooks'], ignored.ctx)).toBe(0);
+    expect(ignored.text()).toContain("[warn] Git ignores .luci/hooks/, so other copies won't run Luci's hooks. Stop ignoring it, or run luci doctor --remove-hooks.");
   });
 });
