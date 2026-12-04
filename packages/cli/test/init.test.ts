@@ -340,7 +340,7 @@ describe('luci init', () => {
     expect(fUnparseable.errors()).toContain("Couldn't read .codex/hooks.json, so Luci didn't change it.");
     expect(fs.readFileSync(path.join(dirUnparseable, '.codex', 'hooks.json'), 'utf8')).toBe(codexNoHook);
 
-    // 2. Old-location hook only in commented .codex/hooks.json: shows by-hand line, skips move question, keeps old shim and file untouched
+    // 2. Old-location hook only in commented .codex/hooks.json: shows by-hand line, skips move question, writes new shim, keeps old shim and file untouched
     const codexOld = '{\n  // hand-added\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/local/on-spec-gate.mjs --agent codex" }] }] }\n}\n';
     const dirManualOnly = tempProject({
       '.luci/local/on-spec-gate.mjs': '// old shim\n',
@@ -356,6 +356,30 @@ describe('luci init', () => {
     expect(fManualInt.text()).not.toContain('\u2014');
     expect(fs.readFileSync(path.join(dirManualOnly, '.codex', 'hooks.json'), 'utf8')).toBe(codexOld);
     expect(fs.existsSync(path.join(dirManualOnly, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(true);
+    expect(fs.existsSync(path.join(dirManualOnly, '.luci', 'hooks', 'on-spec-gate.mjs'))).toBe(true);
+
+    // Non-interactive init --yes without --hooks shows the by-hand line, writes the file, and leaves an existing shim untouched
+    const dirManualYes = tempProject({
+      '.luci/local/on-spec-gate.mjs': '// old shim\n',
+      '.codex/hooks.json': codexOld
+    });
+    const fManualYes = fakeContext(dirManualYes, { isTTY: false });
+    expect(await run(['init', '--yes'], fManualYes.ctx)).toBe(0);
+    expect(fManualYes.text()).toContain("[warn] Agent hooks: old hook location in .codex/hooks.json, which Luci can't edit. Change the path to .luci/hooks/on-spec-gate.mjs by hand.");
+    expect(fManualYes.text()).not.toContain("Moved Luci's hooks to .luci/hooks/.");
+    expect(fManualYes.errors()).toBe('');
+    expect(fManualYes.text()).not.toContain('\u2014');
+    expect(fs.readFileSync(path.join(dirManualYes, '.codex', 'hooks.json'), 'utf8')).toBe(codexOld);
+    expect(fs.existsSync(path.join(dirManualYes, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(true);
+    expect(fs.existsSync(path.join(dirManualYes, '.luci', 'hooks', 'on-spec-gate.mjs'))).toBe(true);
+
+    // Existing .luci/hooks/on-spec-gate.mjs is left as it is on init --yes and init -i
+    const existingShim = '// existing shim\n';
+    fs.writeFileSync(path.join(dirManualYes, '.luci', 'hooks', 'on-spec-gate.mjs'), existingShim, 'utf8');
+    expect(await run(['init', '--yes'], fakeContext(dirManualYes, { isTTY: false }).ctx)).toBe(0);
+    expect(fs.readFileSync(path.join(dirManualYes, '.luci', 'hooks', 'on-spec-gate.mjs'), 'utf8')).toBe(existingShim);
+    expect(await run(['init', '-i'], fakeContext(dirManualYes, { isTTY: true, answers: ['', 'n', '', 'n'] }).ctx)).toBe(0);
+    expect(fs.readFileSync(path.join(dirManualYes, '.luci', 'hooks', 'on-spec-gate.mjs'), 'utf8')).toBe(existingShim);
 
     // Also non-interactive init --yes --hooks shows the by-hand line and never prints Moved or Couldn't read
     const fManualHooks = fakeContext(dirManualOnly, { isTTY: false });
@@ -366,6 +390,45 @@ describe('luci init', () => {
     expect(fManualHooks.text()).not.toContain('\u2014');
     expect(fs.readFileSync(path.join(dirManualOnly, '.codex', 'hooks.json'), 'utf8')).toBe(codexOld);
     expect(fs.existsSync(path.join(dirManualOnly, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(true);
+
+    // Both commented .codex/hooks.json and commented .cursor/hooks.json give two by-hand lines, each exactly once, and leave both files unchanged
+    const cursorOld = '{\n  // hand-added\n  "version": 1,\n  "hooks": { "stop": [{ "command": "node .luci/local/on-spec-gate.mjs --agent cursor" }] }\n}\n';
+    const codexLine = "[warn] Agent hooks: old hook location in .codex/hooks.json, which Luci can't edit. Change the path to .luci/hooks/on-spec-gate.mjs by hand.";
+    const cursorLine = "[warn] Agent hooks: old hook location in .cursor/hooks.json, which Luci can't edit. Change the path to .luci/hooks/on-spec-gate.mjs by hand.";
+    const countOccurrences = (haystack: string, needle: string) => haystack.split(needle).length - 1;
+
+    const dirTwoManualYes = tempProject({
+      '.luci/local/on-spec-gate.mjs': '// old shim\n',
+      '.codex/hooks.json': codexOld,
+      '.cursor/hooks.json': cursorOld
+    });
+    const fTwoYes = fakeContext(dirTwoManualYes, { isTTY: false });
+    expect(await run(['init', '--yes'], fTwoYes.ctx)).toBe(0);
+    expect(countOccurrences(fTwoYes.text(), codexLine)).toBe(1);
+    expect(countOccurrences(fTwoYes.text(), cursorLine)).toBe(1);
+    expect(fs.existsSync(path.join(dirTwoManualYes, '.luci', 'hooks', 'on-spec-gate.mjs'))).toBe(true);
+    expect(fs.readFileSync(path.join(dirTwoManualYes, '.codex', 'hooks.json'), 'utf8')).toBe(codexOld);
+    expect(fs.readFileSync(path.join(dirTwoManualYes, '.cursor', 'hooks.json'), 'utf8')).toBe(cursorOld);
+
+    const dirTwoManualInt = tempProject({
+      '.luci/local/on-spec-gate.mjs': '// old shim\n',
+      '.codex/hooks.json': codexOld,
+      '.cursor/hooks.json': cursorOld
+    });
+    const fTwoInt = fakeContext(dirTwoManualInt, { isTTY: true, answers: ['', 'n', '', 'n'] });
+    expect(await run(['init', '-i'], fTwoInt.ctx)).toBe(0);
+    expect(countOccurrences(fTwoInt.text(), codexLine)).toBe(1);
+    expect(countOccurrences(fTwoInt.text(), cursorLine)).toBe(1);
+    expect(fs.existsSync(path.join(dirTwoManualInt, '.luci', 'hooks', 'on-spec-gate.mjs'))).toBe(true);
+    expect(fs.readFileSync(path.join(dirTwoManualInt, '.codex', 'hooks.json'), 'utf8')).toBe(codexOld);
+    expect(fs.readFileSync(path.join(dirTwoManualInt, '.cursor', 'hooks.json'), 'utf8')).toBe(cursorOld);
+
+    const fTwoHooks = fakeContext(dirTwoManualYes, { isTTY: false });
+    expect(await run(['init', '--yes', '--hooks'], fTwoHooks.ctx)).toBe(0);
+    expect(countOccurrences(fTwoHooks.text(), codexLine)).toBe(1);
+    expect(countOccurrences(fTwoHooks.text(), cursorLine)).toBe(1);
+    expect(fs.readFileSync(path.join(dirTwoManualYes, '.codex', 'hooks.json'), 'utf8')).toBe(codexOld);
+    expect(fs.readFileSync(path.join(dirTwoManualYes, '.cursor', 'hooks.json'), 'utf8')).toBe(cursorOld);
 
     // 3. Mixed: editable .claude/settings.json + commented .codex/hooks.json
     const claudeOld = JSON.stringify({

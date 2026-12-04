@@ -1,6 +1,9 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { PRODUCT } from '@luci-dev/format';
 import { gateAgentLabel } from '@luci-dev/format/capture';
 import {
+  GATE_SHIM_REL,
   diagnose,
   findProjectRoot,
   inspectAgentHooks,
@@ -9,6 +12,7 @@ import {
   migrateAgentHooks,
   readBrainJsonObject,
   removeAgentHooks,
+  writeGateShim,
   writeOnSpecConfig,
   type Check,
   type CheckStatus
@@ -136,28 +140,34 @@ export const doctorCommand: Command = async (args, ctx) => {
   const warns = result.checks.filter(c => c.status === 'warn').length;
   ctx.out(`\n${fails ? `${fails} problem${fails > 1 ? 's' : ''} to fix` : 'No problems'}${warns ? `, ${warns} warning${warns > 1 ? 's' : ''}` : ''}.`);
 
-  if (ctx.isTTY) {
+  if (result.project) {
     const root = findProjectRoot(ctx.cwd).root;
-    const writableLegacy = inspectAgentHooks(root).legacy.filter(l => l.writable);
-    if (writableLegacy.length > 0) {
-      const asker = ctx.ask ? null : createLineAsker();
-      let answer: string | null | undefined;
-      try {
-        answer = await (ctx.ask ?? asker!.ask)(`\nMove Luci's hooks to .luci/hooks/? This changes: ${writableLegacy.map(l => l.file).join(', ')}. [Y/n] `);
-      } finally {
-        asker?.close();
-      }
-      const consented = answer !== null && answer !== undefined && !/^\s*n/i.test(String(answer));
-      if (consented) {
-        const migrated = migrateAgentHooks(root);
-        if (migrated.movedFiles.length > 0) {
-          ctx.out("Moved Luci's hooks to .luci/hooks/.");
+    const hookInspection = inspectAgentHooks(root);
+    if (hookInspection.legacy.some(l => !l.writable) && !fs.existsSync(path.join(root, GATE_SHIM_REL))) {
+      writeGateShim(root);
+    }
+    if (ctx.isTTY) {
+      const writableLegacy = hookInspection.legacy.filter(l => l.writable);
+      if (writableLegacy.length > 0) {
+        const asker = ctx.ask ? null : createLineAsker();
+        let answer: string | null | undefined;
+        try {
+          answer = await (ctx.ask ?? asker!.ask)(`\nMove Luci's hooks to .luci/hooks/? This changes: ${writableLegacy.map(l => l.file).join(', ')}. [Y/n] `);
+        } finally {
+          asker?.close();
         }
-        if (migrated.results.some(r => r.action === 'error')) {
-          for (const r of migrated.results) {
-            if (r.action === 'error' && r.error) ctx.err(r.error);
+        const consented = answer !== null && answer !== undefined && !/^\s*n/i.test(String(answer));
+        if (consented) {
+          const migrated = migrateAgentHooks(root);
+          if (migrated.movedFiles.length > 0) {
+            ctx.out("Moved Luci's hooks to .luci/hooks/.");
           }
-          return 1;
+          if (migrated.results.some(r => r.action === 'error')) {
+            for (const r of migrated.results) {
+              if (r.action === 'error' && r.error) ctx.err(r.error);
+            }
+            return 1;
+          }
         }
       }
     }

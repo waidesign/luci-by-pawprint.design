@@ -4,6 +4,7 @@ import { AGENT_FILES, AGENT_NAMES, MEMORY_FILES, PRODUCT, type AgentId } from '@
 import { formatGateAgents, formatGateClaim, gateAgentLabel } from '@luci-dev/format/capture';
 import {
   GATE_HOOK_FILES,
+  GATE_SHIM_REL,
   GLOBAL_INSTALL_TIP,
   WINDOWS_POWERSHELL_TIP,
   initProject,
@@ -17,6 +18,7 @@ import {
   partitionTargetHookFiles,
   readBrainJsonObject,
   toGateAgent,
+  writeGateShim,
   writeOnSpecConfig,
   type GateAgent
 } from '@luci-dev/brain';
@@ -215,6 +217,9 @@ export const initCommand: Command = async (rawArgs, ctx) => {
       }
       for (const m of manualLegacy) {
         ctx.out(`\n${legacyManualHookWarning(m.file)}`);
+      }
+      if (manualLegacy.length > 0 && !fs.existsSync(path.join(report.projectPath, GATE_SHIM_REL))) {
+        writeGateShim(report.projectPath);
       }
       const { writable, unparseable } = partitionTargetHookFiles(report.projectPath, configuredAgents);
       if (installedAgentHooks(report.projectPath).length === 0) {

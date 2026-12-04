@@ -422,6 +422,18 @@ describe('every problem has a fix', () => {
     const codexCommented = '{\n  // user comment\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/local/on-spec-gate.mjs --agent codex" }] }] }\n}\n';
     write(dirManualOnly, '.codex/hooks.json', codexCommented);
 
+    // diagnose alone stays read-only and writes nothing
+    const diagResult = await diagnose(dirManualOnly);
+    expect(diagResult.checks).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        status: 'warn',
+        label: 'Agent hooks',
+        detail: "old hook location in .codex/hooks.json, which Luci can't edit. Change the path to .luci/hooks/on-spec-gate.mjs by hand."
+      })
+    ]));
+    expect(fs.existsSync(path.join(dirManualOnly, '.luci', 'hooks', 'on-spec-gate.mjs'))).toBe(false);
+    expect(fs.readFileSync(path.join(dirManualOnly, '.codex', 'hooks.json'), 'utf8')).toBe(codexCommented);
+
     const manualDoc = fakeContext(dirManualOnly, { isTTY: true, answers: ['y'] });
     expect(await run(['doctor'], manualDoc.ctx)).toBe(0);
     expect(manualDoc.text()).toContain("[warn] Agent hooks: old hook location in .codex/hooks.json, which Luci can't edit. Change the path to .luci/hooks/on-spec-gate.mjs by hand.");
@@ -433,6 +445,31 @@ describe('every problem has a fix', () => {
     expect(manualDoc.text()).not.toContain('\u2014');
     expect(fs.readFileSync(path.join(dirManualOnly, '.codex', 'hooks.json'), 'utf8')).toBe(codexCommented);
     expect(fs.existsSync(path.join(dirManualOnly, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(true);
+    expect(fs.existsSync(path.join(dirManualOnly, '.luci', 'hooks', 'on-spec-gate.mjs'))).toBe(true);
+
+    // Existing .luci/hooks/on-spec-gate.mjs is left as it is, and non-TTY doctor also writes missing shim
+    const existingShim = '// existing shim\n';
+    write(dirManualOnly, '.luci/hooks/on-spec-gate.mjs', existingShim);
+    expect(await run(['doctor'], fakeContext(dirManualOnly, { isTTY: false }).ctx)).toBe(0);
+    expect(fs.readFileSync(path.join(dirManualOnly, '.luci', 'hooks', 'on-spec-gate.mjs'), 'utf8')).toBe(existingShim);
+    expect(fs.readFileSync(path.join(dirManualOnly, '.codex', 'hooks.json'), 'utf8')).toBe(codexCommented);
+
+    // Both commented .codex/hooks.json and commented .cursor/hooks.json give two by-hand lines, each exactly once, and write the shim
+    const dirTwoManual = await setUp();
+    write(dirTwoManual, '.luci/local/on-spec-gate.mjs', '// old shim\n');
+    const cursorCommented = '{\n  // user comment\n  "version": 1,\n  "hooks": { "stop": [{ "command": "node .luci/local/on-spec-gate.mjs --agent cursor" }] }\n}\n';
+    write(dirTwoManual, '.codex/hooks.json', codexCommented);
+    write(dirTwoManual, '.cursor/hooks.json', cursorCommented);
+    const twoDoc = fakeContext(dirTwoManual, { isTTY: false });
+    expect(await run(['doctor'], twoDoc.ctx)).toBe(0);
+    const codexLine = "[warn] Agent hooks: old hook location in .codex/hooks.json, which Luci can't edit. Change the path to .luci/hooks/on-spec-gate.mjs by hand.";
+    const cursorLine = "[warn] Agent hooks: old hook location in .cursor/hooks.json, which Luci can't edit. Change the path to .luci/hooks/on-spec-gate.mjs by hand.";
+    const countOccurrences = (haystack: string, needle: string) => haystack.split(needle).length - 1;
+    expect(countOccurrences(twoDoc.text(), codexLine)).toBe(1);
+    expect(countOccurrences(twoDoc.text(), cursorLine)).toBe(1);
+    expect(fs.existsSync(path.join(dirTwoManual, '.luci', 'hooks', 'on-spec-gate.mjs'))).toBe(true);
+    expect(fs.readFileSync(path.join(dirTwoManual, '.codex', 'hooks.json'), 'utf8')).toBe(codexCommented);
+    expect(fs.readFileSync(path.join(dirTwoManual, '.cursor', 'hooks.json'), 'utf8')).toBe(cursorCommented);
 
     // 2. Mixed: editable .claude/settings.json + commented .codex/hooks.json
     const dirMixed = await setUp();

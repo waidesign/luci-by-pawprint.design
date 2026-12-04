@@ -4,6 +4,7 @@ import readline from 'node:readline';
 import { MEMORY_FILES, PRODUCT, PROJECT_GOAL_HEADING, PROJECT_RULES_HEADING, appendToSection, setSection, type AgentId, type SkillPack } from '@luci-dev/format';
 import { formatGateAgents, formatGateClaim, gateAgentLabel } from '@luci-dev/format/capture';
 import {
+  GATE_SHIM_REL,
   detectProject,
   inspectAgentHooks,
   installAgentHooks,
@@ -202,6 +203,9 @@ export async function runOnboarding(options: OnboardingOptions): Promise<Onboard
     for (const m of manualLegacy) {
       log(`    ${legacyManualHookWarning(m.file)}`);
     }
+    if (manualLegacy.length > 0 && !fs.existsSync(path.join(projectDir, GATE_SHIM_REL))) {
+      writeGateShim(projectDir);
+    }
     if (writableLegacy.length > 0) {
       const moveAnswer = await ask(`    Move Luci's hooks to .luci/hooks/? This changes: ${writableLegacy.map(l => l.file).join(', ')}. [Y/n] `);
       const consented = moveAnswer !== null && moveAnswer !== undefined && !/^\s*n/i.test(String(moveAnswer));
@@ -219,7 +223,6 @@ export async function runOnboarding(options: OnboardingOptions): Promise<Onboard
         onSpecBlockDone = readOnSpecConfig(projectDir).blockDone;
       }
     } else {
-      writeGateShim(projectDir);
       onSpecBlockDone = installedAgentHooks(projectDir).length > 0;
     }
   } else {
