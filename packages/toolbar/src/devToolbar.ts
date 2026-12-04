@@ -7,8 +7,8 @@
  */
 import {
   LUCI_UI_ATTRIBUTE, TOOLBAR_REPLACE_EVENT, UI_PREFS_EVENT,
-  captureElementRuleMarkdown, mountOnSpec, mountToolbar, mountUpdateBanner, readUiPrefs, startSpecWatcher, writeUiPrefs,
-  type BarPlace, type BasketStore, type CheckNote, type FigmaPanelData, type FigmaPickRequest, type OnSpecHandle, type OnSpecSettingsBridge,
+  captureElementRuleMarkdown, mountOnSpec, mountToolbar, mountUpdateBanner, readBlinkSettings, readUiPrefs, startBlinkWatcher, startSpecWatcher, writeUiPrefs,
+  type BarPlace, type BasketStore, type BlinkChangesViewData, type BlinkClientSettings, type BlinkWatcherHandle, type BlinkWatcherState, type CheckNote, type FigmaPanelData, type FigmaPickRequest, type OnSpecHandle, type OnSpecSettingsBridge,
   type SpecRuleFile, type SpecWatcherHandle, type ToolbarHandle, type UpdateBannerHandle, type UpdatesBridge
 } from '@luci-dev/capture';
 import {
@@ -23,7 +23,7 @@ import {
   type SpecComponent,
   type SpecTaskState
 } from '@luci-dev/format/capture';
-import type { ReviewerRole } from '@luci-dev/format/feedback';
+import { OPEN_STATUSES, routeOf, type ReviewerRole } from '@luci-dev/format/feedback';
 import { ANIMATIONS_CSS, COPY, TOKENS_CSS, mascotSvg } from '@luci-dev/ui';
 import {
   DEFAULT_FEEDBACK_SETTINGS,
@@ -31,8 +31,10 @@ import {
   bridgeReachable,
   browserBackend,
   describeTarget,
+  frameworkDetails,
   mountFeedback,
   mountLayout,
+  resolverFor,
   type BridgeHealth,
   type FeedbackBackend,
   type FeedbackSettings,
@@ -216,6 +218,9 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
   };
 
   let specWatcher: SpecWatcherHandle | null = null;
+  let blinkWatcher: BlinkWatcherHandle | null = null;
+  let blinkView: BlinkChangesViewData | undefined;
+  let blinkEditTrackingActive: boolean | undefined;
   let onSpecUi: OnSpecHandle | null = null;
   let currentCapture: ToolbarHandle | null = null;
   let pendingFigmaPick: FigmaPickRequest | null = null;
@@ -272,9 +277,81 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
     }).catch(() => undefined);
   };
 
+  const toBlinkView = (st: BlinkWatcherState): BlinkChangesViewData => ({
+    enabled: readBlinkSettings(storage).sideEffectCheck,
+    supported: st.supported,
+    disconnected: st.disconnected,
+    editTrackingActive: st.editTrackingActive,
+    classification: st.classification,
+    peekStylesByKey: st.peekStylesByKey
+  });
+
+  const stopBlinkWatcher = () => {
+    blinkWatcher?.stop();
+    blinkWatcher = null;
+    blinkView = undefined;
+    onSpecUi?.update({ blink: undefined });
+  };
+
+  const startBlink = async () => {
+    if (!connected || !backend.getBlinkContext || !backend.postBlinkContext || !backend.postBlinkSummary) {
+      stopBlinkWatcher();
+      return;
+    }
+    const ctx = await backend.getBlinkContext().catch(() => null);
+    if (!ctx) {
+      stopBlinkWatcher();
+      return;
+    }
+    blinkEditTrackingActive = ctx.editTracking.active;
+    if (!ctx.supported || !readBlinkSettings(storage).sideEffectCheck) {
+      stopBlinkWatcher();
+      return;
+    }
+    blinkWatcher?.stop();
+    const blinkResolver = resolverFor(doc, backend.resolveFrames);
+    const watcher = startBlinkWatcher({
+      doc,
+      ...(health.project ? { projectDir: health.project } : {}),
+      getFrameworkDetails: (el) => frameworkDetails(el, blinkResolver),
+      getAnnotations: async () => {
+        const items = await backend.list().catch(() => []);
+        const currentRoute = routeOf(win.location.href);
+        const openOnRoute = items.filter(i => OPEN_STATUSES.includes(i.status) && i.page.route === currentRoute);
+        if (openOnRoute.length === 0) return null;
+        const annotatedSelectors = openOnRoute.map(i => i.target.selector).filter(Boolean);
+        if (annotatedSelectors.length === 0) return null;
+        const first = openOnRoute[0]!;
+        let annotatedName = first.target.components?.[0] || first.target.element || 'target';
+        try {
+          const el = doc.querySelector(first.target.selector);
+          const aria = el?.getAttribute('aria-label')?.trim();
+          if (aria) annotatedName = aria;
+        } catch {
+          // ignore selector errors
+        }
+        return { annotatedSelectors, annotatedName };
+      },
+      bridge: {
+        getBlinkContext: () => backend.getBlinkContext!(),
+        postBlinkContext: (req) => backend.postBlinkContext!(req),
+        postBlinkSummary: (summary) => backend.postBlinkSummary!(summary)
+      },
+      onUpdate: (st) => {
+        blinkEditTrackingActive = st.editTrackingActive;
+        if (!readBlinkSettings(storage).sideEffectCheck) return;
+        blinkView = toBlinkView(st);
+        onSpecUi?.update({ blink: blinkView });
+      }
+    });
+    blinkWatcher = watcher;
+    void watcher.run();
+  };
+
   const stopOnSpec = () => {
     specWatcher?.stop();
     specWatcher = null;
+    stopBlinkWatcher();
     onSpecUi?.destroy();
     onSpecUi = null;
   };
@@ -364,7 +441,8 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         rulesMeta: {},
         report: '',
         settings: onSpecSettings,
-        profile: onSpecProfile
+        profile: onSpecProfile,
+        ...(blinkView ? { blink: blinkView } : {})
       },
       callbacks: {
         onExcuse: async ({ componentId, reason, role }) => {
@@ -548,6 +626,9 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
           pendingFigmaPick = null;
           currentCapture?.cancelFigmaPick();
         },
+        onKeepChanges: async () => {
+          if (blinkWatcher) await blinkWatcher.keepChanges();
+        },
         verdictForElement: (el) => watcher.verdictForElement(el)
       }
     });
@@ -571,6 +652,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         ...(figmaSnap ? { figma: { status: figmaSnap.status, questions: figmaSnap.questions, pendingDiff: figmaSnap.pendingDiff, layerSizes: figmaLayerSizes } } : {})
       });
       void watcher.run();
+      void startBlink();
     });
   };
 
@@ -847,6 +929,13 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         : undefined;
 
     const updatesBridge = buildUpdatesBridge();
+    const blinkSettings = {
+      ...(blinkEditTrackingActive !== undefined ? { editTrackingActive: blinkEditTrackingActive } : {}),
+      onChange: (next: BlinkClientSettings) => {
+        if (!next.sideEffectCheck) stopBlinkWatcher();
+        else void startBlink();
+      }
+    };
 
     if (mode === 'feedback') {
       current = mountFeedback({
@@ -858,6 +947,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         modes: modeSwitch(),
         projectInfo,
         ...(onSpecSettingsBridge ? { onSpecSettings: onSpecSettingsBridge } : {}),
+        blinkSettings,
         ...(updatesBridge ? { updates: updatesBridge } : {}),
         ...(health.lastModifiedAt ? { projectLastModifiedAt: health.lastModifiedAt } : {}),
         store: storage,
@@ -871,6 +961,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         ...(connected ? {} : { connectNote }),
         projectInfo,
         ...(onSpecSettingsBridge ? { onSpecSettings: onSpecSettingsBridge } : {}),
+        blinkSettings,
         ...(updatesBridge ? { updates: updatesBridge } : {}),
         store: storage,
         onClose: () => { current = null; showLauncher(); }
@@ -887,6 +978,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         store: storage,
         ...(initFigmaPick ? { figmaPick: initFigmaPick } : {}),
         ...(onSpecSettingsBridge ? { onSpecSettings: onSpecSettingsBridge } : {}),
+        blinkSettings,
         ...(updatesBridge ? { updates: updatesBridge } : {}),
         ...(backend.saveCapture ? {
           saveToProject: async (fileName: string, markdown: string) => {

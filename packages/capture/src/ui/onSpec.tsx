@@ -12,6 +12,7 @@
 import { h, render } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
+  BLINK_TEXT,
   SPEC_MATCHES_PHRASE,
   SPEC_REASON_MESSAGES,
   SPEC_STATE_LABELS,
@@ -19,8 +20,10 @@ import {
   formatRuleOrigin,
   formatSpecReport,
   formatSpecSummary,
+  formatUrgentPill,
   formatWidthNotCheckedNote,
   getRuleChallengeStatus,
+  type BlinkClassificationResult,
   type OnSpecConfig,
   type RuleMeta,
   type SpecComponent,
@@ -49,6 +52,7 @@ import {
   loadFonts
 } from '@luci-dev/ui';
 import { LUCI_UI_ATTRIBUTE } from '../dom.js';
+import { applyBeforePeek, restorePeek, type PeekRestore, type StyleChange } from './blinkPeek.js';
 import { FigmaPanel, type FigmaMatchedRuleView, type FigmaPanelCallbacks, type FigmaPanelData } from './figmaPanel.js';
 import { ON_SPEC_CSS } from './styles.js';
 import { readUiPrefs, UI_PREFS_EVENT } from './theme.js';
@@ -80,7 +84,18 @@ export interface OnSpecCallbacks {
   onRestoreRule?: (undo: OnSpecRemovedRuleUndo) => Promise<void>;
   onCheckNow: () => Promise<void>;
   onSaveRole: (role: ReviewerRole) => Promise<void>;
+  onKeepChanges?: () => Promise<void>;
   verdictForElement?: (el: Element) => SpecComponent | null;
+}
+
+export interface BlinkChangesViewData {
+  enabled: boolean;
+  supported: boolean;
+  disconnected?: boolean;
+  editTrackingActive: boolean;
+  waiting?: boolean;
+  classification: BlinkClassificationResult | null;
+  peekStylesByKey?: Readonly<Record<string, Record<string, StyleChange>>>;
 }
 
 export interface OnSpecStateView {
@@ -90,6 +105,7 @@ export interface OnSpecStateView {
   settings: Required<OnSpecConfig>;
   profile: { role: ReviewerRole; saved: boolean };
   figma?: FigmaPanelData;
+  blink?: BlinkChangesViewData;
 }
 
 export interface OnSpecMountOptions {
@@ -196,9 +212,13 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
   const { data, open, revealReq } = snap;
   const setOpen = (v: boolean) => store.setOpen(v);
 
-  const { state, rulesMeta, report, settings, profile, figma } = data;
+  const { state, rulesMeta, report, settings, profile, figma, blink } = data;
   const components = state.components;
-  const [panelTab, setPanelTab] = useState<'on-spec' | 'figma'>('on-spec');
+  const [panelTab, setPanelTab] = useState<'on-spec' | 'changes' | 'figma'>('on-spec');
+  const [keepBusy, setKeepBusy] = useState(false);
+  const [activePeekRowId, setActivePeekRowId] = useState<string | null>(null);
+  const peekRestoreRef = useRef<PeekRestore | null>(null);
+  const [changesHighlightSelector, setChangesHighlightSelector] = useState<string | null>(null);
   const [side, setSide] = useState<'left' | 'right'>(() => (readUiPrefs(doc).dock === 'left' ? 'right' : 'left'));
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -299,7 +319,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
 
   // Keep pin coordinates synced with page scroll & resize while pins or highlight are active
   useEffect(() => {
-    if (!pinsVisible && !hoveredId && !selectedPinId) return;
+    if (!pinsVisible && !hoveredId && !selectedPinId && !changesHighlightSelector) return;
     let raf = 0;
     const bump = () => {
       if (raf) return;
@@ -315,7 +335,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
       win.removeEventListener('scroll', bump, true);
       win.removeEventListener('resize', bump);
     };
-  }, [win, pinsVisible, hoveredId, selectedPinId]);
+  }, [win, pinsVisible, hoveredId, selectedPinId, changesHighlightSelector]);
 
   // Escape closes an open pin popover or the overview panel
   useEffect(() => {
@@ -380,7 +400,98 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
 
   const pinById = useMemo(() => new Map(livePins.map(p => [p.comp.id, p])), [livePins]);
   const selectedPin = selectedPinId ? pinById.get(selectedPinId) ?? null : null;
-  const activeHighlight = (hoveredId ? pinById.get(hoveredId) : null) ?? selectedPin ?? null;
+  const changesHighlightRect = useMemo(() => {
+    void layoutTick;
+    if (!changesHighlightSelector) return null;
+    const el = findLiveElement(doc, changesHighlightSelector);
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0 ? { rect } : null;
+  }, [doc, changesHighlightSelector, layoutTick]);
+  const activeHighlight = (hoveredId ? pinById.get(hoveredId) : null) ?? selectedPin ?? changesHighlightRect ?? null;
+
+  const prefersReducedMotion = (): boolean => {
+    try {
+      return Boolean(win.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+    } catch {
+      return false;
+    }
+  };
+
+  const clearPeek = () => {
+    if (peekRestoreRef.current) {
+      restorePeek(peekRestoreRef.current);
+      peekRestoreRef.current = null;
+    }
+    setActivePeekRowId(null);
+  };
+
+  useEffect(() => () => clearPeek(), []);
+
+  useEffect(() => {
+    if (!open) {
+      clearPeek();
+      setChangesHighlightSelector(null);
+    }
+  }, [open]);
+
+  const showElementOnPage = (selector: string) => {
+    if (!selector) return;
+    setHoveredId(null);
+    setSelectedPinId(null);
+    setChangesHighlightSelector(selector);
+    const el = findLiveElement(doc, selector);
+    if (el) {
+      try {
+        (el as HTMLElement).scrollIntoView?.({
+          behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+          block: 'center'
+        });
+      } catch {
+        // ignore scrollIntoView errors
+      }
+      setLayoutTick(t => t + 1);
+    }
+  };
+
+  const toggleRowPeek = (rowId: string, selector: string, structuralKey: string) => {
+    const wasSame = activePeekRowId === rowId;
+    clearPeek();
+    if (wasSame) return;
+    const el = findLiveElement(doc, selector);
+    if (el) {
+      try {
+        (el as HTMLElement).scrollIntoView?.({
+          behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+          block: 'nearest'
+        });
+      } catch {
+        // ignore
+      }
+      const styles = blink?.peekStylesByKey?.[structuralKey];
+      if (styles && Object.keys(styles).length > 0) {
+        peekRestoreRef.current = applyBeforePeek(el, styles);
+      }
+      setChangesHighlightSelector(selector);
+      setLayoutTick(t => t + 1);
+    }
+    setActivePeekRowId(rowId);
+  };
+
+  const handleKeepChanges = async () => {
+    if (!callbacks.onKeepChanges || keepBusy) return;
+    clearPeek();
+    setChangesHighlightSelector(null);
+    setKeepBusy(true);
+    setErrorMsg(null);
+    try {
+      await callbacks.onKeepChanges();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setKeepBusy(false);
+    }
+  };
 
   const withRoleCheck = async (label: string, run: (role: ReviewerRole) => Promise<void>) => {
     dismissRemovedUndo();
@@ -1428,12 +1539,29 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
   const pendingFigmaQuestionsCount = figma?.questions.length ?? 0;
   const hasFigmaContent = Boolean(figma && (figma.status.layersCount > 0 || pendingFigmaQuestionsCount > 0 || pendingFigmaDiffCount > 0));
   const figmaReviewCount = pendingFigmaDiffCount + pendingFigmaQuestionsCount;
-  const pillLabel = pendingFigmaDiffCount > 0
-    ? (components.length > 0 ? `${summaryText} · Figma re-import: ${pendingFigmaDiffCount} to review` : `Figma re-import: ${pendingFigmaDiffCount} to review`)
-    : pendingFigmaQuestionsCount > 0
-      ? (components.length > 0 ? `${summaryText} · ${pendingFigmaQuestionsCount} Figma question${pendingFigmaQuestionsCount === 1 ? '' : 's'}` : `${pendingFigmaQuestionsCount} Figma question${pendingFigmaQuestionsCount === 1 ? '' : 's'}`)
-      : summaryText;
-  const showPill = components.length > 0 || open || figmaReviewCount > 0 || hasFigmaContent;
+  const blinkEnabled = Boolean(blink?.enabled);
+  const blinkResult = blinkEnabled ? blink?.classification ?? null : null;
+  const sideEffectCount = blinkResult?.sideEffects.length ?? 0;
+  const urgentPill = formatUrgentPill({
+    components,
+    sideEffects: sideEffectCount,
+    changesNotChecked: Boolean(blinkResult?.changesNotChecked),
+    partlyChecked: Boolean(blinkResult?.partlyChecked),
+    figmaQuestions: pendingFigmaQuestionsCount,
+    figmaChanges: pendingFigmaDiffCount
+  });
+  const pillLabel = urgentPill.text;
+  const showPill = components.length > 0
+    || open
+    || figmaReviewCount > 0
+    || hasFigmaContent
+    || (blinkEnabled && (sideEffectCount > 0 || Boolean(blinkResult?.changesNotChecked) || Boolean(blinkResult?.partlyChecked) || Boolean(blink?.disconnected)));
+
+  useEffect(() => {
+    if (!blinkEnabled && panelTab === 'changes') {
+      setPanelTab('on-spec');
+    }
+  }, [blinkEnabled, panelTab]);
   const vw = win.innerWidth || 1280;
   const vh = win.innerHeight || 800;
 
@@ -1534,6 +1662,8 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
         </div>
       )}
 
+      <span class="os-sr-only" aria-live="polite" data-part="pill-live">{showPill ? pillLabel : ''}</span>
+
       {showPill && (
         <button
           type="button"
@@ -1541,21 +1671,26 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           data-part="on-spec-pill"
           data-side={side}
           data-has-drift={hasDrift ? 'true' : undefined}
+          data-has-side-effects={sideEffectCount > 0 ? 'true' : undefined}
           aria-expanded={open}
           aria-label={`On spec: ${pillLabel}`}
           title="On spec: click to view component verdicts, Figma imports, drift actions and Spec report"
           onClick={() => {
             const nextOpen = !open;
             setSelectedPinId(null);
-            if (nextOpen && components.length === 0 && hasFigmaContent) {
-              setPanelTab('figma');
+            if (nextOpen && components.length === 0) {
+              if (blinkEnabled && (sideEffectCount > 0 || blinkResult?.changesNotChecked || blink?.disconnected || !hasFigmaContent)) {
+                setPanelTab('changes');
+              } else if (hasFigmaContent) {
+                setPanelTab('figma');
+              }
             }
             setOpen(nextOpen);
             if (nextOpen) setPinsVisible(true);
           }}
         >
           <span class={pillEarned ? 'os-paw-earned' : undefined}>
-            <Icon icon={pendingFigmaDiffCount > 0 && components.length === 0 ? IconFigmaDiff : IconOnSpec} size="compact" />
+            <Icon icon={urgentPill.icon === 'warning' ? IconWarning : IconOnSpec} size="compact" />
           </span>
           <span>{pillLabel}</span>
         </button>
@@ -1615,6 +1750,17 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
               >
                 <Icon icon={copied ? IconSuccess : IconCopy} size="compact" />
               </button>
+              {panelTab === 'changes' && blinkEnabled && callbacks.onKeepChanges && (
+                <button
+                  type="button"
+                  class="btn-secondary btn-sm"
+                  data-action="keep-changes"
+                  disabled={keepBusy || Boolean(blink?.disconnected)}
+                  onClick={() => void handleKeepChanges()}
+                >
+                  Keep changes
+                </button>
+              )}
               <button
                 type="button"
                 class="btn-ghost btn-sm btn-icon"
@@ -1629,7 +1775,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           </div>
           )}
 
-          {!anyPointing && hasFigmaContent && (
+          {!anyPointing && (blinkEnabled || hasFigmaContent) && (
             <div class="os-tabs" role="tablist" aria-label="On spec views">
               <button
                 type="button"
@@ -1644,19 +1790,36 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
               >
                 <span>On spec</span>
               </button>
-              <button
-                type="button"
-                role="tab"
-                class="os-tab"
-                data-tab="figma"
-                aria-selected={panelTab === 'figma'}
-                onClick={() => {
-                  dismissRemovedUndo();
-                  setPanelTab('figma');
-                }}
-              >
-                <span>Figma{figmaReviewCount > 0 ? ` (${figmaReviewCount})` : ''}</span>
-              </button>
+              {blinkEnabled && (
+                <button
+                  type="button"
+                  role="tab"
+                  class="os-tab"
+                  data-tab="changes"
+                  aria-selected={panelTab === 'changes'}
+                  onClick={() => {
+                    dismissRemovedUndo();
+                    setPanelTab('changes');
+                  }}
+                >
+                  <span>{BLINK_TEXT.tabLabel}</span>
+                </button>
+              )}
+              {hasFigmaContent && (
+                <button
+                  type="button"
+                  role="tab"
+                  class="os-tab"
+                  data-tab="figma"
+                  aria-selected={panelTab === 'figma'}
+                  onClick={() => {
+                    dismissRemovedUndo();
+                    setPanelTab('figma');
+                  }}
+                >
+                  <span>Figma{figmaReviewCount > 0 ? ` (${figmaReviewCount})` : ''}</span>
+                </button>
+              )}
             </div>
           )}
 
@@ -1678,6 +1841,236 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                   Cancel
                 </button>
               </div>
+            </div>
+          ) : panelTab === 'changes' && blinkEnabled ? (
+            <div class="os-changes-panel" data-part="changes-panel">
+              {errorMsg && <p class="os-sub" role="alert">{errorMsg}</p>}
+              {blink?.disconnected ? (
+                <p class="os-summary" data-part="changes-disconnected">Luci isn't running</p>
+              ) : blink && !blink.supported ? (
+                <p class="os-summary" data-part="changes-summary">
+                  {blinkResult?.summaryLine ?? BLINK_TEXT.unsupportedDevServer}
+                </p>
+              ) : blink?.waiting && !blinkResult ? (
+                <p class="os-summary" data-part="changes-waiting">Waiting for you</p>
+              ) : !blinkResult ? (
+                blink && !blink.editTrackingActive ? (
+                  <>
+                    <p class="os-summary" data-part="changes-summary">{BLINK_TEXT.hooksMissingLead}</p>
+                    <p class="os-sub" data-part="changes-hint">{BLINK_TEXT.hooksMissingHint}</p>
+                  </>
+                ) : (
+                  <p class="os-summary" data-part="changes-summary">{BLINK_TEXT.noVisibleChange}</p>
+                )
+              ) : (
+                <>
+                  {blinkResult.summaryLine !== null && (
+                    <p class="os-summary" data-part="changes-summary">{blinkResult.summaryLine}</p>
+                  )}
+                  {blinkResult.statusDetail && (
+                    <p class="os-sub" data-part="changes-hint">{blinkResult.statusDetail}</p>
+                  )}
+                  {blinkResult.coverageLine && (
+                    <p class="os-sub" data-part="changes-coverage">{blinkResult.coverageLine}</p>
+                  )}
+
+                  {blinkResult.sideEffects.length > 0 && (
+                    <section class="os-changes-section" data-part="changes-section-side-effects">
+                      <h3 class="os-changes-heading">{BLINK_TEXT.headingSideEffects(blinkResult.sideEffects.length)}</h3>
+                      <ul class="os-list" data-part="changes-side-effects-list">
+                        {blinkResult.sideEffects.map((item, idx) => {
+                          const rowId = `se:${item.structuralKey}:${idx}`;
+                          const isPeeking = activePeekRowId === rowId;
+                          return (
+                            <li key={rowId} class="os-row" data-part="changes-row" data-bucket="side-effect">
+                              <div class="os-row-top">
+                                <span class="os-changes-row-title">
+                                  <span class="os-changes-row-icon"><Icon icon={IconWarning} size="compact" /></span>
+                                  <span class="os-comp-name">{item.name}</span>
+                                </span>
+                                {item.sourceFile && <span class="os-comp-sel">{item.sourceFile}</span>}
+                              </div>
+                              <p class="os-sub">{item.reason}</p>
+                              {item.descendantCount > 0 && (
+                                <p class="os-sub" data-part="changes-descendants">{BLINK_TEXT.descendantsChanged(item.descendantCount)}</p>
+                              )}
+                              <div class="os-actions">
+                                <button
+                                  type="button"
+                                  class="btn-secondary btn-sm"
+                                  data-action="blink-show-on-page"
+                                  aria-label={`Show ${item.name} on page`}
+                                  onClick={() => showElementOnPage(item.selector)}
+                                >
+                                  Show on page
+                                </button>
+                                <button
+                                  type="button"
+                                  class="btn-secondary btn-sm"
+                                  data-action="blink-peek"
+                                  aria-pressed={isPeeking}
+                                  aria-label={`Peek before and after for ${item.name}`}
+                                  onClick={() => toggleRowPeek(rowId, item.selector, item.structuralKey)}
+                                >
+                                  {isPeeking ? 'Showing before · After' : 'Blink before/after'}
+                                </button>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </section>
+                  )}
+
+                  {blinkResult.askedFor.length > 0 && (
+                    <section class="os-changes-section" data-part="changes-section-asked-for">
+                      <h3 class="os-changes-heading">{BLINK_TEXT.headingAskedFor(blinkResult.askedFor.length)}</h3>
+                      <ul class="os-list" data-part="changes-asked-for-list">
+                        {blinkResult.askedFor.map((item, idx) => {
+                          const rowId = `af:${item.structuralKey}:${idx}`;
+                          const isPeeking = activePeekRowId === rowId;
+                          return (
+                            <li key={rowId} class="os-row" data-part="changes-row" data-bucket="asked-for">
+                              <div class="os-row-top">
+                                <span class="os-changes-row-title">
+                                  <span class="os-changes-row-icon"><Icon icon={IconSuccess} size="compact" /></span>
+                                  <span class="os-comp-name">{item.name}</span>
+                                </span>
+                                {item.sourceFile && <span class="os-comp-sel">{item.sourceFile}</span>}
+                              </div>
+                              <div class="os-actions">
+                                <button
+                                  type="button"
+                                  class="btn-secondary btn-sm"
+                                  data-action="blink-show-on-page"
+                                  aria-label={`Show ${item.name} on page`}
+                                  onClick={() => showElementOnPage(item.selector)}
+                                >
+                                  Show on page
+                                </button>
+                                <button
+                                  type="button"
+                                  class="btn-secondary btn-sm"
+                                  data-action="blink-peek"
+                                  aria-pressed={isPeeking}
+                                  aria-label={`Peek before and after for ${item.name}`}
+                                  onClick={() => toggleRowPeek(rowId, item.selector, item.structuralKey)}
+                                >
+                                  {isPeeking ? 'Showing before · After' : 'Blink before/after'}
+                                </button>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </section>
+                  )}
+
+                  {blinkResult.movedAlong.length > 0 && (
+                    <section class="os-changes-section" data-part="changes-section-moved-along">
+                      <h3 class="os-changes-heading">{BLINK_TEXT.headingMovedAlong(blinkResult.movedAlong.length)}</h3>
+                      <ul class="os-list" data-part="changes-moved-along-list">
+                        {blinkResult.movedAlong.map((item, idx) => {
+                          const rowId = `ma:${item.structuralKey}:${idx}`;
+                          const isPeeking = activePeekRowId === rowId;
+                          return (
+                            <li key={rowId} class="os-row" data-part="changes-row" data-bucket="moved-along">
+                              <div class="os-row-top">
+                                <span class="os-changes-row-title">
+                                  <span class="os-changes-row-icon"><Icon icon={IconInfo} size="compact" /></span>
+                                  <span class="os-comp-name">{item.name}</span>
+                                </span>
+                              </div>
+                              <p class="os-sub">{item.reason}</p>
+                              <div class="os-actions">
+                                <button
+                                  type="button"
+                                  class="btn-secondary btn-sm"
+                                  data-action="blink-show-on-page"
+                                  aria-label={`Show ${item.name} on page`}
+                                  onClick={() => showElementOnPage(item.selector)}
+                                >
+                                  Show on page
+                                </button>
+                                <button
+                                  type="button"
+                                  class="btn-secondary btn-sm"
+                                  data-action="blink-peek"
+                                  aria-pressed={isPeeking}
+                                  aria-label={`Peek before and after for ${item.name}`}
+                                  onClick={() => toggleRowPeek(rowId, item.selector, item.structuralKey)}
+                                >
+                                  {isPeeking ? 'Showing before · After' : 'Blink before/after'}
+                                </button>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </section>
+                  )}
+
+                  {blinkResult.externalNotChecked.map((grp, gIdx) => (
+                    <section key={`ext:${grp.file}:${gIdx}`} class="os-changes-section" data-part="changes-section-external-not-checked">
+                      <h3 class="os-changes-heading">{grp.message}</h3>
+                      <ul class="os-list" data-part="changes-not-checked-list">
+                        {grp.items.map((item, idx) => (
+                          <li key={`ext:${gIdx}:${item.structuralKey}:${idx}`} class="os-row" data-part="changes-row" data-bucket="not-checked">
+                            <div class="os-row-top">
+                              <span class="os-changes-row-title">
+                                <span class="os-changes-row-icon"><Icon icon={IconInfo} size="compact" /></span>
+                                <span class="os-comp-name">{item.name}</span>
+                              </span>
+                            </div>
+                            <div class="os-actions">
+                              <button
+                                type="button"
+                                class="btn-secondary btn-sm"
+                                data-action="blink-show-on-page"
+                                aria-label={`Show ${item.name} on page`}
+                                onClick={() => showElementOnPage(item.selector)}
+                              >
+                                Show on page
+                              </button>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  ))}
+
+                  {blinkResult.unattributedNotChecked.length > 0 && (
+                    <section class="os-changes-section" data-part="changes-section-unattributed-not-checked">
+                      <h3 class="os-changes-heading">
+                        {blinkResult.unattributedMessage ?? BLINK_TEXT.unattributedNotChecked(blinkResult.unattributedNotChecked.length)}
+                      </h3>
+                      <ul class="os-list" data-part="changes-unattributed-list">
+                        {blinkResult.unattributedNotChecked.map((item, idx) => (
+                          <li key={`un:${item.structuralKey}:${idx}`} class="os-row" data-part="changes-row" data-bucket="not-checked">
+                            <div class="os-row-top">
+                              <span class="os-changes-row-title">
+                                <span class="os-changes-row-icon"><Icon icon={IconInfo} size="compact" /></span>
+                                <span class="os-comp-name">{item.name}</span>
+                              </span>
+                            </div>
+                            <div class="os-actions">
+                              <button
+                                type="button"
+                                class="btn-secondary btn-sm"
+                                data-action="blink-show-on-page"
+                                aria-label={`Show ${item.name} on page`}
+                                onClick={() => showElementOnPage(item.selector)}
+                              >
+                                Show on page
+                              </button>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  )}
+                </>
+              )}
             </div>
           ) : panelTab === 'figma' && figma ? (
             <FigmaPanel

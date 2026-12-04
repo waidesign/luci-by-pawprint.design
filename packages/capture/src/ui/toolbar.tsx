@@ -49,7 +49,7 @@ import {
   IconSpacing, IconSuccess, IconText, LUCI_REPO_URL, Mascot, RepoButton, Select, useShortcuts, type LucideIcon, type MascotPose
 } from '@luci-dev/ui';
 import { AppearanceControls, LuciLogo, useUiPrefs } from './theme.js';
-import { DevSettingsPanel, FEEDBACK_SETTINGS_KEY, UpdatesSettingsSection, type OnSpecSettingsBridge, type StorageLike, type UpdatesBridge } from './devSettings.js';
+import { DevSettingsPanel, FEEDBACK_SETTINGS_KEY, UpdatesSettingsSection, type DevSettingsPanelProps, type OnSpecSettingsBridge, type StorageLike, type UpdatesBridge } from './devSettings.js';
 import { zip } from './zip.js';
 import { CheckResultPanel, DEFAULT_DIFF_OVERLAY, DiffOverlay, DesignChooser, type AddCheckNotes, type DesignSource, type DiffOverlayState } from './check.js';
 import {
@@ -145,6 +145,8 @@ export interface ToolbarProps {
   store?: StorageLike;
   /** On spec settings & local user role (v0.7). */
   onSpecSettings?: OnSpecSettingsBridge;
+  /** Blink 0.9 side-effect check state and edit-tracking hint. */
+  blinkSettings?: DevSettingsPanelProps['blinkSettings'];
   /** Reveals & focuses a component's On spec pin on the page (v0.7). */
   onViewOnSpec?: (selector?: string) => void;
   /** Luci CLI update check, release notes, and opt-in auto-update bridge. */
@@ -1946,6 +1948,7 @@ export function Toolbar(props: ToolbarProps) {
               onCaptureSettingsChange={changeSettings}
               debuggerPermission={props.debuggerPermission}
               {...(props.onSpecSettings ? { onSpecSettings: props.onSpecSettings } : {})}
+              {...(props.blinkSettings ? { blinkSettings: props.blinkSettings } : {})}
               {...(props.updates ? { updates: props.updates } : {})}
               {...(props.onHelp ? { onHelp: props.onHelp } : {})}
             />

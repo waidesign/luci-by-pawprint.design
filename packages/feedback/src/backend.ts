@@ -35,6 +35,10 @@ import type {
   FigmaTokenEntry
 } from '@luci-dev/format/figma';
 import type {
+  BlinkContextGetResponse,
+  BlinkContextPostRequest,
+  BlinkContextPostResponse,
+  BlinkSummary,
   CheckRun,
   OnSpecConfig,
   RuleChallengeStatus,
@@ -223,6 +227,9 @@ export interface FeedbackBackend {
   overrideFigmaRule?(input: { ruleFile: string; part: string; property: string; localValue: string; reason: string; role?: ReviewerRole }): Promise<{ override: FigmaLayerOverride; status: FigmaStatusInfo; rulesMeta: Record<string, RuleMeta>; report: string }>;
   /** Change the code component or selector matched to a Figma layer rule. */
   changeFigmaMatch?(input: { layerKey: string; component?: string; file?: string; selector?: string; role?: ReviewerRole }): Promise<{ layer: FigmaLayerEntry; status: FigmaStatusInfo; rulesMeta: Record<string, RuleMeta>; report: string }>;
+  getBlinkContext?(): Promise<BlinkContextGetResponse>;
+  postBlinkContext?(input: BlinkContextPostRequest): Promise<BlinkContextPostResponse>;
+  postBlinkSummary?(summary: BlinkSummary): Promise<{ ok: boolean }>;
 }
 
 export class BridgeError extends Error {
@@ -297,7 +304,10 @@ export function bridgeBackend(
     getFigmaDiff: () => call<{ pendingDiff: FigmaPendingDiff | null }>('GET', '/figma/diff'),
     decideFigmaDiff: (input) => call('POST', '/figma/decide', input, figmaWriteHeaders()),
     overrideFigmaRule: (input) => call('POST', '/figma/override', input, figmaWriteHeaders()),
-    changeFigmaMatch: (input) => call('POST', '/figma/change-match', input, figmaWriteHeaders())
+    changeFigmaMatch: (input) => call('POST', '/figma/change-match', input, figmaWriteHeaders()),
+    getBlinkContext: () => call('GET', '/blink/context'),
+    postBlinkContext: (input) => call('POST', '/blink/context', input),
+    postBlinkSummary: (summary) => call('POST', '/blink/summary', summary)
   };
 }
 

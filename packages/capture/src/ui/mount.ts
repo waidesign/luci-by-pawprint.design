@@ -11,7 +11,7 @@ import type { ModeSwitchProps } from './modeSwitch.js';
 import type { AddCheckNotes, DesignSource } from './check.js';
 import type { ViewportWidth } from '../responsive.js';
 import type { MyTokensSource } from './remap.js';
-import type { OnSpecSettingsBridge, StorageLike, UpdatesBridge } from './devSettings.js';
+import type { DevSettingsPanelProps, OnSpecSettingsBridge, StorageLike, UpdatesBridge } from './devSettings.js';
 
 export const TOOLBAR_TAG = 'luci-toolbar';
 /**
@@ -73,6 +73,8 @@ export interface MountOptions {
   store?: StorageLike;
   /** On spec settings & local user role (v0.7). */
   onSpecSettings?: OnSpecSettingsBridge;
+  /** Blink 0.9 side-effect check state and edit-tracking hint. */
+  blinkSettings?: DevSettingsPanelProps['blinkSettings'];
   /** Reveals & focuses a component's On spec pin on the page (v0.7). */
   onViewOnSpec?: (selector?: string) => void;
   /** Luci CLI update check, release notes, and opt-in auto-update bridge. */
@@ -158,6 +160,7 @@ export function mountToolbar(options: MountOptions = {}): ToolbarHandle {
     ...(options.onCheckRun ? { onCheckRun: options.onCheckRun } : {}),
     ...(options.store ? { store: options.store } : {}),
     ...(options.onSpecSettings ? { onSpecSettings: options.onSpecSettings } : {}),
+    ...(options.blinkSettings ? { blinkSettings: options.blinkSettings } : {}),
     ...(options.onViewOnSpec ? { onViewOnSpec: options.onViewOnSpec } : {}),
     ...(options.updates ? { updates: options.updates } : {}),
     ...(options.extensionVersion ? { extensionVersion: options.extensionVersion } : {}),

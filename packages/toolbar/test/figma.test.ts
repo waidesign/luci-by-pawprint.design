@@ -167,7 +167,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       store.importFrame(makePayload(32, 'Primary Action'), { now: '2026-12-01T11:00:00.000Z', role: 'Designer' });
       await page.reload();
       await page.locator('[data-part="on-spec-pill"]').waitFor();
-      expect(await page.locator('[data-part="on-spec-pill"]').textContent()).toContain('Figma re-import:');
+      expect(await page.locator('[data-part="on-spec-pill"]').textContent()).toContain('1 Figma change');
       await page.locator('[data-part="on-spec-pill"]').click();
       await page.locator('[data-tab="figma"]').click();
 

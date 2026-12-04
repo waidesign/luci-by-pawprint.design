@@ -2,7 +2,7 @@ import { h } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { Icon, IconCopy, IconReset, IconSuccess, PALETTE, RepoButton, Select } from '@luci-dev/ui';
 import { DETAIL_LEVELS, REVIEWER_ROLES, type DetailLevel, type ReviewerRole } from '@luci-dev/format/feedback';
-import { formatGateClaim, type CaptureSettings, type OnSpecConfig, type StyleSetting } from '@luci-dev/format/capture';
+import { BLINK_TEXT, formatGateClaim, type CaptureSettings, type OnSpecConfig, type StyleSetting } from '@luci-dev/format/capture';
 import { AppearanceControls, type UiPrefs } from './theme.js';
 import { ButtonSpinner } from './loading.js';
 import { TOOLS } from './tools.js';
@@ -10,6 +10,16 @@ import { projectLabel } from './projectLabel.js';
 
 export const FEEDBACK_SETTINGS_KEY = 'luci.feedback.settings';
 export const CAPTURE_SETTINGS_KEY = 'luci.capture.settings';
+export const BLINK_SETTINGS_KEY = 'luci.blink.settings';
+export const BLINK_SETTINGS_EVENT = 'luci-blink.settings';
+
+export interface BlinkClientSettings {
+  sideEffectCheck: boolean;
+}
+
+export const DEFAULT_BLINK_SETTINGS: BlinkClientSettings = {
+  sideEffectCheck: true
+};
 
 export const CAPTURE_KEYS = { component: 'V', text: 'T', color: 'C', spacing: 'S', page: 'P', check: 'K', basket: 'B', menu: 'M' } as const;
 
@@ -65,6 +75,25 @@ function writeSettings<T>(store: StorageLike | undefined, key: string, val: T): 
     else if (typeof localStorage !== 'undefined') localStorage.setItem(key, str);
   } catch {
     // ignore in sandboxed or storage-restricted frames
+  }
+}
+
+export function readBlinkSettings(store?: StorageLike): BlinkClientSettings {
+  const raw = readSettings<Partial<BlinkClientSettings>>(store, BLINK_SETTINGS_KEY, DEFAULT_BLINK_SETTINGS);
+  return {
+    sideEffectCheck: raw.sideEffectCheck !== false
+  };
+}
+
+export function writeBlinkSettings(next: BlinkClientSettings, store?: StorageLike): void {
+  const normalized: BlinkClientSettings = { sideEffectCheck: next.sideEffectCheck !== false };
+  writeSettings(store, BLINK_SETTINGS_KEY, normalized);
+  try {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(BLINK_SETTINGS_EVENT, { detail: normalized }));
+    }
+  } catch {
+    // ignore custom event dispatch errors
   }
 }
 
@@ -406,6 +435,11 @@ export interface DevSettingsPanelProps {
   onClearAllFeedbackNotes?: () => void;
   /** On spec settings & local user role (v0.7, connected project only). */
   onSpecSettings?: OnSpecSettingsBridge;
+  /** Blink 0.9 side-effect check state and edit-tracking hint. */
+  blinkSettings?: {
+    editTrackingActive?: boolean;
+    onChange?: (next: BlinkClientSettings) => void;
+  };
   /** Luci CLI update check, release notes, and opt-in auto-update bridge. */
   updates?: UpdatesBridge;
 }
@@ -474,6 +508,19 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
   const [confirmGateOn, setConfirmGateOn] = useState(false);
   const [gateHookErrors, setGateHookErrors] = useState<string[]>([]);
   const [userRole, setUserRole] = useState<ReviewerRole>('Designer');
+  const [blinkCfg, setBlinkCfg] = useState<BlinkClientSettings>(() => readBlinkSettings(props.store));
+  const updateBlinkCfg = (next: BlinkClientSettings) => {
+    const normalized: BlinkClientSettings = { sideEffectCheck: next.sideEffectCheck !== false };
+    setBlinkCfg(normalized);
+    writeBlinkSettings(normalized, props.store);
+    props.blinkSettings?.onChange?.(normalized);
+  };
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onBlinkChange = () => setBlinkCfg(readBlinkSettings(props.store));
+    window.addEventListener(BLINK_SETTINGS_EVENT, onBlinkChange);
+    return () => window.removeEventListener(BLINK_SETTINGS_EVENT, onBlinkChange);
+  }, [props.store]);
   useEffect(() => {
     if (!props.onSpecSettings) return;
     void props.onSpecSettings.getSettings().then(setSpecCfg, () => undefined);
@@ -717,6 +764,33 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
           </div>
         </>
       )}
+
+      <hr class="settings-divider" />
+      <div class="field" data-part="side-effect-check-setting">
+        <span class="field-label">Side effect check</span>
+        <div class="seg" role="group" aria-label="Side effect check">
+          <button
+            type="button"
+            data-action="side-effect-check-on"
+            aria-pressed={blinkCfg.sideEffectCheck}
+            onClick={() => updateBlinkCfg({ sideEffectCheck: true })}
+          >
+            On
+          </button>
+          <button
+            type="button"
+            data-action="side-effect-check-off"
+            aria-pressed={!blinkCfg.sideEffectCheck}
+            onClick={() => updateBlinkCfg({ sideEffectCheck: false })}
+          >
+            Off
+          </button>
+        </div>
+        <span class="dim">Watches for changes outside the files your agent edited.</span>
+        {props.blinkSettings?.editTrackingActive === false && (
+          <span class="dim" data-part="side-effect-edit-tracking-note">{BLINK_TEXT.hooksMissingHint}</span>
+        )}
+      </div>
 
       {props.updates && (
         <>
