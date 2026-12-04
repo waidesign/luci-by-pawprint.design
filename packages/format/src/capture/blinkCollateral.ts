@@ -1,0 +1,1228 @@
+/**
+ * Blink collateral classifier & urgent-first pill formatter (v0.9, Milestone 1).
+ * Pure and browser-safe: no Node, DOM, file system, or network imports.
+ * Receives editedFiles as project-relative paths with '/' separators.
+ */
+import { compareStyleMaps, type CheckOptions } from './check.js';
+
+export type BlinkCoverageReason = 'the rest are below the fold' | 'the page is too large';
+
+export const BLINK_TEXT = {
+  tabLabel: 'Changes',
+  cleanSummary: 'Only the changes you asked for.',
+  noVisibleChange: 'No visible change on this page.',
+  missingAnnotated: (name: string): string => `Can't find ${name} on this page.`,
+  coverageLine: (checked: number, total: number, reason: BlinkCoverageReason): string =>
+    `Checked ${checked} of ${total} elements (${reason}).`,
+  sharedFileEdited: (file: string): string => `Changes not checked: a shared file was edited (${file})`,
+  pageReloaded: 'Changes not checked: the page reloaded.',
+  unsupportedDevServer: 'Changes not checked: side effects work with Vite apps for now.',
+  guardError: "Changes not checked: Luci couldn't check your project's files.",
+  missingEditList: "Changes not checked: Luci didn't get your agent's edit list.",
+  changedOutsideAgent: (count: number, file: string): string =>
+    `${count} changes not checked. ${file} was changed outside your agent.`,
+  unattributedNotChecked: (count: number): string =>
+    `${count} changes not checked. Luci couldn't tell which file they came from.`,
+  hooksMissingLead: "Luci can't see which files your agent edited, so it didn't check for changes you didn't ask for.",
+  hooksMissingHint: 'Edit tracking works with Claude Code, Codex and Antigravity. Run luci init to turn it on.',
+  headingSideEffects: (n: number): string => `Side effects (${n})`,
+  headingAskedFor: (n: number): string => `Asked for (${n})`,
+  headingMovedAlong: (n: number): string => `Moved along (${n})`,
+  sharedComponentM1: (component: string): string => `This changed because ${component} is used in other places too.`,
+  sharedComponentM2: (component: string, places: number): string =>
+    `This changed because ${component} is used in ${places} places.`,
+  leakedRuleReason: (file: string): string => `This is in ${file}, which your agent didn't edit.`,
+  descendantsChanged: (n: number): string => `${n} elements inside changed too.`,
+  movedReason: (name: string, direction: string): string => `Moved because ${name} changed (${direction}).`,
+  resizedReason: (name: string): string => `Resized because ${name} changed.`,
+  changedReason: (name: string): string => `Changed because ${name} changed.`
+} as const;
+
+export interface UrgentPillInput {
+  needYou?: number;
+  sideEffects?: number;
+  changesNotChecked?: boolean;
+  partlyChecked?: boolean;
+  figmaQuestions?: number;
+  figmaChanges?: number;
+  onSpec?: number;
+  onSpecTotal?: number;
+}
+
+export interface UrgentPillOutput {
+  text: string;
+  icon: 'warning' | 'on-spec';
+  parts: string[];
+  overflowCount: number;
+}
+
+/**
+ * Format the single unified pill using urgent-first priority, max 2 parts, `+N more` overflow,
+ * `Changes not checked` overriding `Partly checked`, and clean `"<X>/<Y> on spec"`.
+ */
+export function formatUrgentPill(input: UrgentPillInput): UrgentPillOutput {
+  const parts: string[] = [];
+  const needYou = Math.max(0, Math.floor(input.needYou ?? 0));
+  const sideEffects = Math.max(0, Math.floor(input.sideEffects ?? 0));
+  const figmaQuestions = Math.max(0, Math.floor(input.figmaQuestions ?? 0));
+  const figmaChanges = Math.max(0, Math.floor(input.figmaChanges ?? 0));
+  const onSpec = Math.max(0, Math.floor(input.onSpec ?? 0));
+  const onSpecTotal = Math.max(0, Math.floor(input.onSpecTotal ?? 0));
+
+  if (needYou > 0) parts.push(`${needYou} need you`);
+  if (sideEffects > 0) parts.push(sideEffects === 1 ? '1 side effect' : `${sideEffects} side effects`);
+  if (input.changesNotChecked) parts.push('Changes not checked');
+  else if (input.partlyChecked) parts.push('Partly checked');
+  if (figmaQuestions > 0) parts.push(figmaQuestions === 1 ? '1 Figma question' : `${figmaQuestions} Figma questions`);
+  if (figmaChanges > 0) parts.push(figmaChanges === 1 ? '1 Figma change' : `${figmaChanges} Figma changes`);
+  if (onSpecTotal > 0) parts.push(`${onSpec}/${onSpecTotal} on spec`);
+
+  if (parts.length === 0) {
+    return { text: '0/0 on spec', icon: 'on-spec', parts: [], overflowCount: 0 };
+  }
+
+  const shown = parts.slice(0, 2);
+  const overflowCount = Math.max(0, parts.length - 2);
+  const text = overflowCount > 0 ? `${shown.join(' · ')} · +${overflowCount} more` : shown.join(' · ');
+  return {
+    text,
+    icon: sideEffects > 0 ? 'warning' : 'on-spec',
+    parts: shown,
+    overflowCount
+  };
+}
+
+export const formatUrgentPillText = (input: UrgentPillInput): string => formatUrgentPill(input).text;
+
+/** Normalize a project-relative path to use '/' separators without leading './' or '/'. */
+export function normalizeProjectPath(filePath: string): string {
+  return filePath.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
+}
+
+const SHARED_BASENAME_RE = /^(?:tokens\..+|theme\..+|globals\.css|global\.css|index\.css|app\.css|styles\.css|variables\.css|tailwind\.config\..+|postcss\.config\..+|vite\.config\..+|tsconfig.*\.json)$/i;
+const SHARED_STYLE_DIR_RE = /(?:^|\/)(?:styles|theme|tokens)\/.*\.(?:css|scss|sass|less)$/i;
+const SHARED_FOLDER_RE = /(?:^|\/)(?:i18n|locales|data|constants|utils|lib)\//i;
+
+/** True when `file` matches shared-resource path or name conventions (clause C of the shared-file rule). */
+export function matchesSharedResourceConvention(file: string): boolean {
+  const norm = normalizeProjectPath(file);
+  if (!norm) return false;
+  const base = norm.split('/').pop() ?? norm;
+  return SHARED_BASENAME_RE.test(base) || SHARED_STYLE_DIR_RE.test(norm) || SHARED_FOLDER_RE.test(norm);
+}
+
+export interface SharedFileContext {
+  trackedOwnerFiles: ReadonlySet<string>;
+  singleComponentStylesheets: ReadonlySet<string>;
+}
+
+/**
+ * Exact shared-file rule (plan §3.2.1):
+ *   ((F is NOT in any tracked element's ownerFiles chain) AND (F is NOT a stylesheet imported by only one component))
+ *   OR (F matches shared-resource path/name conventions)
+ */
+export function isSharedFile(file: string, ctx: SharedFileContext): boolean {
+  const norm = normalizeProjectPath(file);
+  if (!norm) return false;
+  const notInOwnerChain = !ctx.trackedOwnerFiles.has(norm);
+  const notSingleComponentSheet = !ctx.singleComponentStylesheets.has(norm);
+  return (notInOwnerChain && notSingleComponentSheet) || matchesSharedResourceConvention(norm);
+}
+
+export interface ElementIdentityParts {
+  /** Structural key of the parent element (must NOT include textFingerprint or CSS classes). */
+  parentKey: string;
+  /** Nearest non-library component name, or lowercase tag name if none. */
+  component: string;
+  /** React fiber.key when present and non-null. */
+  reactKey?: string | null;
+  /** Project-relative source file with '/' separators. */
+  sourceFile?: string | null;
+  /** 0-based index among siblings under the same parent sharing (component, reactKey, sourceFile). */
+  siblingIndex: number;
+  /** Collapsed own/leaf text (first 80 chars), used ONLY on the leaf element, never in parentKey. */
+  textFingerprint?: string;
+  /** Source line number, used ONLY as a tiebreaker. */
+  sourceLine?: number | null;
+}
+
+export interface ElementIdentityKey {
+  structuralKey: string;
+  textFingerprint: string;
+  sourceLine: number | null;
+}
+
+const escapeKeyPart = (v: string): string => v.replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
+
+/** Build the class-free structural identity key used as this element's identity and its children's `parentKey`. */
+export function buildStructuralKey(parts: Pick<ElementIdentityParts, 'parentKey' | 'component' | 'reactKey' | 'sourceFile' | 'siblingIndex'>): string {
+  const fields = [
+    parts.parentKey,
+    parts.component,
+    parts.reactKey ?? '',
+    parts.sourceFile ? normalizeProjectPath(parts.sourceFile) : '',
+    String(parts.siblingIndex)
+  ];
+  return fields.map(escapeKeyPart).join('|');
+}
+
+/** Build the full class-free identity key (`structuralKey` excludes `textFingerprint` and `sourceLine`). */
+export function buildElementIdentityKey(parts: ElementIdentityParts): ElementIdentityKey {
+  return {
+    structuralKey: buildStructuralKey(parts),
+    textFingerprint: (parts.textFingerprint ?? '').replace(/\s+/g, ' ').trim().slice(0, 80),
+    sourceLine: typeof parts.sourceLine === 'number' ? parts.sourceLine : null
+  };
+}
+
+export interface BlinkRuleMatch {
+  sheetFile: string;
+  ruleText: string;
+}
+
+export interface BlinkDeclaredProperty {
+  value: string;
+  unreadable?: boolean;
+  rule?: BlinkRuleMatch;
+  inline?: boolean;
+}
+
+export interface BlinkElementState {
+  liveId?: string;
+  structuralKey: string;
+  parentKey: string;
+  name: string;
+  component?: string;
+  selector: string;
+  sourceFile?: string | null;
+  sourceLine?: number | null;
+  ownerFiles: readonly string[];
+  componentStylesheets?: readonly string[];
+  rect: { left: number; top: number; width: number; height: number };
+  containerId?: string;
+  inFlexOrGrid?: boolean;
+  domOrder: number;
+  declared: Readonly<Record<string, BlinkDeclaredProperty>>;
+  styles: Readonly<Record<string, string>>;
+  classes: readonly string[];
+  stateClasses?: readonly string[];
+  attributes: Readonly<Record<string, string>>;
+  inlineStyle?: string;
+  hasRuntimeStyleMutation?: boolean;
+  ownText: string;
+  textFromProps?: boolean;
+  textFingerprint?: string;
+  matchedRules?: readonly BlinkRuleMatch[];
+  animatedQuiet?: boolean;
+}
+
+export interface MatchedElementPair<T extends Pick<BlinkElementState, 'liveId' | 'structuralKey' | 'textFingerprint' | 'sourceLine'>> {
+  before: T;
+  after: T;
+  remounted: boolean;
+}
+
+export interface ElementMatchResult<T extends Pick<BlinkElementState, 'liveId' | 'structuralKey' | 'textFingerprint' | 'sourceLine'>> {
+  matched: MatchedElementPair<T>[];
+  ambiguousBefore: T[];
+  ambiguousAfter: T[];
+  removed: T[];
+  added: T[];
+}
+
+function pairByTiebreaker<T extends Pick<BlinkElementState, 'liveId' | 'structuralKey' | 'textFingerprint' | 'sourceLine'>>(
+  bList: T[],
+  aList: T[],
+  pickKey: (el: T) => string | null
+): { paired: [T, T][]; remBefore: T[]; remAfter: T[] } {
+  const bGroups = new Map<string, T[]>();
+  const aGroups = new Map<string, T[]>();
+  for (const b of bList) {
+    const k = pickKey(b);
+    if (k === null) continue;
+    const g = bGroups.get(k) ?? [];
+    g.push(b);
+    bGroups.set(k, g);
+  }
+  for (const a of aList) {
+    const k = pickKey(a);
+    if (k === null) continue;
+    const g = aGroups.get(k) ?? [];
+    g.push(a);
+    aGroups.set(k, g);
+  }
+  const paired: [T, T][] = [];
+  const usedB = new Set<T>();
+  const usedA = new Set<T>();
+  for (const [k, bg] of bGroups) {
+    const ag = aGroups.get(k);
+    if (bg.length === 1 && ag && ag.length === 1) {
+      paired.push([bg[0]!, ag[0]!]);
+      usedB.add(bg[0]!);
+      usedA.add(ag[0]!);
+    }
+  }
+  return {
+    paired,
+    remBefore: bList.filter(b => !usedB.has(b)),
+    remAfter: aList.filter(a => !usedA.has(a))
+  };
+}
+
+/**
+ * Match elements between before and after using `liveId` (same DOM node via WeakMap) first,
+ * then class-free `structuralKey`, breaking collisions only via `textFingerprint` and `sourceLine`.
+ * Ambiguous matches (0 or >1 candidates after tiebreaking) are never guessed.
+ */
+export function matchBaselineElements<T extends Pick<BlinkElementState, 'liveId' | 'structuralKey' | 'textFingerprint' | 'sourceLine'>>(
+  before: readonly T[],
+  after: readonly T[]
+): ElementMatchResult<T> {
+  const matched: MatchedElementPair<T>[] = [];
+  const usedB = new Set<T>();
+  const usedA = new Set<T>();
+
+  // 1. Live WeakMap node identity
+  const liveAfter = new Map<string, T[]>();
+  for (const a of after) {
+    if (!a.liveId) continue;
+    const g = liveAfter.get(a.liveId) ?? [];
+    g.push(a);
+    liveAfter.set(a.liveId, g);
+  }
+  const liveBeforeCounts = new Map<string, number>();
+  for (const b of before) {
+    if (b.liveId) liveBeforeCounts.set(b.liveId, (liveBeforeCounts.get(b.liveId) ?? 0) + 1);
+  }
+  for (const b of before) {
+    if (!b.liveId || liveBeforeCounts.get(b.liveId) !== 1) continue;
+    const ag = liveAfter.get(b.liveId);
+    if (ag && ag.length === 1) {
+      matched.push({ before: b, after: ag[0]!, remounted: false });
+      usedB.add(b);
+      usedA.add(ag[0]!);
+    }
+  }
+
+  // 2. Group remaining by structuralKey (class-free, excludes textFingerprint and sourceLine)
+  const bByKey = new Map<string, T[]>();
+  const aByKey = new Map<string, T[]>();
+  for (const b of before) {
+    if (usedB.has(b)) continue;
+    const g = bByKey.get(b.structuralKey) ?? [];
+    g.push(b);
+    bByKey.set(b.structuralKey, g);
+  }
+  for (const a of after) {
+    if (usedA.has(a)) continue;
+    const g = aByKey.get(a.structuralKey) ?? [];
+    g.push(a);
+    aByKey.set(a.structuralKey, g);
+  }
+
+  const ambiguousBefore: T[] = [];
+  const ambiguousAfter: T[] = [];
+  const removed: T[] = [];
+  const added: T[] = [];
+
+  for (const [key, bg] of bByKey) {
+    const ag = aByKey.get(key) ?? [];
+    if (ag.length === 0) {
+      removed.push(...bg);
+      continue;
+    }
+    if (bg.length === 1 && ag.length === 1) {
+      matched.push({ before: bg[0]!, after: ag[0]!, remounted: true });
+      continue;
+    }
+    // Collision: tiebreak by leaf textFingerprint, then sourceLine
+    const t1 = pairByTiebreaker(bg, ag, el => (el.textFingerprint ? el.textFingerprint : null));
+    for (const [b, a] of t1.paired) matched.push({ before: b, after: a, remounted: true });
+    if (t1.remBefore.length === 1 && t1.remAfter.length === 1) {
+      matched.push({ before: t1.remBefore[0]!, after: t1.remAfter[0]!, remounted: true });
+      continue;
+    }
+    const t2 = pairByTiebreaker(t1.remBefore, t1.remAfter, el => (typeof el.sourceLine === 'number' ? String(el.sourceLine) : null));
+    for (const [b, a] of t2.paired) matched.push({ before: b, after: a, remounted: true });
+    if (t2.remBefore.length === 1 && t2.remAfter.length === 1) {
+      matched.push({ before: t2.remBefore[0]!, after: t2.remAfter[0]!, remounted: true });
+    } else {
+      ambiguousBefore.push(...t2.remBefore);
+      ambiguousAfter.push(...t2.remAfter);
+    }
+  }
+
+  for (const [key, ag] of aByKey) {
+    if (!bByKey.has(key)) added.push(...ag);
+  }
+
+  return { matched, ambiguousBefore, ambiguousAfter, removed, added };
+}
+
+const STATE_ATTR_EXACT = new Set(['data-state', 'open', 'checked', 'value', 'hidden']);
+const STATE_CLASS_RE = /^(?:is|has)-(?:open|closed|expanded|collapsed|active|selected|checked|disabled|visible|hidden|shown|pressed|focused|toggled|loading)$/i;
+
+/** True for state attributes ignored by Kind (b) mirroring (`aria-*`, `data-state`, `open`, `checked`, `value`, `hidden`). */
+export function isIgnoredStateAttribute(name: string): boolean {
+  const lower = name.toLowerCase();
+  return lower.startsWith('aria-') || lower.startsWith('data-luci-') || STATE_ATTR_EXACT.has(lower);
+}
+
+export interface BlinkClassifyInput {
+  supportedDevServer: boolean;
+  baselineLostOnReload?: boolean;
+  hooksInstalled: boolean;
+  guardError?: boolean;
+  missingAgentEditList?: boolean;
+  editedFiles: readonly string[];
+  externalEditedFiles?: readonly string[];
+  singleComponentStylesheets?: readonly string[];
+  annotatedSelectors?: readonly string[];
+  annotatedName?: string;
+  before: readonly BlinkElementState[];
+  after: readonly BlinkElementState[];
+  stylesheetRules?: {
+    before: Readonly<Record<string, readonly string[]>>;
+    after: Readonly<Record<string, readonly string[]>>;
+  };
+  coverage?: { checked: number; total: number; reason: BlinkCoverageReason };
+  compareOptions?: CheckOptions;
+  sharedComponentCounts?: Readonly<Record<string, number>>;
+}
+
+export interface BlinkSideEffectItem {
+  kind: 'rule' | 'markup';
+  name: string;
+  component?: string;
+  selector: string;
+  sourceFile?: string | null;
+  reason: string;
+  descendantCount: number;
+  descendantMessage?: string;
+  structuralKey: string;
+}
+
+export interface BlinkAskedForItem {
+  name: string;
+  selector: string;
+  sourceFile?: string | null;
+  structuralKey: string;
+}
+
+export interface BlinkMovedAlongItem {
+  name: string;
+  selector: string;
+  reason: string;
+  causeName: string;
+  structuralKey: string;
+}
+
+export interface BlinkNotCheckedItem {
+  name: string;
+  selector: string;
+  structuralKey: string;
+  externalFile?: string;
+}
+
+export interface BlinkExternalNotCheckedGroup {
+  file: string;
+  count: number;
+  message: string;
+  items: BlinkNotCheckedItem[];
+}
+
+export interface BlinkClassificationResult {
+  status: 'clean' | 'side-effects' | 'not-checked' | 'no-change' | 'missing-annotated';
+  summaryLine: string;
+  statusDetail?: string;
+  coverageLine?: string;
+  changesNotChecked: boolean;
+  partlyChecked: boolean;
+  canShowCleanLine: boolean;
+  sideEffects: BlinkSideEffectItem[];
+  askedFor: BlinkAskedForItem[];
+  movedAlong: BlinkMovedAlongItem[];
+  externalNotChecked: BlinkExternalNotCheckedGroup[];
+  unattributedNotChecked: BlinkNotCheckedItem[];
+  unattributedMessage?: string;
+}
+
+interface MarkupSnapshotDiff {
+  addedClasses: string[];
+  removedClasses: string[];
+  attrChanges: { name: string; from: string | undefined; to: string | undefined }[];
+  inlineStyleChange: { from: string; to: string } | null;
+  ownTextChange: { from: string; to: string } | null;
+  hasIgnoredStateChange: boolean;
+}
+
+function diffElementMarkup(
+  before: BlinkElementState,
+  after: BlinkElementState,
+  remounted: boolean
+): MarkupSnapshotDiff {
+  const stateClasses = new Set([...(before.stateClasses ?? []), ...(after.stateClasses ?? [])]);
+  const beforeClassSet = new Set(before.classes);
+  const afterClassSet = new Set(after.classes);
+
+  const addedClasses: string[] = [];
+  const removedClasses: string[] = [];
+  let hasIgnoredStateChange = false;
+
+  for (const cls of afterClassSet) {
+    if (!beforeClassSet.has(cls)) {
+      if (stateClasses.has(cls)) hasIgnoredStateChange = true;
+      else addedClasses.push(cls);
+    }
+  }
+  for (const cls of beforeClassSet) {
+    if (!afterClassSet.has(cls)) {
+      if (stateClasses.has(cls) || (remounted && STATE_CLASS_RE.test(cls))) {
+        hasIgnoredStateChange = true;
+      } else {
+        removedClasses.push(cls);
+      }
+    }
+  }
+
+  const attrNames = new Set([...Object.keys(before.attributes), ...Object.keys(after.attributes)]);
+  const attrChanges: { name: string; from: string | undefined; to: string | undefined }[] = [];
+  for (const name of attrNames) {
+    const from = before.attributes[name];
+    const to = after.attributes[name];
+    if (from === to) continue;
+    if (isIgnoredStateAttribute(name)) {
+      hasIgnoredStateChange = true;
+      continue;
+    }
+    attrChanges.push({ name, from, to });
+  }
+
+  let inlineStyleChange: { from: string; to: string } | null = null;
+  if (before.hasRuntimeStyleMutation || after.hasRuntimeStyleMutation) {
+    if ((before.inlineStyle ?? '') !== (after.inlineStyle ?? '')) hasIgnoredStateChange = true;
+  } else if ((before.inlineStyle ?? '') !== (after.inlineStyle ?? '')) {
+    inlineStyleChange = { from: before.inlineStyle ?? '', to: after.inlineStyle ?? '' };
+  }
+
+  let ownTextChange: { from: string; to: string } | null = null;
+  if (before.ownText !== after.ownText) {
+    if (before.textFromProps || after.textFromProps) {
+      hasIgnoredStateChange = true;
+    } else {
+      ownTextChange = { from: before.ownText, to: after.ownText };
+    }
+  }
+
+  return { addedClasses, removedClasses, attrChanges, inlineStyleChange, ownTextChange, hasIgnoredStateChange };
+}
+
+function emptyNotCheckedResult(
+  summaryLine: string,
+  coverageLine: string | undefined,
+  partlyChecked: boolean,
+  statusDetail?: string
+): BlinkClassificationResult {
+  return {
+    status: 'not-checked',
+    summaryLine,
+    ...(statusDetail ? { statusDetail } : {}),
+    ...(coverageLine ? { coverageLine } : {}),
+    changesNotChecked: true,
+    partlyChecked,
+    canShowCleanLine: false,
+    sideEffects: [],
+    askedFor: [],
+    movedAlong: [],
+    externalNotChecked: [],
+    unattributedNotChecked: []
+  };
+}
+
+function normalizeElementPaths(el: BlinkElementState): {
+  sourceFile: string | null;
+  ownerFiles: string[];
+  componentStylesheets: string[];
+} {
+  return {
+    sourceFile: el.sourceFile ? normalizeProjectPath(el.sourceFile) : null,
+    ownerFiles: el.ownerFiles.map(normalizeProjectPath).filter(Boolean),
+    componentStylesheets: (el.componentStylesheets ?? []).map(normalizeProjectPath).filter(Boolean)
+  };
+}
+
+function buildAncestorLookup(elements: readonly BlinkElementState[]): (el: BlinkElementState) => BlinkElementState[] {
+  const byKey = new Map<string, BlinkElementState>();
+  for (const el of elements) byKey.set(el.structuralKey, el);
+  return (el: BlinkElementState): BlinkElementState[] => {
+    const out: BlinkElementState[] = [];
+    const seen = new Set<string>([el.structuralKey]);
+    let curKey = el.parentKey;
+    while (curKey && !seen.has(curKey)) {
+      seen.add(curKey);
+      const parent = byKey.get(curKey);
+      if (!parent) break;
+      out.push(parent);
+      curKey = parent.parentKey;
+    }
+    return out;
+  };
+}
+
+function formatMovedDirection(dx: number, dy: number): string {
+  const rx = Math.round(dx);
+  const ry = Math.round(dy);
+  const dirs: string[] = [];
+  if (ry > 0) dirs.push(`${ry}px down`);
+  else if (ry < 0) dirs.push(`${Math.abs(ry)}px up`);
+  if (rx > 0) dirs.push(`${rx}px right`);
+  else if (rx < 0) dirs.push(`${Math.abs(rx)}px left`);
+  return dirs.join(', ');
+}
+
+function isRuleAddedOrChanged(
+  rule: BlinkRuleMatch,
+  beforeEl: BlinkElementState,
+  sheetRules?: BlinkClassifyInput['stylesheetRules']
+): boolean {
+  const sheet = normalizeProjectPath(rule.sheetFile);
+  if (sheetRules?.before[sheet]) {
+    return !sheetRules.before[sheet]!.includes(rule.ruleText);
+  }
+  return !(beforeEl.matchedRules ?? []).some(
+    r => normalizeProjectPath(r.sheetFile) === sheet && r.ruleText === rule.ruleText
+  );
+}
+
+function isRuleRemovedOrChanged(
+  rule: BlinkRuleMatch,
+  afterEl: BlinkElementState,
+  sheetRules?: BlinkClassifyInput['stylesheetRules']
+): boolean {
+  const sheet = normalizeProjectPath(rule.sheetFile);
+  if (sheetRules?.after[sheet]) {
+    return !sheetRules.after[sheet]!.includes(rule.ruleText);
+  }
+  return !(afterEl.matchedRules ?? []).some(
+    r => normalizeProjectPath(r.sheetFile) === sheet && r.ruleText === rule.ruleText
+  );
+}
+
+/**
+ * Pure Blink collateral classifier (plan §3.1 B, §3.2, §3.5, §3.6 step 3).
+ * Ensures every visible change (including own `text`) lands in `Asked for`, `Moved along`,
+ * `Side effect` (or grouped under an ancestor `Side effect`), or `not checked`.
+ */
+export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassificationResult {
+  const coverageLine = input.coverage && input.coverage.checked < input.coverage.total
+    ? BLINK_TEXT.coverageLine(input.coverage.checked, input.coverage.total, input.coverage.reason)
+    : undefined;
+  const partlyChecked = Boolean(input.coverage && input.coverage.checked < input.coverage.total);
+
+  // 1. Gate checks (priority order from plan §3.2 & §5.1)
+  if (!input.supportedDevServer) {
+    return emptyNotCheckedResult(BLINK_TEXT.unsupportedDevServer, coverageLine, partlyChecked);
+  }
+  if (input.baselineLostOnReload) {
+    return emptyNotCheckedResult(BLINK_TEXT.pageReloaded, coverageLine, partlyChecked);
+  }
+  if (input.guardError) {
+    return emptyNotCheckedResult(BLINK_TEXT.guardError, coverageLine, partlyChecked);
+  }
+
+  const editedFiles = input.editedFiles.map(normalizeProjectPath).filter(Boolean);
+  const externalFiles = (input.externalEditedFiles ?? []).map(normalizeProjectPath).filter(Boolean);
+  const editedSet = new Set(editedFiles);
+  const externalSet = new Set(externalFiles);
+  const singleSheets = new Set((input.singleComponentStylesheets ?? []).map(normalizeProjectPath).filter(Boolean));
+  const annotatedSelectors = new Set(input.annotatedSelectors ?? []);
+  const hasAnnotation = annotatedSelectors.size > 0;
+
+  // Build trackedOwnerFiles from all elements on this page
+  const trackedOwnerFiles = new Set<string>();
+  for (const el of [...input.before, ...input.after]) {
+    for (const f of el.ownerFiles) {
+      const norm = normalizeProjectPath(f);
+      if (norm) trackedOwnerFiles.add(norm);
+    }
+  }
+
+  // Shared-file rule takes priority over missing edit list (plan §3.2.2)
+  for (const file of [...editedFiles, ...externalFiles]) {
+    if (isSharedFile(file, { trackedOwnerFiles, singleComponentStylesheets: singleSheets })) {
+      return emptyNotCheckedResult(BLINK_TEXT.sharedFileEdited(file), coverageLine, partlyChecked);
+    }
+  }
+
+  if (!input.hooksInstalled && !hasAnnotation) {
+    return emptyNotCheckedResult(BLINK_TEXT.hooksMissingLead, coverageLine, partlyChecked, BLINK_TEXT.hooksMissingHint);
+  }
+
+  if (input.missingAgentEditList && !hasAnnotation) {
+    return emptyNotCheckedResult(BLINK_TEXT.missingEditList, coverageLine, partlyChecked);
+  }
+
+  // 2. Match before/after elements using liveId + class-free structuralKey
+  const matchRes = matchBaselineElements(input.before, input.after);
+  const afterAncestors = buildAncestorLookup(input.after);
+  const beforeAncestors = buildAncestorLookup(input.before);
+
+  // Determine annotated elements and their own component files (for annotation vs mixed cycle)
+  const directAnnotatedAfter = new Set<string>();
+  const directAnnotatedBefore = new Set<string>();
+  const annotatedOwnFiles = new Set<string>();
+  const annotatedComponentNames = new Set<string>();
+
+  for (const el of input.after) {
+    if (annotatedSelectors.has(el.selector)) {
+      directAnnotatedAfter.add(el.structuralKey);
+      const paths = normalizeElementPaths(el);
+      if (paths.sourceFile) annotatedOwnFiles.add(paths.sourceFile);
+      for (const s of paths.componentStylesheets) annotatedOwnFiles.add(s);
+      if (el.component) annotatedComponentNames.add(el.component);
+    }
+  }
+  for (const el of input.before) {
+    if (annotatedSelectors.has(el.selector)) {
+      directAnnotatedBefore.add(el.structuralKey);
+      const paths = normalizeElementPaths(el);
+      if (paths.sourceFile) annotatedOwnFiles.add(paths.sourceFile);
+      for (const s of paths.componentStylesheets) annotatedOwnFiles.add(s);
+      if (el.component) annotatedComponentNames.add(el.component);
+    }
+  }
+
+  const otherEditedFiles = new Set(editedFiles.filter(f => !annotatedOwnFiles.has(f)));
+
+  const isInsideAnnotatedAfter = (el: BlinkElementState): boolean =>
+    directAnnotatedAfter.has(el.structuralKey)
+    || afterAncestors(el).some(a => directAnnotatedAfter.has(a.structuralKey));
+
+  const isInsideAnnotatedBefore = (el: BlinkElementState): boolean =>
+    directAnnotatedBefore.has(el.structuralKey)
+    || beforeAncestors(el).some(a => directAnnotatedBefore.has(a.structuralKey));
+
+  const isAskedForElement = (el: BlinkElementState, isBefore = false): boolean => {
+    const paths = normalizeElementPaths(el);
+    if (!hasAnnotation) {
+      // Chat-only edit: ownerFiles chain or single-component stylesheet
+      return paths.ownerFiles.some(f => editedSet.has(f))
+        || paths.componentStylesheets.some(f => editedSet.has(f));
+    }
+    // Annotation edit (or mixed cycle)
+    const insideAnnotated = isBefore ? isInsideAnnotatedBefore(el) : isInsideAnnotatedAfter(el);
+    if (insideAnnotated) return true;
+    if (otherEditedFiles.size > 0) {
+      return paths.ownerFiles.some(f => otherEditedFiles.has(f))
+        || paths.componentStylesheets.some(f => otherEditedFiles.has(f));
+    }
+    return false;
+  };
+
+  interface AnalyzedPair {
+    before: BlinkElementState;
+    after: BlinkElementState;
+    remounted: boolean;
+    askedFor: boolean;
+    insideAnnotated: boolean;
+    declaredChangedProps: string[];
+    unreadableProps: string[];
+    visualDiffProps: string[];
+    dx: number;
+    dy: number;
+    dw: number;
+    dh: number;
+    moved: boolean;
+    resized: boolean;
+    markup: MarkupSnapshotDiff;
+    hasVisibleChange: boolean;
+    hasAnyChange: boolean;
+  }
+
+  const analyzed: AnalyzedPair[] = [];
+  for (const pair of matchRes.matched) {
+    const { before, after, remounted } = pair;
+    if (before.animatedQuiet || after.animatedQuiet) continue;
+
+    // Declared properties diff (size/position/transform/translate/padding-* + custom properties --*)
+    const declaredKeys = new Set([...Object.keys(before.declared), ...Object.keys(after.declared)]);
+    const beforeDeclVals: Record<string, string> = {};
+    const afterDeclVals: Record<string, string> = {};
+    const customProps: string[] = [];
+    const unreadableProps: string[] = [];
+    const regularDeclaredKeys: string[] = [];
+
+    for (const prop of declaredKeys) {
+      const bProp = before.declared[prop];
+      const aProp = after.declared[prop];
+      if (bProp?.unreadable || aProp?.unreadable) {
+        unreadableProps.push(prop);
+        continue;
+      }
+      if (prop.startsWith('--')) {
+        customProps.push(prop);
+      } else {
+        regularDeclaredKeys.push(prop);
+        beforeDeclVals[prop] = bProp?.value ?? 'no declaration';
+        afterDeclVals[prop] = aProp?.value ?? 'no declaration';
+      }
+    }
+
+    const declaredChangedProps = regularDeclaredKeys.length
+      ? compareStyleMaps(beforeDeclVals, afterDeclVals, { ...input.compareOptions, properties: regularDeclaredKeys }).map(d => d.property)
+      : [];
+    // Note: compareStyleMaps may expand 'gap' into 'row-gap'/'column-gap'; preserve custom props
+    for (const cp of customProps) {
+      const bv = (before.declared[cp]?.value ?? 'no declaration').trim().replace(/\s+/g, ' ');
+      const av = (after.declared[cp]?.value ?? 'no declaration').trim().replace(/\s+/g, ' ');
+      if (bv !== av) declaredChangedProps.push(cp);
+    }
+
+    const visualDiffProps = compareStyleMaps(before.styles, after.styles, input.compareOptions).map(d => d.property);
+
+    const dx = after.rect.left - before.rect.left;
+    const dy = after.rect.top - before.rect.top;
+    const dw = after.rect.width - before.rect.width;
+    const dh = after.rect.height - before.rect.height;
+    const moved = Math.abs(dx) >= 1 || Math.abs(dy) >= 1;
+    const resized = Math.abs(dw) >= 1 || Math.abs(dh) >= 1;
+
+    const markup = diffElementMarkup(before, after, remounted);
+    const hasMarkupChange =
+      markup.addedClasses.length > 0
+      || markup.removedClasses.length > 0
+      || markup.attrChanges.length > 0
+      || markup.inlineStyleChange !== null
+      || markup.ownTextChange !== null;
+
+    const hasVisibleChange =
+      declaredChangedProps.length > 0
+      || visualDiffProps.length > 0
+      || moved
+      || resized
+      || markup.ownTextChange !== null
+      || hasMarkupChange;
+    const hasAnyChange = hasVisibleChange || markup.hasIgnoredStateChange;
+
+    analyzed.push({
+      before,
+      after,
+      remounted,
+      askedFor: isAskedForElement(after),
+      insideAnnotated: isInsideAnnotatedAfter(after),
+      declaredChangedProps,
+      unreadableProps,
+      visualDiffProps,
+      dx,
+      dy,
+      dw,
+      dh,
+      moved,
+      resized,
+      markup,
+      hasVisibleChange,
+      hasAnyChange
+    });
+  }
+
+  // Sort analyzed pairs in DOM order for deterministic parent/flow propagation
+  analyzed.sort((a, b) => a.after.domOrder - b.after.domOrder);
+
+  // Collect annotated instance changes per sourceFile for Kind (b) mirroring
+  interface MirrorSignature {
+    addedClasses: Set<string>;
+    removedClasses: Set<string>;
+    attrTransitions: { name: string; from: string | undefined; to: string | undefined }[];
+    inlineStyleTransitions: { from: string; to: string }[];
+    ownTextTransitions: { from: string; to: string }[];
+  }
+  const mirrorsByFile = new Map<string, MirrorSignature>();
+  const ensureMirror = (file: string): MirrorSignature => {
+    let sig = mirrorsByFile.get(file);
+    if (!sig) {
+      sig = { addedClasses: new Set(), removedClasses: new Set(), attrTransitions: [], inlineStyleTransitions: [], ownTextTransitions: [] };
+      mirrorsByFile.set(file, sig);
+    }
+    return sig;
+  };
+
+  if (hasAnnotation) {
+    for (const item of analyzed) {
+      if (!item.insideAnnotated) continue;
+      const src = item.after.sourceFile ? normalizeProjectPath(item.after.sourceFile) : null;
+      if (!src || !editedSet.has(src)) continue;
+      const sig = ensureMirror(src);
+      for (const c of item.markup.addedClasses) sig.addedClasses.add(c);
+      for (const c of item.markup.removedClasses) sig.removedClasses.add(c);
+      for (const a of item.markup.attrChanges) sig.attrTransitions.push(a);
+      if (item.markup.inlineStyleChange) sig.inlineStyleTransitions.push(item.markup.inlineStyleChange);
+      if (item.markup.ownTextChange) sig.ownTextTransitions.push(item.markup.ownTextChange);
+    }
+  }
+
+  const askedFor: BlinkAskedForItem[] = [];
+  const sideEffects: BlinkSideEffectItem[] = [];
+  const sideEffectByKey = new Map<string, BlinkSideEffectItem>();
+  const askedForPairs: AnalyzedPair[] = [];
+  const remaining: AnalyzedPair[] = [];
+
+  const sharedReasonFor = (component: string): string => {
+    const count = input.sharedComponentCounts?.[component];
+    return typeof count === 'number' && count > 0
+      ? BLINK_TEXT.sharedComponentM2(component, count)
+      : BLINK_TEXT.sharedComponentM1(component);
+  };
+
+  // 3. Bucket Asked for and direct Kind (a) / Kind (b) Side effects
+  for (const item of analyzed) {
+    if (!item.hasAnyChange) continue;
+
+    if (item.askedFor) {
+      askedFor.push({
+        name: item.after.name,
+        selector: item.after.selector,
+        sourceFile: item.after.sourceFile ? normalizeProjectPath(item.after.sourceFile) : null,
+        structuralKey: item.after.structuralKey
+      });
+      askedForPairs.push(item);
+      continue;
+    }
+
+    // Check Kind (a): edited stylesheet winning rule for an actually-changed property
+    let kindARule: BlinkRuleMatch | null = null;
+    for (const prop of item.declaredChangedProps) {
+      const aDecl = item.after.declared[prop];
+      const bDecl = item.before.declared[prop];
+      // Added or changed winning rule in after
+      if (aDecl?.rule) {
+        const sheet = normalizeProjectPath(aDecl.rule.sheetFile);
+        if (editedSet.has(sheet) && isRuleAddedOrChanged(aDecl.rule, item.before, input.stylesheetRules)) {
+          kindARule = { ...aDecl.rule, sheetFile: sheet };
+          break;
+        }
+      }
+      // Removed or changed winning rule from before
+      if (bDecl?.rule) {
+        const sheet = normalizeProjectPath(bDecl.rule.sheetFile);
+        if (editedSet.has(sheet) && isRuleRemovedOrChanged(bDecl.rule, item.after, input.stylesheetRules)) {
+          kindARule = { ...bDecl.rule, sheetFile: sheet };
+          break;
+        }
+      }
+    }
+
+    if (kindARule) {
+      const paths = normalizeElementPaths(item.after);
+      const compName = item.after.component || item.after.name;
+      const isAnnotatedSheetOnSameComponent =
+        hasAnnotation
+        && annotatedOwnFiles.has(kindARule.sheetFile)
+        && (annotatedComponentNames.has(compName) || (paths.sourceFile !== null && annotatedOwnFiles.has(paths.sourceFile)));
+
+      let reason: string;
+      if (isAnnotatedSheetOnSameComponent) {
+        reason = sharedReasonFor(compName);
+      } else {
+        const uneditedFile = [paths.sourceFile, ...paths.ownerFiles].find(
+          (f): f is string => typeof f === 'string' && f.length > 0 && !editedSet.has(f)
+        );
+        reason = uneditedFile ? BLINK_TEXT.leakedRuleReason(uneditedFile) : sharedReasonFor(compName);
+      }
+
+      const se: BlinkSideEffectItem = {
+        kind: 'rule',
+        name: item.after.name,
+        ...(item.after.component ? { component: item.after.component } : {}),
+        selector: item.after.selector,
+        sourceFile: paths.sourceFile,
+        reason,
+        descendantCount: 0,
+        structuralKey: item.after.structuralKey
+      };
+      sideEffects.push(se);
+      sideEffectByKey.set(item.after.structuralKey, se);
+      continue;
+    }
+
+    // Check Kind (b): mirrored markup / ownText on un-annotated instance of an edited component (annotation edits only)
+    const srcFile = item.after.sourceFile ? normalizeProjectPath(item.after.sourceFile) : null;
+    if (hasAnnotation && srcFile && editedSet.has(srcFile)) {
+      const mirror = mirrorsByFile.get(srcFile);
+      if (mirror) {
+        const matchesKindB =
+          item.markup.addedClasses.some(c => mirror.addedClasses.has(c))
+          || item.markup.removedClasses.some(c => mirror.removedClasses.has(c))
+          || item.markup.attrChanges.some(a => mirror.attrTransitions.some(m => m.name === a.name && m.from === a.from && m.to === a.to))
+          || (item.markup.inlineStyleChange !== null && mirror.inlineStyleTransitions.some(
+            m => m.from === item.markup.inlineStyleChange!.from && m.to === item.markup.inlineStyleChange!.to
+          ))
+          || (item.markup.ownTextChange !== null && mirror.ownTextTransitions.some(
+            m => m.from === item.markup.ownTextChange!.from && m.to === item.markup.ownTextChange!.to
+          ));
+
+        if (matchesKindB) {
+          const compName = item.after.component || item.after.name;
+          const se: BlinkSideEffectItem = {
+            kind: 'markup',
+            name: item.after.name,
+            ...(item.after.component ? { component: item.after.component } : {}),
+            selector: item.after.selector,
+            sourceFile: srcFile,
+            reason: sharedReasonFor(compName),
+            descendantCount: 0,
+            structuralKey: item.after.structuralKey
+          };
+          sideEffects.push(se);
+          sideEffectByKey.set(item.after.structuralKey, se);
+          continue;
+        }
+      }
+    }
+
+    remaining.push(item);
+  }
+
+  // 4. Classify remaining changed elements: descendant of Side effect -> Moved along -> external/unattributed not checked
+  const movedAlong: BlinkMovedAlongItem[] = [];
+  const movedPairByKey = new Map<string, AnalyzedPair>();
+  const unattributedNotChecked: BlinkNotCheckedItem[] = [];
+  const externalBuckets = new Map<string, BlinkNotCheckedItem[]>();
+
+  const hasExternalTouch = (el: BlinkElementState): string | undefined => {
+    const paths = normalizeElementPaths(el);
+    if (paths.sourceFile && externalSet.has(paths.sourceFile)) return paths.sourceFile;
+    const ownerHit = paths.ownerFiles.find(f => externalSet.has(f));
+    if (ownerHit) return ownerHit;
+    const sheetHit = paths.componentStylesheets.find(f => externalSet.has(f));
+    if (sheetHit) return sheetHit;
+    const ruleHit = (el.matchedRules ?? []).find(r => externalSet.has(normalizeProjectPath(r.sheetFile)));
+    return ruleHit ? normalizeProjectPath(ruleHit.sheetFile) : undefined;
+  };
+
+  const findCause = (item: AnalyzedPair): { cause: AnalyzedPair; relation: 'ancestor' | 'child' | 'container' | 'flow' } | null => {
+    const candidates = [...askedForPairs, ...movedPairByKey.values()];
+    const ancestors = afterAncestors(item.after);
+    for (const anc of ancestors) {
+      const hit = candidates.find(c => c.after.structuralKey === anc.structuralKey);
+      if (hit) return { cause: hit, relation: 'ancestor' };
+    }
+    // Check if an Asked for / Moved along element is a child of `item` (e.g. parent grew around Asked for child)
+    for (const cand of candidates) {
+      if (afterAncestors(cand.after).some(a => a.structuralKey === item.after.structuralKey)) {
+        return { cause: cand, relation: 'child' };
+      }
+    }
+    // Check shared flex/grid container
+    if (item.after.containerId && item.after.inFlexOrGrid) {
+      const sib = candidates.find(
+        c => c.after.containerId === item.after.containerId && c.after.inFlexOrGrid && c.after.structuralKey !== item.after.structuralKey
+      );
+      if (sib) return { cause: sib, relation: 'container' };
+    }
+    // Preceding in normal page flow (earlier domOrder and not inside `item`)
+    const flowHit = [...candidates]
+      .reverse()
+      .find(c => c.after.domOrder < item.after.domOrder && (c.resized || c.moved || c.markup.ownTextChange !== null || c.declaredChangedProps.length > 0));
+    if (flowHit) return { cause: flowHit, relation: 'flow' };
+    return null;
+  };
+
+  for (const item of remaining) {
+    // External edit attribution takes priority over Moved along if touched by an external file
+    const extFile = hasExternalTouch(item.after);
+    if (extFile) {
+      const list = externalBuckets.get(extFile) ?? [];
+      list.push({
+        name: item.after.name,
+        selector: item.after.selector,
+        structuralKey: item.after.structuralKey,
+        externalFile: extFile
+      });
+      externalBuckets.set(extFile, list);
+      continue;
+    }
+
+    // Group descendants caused by an ancestor Side effect under that ancestor
+    const seAncestor = afterAncestors(item.after).find(a => sideEffectByKey.has(a.structuralKey));
+    if (seAncestor && item.unreadableProps.length === 0) {
+      const parentSe = sideEffectByKey.get(seAncestor.structuralKey)!;
+      parentSe.descendantCount += 1;
+      parentSe.descendantMessage = BLINK_TEXT.descendantsChanged(parentSe.descendantCount);
+      continue;
+    }
+
+    const srcNorm = item.after.sourceFile ? normalizeProjectPath(item.after.sourceFile) : null;
+    const isScriptClassSwitch =
+      item.markup.addedClasses.length > 0
+      || item.markup.removedClasses.length > 0
+      || item.markup.attrChanges.length > 0;
+    const hasDisqualifyingMarkupOrState =
+      item.markup.inlineStyleChange !== null
+      || item.markup.ownTextChange !== null
+      || item.markup.hasIgnoredStateChange
+      || (isScriptClassSwitch && (item.remounted || (srcNorm !== null && editedSet.has(srcNorm))));
+
+    const hasUnreadableChange = item.unreadableProps.length > 0 && item.hasVisibleChange;
+
+    const rawCause = !hasDisqualifyingMarkupOrState && !hasUnreadableChange ? findCause(item) : null;
+    // A script class/attr switch (e.g. ResizeObserver) is only Moved along when caused by an ancestor or container resize
+    const causeMatch =
+      rawCause && (!isScriptClassSwitch || rawCause.relation === 'ancestor' || rawCause.relation === 'container')
+        ? rawCause
+        : null;
+
+    // A declared change on a remaining element is ONLY allowed in Moved along if a container/ancestor cause explains an unchanged-rule flip (@container/@media)
+    const isExplainedRuleFlip =
+      item.declaredChangedProps.length === 0
+      || (causeMatch !== null && (causeMatch.relation === 'ancestor' || causeMatch.relation === 'container'));
+
+    if (causeMatch && isExplainedRuleFlip) {
+      const causeName = causeMatch.cause.after.name;
+      let reason: string;
+      if (item.moved) {
+        reason = BLINK_TEXT.movedReason(causeName, formatMovedDirection(item.dx, item.dy));
+      } else if (item.resized) {
+        reason = BLINK_TEXT.resizedReason(causeName);
+      } else {
+        reason = BLINK_TEXT.changedReason(causeName);
+      }
+      movedAlong.push({
+        name: item.after.name,
+        selector: item.after.selector,
+        reason,
+        causeName,
+        structuralKey: item.after.structuralKey
+      });
+      movedPairByKey.set(item.after.structuralKey, item);
+      continue;
+    }
+
+    unattributedNotChecked.push({
+      name: item.after.name,
+      selector: item.after.selector,
+      structuralKey: item.after.structuralKey
+    });
+  }
+
+  // 5. Handle ambiguous, added, and removed elements
+  for (const el of matchRes.ambiguousAfter) {
+    unattributedNotChecked.push({ name: el.name, selector: el.selector, structuralKey: el.structuralKey });
+  }
+  for (const el of matchRes.ambiguousBefore) {
+    // Only add if not already represented by its colliding after counterpart count? Each unmatched/ambiguous candidate counts.
+    if (!matchRes.ambiguousAfter.some(a => a.structuralKey === el.structuralKey)) {
+      unattributedNotChecked.push({ name: el.name, selector: el.selector, structuralKey: el.structuralKey });
+    }
+  }
+  for (const el of matchRes.added) {
+    if (el.animatedQuiet) continue;
+    if (isAskedForElement(el, false)) {
+      askedFor.push({
+        name: el.name,
+        selector: el.selector,
+        sourceFile: el.sourceFile ? normalizeProjectPath(el.sourceFile) : null,
+        structuralKey: el.structuralKey
+      });
+      continue;
+    }
+    const seAnc = afterAncestors(el).find(a => sideEffectByKey.has(a.structuralKey));
+    if (seAnc) {
+      const parentSe = sideEffectByKey.get(seAnc.structuralKey)!;
+      parentSe.descendantCount += 1;
+      parentSe.descendantMessage = BLINK_TEXT.descendantsChanged(parentSe.descendantCount);
+      continue;
+    }
+    const extFile = hasExternalTouch(el);
+    if (extFile) {
+      const list = externalBuckets.get(extFile) ?? [];
+      list.push({ name: el.name, selector: el.selector, structuralKey: el.structuralKey, externalFile: extFile });
+      externalBuckets.set(extFile, list);
+    } else {
+      unattributedNotChecked.push({ name: el.name, selector: el.selector, structuralKey: el.structuralKey });
+    }
+  }
+  for (const el of matchRes.removed) {
+    if (el.animatedQuiet) continue;
+    if (isAskedForElement(el, true)) {
+      askedFor.push({
+        name: el.name,
+        selector: el.selector,
+        sourceFile: el.sourceFile ? normalizeProjectPath(el.sourceFile) : null,
+        structuralKey: el.structuralKey
+      });
+      continue;
+    }
+    const seAnc = beforeAncestors(el).find(a => sideEffectByKey.has(a.structuralKey));
+    if (seAnc) {
+      const parentSe = sideEffectByKey.get(seAnc.structuralKey)!;
+      parentSe.descendantCount += 1;
+      parentSe.descendantMessage = BLINK_TEXT.descendantsChanged(parentSe.descendantCount);
+      continue;
+    }
+    const extFile = hasExternalTouch(el);
+    if (extFile) {
+      const list = externalBuckets.get(extFile) ?? [];
+      list.push({ name: el.name, selector: el.selector, structuralKey: el.structuralKey, externalFile: extFile });
+      externalBuckets.set(extFile, list);
+    } else {
+      unattributedNotChecked.push({ name: el.name, selector: el.selector, structuralKey: el.structuralKey });
+    }
+  }
+
+  // If external files were changed outside the agent without attributing to specific elements, still keep clean line off
+  for (const file of externalFiles) {
+    if (!externalBuckets.has(file)) {
+      externalBuckets.set(file, []);
+    }
+  }
+
+  const externalNotChecked: BlinkExternalNotCheckedGroup[] = [...externalBuckets.entries()].map(([file, items]) => ({
+    file,
+    count: items.length,
+    message: BLINK_TEXT.changedOutsideAgent(items.length, file),
+    items
+  }));
+
+  const hasExternalEdits = externalFiles.length > 0;
+  const notCheckedCount = unattributedNotChecked.length + externalNotChecked.reduce((sum, g) => sum + g.count, 0);
+  const canShowCleanLine = sideEffects.length === 0 && notCheckedCount === 0 && !hasExternalEdits;
+  const unattributedMessage = unattributedNotChecked.length > 0
+    ? BLINK_TEXT.unattributedNotChecked(unattributedNotChecked.length)
+    : undefined;
+
+  const annotatedMissing = hasAnnotation && directAnnotatedAfter.size === 0;
+  let status: BlinkClassificationResult['status'];
+  let summaryLine: string;
+
+  if (sideEffects.length > 0) {
+    status = 'side-effects';
+    summaryLine = BLINK_TEXT.headingSideEffects(sideEffects.length);
+  } else if (!canShowCleanLine) {
+    status = 'not-checked';
+    summaryLine = unattributedMessage ?? externalNotChecked[0]?.message ?? BLINK_TEXT.guardError;
+  } else if (annotatedMissing) {
+    status = 'missing-annotated';
+    summaryLine = BLINK_TEXT.missingAnnotated(input.annotatedName || 'element');
+  } else if (askedFor.length === 0 && movedAlong.length === 0) {
+    status = 'no-change';
+    summaryLine = BLINK_TEXT.noVisibleChange;
+  } else {
+    status = 'clean';
+    summaryLine = BLINK_TEXT.cleanSummary;
+  }
+
+  return {
+    status,
+    summaryLine,
+    ...(coverageLine ? { coverageLine } : {}),
+    changesNotChecked: notCheckedCount > 0 || hasExternalEdits,
+    partlyChecked,
+    canShowCleanLine: status === 'clean',
+    sideEffects,
+    askedFor,
+    movedAlong,
+    externalNotChecked,
+    unattributedNotChecked,
+    ...(unattributedMessage ? { unattributedMessage } : {})
+  };
+}

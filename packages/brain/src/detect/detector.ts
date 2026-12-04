@@ -287,33 +287,43 @@ export function detectProject(targetDir: string = process.cwd(), options: { pack
   // A framework the app runs on (dependencies, peerDependencies) counts. One only in devDependencies
   // counts when the project's own files show it (SvelteKit lists svelte there; a tool that lists
   // react there only to test against it is not a React app).
-  const viteConfig = has('vite.config.ts') || has('vite.config.js');
-  const configFile = (base: string) => ['js', 'mjs', 'cjs', 'ts', 'mts'].some(ext => has(`${base}.${ext}`));
+  const configFile = (base: string) => ['js', 'mjs', 'cjs', 'ts', 'mts', 'cts'].some(ext => has(`${base}.${ext}`));
+  const viteConfig = configFile('vite.config');
+  const hasViteScript = Object.values(pkg?.scripts ?? {}).some(
+    s => typeof s === 'string' && /(?:^|[^\w-])vite(?:$|[^\w-])/.test(s)
+  );
+  const hasVitest = dep('vitest') || configFile('vitest.config');
   const runtime = pkg?.runtime ?? {};
+  // Vite counts as the app build system only when not solely backing Vitest without Vite app entry/scripts
+  const isViteApp = (Boolean(runtime['vite']) || viteConfig || dep('vite'))
+    && (!hasVitest || Boolean(runtime['vite']) || has('index.html') || hasViteScript);
   const uses = (names: readonly string[], shown: () => boolean) => names.some(n => Boolean(runtime[n])) || (names.some(dep) && shown());
-  const reactShown = () => viteConfig || has('index.html') || hasSourceFiles(dir, /\.(jsx|tsx)$/i);
+  const reactShown = () => isViteApp || has('index.html') || hasSourceFiles(dir, /\.(jsx|tsx)$/i);
   let framework = 'unknown';
   let isReact = false;
   if (uses(['next'], () => configFile('next.config') || has('pages') || has(path.join('src', 'app')) || has('app'))) {
     framework = 'nextjs';
     isReact = true;
-  } else if (uses(['@remix-run/react'], () => configFile('remix.config') || has(path.join('app', 'root.tsx')) || has(path.join('app', 'root.jsx')))) {
+  } else if (uses(['@remix-run/react', '@remix-run/dev'], () => configFile('remix.config') || viteConfig || has(path.join('app', 'root.tsx')) || has(path.join('app', 'root.jsx')))) {
     framework = 'remix';
     isReact = true;
-  } else if (uses(['react', 'react-dom'], reactShown)) {
-    framework = dep('vite') || viteConfig ? 'react-vite' : 'react';
-    isReact = true;
+  } else if (uses(['astro'], () => configFile('astro.config') || hasSourceFiles(dir, /\.astro$/i) || has(path.join('src', 'pages')))) {
+    framework = 'astro';
+    isReact = uses(['react', 'react-dom'], reactShown);
+  } else if (uses(['@sveltejs/kit', 'svelte'], () => configFile('svelte.config') || (dep('@sveltejs/kit') && viteConfig) || hasSourceFiles(dir, /\.svelte$/i))) {
+    framework = 'svelte';
   } else if (uses(['nuxt', 'vue'], () => configFile('nuxt.config') || hasSourceFiles(dir, /\.vue$/i))) {
     framework = dep('nuxt') ? 'nuxt' : 'vue';
-  } else if (uses(['@sveltejs/kit', 'svelte'], () => configFile('svelte.config') || hasSourceFiles(dir, /\.svelte$/i))) {
-    framework = 'svelte';
   } else if (uses(['@angular/core'], () => has('angular.json'))) {
     framework = 'angular';
+  } else if (uses(['react', 'react-dom'], reactShown)) {
+    framework = isViteApp ? 'react-vite' : 'react';
+    isReact = true;
   } else if (uses(['preact'], () => hasSourceFiles(dir, /\.(jsx|tsx)$/i))) {
     framework = 'preact';
   } else if (EXTENSION_TOOLS.some(dep) || /"manifest_version"/.test(readLower(dir, has('manifest.json') ? ['manifest.json'] : []))) {
     framework = 'browser-extension';
-  } else if (has('index.html') || dep('vite') || dep('webpack') || dep('parcel') || viteConfig || has('webpack.config.js')) {
+  } else if (has('index.html') || isViteApp || dep('webpack') || dep('parcel') || has('webpack.config.js')) {
     framework = 'plain-frontend';
   } else if (pkg) {
     const server = SERVER_FRAMEWORKS.find(dep);
@@ -327,7 +337,7 @@ export function detectProject(targetDir: string = process.cwd(), options: { pack
 
   let buildSystem = 'unknown';
   if (framework === 'nextjs') buildSystem = 'next';
-  else if (viteConfig || dep('vite')) buildSystem = 'vite';
+  else if (isViteApp) buildSystem = 'vite';
   else if (has('webpack.config.js') || dep('webpack')) buildSystem = 'webpack';
 
   const uiLibraries: string[] = [];
@@ -402,3 +412,8 @@ export function detectProject(targetDir: string = process.cwd(), options: { pack
 export const PACKAGE_KIND_LABEL: Readonly<Record<PackageKind, string>> = {
   app: 'app', library: 'library', cli: 'command line', 'mcp-server': 'MCP server', server: 'server', 'browser-extension': 'browser extension'
 };
+
+/** True when the detected project stack is a plain React-on-Vite SPA supported by Blink 0.9 side-effect checks. */
+export function isBlinkSupportedStack(info: Pick<ProjectInfo, 'framework' | 'buildSystem'>): boolean {
+  return info.framework === 'react-vite' && info.buildSystem === 'vite';
+}

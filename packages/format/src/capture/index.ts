@@ -16,3 +16,4 @@ export * from './stitch.js';
 export * from './tokensExport.js';
 export * from './layout.js';
 export * from './spec.js';
+export * from './blinkCollateral.js';

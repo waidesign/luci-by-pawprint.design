@@ -11,6 +11,7 @@ export {
   detectProject,
   detectCommands,
   hasSourceFiles,
+  isBlinkSupportedStack,
   workspaceFolders,
   workspacePatterns
 } from './detect/detector.js';

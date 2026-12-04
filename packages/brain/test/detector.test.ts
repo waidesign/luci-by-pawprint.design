@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { detectProject } from '@luci-dev/brain';
+import { detectProject, isBlinkSupportedStack } from '@luci-dev/brain';
 import { pkg, tempProject } from './helpers.js';
 
 const deps = (dependencies: Record<string, string>) => pkg({ dependencies });
@@ -117,5 +117,77 @@ describe('detector', () => {
     const dir = tempProject({ 'package.json': pkg() });
     detectProject(dir);
     expect(detectProject(dir).hasProjectBrain).toBe(false);
+  });
+
+  it('detects vite.config.mts and vite.config.mjs and restricts react-vite SPA for Blink 0.9', () => {
+    const mts = detectProject(tempProject({
+      'package.json': deps({ react: '^19', 'react-dom': '^19' }),
+      'vite.config.mts': 'export default {};',
+      'index.html': '<!doctype html><html></html>'
+    }));
+    expect(mts.framework).toBe('react-vite');
+    expect(mts.buildSystem).toBe('vite');
+    expect(isBlinkSupportedStack(mts)).toBe(true);
+
+    const mjs = detectProject(tempProject({
+      'package.json': pkg({ dependencies: { react: '^19' }, devDependencies: { vite: '^6', vitest: '^3' }, scripts: { dev: 'vite', test: 'vitest run' } }),
+      'vite.config.mjs': 'export default {};',
+      'index.html': '<!doctype html><html></html>'
+    }));
+    expect(mjs.framework).toBe('react-vite');
+    expect(mjs.buildSystem).toBe('vite');
+    expect(isBlinkSupportedStack(mjs)).toBe(true);
+
+    // Excludes Remix, SvelteKit, and Astro even when Vite and React are present
+    const remix = detectProject(tempProject({
+      'package.json': pkg({ dependencies: { '@remix-run/react': '^2', react: '^18', 'react-dom': '^18' }, devDependencies: { vite: '^5' } }),
+      'vite.config.ts': 'export default {};'
+    }));
+    expect(remix.framework).toBe('remix');
+    expect(isBlinkSupportedStack(remix)).toBe(false);
+
+    const svelteKit = detectProject(tempProject({
+      'package.json': pkg({ devDependencies: { '@sveltejs/kit': '^2', svelte: '^5', vite: '^6', react: '^19' } }),
+      'vite.config.ts': 'export default {};'
+    }));
+    expect(svelteKit.framework).toBe('svelte');
+    expect(isBlinkSupportedStack(svelteKit)).toBe(false);
+
+    const astro = detectProject(tempProject({
+      'package.json': pkg({ dependencies: { astro: '^5', '@astrojs/react': '^4', react: '^19', 'react-dom': '^19' }, devDependencies: { vite: '^6' } }),
+      'astro.config.mjs': 'export default {};'
+    }));
+    expect(astro.framework).toBe('astro');
+    expect(isBlinkSupportedStack(astro)).toBe(false);
+
+    // Excludes Vitest-only Vite configs and monorepo roots without app Vite
+    const vitestConfigOnly = detectProject(tempProject({
+      'package.json': pkg({ dependencies: { react: '^19' }, devDependencies: { vitest: '^3', vite: '^6' }, scripts: { test: 'vitest run' } }),
+      'vitest.config.ts': 'export default {};',
+      'src/Button.tsx': 'export const Button = () => null;'
+    }));
+    expect(vitestConfigOnly.framework).toBe('react');
+    expect(vitestConfigOnly.buildSystem).toBe('unknown');
+    expect(isBlinkSupportedStack(vitestConfigOnly)).toBe(false);
+
+    const viteConfigForVitestOnly = detectProject(tempProject({
+      'package.json': pkg({ dependencies: { react: '^19' }, devDependencies: { vitest: '^3', vite: '^6' }, scripts: { test: 'vitest run' } }),
+      'vite.config.ts': 'export default { test: {} };',
+      'src/Button.tsx': 'export const Button = () => null;'
+    }));
+    expect(viteConfigForVitestOnly.framework).toBe('react');
+    expect(viteConfigForVitestOnly.buildSystem).toBe('unknown');
+    expect(isBlinkSupportedStack(viteConfigForVitestOnly)).toBe(false);
+
+    const monorepoRoot = detectProject(tempProject({
+      'package.json': pkg({ private: true, workspaces: ['apps/*'], devDependencies: { react: '^19', vite: '^6', vitest: '^3' }, scripts: { test: 'vitest run' } }),
+      'vite.config.ts': 'export default { test: {} };',
+      'apps/web/package.json': deps({ react: '^19', 'react-dom': '^19', vite: '^6' }),
+      'apps/web/vite.config.mts': 'export default {};',
+      'apps/web/index.html': '<!doctype html><html></html>'
+    }));
+    expect(monorepoRoot.framework).toBe('monorepo');
+    expect(isBlinkSupportedStack(monorepoRoot)).toBe(false);
+    expect(monorepoRoot.packages[0]).toMatchObject({ path: 'apps/web', framework: 'react-vite' });
   });
 });
