@@ -1,4 +1,5 @@
 export * from './tools.js';
+export { BLINK_PEEK_ATTR, applyBeforePeek, restorePeek, type PeekRestore, type StyleChange } from './blinkPeek.js';
 export * from './picker.js';
 export * from './basket.js';
 export * from './zip.js';
@@ -21,6 +22,7 @@ export { ModeSwitch, type Mode, type ModeSwitchProps } from './modeSwitch.js';
 export { CHECK_HINT, CheckResultPanel, DEFAULT_DIFF_OVERLAY, DiffOverlay, DesignChooser, type AddCheckNotes, type DesignSource, type DiffOverlayState, type SavedDesign } from './check.js';
 export * from './theme.js';
 export { DevSettingsPanel, UpdatesSettingsSection, MARKER_COLORS, DEFAULT_FEEDBACK_SETTINGS, FEEDBACK_SETTINGS_KEY, CAPTURE_SETTINGS_KEY, type FeedbackSettings, type DevSettingsPanelProps, type DevToolTab, type OnSpecSettingsBridge, type OnSpecSettingsView, type UpdatesBridge, type UpdateStatusView, type UpgradeApplyView, type StorageLike } from './devSettings.js';
+export * from './blinkWatcher.js';
 export { RemapSection, pageTokenStore, remapOutput, type MyTokensSource } from './remap.js';
 export {
   SPEC_BASELINES_KEY,

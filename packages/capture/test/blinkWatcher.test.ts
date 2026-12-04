@@ -1,0 +1,843 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BLINK_TEXT, type BlinkContextGetResponse, type BlinkContextPostRequest, type BlinkContextPostResponse, type BlinkElementState, type BlinkSummary } from '@luci-dev/format/capture';
+import {
+  BLINK_ELEMENT_CAP,
+  BLINK_MAX_CHUNK_MS,
+  BLINK_STORAGE_MAX_BYTES,
+  BLINK_TAB_STALE_MS,
+  buildBlinkSummaryPayload,
+  buildPeekStylesMap,
+  collectViteUrls,
+  computeOldestTabBaselineAt,
+  detectPageReactViteMarkers,
+  evaluateSettleFilter,
+  isEligibleBlinkElement,
+  normalizeBlinkSheetFile,
+  packRollingBaseline,
+  selectCappedElements,
+  startBlinkWatcher,
+  unpackRollingBaseline,
+  type BlinkStoredBaseline
+} from '../src/ui/blinkWatcher.js';
+
+function makeElementState(overrides: Partial<BlinkElementState> = {}): BlinkElementState {
+  return {
+    structuralKey: overrides.structuralKey ?? 'root>div[0]>button[0]',
+    parentKey: overrides.parentKey ?? 'root>div[0]',
+    name: overrides.name ?? 'Primary Button',
+    component: overrides.component ?? 'PrimaryButton',
+    selector: overrides.selector ?? 'button.primary',
+    sourceFile: overrides.sourceFile ?? 'src/PrimaryButton.tsx',
+    sourceLine: overrides.sourceLine ?? 12,
+    ownerFiles: overrides.ownerFiles ?? ['src/PrimaryButton.tsx', 'src/App.tsx'],
+    componentStylesheets: overrides.componentStylesheets ?? ['src/PrimaryButton.css'],
+    rect: overrides.rect ?? { left: 10, top: 20, width: 120, height: 40 },
+    containerId: overrides.containerId ?? 'card-1',
+    inFlexOrGrid: overrides.inFlexOrGrid ?? false,
+    domOrder: overrides.domOrder ?? 0,
+    declared: overrides.declared ?? {
+      width: { value: '120px', rule: { sheetFile: 'src/PrimaryButton.css', ruleText: '.btn { width: 120px; }' } },
+      'padding-top': { value: '8px', rule: { sheetFile: 'src/PrimaryButton.css', ruleText: '.btn { padding-top: 8px; }' } }
+    },
+    styles: overrides.styles ?? {
+      color: 'rgb(255, 255, 255)',
+      'background-color': 'rgb(37, 99, 235)',
+      'padding-top': '8px'
+    },
+    classes: overrides.classes ?? ['btn', 'primary'],
+    attributes: overrides.attributes ?? { type: 'button' },
+    inlineStyle: overrides.inlineStyle ?? '',
+    hasRuntimeStyleMutation: overrides.hasRuntimeStyleMutation ?? false,
+    ownText: overrides.ownText ?? 'Save',
+    textFingerprint: overrides.textFingerprint ?? 'Save',
+    matchedRules: overrides.matchedRules ?? [{ sheetFile: 'src/PrimaryButton.css', ruleText: '.btn { color: white; }' }],
+    animatedQuiet: overrides.animatedQuiet ?? false
+  };
+}
+
+class FakeStyleDeclaration {
+  private map = new Map<string, string>();
+  public cssText = '';
+  public fontSize = '16px';
+  public display = 'block';
+  constructor(initial: Record<string, string> = {}) {
+    for (const [k, v] of Object.entries(initial)) this.map.set(k, v);
+    if (initial.display) this.display = initial.display;
+    if (initial['font-size']) this.fontSize = initial['font-size'];
+  }
+  setProperty(prop: string, val: string) {
+    this.map.set(prop, val);
+    if (prop === 'display') this.display = val;
+  }
+  getPropertyValue(prop: string): string {
+    return this.map.get(prop) ?? '';
+  }
+  get length(): number {
+    return this.map.size;
+  }
+  item(i: number): string {
+    return [...this.map.keys()][i] ?? '';
+  }
+  getPropertyPriority(): string {
+    return '';
+  }
+}
+
+function makeMemoryStorage(): Storage {
+  const store = new Map<string, string>();
+  return {
+    get length() { return store.size; },
+    clear() { store.clear(); },
+    getItem(k: string) { return store.has(k) ? store.get(k)! : null; },
+    key(i: number) { return [...store.keys()][i] ?? null; },
+    removeItem(k: string) { store.delete(k); },
+    setItem(k: string, v: string) { store.set(k, String(v)); }
+  };
+}
+
+describe('blinkWatcher pure helpers', () => {
+  it('exposes the expected constants', () => {
+    expect(BLINK_ELEMENT_CAP).toBe(5000);
+    expect(BLINK_STORAGE_MAX_BYTES).toBe(512 * 1024);
+    expect(BLINK_MAX_CHUNK_MS).toBe(40);
+  });
+
+  describe('evaluateSettleFilter (settle and quiet filters)', () => {
+    const base = {
+      hasStylesheetMutation: false,
+      hasHmrUrls: false,
+      lastUserInputAt: 0,
+      now: 10_000,
+      styleMutatedDuringSettle: false,
+      hasActiveCssAnimation: false,
+      viewportBefore: { width: 1280, height: 800 },
+      viewportAfter: { width: 1280, height: 800 }
+    };
+
+    it('resets baseline quietly when viewport width or height changes by >= 2px', () => {
+      expect(evaluateSettleFilter({ ...base, viewportAfter: { width: 1282, height: 800 } })).toEqual({
+        action: 'reset-quiet',
+        reason: 'viewport-resized'
+      });
+      expect(evaluateSettleFilter({ ...base, viewportAfter: { width: 1280, height: 798 } })).toEqual({
+        action: 'reset-quiet',
+        reason: 'viewport-resized'
+      });
+      expect(evaluateSettleFilter({ ...base, viewportAfter: { width: 1281, height: 801 } })).toEqual({
+        action: 'proceed'
+      });
+    });
+
+    it('stays quiet when script mutates style attribute during settle window without CSS/HMR signal', () => {
+      expect(evaluateSettleFilter({ ...base, styleMutatedDuringSettle: true })).toEqual({
+        action: 'stay-quiet',
+        reason: 'style-attribute-animated'
+      });
+      expect(evaluateSettleFilter({ ...base, styleMutatedDuringSettle: true, hasHmrUrls: true })).toEqual({
+        action: 'proceed'
+      });
+    });
+
+    it('stays quiet when active non-Luci CSS animations or recent user input exist without stylesheet/HMR signals', () => {
+      expect(evaluateSettleFilter({ ...base, hasActiveCssAnimation: true })).toEqual({
+        action: 'stay-quiet',
+        reason: 'css-animation-active'
+      });
+      expect(evaluateSettleFilter({ ...base, lastUserInputAt: 9600, now: 10_000 })).toEqual({
+        action: 'stay-quiet',
+        reason: 'user-input-guard'
+      });
+      expect(evaluateSettleFilter({ ...base, lastUserInputAt: 9300, now: 10_000 })).toEqual({
+        action: 'proceed'
+      });
+      expect(evaluateSettleFilter({ ...base, lastUserInputAt: 9900, now: 10_000, hasStylesheetMutation: true })).toEqual({
+        action: 'proceed'
+      });
+    });
+  });
+
+  describe('isEligibleBlinkElement and selectCappedElements', () => {
+    function fakeEl(opts: {
+      tag?: string;
+      attrs?: Record<string, string>;
+      rect?: { width: number; height: number };
+      display?: string;
+      namespaceURI?: string;
+      inBody?: boolean;
+      inSvg?: boolean;
+      inAriaHidden?: boolean;
+      inLuci?: boolean;
+    }): { el: Element; doc: Document; cs: CSSStyleDeclaration; rect: { width: number; height: number } } {
+      const attrs = opts.attrs ?? {};
+      const body = {
+        contains: () => opts.inBody ?? true
+      } as unknown as HTMLElement;
+      const doc = { body, defaultView: null } as unknown as Document;
+      const el = {
+        tagName: (opts.tag ?? 'DIV').toUpperCase(),
+        namespaceURI: opts.namespaceURI ?? 'http://www.w3.org/1999/xhtml',
+        getAttribute: (k: string) => (k in attrs ? attrs[k]! : null),
+        hasAttribute: (k: string) => k in attrs,
+        closest: (sel: string) => {
+          if (sel === '[data-luci-ui]' || sel === '[data-luci-feedback]') return opts.inLuci ? {} : null;
+          if (sel === '[aria-hidden="true"]') return opts.inAriaHidden ? {} : null;
+          if (sel === 'svg') return opts.inSvg ? {} : null;
+          return null;
+        }
+      } as unknown as Element;
+      const cs = new FakeStyleDeclaration({ display: opts.display ?? 'block' }) as unknown as CSSStyleDeclaration;
+      const rect = opts.rect ?? { width: 100, height: 32 };
+      return { el, doc, cs, rect };
+    }
+
+    it('filters invisible, inline-formatting, svg-internal, aria-hidden and Luci elements unless forceInclude', () => {
+      const normal = fakeEl({ tag: 'div' });
+      expect(isEligibleBlinkElement(normal.el, normal.doc, normal)).toBe(true);
+
+      const script = fakeEl({ tag: 'script' });
+      expect(isEligibleBlinkElement(script.el, script.doc, script)).toBe(false);
+
+      const zero = fakeEl({ tag: 'div', rect: { width: 0, height: 20 } });
+      expect(isEligibleBlinkElement(zero.el, zero.doc, zero)).toBe(false);
+
+      const hidden = fakeEl({ tag: 'div', display: 'none' });
+      expect(isEligibleBlinkElement(hidden.el, hidden.doc, hidden)).toBe(false);
+
+      const luci = fakeEl({ tag: 'div', inLuci: true });
+      expect(isEligibleBlinkElement(luci.el, luci.doc, luci)).toBe(false);
+
+      const strong = fakeEl({ tag: 'strong' });
+      expect(isEligibleBlinkElement(strong.el, strong.doc, strong)).toBe(false);
+      expect(isEligibleBlinkElement(strong.el, strong.doc, { ...strong, forceInclude: true })).toBe(true);
+
+      const span = fakeEl({ tag: 'span' });
+      expect(isEligibleBlinkElement(span.el, span.doc, span)).toBe(true);
+
+      const ariaHidden = fakeEl({ tag: 'div', inAriaHidden: true });
+      expect(isEligibleBlinkElement(ariaHidden.el, ariaHidden.doc, ariaHidden)).toBe(false);
+      expect(isEligibleBlinkElement(ariaHidden.el, ariaHidden.doc, { ...ariaHidden, forceInclude: true })).toBe(true);
+
+      const svgOuter = fakeEl({ tag: 'svg', namespaceURI: 'http://www.w3.org/2000/svg' });
+      expect(isEligibleBlinkElement(svgOuter.el, svgOuter.doc, svgOuter)).toBe(true);
+
+      const svgPath = fakeEl({ tag: 'path', namespaceURI: 'http://www.w3.org/2000/svg', inSvg: true });
+      expect(isEligibleBlinkElement(svgPath.el, svgPath.doc, svgPath)).toBe(false);
+    });
+
+    it('caps at elementCap preferring in-viewport elements and sets the exact coverage reason', () => {
+      const vp = { width: 1280, height: 800 };
+      const belowFoldItems = Array.from({ length: 6 }, (_, i) => ({
+        id: i,
+        domOrder: i,
+        rect: i < 2
+          ? { left: 10, top: 100 + i * 50, right: 200, bottom: 140 + i * 50 }
+          : { left: 10, top: 1000 + i * 50, right: 200, bottom: 1040 + i * 50 }
+      }));
+
+      const underCap = selectCappedElements(belowFoldItems, vp, 10);
+      expect(underCap.coverage).toBeUndefined();
+      expect(underCap.selected.length).toBe(6);
+
+      const cappedBelow = selectCappedElements(belowFoldItems, vp, 3);
+      expect(cappedBelow.totalEligible).toBe(6);
+      expect(cappedBelow.selected.map(x => x.id)).toEqual([0, 1, 2]);
+      expect(cappedBelow.coverage).toEqual({
+        checked: 3,
+        total: 6,
+        reason: 'the rest are below the fold'
+      });
+
+      const wideItems = [
+        { id: 0, domOrder: 0, rect: { left: 1500, top: 100, right: 1700, bottom: 140 } }, // sideways off-viewport
+        { id: 1, domOrder: 1, rect: { left: 10, top: 100, right: 200, bottom: 140 } }, // in viewport
+        { id: 2, domOrder: 2, rect: { left: 10, top: 200, right: 200, bottom: 240 } }, // in viewport
+        { id: 3, domOrder: 3, rect: { left: 10, top: 1200, right: 200, bottom: 1240 } } // below fold
+      ];
+      const cappedLarge = selectCappedElements(wideItems, vp, 2);
+      expect(cappedLarge.selected.map(x => x.domOrder)).toEqual([1, 2]);
+      expect(cappedLarge.coverage).toEqual({
+        checked: 2,
+        total: 4,
+        reason: 'the page is too large'
+      });
+    });
+  });
+
+  describe('Vite / React markers & URL collection', () => {
+    it('detects Vite and React markers on a page', () => {
+      const origNodeFilter = (globalThis as { NodeFilter?: unknown }).NodeFilter;
+      (globalThis as { NodeFilter?: unknown }).NodeFilter = { SHOW_ELEMENT: 1 };
+      try {
+        const makeDoc = (opts: { vite?: boolean; react?: boolean }) => {
+          const body: Record<string, unknown> = opts.react ? { __reactFiber$root: {} } : {};
+          return {
+            defaultView: {},
+            body,
+            createTreeWalker: () => ({ nextNode: () => null }),
+            querySelector: (sel: string) => {
+              if (opts.vite && sel.includes('vite')) return {};
+              return null;
+            },
+            querySelectorAll: () => []
+          } as unknown as Document;
+        };
+
+        expect(detectPageReactViteMarkers(makeDoc({ vite: true, react: true }))).toEqual({
+          hasVite: true,
+          hasReact: true,
+          supported: true
+        });
+        expect(detectPageReactViteMarkers(makeDoc({ vite: true, react: false }))).toEqual({
+          hasVite: true,
+          hasReact: false,
+          supported: false
+        });
+        expect(detectPageReactViteMarkers(makeDoc({ vite: false, react: true }))).toEqual({
+          hasVite: false,
+          hasReact: true,
+          supported: false
+        });
+      } finally {
+        (globalThis as { NodeFilter?: unknown }).NodeFilter = origNodeFilter;
+      }
+    });
+
+    it('collects loaded stylesheets and HMR URLs while skipping Vite client internals', () => {
+      const makeFakeNode = (attrs: Record<string, string>) => ({
+        tagName: 'STYLE',
+        getAttribute: (k: string) => attrs[k] ?? null,
+        hasAttribute: (k: string) => k in attrs,
+        closest: () => null
+      });
+      const fakeDoc = {
+        querySelectorAll: (sel: string) => {
+          if (sel === 'style[data-vite-dev-id]') {
+            return [
+              makeFakeNode({ 'data-vite-dev-id': 'E:/app/src/Card.css' }),
+              makeFakeNode({ 'data-vite-dev-id': '/src/theme.css' })
+            ];
+          }
+          if (sel === 'link[rel~="stylesheet"][href]') {
+            return [makeFakeNode({ href: '/src/global.css?t=12' })];
+          }
+          return [];
+        }
+      } as unknown as Document;
+
+      const urls = collectViteUrls(fakeDoc, {
+        sinceTime: 100,
+        observedHmrUrls: ['/src/Button.css?t=500'],
+        performanceEntries: [
+          { name: 'http://localhost:5173/src/Old.css?t=50', startTime: 50 },
+          { name: 'http://localhost:5173/@vite/client', startTime: 200 },
+          { name: 'http://localhost:5173/node_modules/.vite/deps/react.js?v=1', startTime: 220 },
+          { name: 'http://localhost:5173/src/Button.tsx?t=300', startTime: 300 },
+          { name: 'http://localhost:5173/src/Card.css?import', startTime: 350 }
+        ]
+      });
+
+      expect(urls.loadedStylesheets).toEqual(['E:/app/src/Card.css', '/src/theme.css', '/src/global.css?t=12']);
+      expect(urls.hmrUrls).toEqual([
+        '/src/Button.css?t=500',
+        'http://localhost:5173/src/Button.tsx?t=300',
+        'http://localhost:5173/src/Card.css?import'
+      ]);
+    });
+
+    it('normalizes stylesheet IDs and /@fs/ URLs into project-relative paths', () => {
+      expect(normalizeBlinkSheetFile('http://localhost:5173/src/Button.css?t=123', { origin: 'http://localhost:5173' })).toBe('src/Button.css');
+      expect(normalizeBlinkSheetFile('/@fs/E:/Luci/test-app/src/App.css', { projectDir: 'E:\\Luci\\test-app' })).toBe('src/App.css');
+    });
+  });
+
+  describe('sessionStorage packing, 512 KB limit, and reload fallback', () => {
+    it('packs rule lists once per sheet and round-trips baseline cleanly', () => {
+      const el1 = makeElementState({ structuralKey: 'k1', domOrder: 0 });
+      const el2 = makeElementState({ structuralKey: 'k2', name: 'Secondary', domOrder: 1 });
+      const baseline: BlinkStoredBaseline = {
+        version: 1,
+        route: '/dashboard',
+        serverBaselineAt: 1_700_000_000_000,
+        allReadable: true,
+        viewport: { width: 1280, height: 800 },
+        coverage: { checked: 2, total: 10, reason: 'the rest are below the fold' },
+        sheetRules: { 'src/PrimaryButton.css': ['.btn { width: 120px; }', '.btn { padding-top: 8px; }'] },
+        elements: [el1, el2],
+        peekExtra: { k1: { width: '120px', 'border-radius': '6px' } }
+      };
+
+      const packed = packRollingBaseline(baseline);
+      expect(packed.withinLimit).toBe(true);
+      expect(packed.bytes).toBeLessThan(BLINK_STORAGE_MAX_BYTES);
+
+      const unpacked = unpackRollingBaseline(packed.json, '/dashboard');
+      expect(unpacked).not.toBeNull();
+      expect(unpacked && 'lost' in unpacked).toBe(false);
+      if (unpacked && !('lost' in unpacked)) {
+        expect(unpacked.route).toBe('/dashboard');
+        expect(unpacked.serverBaselineAt).toBe(1_700_000_000_000);
+        expect(unpacked.coverage).toEqual(baseline.coverage);
+        expect(unpacked.sheetRules).toEqual(baseline.sheetRules);
+        expect(unpacked.elements).toHaveLength(2);
+        expect(unpacked.elements[0]!.declared.width?.rule?.ruleText).toBe('.btn { width: 120px; }');
+        expect(unpacked.peekExtra?.k1).toEqual({ width: '120px', 'border-radius': '6px' });
+      }
+
+      // Different route returns null
+      expect(unpackRollingBaseline(packed.json, '/other')).toBeNull();
+    });
+
+    it('detects > 512 KB limit and unpacks the lost-on-reload marker', () => {
+      const many: BlinkElementState[] = Array.from({ length: 400 }, (_, i) =>
+        makeElementState({
+          structuralKey: `root>div[${i}]`,
+          name: `Item ${i}`,
+          ownText: `Unique label text ${i} ${'x'.repeat(200)}`,
+          textFingerprint: `Unique label text ${i}`
+        })
+      );
+      const bigBaseline: BlinkStoredBaseline = {
+        version: 1,
+        route: '/',
+        serverBaselineAt: 100,
+        allReadable: true,
+        viewport: { width: 1280, height: 800 },
+        sheetRules: {},
+        elements: many
+      };
+
+      // Verify custom cap and default 512 KB enforcement
+      const smallLimit = packRollingBaseline(bigBaseline, 2048);
+      expect(smallLimit.withinLimit).toBe(false);
+      expect(smallLimit.bytes).toBeGreaterThan(2048);
+
+      const lostJson = JSON.stringify({ v: 1, lost: true, route: '/', serverBaselineAt: 100 });
+      expect(unpackRollingBaseline(lostJson, '/')).toEqual({
+        lost: true,
+        route: '/',
+        serverBaselineAt: 100
+      });
+    });
+  });
+
+  describe('computeOldestTabBaselineAt', () => {
+    it('picks the oldest non-stale tab baseline and never returns newer than selfBaselineAt', () => {
+      const now = 100_000;
+      const map = {
+        'tab-a': { baselineAt: 90_000, lastSeenAt: now - 5_000 },
+        'tab-b': { baselineAt: 70_000, lastSeenAt: now - 2_000 },
+        'tab-stale': { baselineAt: 10_000, lastSeenAt: now - (BLINK_TAB_STALE_MS + 100) }
+      };
+      expect(computeOldestTabBaselineAt(map, 95_000, now)).toBe(70_000);
+      expect(computeOldestTabBaselineAt(map, 50_000, now)).toBe(50_000);
+    });
+  });
+
+  describe('buildBlinkSummaryPayload & buildPeekStylesMap', () => {
+    it('builds summary payload and before/after peek styles correctly', () => {
+      const beforeEl = makeElementState({
+        structuralKey: 'k-card',
+        styles: { 'padding-top': '16px', color: 'rgb(0, 0, 0)' }
+      });
+      const afterEl = makeElementState({
+        structuralKey: 'k-card',
+        styles: { 'padding-top': '24px', color: 'rgb(0, 0, 0)' }
+      });
+      const result = {
+        status: 'side-effects' as const,
+        summaryLine: '1 side effect outside the files you edited.',
+        changesNotChecked: false,
+        partlyChecked: false,
+        canShowCleanLine: false,
+        sideEffects: [{
+          name: 'Side Card',
+          selector: '.side-card',
+          structuralKey: 'k-card',
+          kind: 'rule' as const,
+          reason: 'Unexpected style change',
+          sourceFile: 'src/SideCard.tsx',
+          descendantCount: 2,
+          descendants: []
+        }],
+        askedFor: [],
+        movedAlong: [],
+        externalNotChecked: [],
+        unattributedNotChecked: []
+      };
+
+      const summary = buildBlinkSummaryPayload(result, 'http://localhost:5173/', '2026-12-05T00:00:00.000Z');
+      expect(summary.counts).toEqual({ askedFor: 0, movedAlong: 0, sideEffects: 1, notChecked: 0 });
+      expect(summary.findings[0]).toMatchObject({
+        bucket: 'side-effect',
+        name: 'Side Card',
+        insideCount: 2,
+        sourceFile: 'src/SideCard.tsx'
+      });
+
+      const peek = buildPeekStylesMap(result, [beforeEl], [afterEl]);
+      expect(peek['k-card']).toEqual({
+        'padding-top': { before: '16px', after: '24px' }
+      });
+    });
+
+    it('preserves summaryLine: null for untraced edits alongside lists', () => {
+      const summary = buildBlinkSummaryPayload({
+        status: 'not-checked',
+        summaryLine: null,
+        changesNotChecked: true,
+        partlyChecked: false,
+        canShowCleanLine: false,
+        sideEffects: [],
+        askedFor: [],
+        movedAlong: [],
+        externalNotChecked: [],
+        unattributedNotChecked: []
+      }, 'http://localhost:5173/');
+      expect(summary.summaryLine).toBeNull();
+    });
+  });
+});
+
+describe('startBlinkWatcher request/response flow with mocked bridge', () => {
+  const originalGlobals = {
+    Element: (globalThis as { Element?: unknown }).Element,
+    NodeFilter: (globalThis as { NodeFilter?: unknown }).NodeFilter,
+    DOMRect: (globalThis as { DOMRect?: unknown }).DOMRect
+  };
+
+  afterEach(() => {
+    (globalThis as { Element?: unknown }).Element = originalGlobals.Element;
+    (globalThis as { NodeFilter?: unknown }).NodeFilter = originalGlobals.NodeFilter;
+    (globalThis as { DOMRect?: unknown }).DOMRect = originalGlobals.DOMRect;
+  });
+
+  function installDomHarness(options: { viteSupported?: boolean } = {}) {
+    class MockRect {
+      left: number; top: number; width: number; height: number; right: number; bottom: number;
+      constructor(x = 0, y = 0, w = 0, h = 0) {
+        this.left = x; this.top = y; this.width = w; this.height = h;
+        this.right = x + w; this.bottom = y + h;
+      }
+    }
+    class MockElement {
+      tagName: string;
+      nodeType = 1;
+      namespaceURI = 'http://www.w3.org/1999/xhtml';
+      parentElement: MockElement | null = null;
+      children: MockElement[] = [];
+      childNodes: MockElement[] = [];
+      classList = { [Symbol.iterator]: function* () { yield* []; } } as unknown as DOMTokenList;
+      style = new FakeStyleDeclaration() as unknown as CSSStyleDeclaration;
+      attributes: Record<string, string> = {};
+      ownerDocument: unknown = null;
+      id = '';
+      className = '';
+      textContent = '';
+      private _rect = new MockRect(0, 0, 120, 40);
+      private _computed: FakeStyleDeclaration;
+
+      constructor(tag: string, attrs: Record<string, string> = {}, computed: Record<string, string> = {}, text = '') {
+        this.tagName = tag.toUpperCase();
+        this.attributes = { ...attrs };
+        this.id = attrs.id ?? '';
+        this.textContent = text;
+        this._computed = new FakeStyleDeclaration({
+          display: 'block',
+          color: 'rgb(17, 17, 17)',
+          'background-color': 'rgba(0, 0, 0, 0)',
+          'padding-top': '16px',
+          ...computed
+        });
+      }
+      setComputed(prop: string, val: string) { this._computed.setProperty(prop, val); }
+      getComputed() { return this._computed; }
+      setRect(x: number, y: number, w: number, h: number) { this._rect = new MockRect(x, y, w, h); }
+      getBoundingClientRect() { return this._rect; }
+      getRootNode() { return this.ownerDocument; }
+      matches(sel: string) { return Boolean(this.id && sel === `#${this.id}`); }
+      getAttribute(k: string) { return k in this.attributes ? this.attributes[k]! : null; }
+      hasAttribute(k: string) { return k in this.attributes; }
+      contains(other: MockElement | null): boolean {
+        let cur: MockElement | null = other;
+        while (cur) {
+          if (cur === this) return true;
+          cur = cur.parentElement;
+        }
+        return false;
+      }
+      closest(sel: string): MockElement | null {
+        let cur: MockElement | null = this;
+        while (cur) {
+          if (sel === '[data-luci-ui]' && 'data-luci-ui' in cur.attributes) return cur;
+          if (sel === '[data-luci-feedback]' && 'data-luci-feedback' in cur.attributes) return cur;
+          if (sel === '[aria-hidden="true"]' && cur.attributes['aria-hidden'] === 'true') return cur;
+          if (sel === 'svg' && cur.tagName.toLowerCase() === 'svg') return cur;
+          if (sel === 'style[data-vite-dev-id]' && cur.tagName.toLowerCase() === 'style' && cur.attributes['data-vite-dev-id']) return cur;
+          cur = cur.parentElement;
+        }
+        return null;
+      }
+      appendChild(child: MockElement) {
+        child.parentElement = this;
+        this.children.push(child);
+        this.childNodes.push(child);
+        return child;
+      }
+    }
+
+    (globalThis as { Element?: unknown }).Element = MockElement;
+    (globalThis as { NodeFilter?: unknown }).NodeFilter = { SHOW_ELEMENT: 1 };
+    (globalThis as { DOMRect?: unknown }).DOMRect = MockRect;
+
+    const body = new MockElement('body');
+    body.setRect(0, 0, 1280, 800);
+    const primaryEl = new MockElement('section', { id: 'primary-card', class: 'card', 'aria-label': 'Primary Card' }, { 'background-color': 'rgb(255, 255, 255)' }, 'Primary');
+    primaryEl.className = 'card';
+    primaryEl.classList = { [Symbol.iterator]: function* () { yield* primaryEl.className.split(/\s+/).filter(Boolean); } } as unknown as DOMTokenList;
+    primaryEl.setRect(20, 40, 300, 120);
+    body.appendChild(primaryEl);
+
+    const cardEl = new MockElement('section', { id: 'side-card', class: 'card', 'aria-label': 'Side Card' }, { 'background-color': 'rgb(255, 255, 255)' }, 'Side');
+    cardEl.className = 'card';
+    cardEl.classList = { [Symbol.iterator]: function* () { yield* cardEl.className.split(/\s+/).filter(Boolean); } } as unknown as DOMTokenList;
+    cardEl.setRect(20, 200, 300, 120);
+    body.appendChild(cardEl);
+    if (options.viteSupported !== false) {
+      (cardEl as unknown as Record<string, unknown>).__reactFiber$card = {};
+    }
+
+    const head = new MockElement('head');
+    if (options.viteSupported !== false) {
+      const styleEl = new MockElement('style', { 'data-vite-dev-id': '/src/SideCard.css' });
+      head.appendChild(styleEl);
+    }
+
+    const storage = makeMemoryStorage();
+    const local = makeMemoryStorage();
+    const win: Record<string, unknown> = {
+      innerWidth: 1280,
+      innerHeight: 800,
+      location: { origin: 'http://localhost:5173', href: 'http://localhost:5173/', pathname: '/', search: '' },
+      sessionStorage: storage,
+      localStorage: local,
+      getComputedStyle: (el: MockElement) => el.getComputed(),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      document: null,
+      ...(options.viteSupported !== false
+        ? {
+            __vite_plugin_react_preamble_installed__: true,
+            __REACT_DEVTOOLS_GLOBAL_HOOK__: {}
+          }
+        : {})
+    };
+
+    const doc = {
+      nodeType: 9,
+      defaultView: win,
+      body,
+      head,
+      documentElement: new MockElement('html'),
+      styleSheets: [],
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      querySelector: (sel: string) => {
+        if (options.viteSupported !== false && sel.includes('vite')) {
+          return head.children[0] ?? null;
+        }
+        return null;
+      },
+      querySelectorAll: (sel: string) => {
+        if (sel === 'style[data-vite-dev-id]') {
+          return options.viteSupported !== false ? head.children : [];
+        }
+        if (sel.includes('primary-card')) return [primaryEl];
+        if (sel.includes('side-card')) return [cardEl];
+        return [];
+      },
+      createTreeWalker: (root: MockElement) => {
+        const list: MockElement[] = [];
+        const walk = (n: MockElement) => {
+          for (const c of n.children) {
+            list.push(c);
+            walk(c);
+          }
+        };
+        walk(root);
+        let idx = -1;
+        return {
+          nextNode: () => {
+            idx += 1;
+            return list[idx] ?? null;
+          }
+        };
+      }
+    } as unknown as Document;
+    win.document = doc;
+    body.ownerDocument = doc;
+    primaryEl.ownerDocument = doc;
+    cardEl.ownerDocument = doc;
+    head.ownerDocument = doc;
+    (doc as unknown as { documentElement: MockElement }).documentElement.ownerDocument = doc;
+
+    return { doc, win, body, primaryEl, cardEl, storage };
+  }
+
+  it('reports unsupported status when server reports supported: false', async () => {
+    const { doc } = installDomHarness({ viteSupported: false });
+    const summaries: BlinkSummary[] = [];
+
+    const watcher = startBlinkWatcher({
+      doc,
+      skipSettleWait: true,
+      bridge: {
+        getBlinkContext: async () => ({
+          supported: false,
+          framework: 'next',
+          buildSystem: 'webpack',
+          editTracking: { active: false, agents: [] },
+          serverBaselineAt: 1_000
+        }),
+        postBlinkContext: async () => { throw new Error('should not post context'); },
+        postBlinkSummary: async s => { summaries.push(s); return { ok: true }; }
+      },
+      onUpdate: () => {}
+    });
+
+    const st = await watcher.run();
+    watcher.stop();
+
+    expect(st.supported).toBe(false);
+    expect(st.classification?.summaryLine).toBe(BLINK_TEXT.unsupportedDevServer);
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]!.status).toBe('not-checked');
+  });
+
+  it('sets disconnected: true when luci serve bridge fails', async () => {
+    const { doc } = installDomHarness({ viteSupported: true });
+    const watcher = startBlinkWatcher({
+      doc,
+      skipSettleWait: true,
+      bridge: {
+        getBlinkContext: async () => { throw new Error('ECONNREFUSED'); },
+        postBlinkContext: async () => { throw new Error('ECONNREFUSED'); },
+        postBlinkSummary: async () => { throw new Error('ECONNREFUSED'); }
+      },
+      onUpdate: () => {}
+    });
+
+    const st = await watcher.run();
+    watcher.stop();
+    expect(st.disconnected).toBe(true);
+    expect(st.classification).toBeNull();
+  });
+
+  it('runs GET /blink/context -> edit -> POST /blink/context -> classify -> POST /blink/summary and Keep changes', async () => {
+    const { doc, primaryEl, cardEl, storage } = installDomHarness({ viteSupported: true });
+    const postCtxCalls: BlinkContextPostRequest[] = [];
+    const postSummaryCalls: BlinkSummary[] = [];
+    let getCount = 0;
+
+    const getCtx = (): BlinkContextGetResponse => {
+      getCount += 1;
+      return {
+        supported: true,
+        framework: 'react',
+        buildSystem: 'vite',
+        editTracking: { active: true, agents: ['claude-code'] },
+        serverBaselineAt: 1_000
+      };
+    };
+
+    const bridge = {
+      getBlinkContext: vi.fn(async () => getCtx()),
+      postBlinkContext: vi.fn(async (req: BlinkContextPostRequest): Promise<BlinkContextPostResponse> => {
+        postCtxCalls.push(req);
+        return {
+          editedFiles: ['src/SharedCard.tsx'],
+          externalEditedFiles: [],
+          sharedFileEdited: null,
+          singleComponentStylesheets: [],
+          noRecords: false,
+          guardError: false,
+          editTrackingActive: true
+        };
+      }),
+      postBlinkSummary: vi.fn(async (s: BlinkSummary) => {
+        postSummaryCalls.push(s);
+        return { ok: true };
+      })
+    };
+
+    const watcher = startBlinkWatcher({
+      doc,
+      skipSettleWait: true,
+      projectDir: 'E:/app',
+      getFrameworkDetails: async (el) => ({
+        components: ['SharedCard'],
+        source: { file: 'E:/app/src/SharedCard.tsx', line: 10 },
+        componentFiles: ['E:/app/src/SharedCard.tsx', 'E:/app/src/App.tsx'],
+        reactKey: el.id || null
+      }),
+      getAnnotations: () => ({
+        annotatedSelectors: ['#primary-card'],
+        annotatedName: 'Primary Card'
+      }),
+      bridge,
+      onUpdate: () => {}
+    });
+
+    // 1. Initial baseline settle
+    const initial = await watcher.run();
+    expect(initial.supported).toBe(true);
+    expect(initial.editTrackingActive).toBe(true);
+    expect(initial.storageBytes).toBeGreaterThan(0);
+
+    // 2. Edit occurs in SharedCard -> annotated primaryCard askedFor, unannotated cardEl is side effect
+    primaryEl.attributes.class = 'card featured';
+    primaryEl.className = 'card featured';
+    primaryEl.setComputed('background-color', 'rgb(219, 234, 254)');
+    cardEl.attributes.class = 'card featured';
+    cardEl.className = 'card featured';
+    cardEl.setComputed('background-color', 'rgb(219, 234, 254)');
+
+    const afterEdit = await watcher.run({ force: true });
+    expect(postCtxCalls).toHaveLength(1);
+    expect(postCtxCalls[0]!.ownerFiles).toContain('src/SharedCard.tsx');
+    expect(postCtxCalls[0]!.ownerFiles).toContain('src/App.tsx');
+    expect(postCtxCalls[0]!.loadedStylesheets).toContain('/src/SideCard.css');
+    expect(afterEdit.classification?.status).toBe('side-effects');
+    expect(afterEdit.classification?.askedFor).toHaveLength(1);
+    expect(afterEdit.classification?.sideEffects).toHaveLength(1);
+    const sk = afterEdit.classification!.sideEffects[0]!.structuralKey;
+    expect(afterEdit.peekStylesByKey[sk]).toEqual({
+      'background-color': { before: 'rgb(255, 255, 255)', after: 'rgb(219, 234, 254)' }
+    });
+    expect(postSummaryCalls.at(-1)?.counts.sideEffects).toBe(1);
+
+    // 3. Keep changes resets baseline and posts empty no-change summary
+    const kept = await watcher.keepChanges();
+    expect(kept.classification?.status).toBe('no-change');
+    expect(kept.classification?.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+    expect(postSummaryCalls.at(-1)).toMatchObject({
+      status: 'no-change',
+      summaryLine: BLINK_TEXT.noVisibleChange,
+      counts: { askedFor: 0, movedAlong: 0, sideEffects: 0, notChecked: 0 },
+      findings: []
+    });
+
+    // 4. Reload fallback when sessionStorage carries { lost: true }
+    storage.setItem('luci.blink.rollingBaseline', JSON.stringify({ v: 1, lost: true, route: '/', serverBaselineAt: 1_000 }));
+    const watcher2 = startBlinkWatcher({
+      doc,
+      skipSettleWait: true,
+      bridge,
+      onUpdate: () => {}
+    });
+    const reloaded = await watcher2.run();
+    expect(reloaded.classification?.summaryLine).toBe(BLINK_TEXT.pageReloaded);
+
+    watcher.stop();
+    watcher2.stop();
+  });
+});

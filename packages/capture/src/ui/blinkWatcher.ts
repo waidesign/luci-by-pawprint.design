@@ -1,0 +1,2246 @@
+/**
+ * Blink rolling baseline watcher (v0.9, Milestone 1, Plan §3.1 B–E & §3.6 step 5).
+ *
+ * - Captures settled DOM/CSS baselines (parent-relative rects, declared CSS cascade + `--*`
+ *   custom properties, stylesheet rule provenance, non-default visual styles, markup, own text,
+ *   and class-free structural identity keys) in <= 40 ms chunks measured via `performance.mark`.
+ * - Persists compact pooled baselines (<= 512 KB) in `sessionStorage` with reload fallback.
+ * - Guards against transient settle/non-edit noise (fonts, eager images, short CSS transitions,
+ *   2-frame rAF stability, script `style` animations during settle, CSS animations, 600ms input
+ *   guard, scroll, and >= 2px viewport resize).
+ * - Coordinates with `luci serve` via GET /blink/context, POST /blink/context, and POST /blink/summary.
+ */
+import {
+  BLINK_TEXT,
+  blinkContextToClassifyFields,
+  buildElementIdentityKey,
+  classifyBlinkCollateral,
+  compareStyleMaps,
+  isFlowAlignmentProperty,
+  isNothingStyleValue,
+  matchBaselineElements,
+  normalizeFlowAlignment,
+  normalizeProjectPath,
+  type BlinkAnnotationInput,
+  type BlinkClassificationResult,
+  type BlinkContextGetResponse,
+  type BlinkContextPostRequest,
+  type BlinkContextPostResponse,
+  type BlinkCoverageReason,
+  type BlinkDeclaredProperty,
+  type BlinkElementState,
+  type BlinkRuleMatch,
+  type BlinkSummary,
+  type BlinkSummaryFinding
+} from '@luci-dev/format/capture';
+import {
+  declaredCustomProperties,
+  matchRulesChunked,
+  resolveAuthoredValue,
+  type CascadeMatch,
+  type CascadeState
+} from '../cascade.js';
+import { LUCI_UI_ATTRIBUTE } from '../dom.js';
+import { LUCI_FRAME_NAME } from '../responsive.js';
+import { BLINK_PEEK_ATTR, type StyleChange } from './blinkPeek.js';
+import { stableSelectorFor } from './specWatcher.js';
+
+export const BLINK_ELEMENT_CAP = 5000;
+export const BLINK_ROLLING_BASELINE_KEY = 'luci.blink.rollingBaseline';
+export const BLINK_TAB_BASELINES_KEY = 'luci.blink.tabBaselines';
+export const BLINK_TAB_CHANNEL_NAME = 'luci.blink.tabs';
+export const BLINK_STORAGE_MAX_BYTES = 512 * 1024;
+export const BLINK_MAX_CHUNK_MS = 40;
+export const BLINK_DEFAULT_CHUNK_MS = 35;
+export const BLINK_VIEWPORT_RESET_PX = 2;
+export const BLINK_SETTLE_DEBOUNCE_MS = 250;
+export const BLINK_STYLESHEET_FOLLOWUP_MS = 800;
+export const BLINK_FONTS_CAP_MS = 400;
+export const BLINK_IMG_CAP_MS = 1200;
+export const BLINK_TRANSITION_CAP_MS = 600;
+export const BLINK_RAF_CAP_MS = 1800;
+export const BLINK_INPUT_GUARD_MS = 600;
+export const BLINK_TAB_HEARTBEAT_MS = 10_000;
+export const BLINK_TAB_STALE_MS = 35_000;
+
+export const BLINK_DECLARED_PROPS = [
+  'width',
+  'height',
+  'min-width',
+  'max-width',
+  'min-height',
+  'max-height',
+  'padding-top',
+  'padding-right',
+  'padding-bottom',
+  'padding-left',
+  'margin-top',
+  'margin-right',
+  'margin-bottom',
+  'margin-left',
+  'position',
+  'top',
+  'right',
+  'bottom',
+  'left',
+  'inset',
+  'inset-block',
+  'inset-inline',
+  'transform',
+  'translate',
+  'z-index',
+  'grid-template-columns',
+  'grid-template-rows',
+  'grid-template-areas',
+  'grid-template',
+  'grid',
+  'flex-grow',
+  'flex-shrink',
+  'flex-basis'
+] as const;
+
+export const BLINK_VISUAL_PROPS = [
+  'color',
+  'background-color',
+  'opacity',
+  'box-shadow',
+  'border-top-color',
+  'border-right-color',
+  'border-bottom-color',
+  'border-left-color',
+  'border-top-width',
+  'border-right-width',
+  'border-bottom-width',
+  'border-left-width',
+  'border-top-style',
+  'border-right-style',
+  'border-bottom-style',
+  'border-left-style',
+  'border-top-left-radius',
+  'border-top-right-radius',
+  'border-bottom-right-radius',
+  'border-bottom-left-radius',
+  'font-family',
+  'font-size',
+  'font-weight',
+  'font-style',
+  'line-height',
+  'letter-spacing',
+  'text-align',
+  'gap',
+  'row-gap',
+  'column-gap',
+  'display',
+  'flex-direction',
+  'flex-wrap',
+  'align-items',
+  'justify-content',
+  'visibility'
+] as const;
+
+const PEEK_EXTRA_PROPS = [
+  'padding-top',
+  'padding-right',
+  'padding-bottom',
+  'padding-left',
+  'margin-top',
+  'margin-right',
+  'margin-bottom',
+  'margin-left',
+  'width',
+  'height',
+  'transform',
+  'top',
+  'right',
+  'bottom',
+  'left'
+] as const;
+
+const SKIP_ELEMENT_TAGS = new Set([
+  'html',
+  'head',
+  'body',
+  'script',
+  'style',
+  'link',
+  'meta',
+  'title',
+  'template',
+  'noscript',
+  'base',
+  'slot'
+]);
+
+const INLINE_FORMATTING_TAGS = new Set([
+  'b',
+  'strong',
+  'i',
+  'em',
+  'br',
+  'wbr',
+  'small',
+  'sup',
+  'sub'
+]);
+
+const SVG_INTERNAL_TAGS = new Set([
+  'path',
+  'circle',
+  'rect',
+  'line',
+  'polygon',
+  'polyline',
+  'g',
+  'ellipse',
+  'defs',
+  'use',
+  'tspan',
+  'text'
+]);
+
+const LANDMARK_NAMES: Readonly<Record<string, string>> = {
+  header: 'Header',
+  footer: 'Footer',
+  nav: 'Navigation',
+  main: 'Main',
+  aside: 'Aside'
+};
+
+export interface BlinkFrameworkDetails {
+  components?: string[];
+  componentFiles?: string[];
+  source?: { file: string; line?: number; column?: number };
+  pageSource?: string;
+  reactKey?: string | null;
+}
+
+export interface BlinkAnnotationContext {
+  annotatedSelectors: string[];
+  annotatedName: string;
+}
+
+export interface BlinkBridgeClient {
+  getBlinkContext: () => Promise<BlinkContextGetResponse>;
+  postBlinkContext: (req: BlinkContextPostRequest) => Promise<BlinkContextPostResponse>;
+  postBlinkSummary: (summary: BlinkSummary) => Promise<unknown>;
+}
+
+export interface BlinkStoredBaseline {
+  version: 1;
+  route: string;
+  serverBaselineAt: number;
+  allReadable: boolean;
+  viewport: { width: number; height: number };
+  coverage?: { checked: number; total: number; reason: BlinkCoverageReason };
+  sheetRules: Record<string, string[]>;
+  elements: BlinkElementState[];
+  peekExtra?: Record<string, Record<string, string>>;
+}
+
+export interface BlinkPerfMetrics {
+  totalMs: number;
+  maxChunkMs: number;
+  chunkCount: number;
+}
+
+export interface BlinkWatcherState {
+  classification: BlinkClassificationResult | null;
+  summary: BlinkSummary | null;
+  peekStylesByKey: Record<string, Record<string, StyleChange>>;
+  eligibleCount: number;
+  cap: number;
+  storageBytes: number;
+  serverBaselineAt: number | null;
+  editTrackingActive: boolean;
+  supported: boolean;
+  disconnected: boolean;
+  metrics?: BlinkPerfMetrics;
+}
+
+export interface BlinkWatcherOptions {
+  doc?: Document;
+  bridge: BlinkBridgeClient;
+  /** Project root path from `/health` so absolute `data-vite-dev-id` paths map cleanly. */
+  projectDir?: string;
+  /** Framework resolver (typically `frameworkDetails` from `@luci-dev/feedback`). */
+  getFrameworkDetails?: (el: Element) => Promise<BlinkFrameworkDetails>;
+  /** Current open annotations on this route. */
+  getAnnotations?: () => Promise<BlinkAnnotationContext | null> | BlinkAnnotationContext | null;
+  onUpdate: (state: BlinkWatcherState) => void;
+  elementCap?: number;
+  chunkMs?: number;
+  debounceMs?: number;
+  stylesheetFollowupMs?: number;
+  fontsCapMs?: number;
+  imgCapMs?: number;
+  transitionCapMs?: number;
+  rafCapMs?: number;
+  inputGuardMs?: number;
+  storageKey?: string;
+  now?: () => number;
+  /** Override settle wait in unit tests if needed. */
+  skipSettleWait?: boolean;
+}
+
+export interface BlinkWatcherHandle {
+  run(options?: { force?: boolean }): Promise<BlinkWatcherState>;
+  keepChanges(): Promise<BlinkWatcherState>;
+  getState(): BlinkWatcherState;
+  setAnnotations(ann: BlinkAnnotationContext | null): void;
+  stop(): void;
+}
+
+const nowPerf = (): number =>
+  typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
+
+const delayMs = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
+const round1 = (n: number): number => Math.round(n * 10) / 10;
+
+function markPerf(name: string): void {
+  try {
+    if (typeof performance !== 'undefined' && typeof performance.mark === 'function') {
+      performance.mark(name);
+    }
+  } catch {
+    // ignore unsupported performance.mark
+  }
+}
+
+function measurePerf(name: string, startMark: string, endMark: string): number | null {
+  try {
+    if (typeof performance !== 'undefined' && typeof performance.measure === 'function') {
+      const m = performance.measure(name, startMark, endMark);
+      return m?.duration ?? null;
+    }
+  } catch {
+    // ignore missing marks
+  }
+  return null;
+}
+
+function isLuciElement(el: Element): boolean {
+  if (el.hasAttribute(LUCI_UI_ATTRIBUTE)) return true;
+  if (el.closest(`[${LUCI_UI_ATTRIBUTE}]`)) return true;
+  if (el.tagName.toLowerCase().startsWith('luci-')) return true;
+  if (el.tagName === 'IFRAME' && (el as HTMLIFrameElement).name === LUCI_FRAME_NAME) return true;
+  return false;
+}
+
+function isLuciOrPeekMutation(m: MutationRecord): boolean {
+  const isOurs = (n: Node | null): boolean => {
+    if (!n) return false;
+    const el = n instanceof Element ? n : n.parentElement;
+    if (!el) return false;
+    return isLuciElement(el) || el.hasAttribute(BLINK_PEEK_ATTR) || Boolean(el.closest(`[${BLINK_PEEK_ATTR}]`));
+  };
+  if (isOurs(m.target)) return true;
+  if (m.type === 'childList') {
+    const nodes = [...Array.from(m.addedNodes), ...Array.from(m.removedNodes)];
+    if (nodes.length > 0 && nodes.every(isOurs)) return true;
+  }
+  return false;
+}
+
+function isStylesheetMutationRecord(m: MutationRecord): boolean {
+  const isSheetNode = (n: Node): boolean => {
+    if (!(n instanceof Element)) return false;
+    const tag = n.tagName.toUpperCase();
+    if (tag === 'STYLE') return true;
+    if (tag === 'LINK' && (n.getAttribute('rel') ?? '').toLowerCase().includes('stylesheet')) return true;
+    return false;
+  };
+  if (isSheetNode(m.target)) return true;
+  if (m.target instanceof Element && m.target.closest('style')) return true;
+  for (const n of m.addedNodes) if (isSheetNode(n)) return true;
+  for (const n of m.removedNodes) if (isSheetNode(n)) return true;
+  return false;
+}
+
+function findReactFiber(el: Element): Record<string, unknown> | null {
+  const rec = el as unknown as Record<string, unknown>;
+  for (const k of Object.keys(rec)) {
+    if (k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$')) {
+      const f = rec[k];
+      if (f && typeof f === 'object') return f as Record<string, unknown>;
+    }
+  }
+  return null;
+}
+
+function hasAnyReactFiber(doc: Document): boolean {
+  const root = doc.body;
+  if (!root) return false;
+  if (findReactFiber(root)) return true;
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+  let checked = 0;
+  let cur: Node | null = walker.nextNode();
+  while (cur && checked < 400) {
+    checked += 1;
+    const el = cur as Element;
+    if (!isLuciElement(el) && findReactFiber(el)) return true;
+    cur = walker.nextNode();
+  }
+  return false;
+}
+
+/**
+ * Confirm page-side React + Vite markers per plan §3.1 A (dropping `import.meta.hot`):
+ * - Vite: `<script type="module" src*=".../@vite/client...">` or `<style data-vite-dev-id>`
+ * - React: React fiber presence on the page
+ */
+export function detectPageReactViteMarkers(doc: Document): {
+  hasVite: boolean;
+  hasReact: boolean;
+  supported: boolean;
+} {
+  const hasVite = Boolean(
+    doc.querySelector('script[type="module"][src*="/@vite/client"], style[data-vite-dev-id]')
+  );
+  const hasReact = hasAnyReactFiber(doc);
+  return { hasVite, hasReact, supported: hasVite && hasReact };
+}
+
+/**
+ * Normalize a Vite dev ID, `/@fs/` path, or stylesheet URL into a `/` project-relative path
+ * so browser rule provenance matches server `editedFiles`.
+ */
+export function normalizeBlinkSheetFile(
+  raw: string,
+  options: { origin?: string; projectDir?: string } = {}
+): string {
+  let s = raw.trim().replace(/[?#].*$/, '');
+  if (!s) return '';
+  if (/^https?:\/\//i.test(s)) {
+    try {
+      const u = new URL(s);
+      if (!options.origin || u.origin === options.origin || /^(?:localhost|127\.0\.0\.1|\[::1\])$/i.test(u.hostname)) {
+        s = decodeURIComponent(u.pathname);
+      }
+    } catch {
+      // keep raw
+    }
+  } else {
+    try {
+      s = decodeURIComponent(s);
+    } catch {
+      // keep raw
+    }
+  }
+  if (s.startsWith('/@fs/')) {
+    s = s.slice(4).replace(/^\/([A-Za-z]:)/, '$1');
+  }
+  s = s.replace(/\\/g, '/');
+  if (options.projectDir) {
+    const proj = options.projectDir.replace(/\\/g, '/').replace(/\/+$/, '');
+    if (proj) {
+      const isWin = /^[A-Za-z]:\//.test(proj);
+      const cmpS = isWin ? s.toLowerCase() : s;
+      const cmpProj = isWin ? proj.toLowerCase() : proj;
+      if (cmpS.startsWith(`${cmpProj}/`)) {
+        s = s.slice(proj.length + 1);
+      }
+    }
+  }
+  return normalizeProjectPath(s);
+}
+
+/** Collect loaded stylesheets and HMR URLs as the page sees them for `POST /blink/context`. */
+export function collectViteUrls(
+  doc: Document,
+  options: {
+    sinceTime?: number;
+    observedHmrUrls?: Iterable<string>;
+    performanceEntries?: readonly { name: string; startTime?: number; initiatorType?: string }[];
+  } = {}
+): { loadedStylesheets: string[]; hmrUrls: string[] } {
+  const loadedSet = new Set<string>();
+  const hmrSet = new Set<string>();
+
+  for (const styleEl of Array.from(doc.querySelectorAll('style[data-vite-dev-id]'))) {
+    if (isLuciElement(styleEl)) continue;
+    const id = styleEl.getAttribute('data-vite-dev-id')?.trim();
+    if (id) loadedSet.add(id);
+  }
+  for (const linkEl of Array.from(doc.querySelectorAll('link[rel~="stylesheet"][href]'))) {
+    if (isLuciElement(linkEl)) continue;
+    const href = linkEl.getAttribute('href')?.trim();
+    if (href) loadedSet.add(href);
+  }
+
+  if (options.observedHmrUrls) {
+    for (const u of options.observedHmrUrls) {
+      const trimmed = u.trim();
+      if (trimmed) hmrSet.add(trimmed);
+    }
+  }
+
+  const since = options.sinceTime ?? 0;
+  const perfEntries = options.performanceEntries
+    ?? (typeof performance !== 'undefined' && typeof performance.getEntriesByType === 'function'
+      ? (performance.getEntriesByType('resource') as { name: string; startTime?: number; initiatorType?: string }[])
+      : []);
+
+  const VITE_RESOURCE_RE = /(?:\?t=|[?&]import\b|\/@fs\/|\.(?:css|scss|sass|less|tsx|jsx|ts|js|mjs|mts)(?:[?#]|$))/i;
+  for (const entry of perfEntries) {
+    if (typeof entry.startTime === 'number' && entry.startTime < since) continue;
+    if (!entry.name || !VITE_RESOURCE_RE.test(entry.name)) continue;
+    if (/\/(?:@vite|@react-refresh|node_modules\/\.vite\/deps)\//.test(entry.name)) continue;
+    hmrSet.add(entry.name);
+  }
+
+  return {
+    loadedStylesheets: [...loadedSet],
+    hmrUrls: [...hmrSet]
+  };
+}
+
+/**
+ * Determine whether `el` is an eligible element for Blink rolling baselines (plan §3.1 C).
+ */
+export function isEligibleBlinkElement(
+  el: Element,
+  doc: Document,
+  options: {
+    cs?: CSSStyleDeclaration;
+    rect?: Pick<DOMRect, 'width' | 'height'>;
+    forceInclude?: boolean;
+  } = {}
+): boolean {
+  const tag = el.tagName.toLowerCase();
+  if (SKIP_ELEMENT_TAGS.has(tag)) return false;
+  if (isLuciElement(el)) return false;
+  if (doc.body && el !== doc.body && !doc.body.contains(el)) return false;
+
+  const rect = options.rect ?? el.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return false;
+
+  const cs = options.cs ?? (doc.defaultView ?? window).getComputedStyle(el);
+  if (cs.display === 'none') return false;
+
+  if (options.forceInclude) return true;
+
+  if (el.getAttribute('aria-hidden') === 'true' || el.closest('[aria-hidden="true"]')) {
+    return false;
+  }
+  if (INLINE_FORMATTING_TAGS.has(tag)) return false;
+  if ((el.namespaceURI === 'http://www.w3.org/2000/svg' && tag !== 'svg') || (SVG_INTERNAL_TAGS.has(tag) && Boolean(el.closest('svg')))) {
+    return false;
+  }
+
+  return true;
+}
+
+/**
+ * Apply the element cap (`BLINK_ELEMENT_CAP = 5000` by default): pick in-viewport elements first,
+ * restore DOM order, and report `"the rest are below the fold"` or `"the page is too large"`.
+ */
+export function selectCappedElements<
+  T extends { rect: { left: number; top: number; right: number; bottom: number }; domOrder: number }
+>(
+  items: readonly T[],
+  viewport: { width: number; height: number },
+  cap: number = BLINK_ELEMENT_CAP
+): {
+  selected: T[];
+  totalEligible: number;
+  coverage?: { checked: number; total: number; reason: BlinkCoverageReason };
+} {
+  const totalEligible = items.length;
+  if (totalEligible <= cap) {
+    return { selected: [...items], totalEligible };
+  }
+
+  const inViewport: T[] = [];
+  const outOfViewport: T[] = [];
+  for (const item of items) {
+    const r = item.rect;
+    const visible = r.bottom > 0 && r.top < viewport.height && r.right > 0 && r.left < viewport.width;
+    if (visible) inViewport.push(item);
+    else outOfViewport.push(item);
+  }
+
+  const picked = [...inViewport, ...outOfViewport].slice(0, cap);
+  const pickedSet = new Set(picked);
+  const skipped = items.filter(it => !pickedSet.has(it));
+  const allBelowFold = skipped.every(it => it.rect.top >= viewport.height);
+  const reason: BlinkCoverageReason = allBelowFold ? 'the rest are below the fold' : 'the page is too large';
+
+  picked.sort((a, b) => a.domOrder - b.domOrder);
+  return {
+    selected: picked,
+    totalEligible,
+    coverage: { checked: picked.length, total: totalEligible, reason }
+  };
+}
+
+export interface SettleFilterInput {
+  hasStylesheetMutation: boolean;
+  hasHmrUrls: boolean;
+  lastUserInputAt: number;
+  now: number;
+  inputGuardMs?: number;
+  styleMutatedDuringSettle: boolean;
+  hasActiveCssAnimation: boolean;
+  viewportBefore: { width: number; height: number };
+  viewportAfter: { width: number; height: number };
+  viewportResetPx?: number;
+}
+
+/** Pure stay-quiet / viewport-reset decision from settle and user-input signals (plan §3.1 E). */
+export function evaluateSettleFilter(signals: SettleFilterInput): {
+  action: 'reset-quiet' | 'stay-quiet' | 'proceed';
+  reason?: string;
+} {
+  const resetPx = signals.viewportResetPx ?? BLINK_VIEWPORT_RESET_PX;
+  if (
+    Math.abs(signals.viewportAfter.width - signals.viewportBefore.width) >= resetPx
+    || Math.abs(signals.viewportAfter.height - signals.viewportBefore.height) >= resetPx
+  ) {
+    return { action: 'reset-quiet', reason: 'viewport-resized' };
+  }
+
+  const guardMs = signals.inputGuardMs ?? BLINK_INPUT_GUARD_MS;
+  if (!signals.hasStylesheetMutation && !signals.hasHmrUrls) {
+    if (signals.now - signals.lastUserInputAt < guardMs) {
+      return { action: 'stay-quiet', reason: 'user-input-guard' };
+    }
+    if (signals.styleMutatedDuringSettle) {
+      return { action: 'stay-quiet', reason: 'style-attribute-animated' };
+    }
+    if (signals.hasActiveCssAnimation) {
+      return { action: 'stay-quiet', reason: 'css-animation-active' };
+    }
+  }
+
+  return { action: 'proceed' };
+}
+
+/** Compute oldest active tab baseline across peers on the same origin. Always picks the older time when in doubt. */
+export function computeOldestTabBaselineAt(
+  entries: Readonly<Record<string, { baselineAt: number; lastSeenAt: number }>>,
+  selfBaselineAt: number,
+  now: number,
+  staleMs: number = BLINK_TAB_STALE_MS
+): number {
+  let oldest = selfBaselineAt;
+  for (const entry of Object.values(entries)) {
+    if (!entry || typeof entry.baselineAt !== 'number' || typeof entry.lastSeenAt !== 'number') continue;
+    if (now - entry.lastSeenAt > staleMs) continue;
+    if (entry.baselineAt < oldest) oldest = entry.baselineAt;
+  }
+  return oldest;
+}
+
+function utf8ByteLength(str: string): number {
+  if (typeof TextEncoder !== 'undefined') {
+    return new TextEncoder().encode(str).length;
+  }
+  return str.length;
+}
+
+interface PackedPayload {
+  v: 1;
+  lost?: boolean;
+  route: string;
+  serverBaselineAt: number;
+  allReadable?: boolean;
+  viewport?: { width: number; height: number };
+  coverage?: { checked: number; total: number; reason: BlinkCoverageReason };
+  strings?: string[];
+  sheetRules?: Record<string, number[]>;
+  stylePool?: Record<string, string>[];
+  peekPool?: Record<string, string>[];
+  elements?: unknown[];
+}
+
+function internString(list: string[], map: Map<string, number>, val: string): number {
+  const hit = map.get(val);
+  if (hit !== undefined) return hit;
+  const idx = list.length;
+  list.push(val);
+  map.set(val, idx);
+  return idx;
+}
+
+function internStyleObj(
+  pool: Record<string, string>[],
+  poolMap: Map<string, number>,
+  obj: Readonly<Record<string, string>>
+): number {
+  const keys = Object.keys(obj).sort();
+  if (keys.length === 0) return -1;
+  const sorted: Record<string, string> = {};
+  for (const k of keys) sorted[k] = obj[k]!;
+  const sig = JSON.stringify(sorted);
+  const hit = poolMap.get(sig);
+  if (hit !== undefined) return hit;
+  const idx = pool.length;
+  pool.push(sorted);
+  poolMap.set(sig, idx);
+  return idx;
+}
+
+/** Pack a rolling baseline compactly for `sessionStorage` (rule lists once per sheet, pooled styles/paths, <= 512 KB). */
+export function packRollingBaseline(
+  baseline: BlinkStoredBaseline,
+  maxBytes: number = BLINK_STORAGE_MAX_BYTES
+): { json: string; bytes: number; withinLimit: boolean } {
+  const strings: string[] = [];
+  const strMap = new Map<string, number>();
+  const sIdx = (v: string) => internString(strings, strMap, v);
+
+  const stylePool: Record<string, string>[] = [];
+  const stylePoolMap = new Map<string, number>();
+  const peekPool: Record<string, string>[] = [];
+  const peekPoolMap = new Map<string, number>();
+
+  const packedSheetRules: Record<string, number[]> = {};
+  for (const [sheet, rules] of Object.entries(baseline.sheetRules)) {
+    packedSheetRules[String(sIdx(sheet))] = rules.map(r => sIdx(r));
+  }
+
+  const elements = baseline.elements.map(el => {
+    const packedDecl: Record<string, [number, number?, number?, number?, number?]> = {};
+    for (const [prop, d] of Object.entries(el.declared)) {
+      if (d.unreadable) {
+        packedDecl[String(sIdx(prop))] = [1];
+      } else {
+        const valId = sIdx(d.value);
+        if (d.rule) {
+          packedDecl[String(sIdx(prop))] = [0, valId, sIdx(d.rule.sheetFile), sIdx(d.rule.ruleText), d.inline ? 1 : 0];
+        } else if (d.inline) {
+          packedDecl[String(sIdx(prop))] = [0, valId, -1, -1, 1];
+        } else {
+          packedDecl[String(sIdx(prop))] = [0, valId];
+        }
+      }
+    }
+    const attrs: Record<string, number> = {};
+    for (const [k, v] of Object.entries(el.attributes)) attrs[k] = sIdx(v);
+    const peekMap = baseline.peekExtra?.[el.structuralKey];
+    const peekId = peekMap ? internStyleObj(peekPool, peekPoolMap, peekMap) : -1;
+
+    return [
+      el.structuralKey,
+      el.parentKey,
+      el.name,
+      el.component ?? '',
+      el.selector,
+      el.sourceFile ? sIdx(el.sourceFile) : -1,
+      el.sourceLine ?? -1,
+      el.ownerFiles.map(sIdx),
+      (el.componentStylesheets ?? []).map(sIdx),
+      [round1(el.rect.left), round1(el.rect.top), round1(el.rect.width), round1(el.rect.height)],
+      el.containerId ?? '',
+      el.inFlexOrGrid ? 1 : 0,
+      el.domOrder,
+      packedDecl,
+      internStyleObj(stylePool, stylePoolMap, el.styles),
+      el.classes.map(sIdx),
+      attrs,
+      el.inlineStyle ?? '',
+      el.hasRuntimeStyleMutation ? 1 : 0,
+      el.ownText,
+      el.textFingerprint ?? '',
+      (el.matchedRules ?? []).map(r => [sIdx(r.sheetFile), sIdx(r.ruleText)]),
+      el.animatedQuiet ? 1 : 0,
+      peekId
+    ];
+  });
+
+  const payload: PackedPayload = {
+    v: 1,
+    route: baseline.route,
+    serverBaselineAt: baseline.serverBaselineAt,
+    allReadable: baseline.allReadable,
+    viewport: baseline.viewport,
+    ...(baseline.coverage ? { coverage: baseline.coverage } : {}),
+    strings,
+    sheetRules: packedSheetRules,
+    stylePool,
+    peekPool,
+    elements
+  };
+
+  const json = JSON.stringify(payload);
+  const bytes = utf8ByteLength(json);
+  return { json, bytes, withinLimit: bytes <= maxBytes };
+}
+
+/** Unpack a `sessionStorage` baseline entry; returns `{ lost: true }` when reload lost it. */
+export function unpackRollingBaseline(
+  json: string,
+  expectedRoute?: string
+): BlinkStoredBaseline | { lost: true; route: string; serverBaselineAt: number } | null {
+  try {
+    const parsed = JSON.parse(json) as PackedPayload;
+    if (!parsed || parsed.v !== 1) return null;
+    if (expectedRoute !== undefined && parsed.route !== expectedRoute) return null;
+    if (parsed.lost) {
+      return { lost: true, route: parsed.route, serverBaselineAt: parsed.serverBaselineAt };
+    }
+    const strings = parsed.strings ?? [];
+    const strAt = (idx: number): string => (idx >= 0 && idx < strings.length ? strings[idx]! : '');
+
+    const sheetRules: Record<string, string[]> = {};
+    for (const [k, idxs] of Object.entries(parsed.sheetRules ?? {})) {
+      const sheet = strAt(Number(k));
+      if (sheet) sheetRules[sheet] = idxs.map(strAt);
+    }
+
+    const stylePool = parsed.stylePool ?? [];
+    const peekPool = parsed.peekPool ?? [];
+    const peekExtra: Record<string, Record<string, string>> = {};
+    const allReadable = parsed.allReadable !== false;
+
+    const elements: BlinkElementState[] = (parsed.elements ?? []).map(raw => {
+      const t = raw as [
+        string, string, string, string, string, number, number, number[], number[],
+        [number, number, number, number], string, number, number,
+        Record<string, [number, number?, number?, number?, number?]>,
+        number, number[], Record<string, number>, string, number, string, string,
+        [number, number][], number, number
+      ];
+      const declared: Record<string, BlinkDeclaredProperty> = {};
+      for (const [propIdxStr, dv] of Object.entries(t[13] ?? {})) {
+        const prop = strAt(Number(propIdxStr));
+        if (!prop) continue;
+        if (dv[0] === 1) {
+          declared[prop] = { value: '', unreadable: true };
+        } else {
+          const entry: BlinkDeclaredProperty = { value: strAt(dv[1] ?? -1) };
+          if (typeof dv[2] === 'number' && dv[2] >= 0) {
+            entry.rule = { sheetFile: strAt(dv[2]), ruleText: strAt(dv[3] ?? -1) };
+          }
+          if (dv[4] === 1) entry.inline = true;
+          declared[prop] = entry;
+        }
+      }
+      if (!allReadable) {
+        for (const prop of BLINK_DECLARED_PROPS) {
+          if (!declared[prop]) declared[prop] = { value: '', unreadable: true };
+        }
+      }
+
+      const attributes: Record<string, string> = {};
+      for (const [k, vIdx] of Object.entries(t[16] ?? {})) attributes[k] = strAt(vIdx);
+
+      const styleIdx = t[14];
+      const styles = styleIdx >= 0 && styleIdx < stylePool.length ? { ...stylePool[styleIdx]! } : {};
+      const peekIdx = t[23];
+      if (peekIdx >= 0 && peekIdx < peekPool.length) {
+        peekExtra[t[0]] = { ...peekPool[peekIdx]! };
+      }
+
+      const matchedRules: BlinkRuleMatch[] = (t[21] ?? []).map(([sf, rt]) => ({
+        sheetFile: strAt(sf),
+        ruleText: strAt(rt)
+      }));
+
+      return {
+        structuralKey: t[0],
+        parentKey: t[1],
+        name: t[2],
+        ...(t[3] ? { component: t[3] } : {}),
+        selector: t[4],
+        sourceFile: t[5] >= 0 ? strAt(t[5]) : null,
+        sourceLine: t[6] >= 0 ? t[6] : null,
+        ownerFiles: (t[7] ?? []).map(strAt).filter(Boolean),
+        componentStylesheets: (t[8] ?? []).map(strAt).filter(Boolean),
+        rect: { left: t[9][0], top: t[9][1], width: t[9][2], height: t[9][3] },
+        ...(t[10] ? { containerId: t[10] } : {}),
+        ...(t[11] === 1 ? { inFlexOrGrid: true } : {}),
+        domOrder: t[12],
+        declared,
+        styles,
+        classes: (t[15] ?? []).map(strAt).filter(Boolean),
+        attributes,
+        ...(t[17] ? { inlineStyle: t[17] } : {}),
+        ...(t[18] === 1 ? { hasRuntimeStyleMutation: true } : {}),
+        ownText: t[19],
+        ...(t[20] ? { textFingerprint: t[20] } : {}),
+        ...(matchedRules.length ? { matchedRules } : {}),
+        ...(t[22] === 1 ? { animatedQuiet: true } : {})
+      };
+    });
+
+    return {
+      version: 1,
+      route: parsed.route,
+      serverBaselineAt: parsed.serverBaselineAt,
+      allReadable,
+      viewport: parsed.viewport ?? { width: 0, height: 0 },
+      ...(parsed.coverage ? { coverage: parsed.coverage } : {}),
+      sheetRules,
+      elements,
+      peekExtra
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Build the `POST /blink/summary` payload (capped at 20 findings, `summaryLine` string or null). */
+export function buildBlinkSummaryPayload(
+  result: BlinkClassificationResult,
+  pageUrl: string,
+  updatedAt: string = new Date().toISOString()
+): BlinkSummary {
+  const findings: BlinkSummaryFinding[] = [];
+  const pushFinding = (f: BlinkSummaryFinding) => {
+    if (findings.length < 20) findings.push(f);
+  };
+
+  for (const se of result.sideEffects) {
+    pushFinding({
+      bucket: 'side-effect',
+      name: se.name,
+      selector: se.selector,
+      sourceFile: se.sourceFile ?? null,
+      reason: se.reason,
+      insideCount: se.descendantCount
+    });
+  }
+  for (const af of result.askedFor) {
+    pushFinding({
+      bucket: 'asked-for',
+      name: af.name,
+      selector: af.selector,
+      sourceFile: af.sourceFile ?? null,
+      reason: 'Asked for',
+      insideCount: 0
+    });
+  }
+  for (const ma of result.movedAlong) {
+    pushFinding({
+      bucket: 'moved-along',
+      name: ma.name,
+      selector: ma.selector,
+      sourceFile: null,
+      reason: ma.reason,
+      insideCount: 0
+    });
+  }
+  for (const grp of result.externalNotChecked) {
+    for (const item of grp.items) {
+      pushFinding({
+        bucket: 'not-checked',
+        name: item.name,
+        selector: item.selector,
+        sourceFile: item.externalFile ?? null,
+        reason: grp.message,
+        insideCount: 0
+      });
+    }
+  }
+  for (const item of result.unattributedNotChecked) {
+    pushFinding({
+      bucket: 'not-checked',
+      name: item.name,
+      selector: item.selector,
+      sourceFile: null,
+      reason: result.unattributedMessage ?? BLINK_TEXT.unattributedNotChecked(1),
+      insideCount: 0
+    });
+  }
+
+  const notChecked =
+    result.unattributedNotChecked.length
+    + result.externalNotChecked.reduce((sum, g) => sum + g.count, 0);
+
+  return {
+    version: 1,
+    updatedAt,
+    pageUrl,
+    status: result.status,
+    summaryLine: result.summaryLine && result.summaryLine.trim().length > 0 ? result.summaryLine : null,
+    counts: {
+      askedFor: result.askedFor.length,
+      movedAlong: result.movedAlong.length,
+      sideEffects: result.sideEffects.length,
+      notChecked
+    },
+    findings
+  };
+}
+
+/** Build per-row computed before/after style maps for `Blink before/after` peek. */
+export function buildPeekStylesMap(
+  result: BlinkClassificationResult,
+  beforeEls: readonly BlinkElementState[],
+  afterEls: readonly BlinkElementState[],
+  beforeExtra?: Readonly<Record<string, Record<string, string>>>,
+  afterExtra?: Readonly<Record<string, Record<string, string>>>
+): Record<string, Record<string, StyleChange>> {
+  const beforeByKey = new Map(beforeEls.map(e => [e.structuralKey, e]));
+  const afterByKey = new Map(afterEls.map(e => [e.structuralKey, e]));
+  const keys = [
+    ...result.sideEffects.map(s => s.structuralKey),
+    ...result.askedFor.map(a => a.structuralKey),
+    ...result.movedAlong.map(m => m.structuralKey)
+  ];
+  const out: Record<string, Record<string, StyleChange>> = {};
+  for (const key of keys) {
+    const b = beforeByKey.get(key);
+    const a = afterByKey.get(key);
+    if (!b || !a) continue;
+    const mergedBefore = { ...b.styles, ...(beforeExtra?.[key] ?? {}) };
+    const mergedAfter = { ...a.styles, ...(afterExtra?.[key] ?? {}) };
+    const diffs = compareStyleMaps(mergedBefore, mergedAfter);
+    if (diffs.length > 0) {
+      const map: Record<string, StyleChange> = {};
+      for (const d of diffs) {
+        if (d.before || d.after) {
+          map[d.property] = { before: d.before || 'initial', after: d.after || 'initial' };
+        }
+      }
+      if (Object.keys(map).length > 0) out[key] = map;
+    }
+  }
+  return out;
+}
+
+function readOwnText(el: Element): string {
+  let text = '';
+  for (const child of Array.from(el.childNodes)) {
+    if (child.nodeType === 3) text += ` ${child.textContent ?? ''}`;
+  }
+  return text.replace(/\s+/g, ' ').trim().slice(0, 200);
+}
+
+function readElementDisplayName(el: Element, component: string | undefined, isComponentRoot: boolean): string {
+  const dataComp = el.getAttribute('data-component')?.trim();
+  if (dataComp) return dataComp;
+  if (isComponentRoot && component) return component;
+  const ariaLabel = el.getAttribute('aria-label')?.trim();
+  if (ariaLabel) return ariaLabel;
+  const labelledBy = el.getAttribute('aria-labelledby');
+  if (labelledBy && el.ownerDocument) {
+    const labelText = labelledBy
+      .split(/\s+/)
+      .map(id => el.ownerDocument.getElementById(id)?.textContent?.trim() ?? '')
+      .filter(Boolean)
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .slice(0, 40);
+    if (labelText) return labelText;
+  }
+  const tag = el.tagName.toLowerCase();
+  if (LANDMARK_NAMES[tag]) return LANDMARK_NAMES[tag]!;
+  const own = readOwnText(el);
+  if (own) return own.slice(0, 40);
+  const heading = el.querySelector('h1, h2, h3, h4, h5, h6');
+  const hText = (heading?.textContent ?? '').replace(/\s+/g, ' ').trim();
+  if (hText) return hText.slice(0, 40);
+  return component || tag;
+}
+
+function fallbackReactFiberDetails(
+  el: Element,
+  typeCache: WeakMap<object, { name: string; file?: string }>
+): BlinkFrameworkDetails {
+  const fiber = findReactFiber(el);
+  if (!fiber) return {};
+  const reactKey = fiber['key'] !== undefined && fiber['key'] !== null ? String(fiber['key']) : null;
+  const chain: Record<string, unknown>[] = [];
+  const seen = new Set<unknown>();
+  let cur: unknown = fiber;
+  while (cur && typeof cur === 'object' && !seen.has(cur) && chain.length < 40) {
+    seen.add(cur);
+    chain.push(cur as Record<string, unknown>);
+    const rec = cur as Record<string, unknown>;
+    cur = rec['_debugOwner'] ?? rec['return'];
+  }
+
+  const components: string[] = [];
+  const files: string[] = [];
+  let source: { file: string; line?: number } | undefined;
+
+  const readSourceFromFiber = (f: Record<string, unknown>): { file: string; line?: number } | undefined => {
+    const dbg = f['_debugSource'] as { fileName?: string; lineNumber?: number } | undefined;
+    if (dbg?.fileName) return { file: dbg.fileName, ...(typeof dbg.lineNumber === 'number' ? { line: dbg.lineNumber } : {}) };
+    return undefined;
+  };
+
+  source = readSourceFromFiber(fiber);
+
+  for (let i = 1; i < chain.length; i++) {
+    const f = chain[i]!;
+    const t = f['type'] as { displayName?: string; name?: string } | string | undefined;
+    if (typeof t !== 'function' && (typeof t !== 'object' || t === null)) continue;
+    const cached = typeCache.get(t);
+    if (cached) {
+      components.unshift(cached.name);
+      if (cached.file && !files.includes(cached.file)) files.push(cached.file);
+      continue;
+    }
+    const name = t.displayName || t.name;
+    if (!name || !/^[A-Z_$]/.test(name)) continue;
+    const childSrc = readSourceFromFiber(chain[i - 1]!);
+    if (childSrc?.file) {
+      typeCache.set(t, { name, file: childSrc.file });
+      if (!files.includes(childSrc.file)) files.push(childSrc.file);
+    }
+    components.unshift(name);
+  }
+
+  return {
+    ...(components.length ? { components } : {}),
+    ...(files.length ? { componentFiles: files } : {}),
+    ...(source ? { source } : {}),
+    reactKey
+  };
+}
+
+function nearestComponentFiber(el: Element): { fiber: Record<string, unknown>; reactKey: string | null } | null {
+  let cur = findReactFiber(el);
+  let steps = 0;
+  while (cur && steps++ < 12) {
+    const t = cur['type'] as { displayName?: string; name?: string } | string | undefined;
+    if (typeof t === 'function' || (typeof t === 'object' && t !== null)) {
+      const name = t.displayName || t.name;
+      if (name && /^[A-Z_$]/.test(name)) {
+        const k = cur['key'];
+        return { fiber: cur, reactKey: k !== undefined && k !== null ? String(k) : null };
+      }
+    }
+    cur = (cur['return'] as Record<string, unknown> | null) ?? null;
+  }
+  return null;
+}
+
+/** Start the Blink rolling baseline watcher (v0.9, Milestone 1). */
+export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHandle {
+  const doc = options.doc ?? document;
+  const win = doc.defaultView ?? window;
+  const chunkMs = Math.min(BLINK_MAX_CHUNK_MS, Math.max(1, options.chunkMs ?? BLINK_DEFAULT_CHUNK_MS));
+  const cap = options.elementCap ?? BLINK_ELEMENT_CAP;
+  const debounceMs = options.debounceMs ?? BLINK_SETTLE_DEBOUNCE_MS;
+  const followupMs = options.stylesheetFollowupMs ?? BLINK_STYLESHEET_FOLLOWUP_MS;
+  const fontsCapMs = options.fontsCapMs ?? BLINK_FONTS_CAP_MS;
+  const imgCapMs = options.imgCapMs ?? BLINK_IMG_CAP_MS;
+  const transitionCapMs = options.transitionCapMs ?? BLINK_TRANSITION_CAP_MS;
+  const rafCapMs = options.rafCapMs ?? BLINK_RAF_CAP_MS;
+  const inputGuardMs = options.inputGuardMs ?? BLINK_INPUT_GUARD_MS;
+  const storageKey = options.storageKey ?? BLINK_ROLLING_BASELINE_KEY;
+  const nowClock = options.now ?? Date.now;
+  const origin = (() => {
+    try { return win.location.origin; } catch { return ''; }
+  })();
+  const route = (() => {
+    try { return win.location.pathname; } catch { return '/'; }
+  })();
+  const pageUrl = (() => {
+    try { return win.location.href; } catch { return 'http://localhost/'; }
+  })();
+
+  const fallbackTypeCache = new WeakMap<object, { name: string; file?: string }>();
+  const getDetails = options.getFrameworkDetails
+    ?? ((el: Element) => Promise.resolve(fallbackReactFiberDetails(el, fallbackTypeCache)));
+
+  const liveIdMap = new WeakMap<Element, string>();
+  let liveIdSeq = 0;
+  const liveIdFor = (el: Element): string => {
+    let id = liveIdMap.get(el);
+    if (!id) {
+      liveIdSeq += 1;
+      id = `n${liveIdSeq}`;
+      liveIdMap.set(el, id);
+    }
+    return id;
+  };
+
+  const tabId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `tab-${Math.random().toString(36).slice(2)}-${Date.now()}`;
+
+  let currentBaseline: BlinkStoredBaseline | null = null;
+  let baselineCapturedPerfTime = 0;
+  let serverBaselineAt: number | null = null;
+  let editTrackingActive = false;
+  let serverSupported = true;
+  let currentAnnotation: BlinkAnnotationContext | null = null;
+  let stopped = false;
+  let running = false;
+  let rerunPending = false;
+  let lastUserInputAt = 0;
+  let lastFocusAt = 0;
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let followupTimer: ReturnType<typeof setTimeout> | null = null;
+  let sawStylesheetInBatch = false;
+  let inSettleWindow = false;
+  let styleAnimatedInSettle = new WeakSet<Element>();
+  let runtimeStyleEls = new WeakSet<Element>();
+  const styleMutationCounts = new WeakMap<Element, number>();
+  const observedHmrUrls = new Set<string>();
+  const peerBaselines = new Map<string, { baselineAt: number; lastSeenAt: number }>();
+
+  let state: BlinkWatcherState = {
+    classification: null,
+    summary: null,
+    peekStylesByKey: {},
+    eligibleCount: 0,
+    cap,
+    storageBytes: 0,
+    serverBaselineAt: null,
+    editTrackingActive: false,
+    supported: true,
+    disconnected: false
+  };
+
+  const emitState = (next: BlinkWatcherState) => {
+    state = next;
+    if (!stopped) options.onUpdate(state);
+  };
+
+  // ---- Cross-tab oldestTabBaselineAt tracking -----------------------------------------------
+  let channel: BroadcastChannel | null = null;
+  const readStorageTabs = (): Record<string, { baselineAt: number; lastSeenAt: number }> => {
+    try {
+      const raw = win.localStorage?.getItem(BLINK_TAB_BASELINES_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  };
+  const writeStorageTab = (removeSelf = false) => {
+    try {
+      const map = readStorageTabs();
+      const now = nowClock();
+      for (const [id, entry] of Object.entries(map)) {
+        if (!entry || now - entry.lastSeenAt > BLINK_TAB_STALE_MS) delete map[id];
+      }
+      if (removeSelf) {
+        delete map[tabId];
+      } else if (serverBaselineAt !== null) {
+        map[tabId] = { baselineAt: serverBaselineAt, lastSeenAt: now };
+      }
+      win.localStorage?.setItem(BLINK_TAB_BASELINES_KEY, JSON.stringify(map));
+    } catch {
+      // ignore sandboxed storage
+    }
+  };
+  const broadcastTab = (kind: 'heartbeat' | 'bye') => {
+    if (!channel || serverBaselineAt === null) return;
+    try {
+      channel.postMessage({ kind, tabId, baselineAt: serverBaselineAt, at: nowClock() });
+    } catch {
+      // ignore closed channel
+    }
+  };
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      channel = new BroadcastChannel(BLINK_TAB_CHANNEL_NAME);
+      channel.onmessage = (ev: MessageEvent) => {
+        const msg = ev.data as { kind?: string; tabId?: string; baselineAt?: number; at?: number } | null;
+        if (!msg || typeof msg.tabId !== 'string' || msg.tabId === tabId) return;
+        if (msg.kind === 'bye') {
+          peerBaselines.delete(msg.tabId);
+        } else if (typeof msg.baselineAt === 'number') {
+          peerBaselines.set(msg.tabId, { baselineAt: msg.baselineAt, lastSeenAt: nowClock() });
+        }
+      };
+    } catch {
+      channel = null;
+    }
+  }
+  const heartbeatInterval = setInterval(() => {
+    if (stopped || serverBaselineAt === null) return;
+    writeStorageTab(false);
+    broadcastTab('heartbeat');
+  }, BLINK_TAB_HEARTBEAT_MS);
+
+  const getOldestTabBaselineAt = (selfAt: number): number => {
+    const merged: Record<string, { baselineAt: number; lastSeenAt: number }> = { ...readStorageTabs() };
+    for (const [id, entry] of peerBaselines.entries()) {
+      const cur = merged[id];
+      if (!cur || entry.baselineAt < cur.baselineAt) {
+        merged[id] = entry;
+      }
+    }
+    return computeOldestTabBaselineAt(merged, selfAt, nowClock());
+  };
+
+  // ---- sessionStorage persistence -----------------------------------------------------------
+  const saveBaselineToStorage = (baseline: BlinkStoredBaseline): number => {
+    const packed = packRollingBaseline(baseline);
+    try {
+      if (packed.withinLimit) {
+        win.sessionStorage?.setItem(storageKey, packed.json);
+      } else {
+        win.sessionStorage?.setItem(storageKey, JSON.stringify({
+          v: 1,
+          lost: true,
+          route: baseline.route,
+          serverBaselineAt: baseline.serverBaselineAt
+        }));
+      }
+    } catch {
+      try {
+        win.sessionStorage?.setItem(storageKey, JSON.stringify({
+          v: 1,
+          lost: true,
+          route: baseline.route,
+          serverBaselineAt: baseline.serverBaselineAt
+        }));
+      } catch {
+        // sessionStorage completely unavailable
+      }
+    }
+    return packed.bytes;
+  };
+
+  // ---- Settle pipeline (plan §3.1 E) --------------------------------------------------------
+  const waitForSettle = async (): Promise<void> => {
+    if (options.skipSettleWait || stopped) return;
+    if (doc.readyState !== 'complete') {
+      await new Promise<void>(resolve => {
+        const done = () => { win.removeEventListener('load', done); resolve(); };
+        win.addEventListener('load', done, { once: true });
+        setTimeout(done, 2000);
+      });
+    }
+    if (stopped) return;
+
+    inSettleWindow = true;
+    try {
+      // 1. fonts.ready (400ms cap)
+      if (doc.fonts?.ready) {
+        await Promise.race([doc.fonts.ready.catch(() => undefined), delayMs(fontsCapMs)]);
+      }
+      if (stopped) return;
+
+      // 2. Eager visible <img> elements (1200ms cap)
+      const vh = win.innerHeight || 800;
+      const vw = win.innerWidth || 1280;
+      const eagerImgs = Array.from(doc.querySelectorAll('img')).filter(img => {
+        if (img.loading === 'lazy' || img.complete) return false;
+        const r = img.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw;
+      });
+      if (eagerImgs.length > 0) {
+        await Promise.race([
+          Promise.all(eagerImgs.map(img => new Promise<void>(res => {
+            if (img.complete) { res(); return; }
+            img.addEventListener('load', () => res(), { once: true });
+            img.addEventListener('error', () => res(), { once: true });
+          }))),
+          delayMs(imgCapMs)
+        ]);
+      }
+      if (stopped) return;
+
+      // 3. Short CSSTransition (<= 600ms)
+      if (typeof doc.getAnimations === 'function') {
+        const transitions = doc.getAnimations().filter(a => {
+          const isTrans = 'transitionProperty' in a;
+          if (!isTrans) return false;
+          const timing = a.effect?.getComputedTiming?.();
+          const end = typeof timing?.endTime === 'number' ? timing.endTime : 0;
+          const cur = typeof a.currentTime === 'number' ? a.currentTime : 0;
+          return end - cur <= transitionCapMs;
+        });
+        if (transitions.length > 0) {
+          await Promise.race([
+            Promise.all(transitions.map(a => a.finished.catch(() => undefined))),
+            delayMs(transitionCapMs)
+          ]);
+        }
+      }
+      if (stopped) return;
+
+      // 4. 2-frame rAF (< 1px stability, 1800ms cap)
+      if (typeof win.requestAnimationFrame === 'function') {
+        const rafDeadline = nowPerf() + rafCapMs;
+        const probeEl = doc.body?.firstElementChild ?? doc.body;
+        let prevRect = probeEl?.getBoundingClientRect();
+        let stableFrames = 0;
+        while (!stopped && nowPerf() < rafDeadline && stableFrames < 2) {
+          await new Promise<void>(res => win.requestAnimationFrame(() => res()));
+          const curRect = probeEl?.getBoundingClientRect();
+          if (prevRect && curRect
+            && Math.abs(curRect.left - prevRect.left) < 1
+            && Math.abs(curRect.top - prevRect.top) < 1
+            && Math.abs(curRect.width - prevRect.width) < 1
+            && Math.abs(curRect.height - prevRect.height) < 1) {
+            stableFrames += 1;
+          } else {
+            stableFrames = 0;
+          }
+          prevRect = curRect;
+        }
+      }
+      observer?.takeRecords();
+    } finally {
+      inSettleWindow = false;
+    }
+  };
+
+  // ---- Chunked snapshot capture (<= 40ms chunks, rect reads batched before getComputedStyle) -
+  const captureSnapshot = async (lockedKeys?: ReadonlySet<string>): Promise<{
+    baseline: BlinkStoredBaseline;
+    eligibleCount: number;
+    metrics: BlinkPerfMetrics;
+  }> => {
+    const startTotal = nowPerf();
+    markPerf('luci:blink:start');
+    let chunkCount = 0;
+    let maxChunkMs = 0;
+    const recordChunk = (t0: number) => {
+      const dur = nowPerf() - t0;
+      chunkCount += 1;
+      if (dur > maxChunkMs) maxChunkMs = dur;
+      markPerf(`luci:blink:chunk:${chunkCount}`);
+    };
+    const yieldChunk = async (chunkStartRef: { t: number }) => {
+      if (nowPerf() - chunkStartRef.t >= chunkMs) {
+        recordChunk(chunkStartRef.t);
+        await delayMs(0);
+        chunkStartRef.t = nowPerf();
+      }
+    };
+
+    const vw = win.innerWidth || 1280;
+    const vh = win.innerHeight || 800;
+    const body = doc.body;
+    const rawEls: Element[] = [];
+    if (body) {
+      const walker = doc.createTreeWalker(body, NodeFilter.SHOW_ELEMENT);
+      let node: Node | null = walker.nextNode();
+      while (node) {
+        const el = node as Element;
+        if (!SKIP_ELEMENT_TAGS.has(el.tagName.toLowerCase()) && !isLuciElement(el)) {
+          rawEls.push(el);
+        }
+        node = walker.nextNode();
+      }
+    }
+
+    // Pass 1: Batch ALL getBoundingClientRect() reads BEFORE any getComputedStyle() call
+    const chunkRef = { t: nowPerf() };
+    const bodyRect = body ? body.getBoundingClientRect() : new DOMRect(0, 0, vw, vh);
+    const rectMap = new Map<Element, DOMRect>();
+    for (const el of rawEls) {
+      await yieldChunk(chunkRef);
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        rectMap.set(el, r);
+      }
+    }
+
+    // Pass 2: Read getComputedStyle() in <= 40 ms chunks and filter eligible elements
+    interface CandidateEntry {
+      el: Element;
+      rect: DOMRect;
+      cs: CSSStyleDeclaration;
+      styles: Record<string, string>;
+      peekExtra: Record<string, string>;
+      domOrder: number;
+    }
+    const eligible: CandidateEntry[] = [];
+    let domOrder = 0;
+    for (const el of rawEls) {
+      const rect = rectMap.get(el);
+      if (!rect) continue;
+      await yieldChunk(chunkRef);
+      const cs = win.getComputedStyle(el);
+      if (!isEligibleBlinkElement(el, doc, { cs, rect })) continue;
+      const styles: Record<string, string> = {};
+      for (const prop of BLINK_VISUAL_PROPS) {
+        let val = cs.getPropertyValue(prop).trim();
+        if (!val) continue;
+        if (isFlowAlignmentProperty(prop)) val = normalizeFlowAlignment(prop, val);
+        if (!isNothingStyleValue(prop, val)) styles[prop] = val;
+      }
+      const peekExtra: Record<string, string> = {};
+      for (const prop of PEEK_EXTRA_PROPS) {
+        const val = cs.getPropertyValue(prop).trim();
+        if (val && val !== '0px' && val !== 'none' && val !== 'auto') {
+          peekExtra[prop] = val;
+        }
+      }
+      eligible.push({ el, rect, cs, styles, peekExtra, domOrder });
+      domOrder += 1;
+    }
+
+    // Pass 3: Apply cap or locked before set
+    let selectedCandidates: CandidateEntry[];
+    let coverage: { checked: number; total: number; reason: BlinkCoverageReason } | undefined;
+    if (lockedKeys && lockedKeys.size > 0) {
+      // Keep locked set when page was capped; we match by liveId first or compute structuralKey below
+      selectedCandidates = eligible;
+    } else {
+      const capped = selectCappedElements(eligible, { width: vw, height: vh }, cap);
+      selectedCandidates = capped.selected;
+      coverage = capped.coverage;
+    }
+
+    // Pass 4: Chunked cascade rule matching
+    recordChunk(chunkRef.t);
+    const cascadeState: CascadeState = { allReadable: true, order: 0, sheetRules: {} };
+    const cascadeMatches = await matchRulesChunked(doc, cascadeState, {
+      chunkMs,
+      yieldFn: () => delayMs(0)
+    });
+    chunkRef.t = nowPerf();
+
+    const normalizedSheetRules: Record<string, string[]> = {};
+    for (const [sheetId, rules] of Object.entries(cascadeState.sheetRules ?? {})) {
+      const norm = normalizeBlinkSheetFile(sheetId, { origin, projectDir: options.projectDir }) || sheetId;
+      const existing = normalizedSheetRules[norm] ?? [];
+      existing.push(...rules);
+      normalizedSheetRules[norm] = existing;
+    }
+
+    // Pass 5: Build BlinkElementState with class-free keys, declared values, and owner chains
+    const keyByElement = new Map<Element, string>();
+    const siblingCounts = new Map<string, number>();
+    const elements: BlinkElementState[] = [];
+    const peekExtraByKey: Record<string, Record<string, string>> = {};
+    const selectedSet = new Set(selectedCandidates.map(c => c.el));
+
+    for (const cand of selectedCandidates) {
+      await yieldChunk(chunkRef);
+      const { el, rect, styles, peekExtra } = cand;
+
+      // Nearest eligible ancestor in selectedSet (or eligible set)
+      let parentEl: Element | null = el.parentElement;
+      while (parentEl && parentEl !== body && !keyByElement.has(parentEl)) {
+        parentEl = parentEl.parentElement;
+      }
+      const parentKey = parentEl && keyByElement.has(parentEl) ? keyByElement.get(parentEl)! : 'body';
+      const parentRect = parentEl ? (rectMap.get(parentEl) ?? parentEl.getBoundingClientRect()) : bodyRect;
+      const parentCs = parentEl ? win.getComputedStyle(parentEl) : null;
+      const inFlexOrGrid = Boolean(parentCs && /^(?:inline-)?(?:flex|grid)$/i.test(parentCs.display));
+
+      const details = await getDetails(el);
+      const nearestComp = details.components?.at(-1);
+      const ownCompFiber = nearestComponentFiber(el);
+      const parentCompFiber = el.parentElement ? nearestComponentFiber(el.parentElement) : null;
+      const isComponentRoot = Boolean(
+        ownCompFiber && (!parentCompFiber || ownCompFiber.fiber !== parentCompFiber.fiber)
+      );
+      const keyComponent = isComponentRoot && nearestComp ? nearestComp : el.tagName.toLowerCase();
+      const reactKey = details.reactKey ?? (isComponentRoot ? ownCompFiber?.reactKey ?? null : null);
+      const sourceFile = details.source?.file
+        ? normalizeBlinkSheetFile(details.source.file, { origin, projectDir: options.projectDir })
+        : null;
+      const sourceLine = typeof details.source?.line === 'number' ? details.source.line : null;
+
+      const sibGroup = `${parentKey}\0${keyComponent}\0${reactKey ?? ''}\0${sourceFile ?? ''}`;
+      const siblingIndex = siblingCounts.get(sibGroup) ?? 0;
+      siblingCounts.set(sibGroup, siblingIndex + 1);
+
+      const textContent = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+      const idKey = buildElementIdentityKey({
+        parentKey,
+        component: keyComponent,
+        reactKey,
+        sourceFile,
+        siblingIndex,
+        textFingerprint: textContent,
+        sourceLine
+      });
+      keyByElement.set(el, idKey.structuralKey);
+
+      if (lockedKeys && lockedKeys.size > 0 && !lockedKeys.has(idKey.structuralKey)) {
+        continue;
+      }
+
+      const elMatches: CascadeMatch[] = cascadeMatches.get(el) ?? [];
+      const declared: Record<string, BlinkDeclaredProperty> = {};
+      for (const prop of BLINK_DECLARED_PROPS) {
+        const res = resolveAuthoredValue(el, prop, elMatches, { allReadable: cascadeState.allReadable });
+        if (res.status === 'unreadable') {
+          declared[prop] = { value: '', unreadable: true };
+        } else if (res.status === 'declared') {
+          declared[prop] = {
+            value: res.value,
+            ...(res.inline ? { inline: true } : {}),
+            ...(res.match
+              ? {
+                  rule: {
+                    sheetFile: normalizeBlinkSheetFile(res.match.sheetId ?? '', { origin, projectDir: options.projectDir }) || res.match.sheetId || '',
+                    ruleText: res.match.ruleText ?? ''
+                  }
+                }
+              : {})
+          };
+        }
+      }
+      const customProps = declaredCustomProperties(el, elMatches, { allReadable: cascadeState.allReadable });
+      for (const [prop, res] of Object.entries(customProps)) {
+        if (res.status === 'unreadable') {
+          declared[prop] = { value: '', unreadable: true };
+        } else if (res.status === 'declared') {
+          declared[prop] = {
+            value: res.value,
+            ...(res.inline ? { inline: true } : {}),
+            ...(res.match
+              ? {
+                  rule: {
+                    sheetFile: normalizeBlinkSheetFile(res.match.sheetId ?? '', { origin, projectDir: options.projectDir }) || res.match.sheetId || '',
+                    ruleText: res.match.ruleText ?? ''
+                  }
+                }
+              : {})
+          };
+        }
+      }
+
+      const matchedRules: BlinkRuleMatch[] = [];
+      const seenRuleKey = new Set<string>();
+      for (const m of elMatches) {
+        const sheetFile = normalizeBlinkSheetFile(m.sheetId ?? '', { origin, projectDir: options.projectDir }) || m.sheetId || '';
+        const ruleText = m.ruleText ?? '';
+        const rk = `${sheetFile}\0${ruleText}`;
+        if (!seenRuleKey.has(rk)) {
+          seenRuleKey.add(rk);
+          matchedRules.push({ sheetFile, ruleText });
+        }
+      }
+
+      const ownerFiles = (details.componentFiles ?? (sourceFile ? [sourceFile] : []))
+        .map(f => normalizeBlinkSheetFile(f, { origin, projectDir: options.projectDir }))
+        .filter(Boolean);
+
+      const attributes: Record<string, string> = {};
+      for (const attr of Array.from(el.attributes)) {
+        if (attr.name === 'class' || attr.name === 'style' || attr.name.startsWith('data-luci-')) continue;
+        attributes[attr.name] = attr.value;
+      }
+
+      let hasActiveCssAnim = false;
+      if (typeof el.getAnimations === 'function') {
+        hasActiveCssAnim = el.getAnimations().some(a => !('transitionProperty' in a) && a.playState === 'running');
+      }
+      const isAnimatedQuiet = styleAnimatedInSettle.has(el) || hasActiveCssAnim;
+      const hasRuntimeStyle = runtimeStyleEls.has(el);
+
+      const st: BlinkElementState = {
+        liveId: liveIdFor(el),
+        structuralKey: idKey.structuralKey,
+        parentKey,
+        name: readElementDisplayName(el, nearestComp, isComponentRoot),
+        component: nearestComp ?? el.tagName.toLowerCase(),
+        selector: selectedSet.has(el) ? stableSelectorFor(el, doc) : el.tagName.toLowerCase(),
+        sourceFile,
+        sourceLine,
+        ownerFiles,
+        rect: {
+          left: round1(rect.left - parentRect.left),
+          top: round1(rect.top - parentRect.top),
+          width: round1(rect.width),
+          height: round1(rect.height)
+        },
+        ...(inFlexOrGrid ? { containerId: parentKey, inFlexOrGrid: true } : {}),
+        domOrder: cand.domOrder,
+        declared,
+        styles,
+        classes: Array.from(el.classList),
+        attributes,
+        inlineStyle: el.getAttribute('style') ?? '',
+        ...(hasRuntimeStyle ? { hasRuntimeStyleMutation: true } : {}),
+        ownText: readOwnText(el),
+        textFingerprint: idKey.textFingerprint,
+        matchedRules,
+        ...(isAnimatedQuiet ? { animatedQuiet: true } : {})
+      };
+      elements.push(st);
+      if (Object.keys(peekExtra).length > 0) {
+        peekExtraByKey[idKey.structuralKey] = peekExtra;
+      }
+    }
+
+    recordChunk(chunkRef.t);
+    markPerf('luci:blink:end');
+    const measured = measurePerf('luci:blink:check', 'luci:blink:start', 'luci:blink:end');
+    const totalMs = Math.round((measured ?? (nowPerf() - startTotal)) * 10) / 10;
+
+    return {
+      baseline: {
+        version: 1,
+        route,
+        serverBaselineAt: serverBaselineAt ?? nowClock(),
+        allReadable: cascadeState.allReadable,
+        viewport: { width: vw, height: vh },
+        ...(coverage ? { coverage } : {}),
+        sheetRules: normalizedSheetRules,
+        elements,
+        peekExtra: peekExtraByKey
+      },
+      eligibleCount: eligible.length,
+      metrics: {
+        totalMs,
+        maxChunkMs: Math.round(maxChunkMs * 10) / 10,
+        chunkCount
+      }
+    };
+  };
+
+  const attachComponentStylesheets = (
+    els: BlinkElementState[],
+    singleSheets: readonly string[]
+  ): BlinkElementState[] => {
+    const singleSet = new Set(singleSheets.map(normalizeProjectPath));
+    return els.map(el => {
+      const sheets = new Set<string>();
+      for (const r of el.matchedRules ?? []) {
+        const norm = normalizeProjectPath(r.sheetFile);
+        if (singleSet.has(norm)) sheets.add(norm);
+      }
+      return sheets.size > 0 ? { ...el, componentStylesheets: [...sheets] } : el;
+    });
+  };
+
+  const buildAnnotationInput = async (): Promise<BlinkAnnotationInput> => {
+    const ann = options.getAnnotations ? await options.getAnnotations() : currentAnnotation;
+    if (ann && ann.annotatedSelectors.length > 0) {
+      return {
+        annotatedSelectors: ann.annotatedSelectors,
+        annotatedName: ann.annotatedName || 'Element'
+      };
+    }
+    return {};
+  };
+
+  const evaluateCycle = async (opts: { force?: boolean } = {}): Promise<BlinkWatcherState> => {
+    if (stopped) return state;
+    if (running) {
+      rerunPending = true;
+      return state;
+    }
+    running = true;
+    try {
+      await waitForSettle();
+      if (stopped) return state;
+
+      // Initial baseline check if we have not established one yet
+      if (!currentBaseline) {
+        let storedRaw: string | null = null;
+        let storageError = false;
+        try {
+          storedRaw = win.sessionStorage?.getItem(storageKey) ?? null;
+        } catch {
+          storageError = true;
+        }
+        const unpacked = storedRaw ? unpackRollingBaseline(storedRaw, route) : null;
+        const navEntry = typeof performance !== 'undefined' && typeof performance.getEntriesByType === 'function'
+          ? (performance.getEntriesByType('navigation')[0] as { type?: string } | undefined)
+          : undefined;
+        const isReload = navEntry?.type === 'reload';
+
+        let ctx: BlinkContextGetResponse;
+        try {
+          ctx = await options.bridge.getBlinkContext();
+        } catch {
+          const next: BlinkWatcherState = {
+            ...state,
+            disconnected: true,
+            classification: null,
+            summary: null
+          };
+          emitState(next);
+          return next;
+        }
+
+        serverBaselineAt = ctx.serverBaselineAt;
+        editTrackingActive = ctx.editTracking.active;
+        const pageMarkers = detectPageReactViteMarkers(doc);
+        serverSupported = ctx.supported && pageMarkers.supported;
+        writeStorageTab(false);
+        broadcastTab('heartbeat');
+
+        if (!serverSupported) {
+          const result = classifyBlinkCollateral({
+            supportedDevServer: false,
+            hooksInstalled: editTrackingActive,
+            editedFiles: [],
+            before: [],
+            after: []
+          });
+          const summary = buildBlinkSummaryPayload(result, pageUrl);
+          try { await options.bridge.postBlinkSummary(summary); } catch { /* best-effort */ }
+          const next: BlinkWatcherState = {
+            ...state,
+            classification: result,
+            summary,
+            peekStylesByKey: {},
+            serverBaselineAt,
+            editTrackingActive,
+            supported: false,
+            disconnected: false
+          };
+          emitState(next);
+          return next;
+        }
+
+        if ((unpacked && 'lost' in unpacked && unpacked.lost) || (storageError && isReload)) {
+          const snap = await captureSnapshot();
+          currentBaseline = { ...snap.baseline, serverBaselineAt: ctx.serverBaselineAt };
+          baselineCapturedPerfTime = nowPerf();
+          const bytes = saveBaselineToStorage(currentBaseline);
+
+          const result = classifyBlinkCollateral({
+            supportedDevServer: true,
+            baselineLostOnReload: true,
+            hooksInstalled: editTrackingActive,
+            editedFiles: [],
+            before: [],
+            after: snap.baseline.elements,
+            ...(snap.baseline.coverage ? { coverage: snap.baseline.coverage } : {})
+          });
+          const summary = buildBlinkSummaryPayload(result, pageUrl);
+          try { await options.bridge.postBlinkSummary(summary); } catch { /* best-effort */ }
+          const next: BlinkWatcherState = {
+            classification: result,
+            summary,
+            peekStylesByKey: {},
+            eligibleCount: snap.eligibleCount,
+            cap,
+            storageBytes: bytes,
+            serverBaselineAt,
+            editTrackingActive,
+            supported: true,
+            disconnected: false,
+            metrics: snap.metrics
+          };
+          emitState(next);
+          return next;
+        }
+
+        if (unpacked && !('lost' in unpacked)) {
+          // Reloaded with a valid rolling baseline in sessionStorage -> compare against before!
+          currentBaseline = unpacked;
+          serverBaselineAt = unpacked.serverBaselineAt;
+          writeStorageTab(false);
+          broadcastTab('heartbeat');
+        } else {
+          // Fresh baseline settle
+          const snap = await captureSnapshot();
+          currentBaseline = { ...snap.baseline, serverBaselineAt: ctx.serverBaselineAt };
+          baselineCapturedPerfTime = nowPerf();
+          const bytes = saveBaselineToStorage(currentBaseline);
+
+          const result = classifyBlinkCollateral({
+            supportedDevServer: true,
+            hooksInstalled: editTrackingActive,
+            editedFiles: [],
+            before: currentBaseline.elements,
+            after: currentBaseline.elements,
+            stylesheetRules: { before: currentBaseline.sheetRules, after: currentBaseline.sheetRules },
+            ...(currentBaseline.coverage ? { coverage: currentBaseline.coverage } : {})
+          });
+          const summary = buildBlinkSummaryPayload(result, pageUrl);
+          const next: BlinkWatcherState = {
+            classification: result,
+            summary,
+            peekStylesByKey: {},
+            eligibleCount: snap.eligibleCount,
+            cap,
+            storageBytes: bytes,
+            serverBaselineAt,
+            editTrackingActive,
+            supported: true,
+            disconnected: false,
+            metrics: snap.metrics
+          };
+          emitState(next);
+          return next;
+        }
+      }
+
+      if (!serverSupported && !opts.force) {
+        return state;
+      }
+
+      // Check viewport resize & stay-quiet filters
+      const vw = win.innerWidth || 1280;
+      const vh = win.innerHeight || 800;
+      const filterDecision = evaluateSettleFilter({
+        hasStylesheetMutation: sawStylesheetInBatch,
+        hasHmrUrls: observedHmrUrls.size > 0,
+        lastUserInputAt,
+        now: nowClock(),
+        inputGuardMs,
+        styleMutatedDuringSettle: false,
+        hasActiveCssAnimation: false,
+        viewportBefore: currentBaseline.viewport,
+        viewportAfter: { width: vw, height: vh }
+      });
+      sawStylesheetInBatch = false;
+
+      if (filterDecision.action === 'reset-quiet') {
+        const snap = await captureSnapshot();
+        try {
+          const ctx = await options.bridge.getBlinkContext();
+          serverBaselineAt = ctx.serverBaselineAt;
+          editTrackingActive = ctx.editTracking.active;
+          serverSupported = ctx.supported && detectPageReactViteMarkers(doc).supported;
+        } catch {
+          emitState({ ...state, disconnected: true });
+          return state;
+        }
+        currentBaseline = { ...snap.baseline, serverBaselineAt: serverBaselineAt ?? nowClock() };
+        baselineCapturedPerfTime = nowPerf();
+        const bytes = saveBaselineToStorage(currentBaseline);
+        writeStorageTab(false);
+        broadcastTab('heartbeat');
+        const next: BlinkWatcherState = {
+          ...state,
+          eligibleCount: snap.eligibleCount,
+          storageBytes: bytes,
+          serverBaselineAt,
+          editTrackingActive,
+          supported: serverSupported,
+          disconnected: false,
+          metrics: snap.metrics
+        };
+        emitState(next);
+        return next;
+      }
+
+      if (filterDecision.action === 'stay-quiet' && !opts.force) {
+        return state;
+      }
+
+      const lockedKeys = currentBaseline.coverage
+        ? new Set(currentBaseline.elements.map(e => e.structuralKey))
+        : undefined;
+      const afterSnap = await captureSnapshot(lockedKeys);
+      const urls = collectViteUrls(doc, {
+        sinceTime: baselineCapturedPerfTime,
+        observedHmrUrls
+      });
+      observedHmrUrls.clear();
+
+      const ownerFiles = new Set<string>();
+      for (const el of [...currentBaseline.elements, ...afterSnap.baseline.elements]) {
+        for (const f of el.ownerFiles) ownerFiles.add(f);
+      }
+
+      const baselineAtForPost = currentBaseline.serverBaselineAt;
+      let postCtx: BlinkContextPostResponse;
+      let nextGetCtx: BlinkContextGetResponse | null = null;
+      try {
+        postCtx = await options.bridge.postBlinkContext({
+          tabId,
+          baselineAt: baselineAtForPost,
+          oldestTabBaselineAt: getOldestTabBaselineAt(baselineAtForPost),
+          hmrUrls: urls.hmrUrls,
+          loadedStylesheets: urls.loadedStylesheets,
+          ownerFiles: [...ownerFiles]
+        });
+        nextGetCtx = await options.bridge.getBlinkContext().catch(() => null);
+      } catch {
+        const next: BlinkWatcherState = {
+          ...state,
+          disconnected: true
+        };
+        emitState(next);
+        return next;
+      }
+
+      editTrackingActive = postCtx.editTrackingActive;
+      const beforeWithSheets = attachComponentStylesheets(currentBaseline.elements, postCtx.singleComponentStylesheets);
+      const afterWithSheets = attachComponentStylesheets(afterSnap.baseline.elements, postCtx.singleComponentStylesheets);
+      const annInput = await buildAnnotationInput();
+
+      // Only report "Luci didn't get your agent's edit list" when an actual page/stylesheet change occurred
+      const matchCheck = matchBaselineElements(beforeWithSheets, afterWithSheets);
+      const hasPageDiff =
+        matchCheck.added.length > 0
+        || matchCheck.removed.length > 0
+        || matchCheck.ambiguousBefore.length > 0
+        || matchCheck.ambiguousAfter.length > 0
+        || matchCheck.matched.some(({ before: b, after: a }) =>
+          b.ownText !== a.ownText
+          || b.classes.join(' ') !== a.classes.join(' ')
+          || (b.inlineStyle ?? '') !== (a.inlineStyle ?? '')
+          || Math.abs(b.rect.left - a.rect.left) >= 1
+          || Math.abs(b.rect.top - a.rect.top) >= 1
+          || Math.abs(b.rect.width - a.rect.width) >= 1
+          || Math.abs(b.rect.height - a.rect.height) >= 1
+          || compareStyleMaps(b.styles, a.styles).length > 0
+          || Object.keys(b.declared).length !== Object.keys(a.declared).length
+          || Object.keys(b.declared).some(k => b.declared[k]?.value !== a.declared[k]?.value)
+        );
+      const classifyFields = blinkContextToClassifyFields(postCtx);
+
+      const result = classifyBlinkCollateral({
+        supportedDevServer: true,
+        ...classifyFields,
+        missingAgentEditList: Boolean(classifyFields.missingAgentEditList && (hasPageDiff || urls.hmrUrls.length > 0)),
+        ...annInput,
+        before: beforeWithSheets,
+        after: afterWithSheets,
+        stylesheetRules: {
+          before: currentBaseline.sheetRules,
+          after: afterSnap.baseline.sheetRules
+        },
+        ...(currentBaseline.coverage ? { coverage: currentBaseline.coverage } : {})
+      });
+
+      const summary = buildBlinkSummaryPayload(result, pageUrl);
+      try {
+        await options.bridge.postBlinkSummary(summary);
+      } catch {
+        // best-effort summary write
+      }
+
+      const peekStylesByKey = buildPeekStylesMap(
+        result,
+        beforeWithSheets,
+        afterWithSheets,
+        currentBaseline.peekExtra,
+        afterSnap.baseline.peekExtra
+      );
+
+      // Advance rolling baseline to the settled post-edit state
+      if (nextGetCtx) {
+        serverBaselineAt = nextGetCtx.serverBaselineAt;
+      } else {
+        serverBaselineAt = nowClock();
+      }
+      currentBaseline = {
+        ...afterSnap.baseline,
+        serverBaselineAt: serverBaselineAt
+      };
+      baselineCapturedPerfTime = nowPerf();
+      const bytes = saveBaselineToStorage(currentBaseline);
+      writeStorageTab(false);
+      broadcastTab('heartbeat');
+      styleAnimatedInSettle = new WeakSet<Element>();
+      runtimeStyleEls = new WeakSet<Element>();
+
+      const next: BlinkWatcherState = {
+        classification: result,
+        summary,
+        peekStylesByKey,
+        eligibleCount: afterSnap.eligibleCount,
+        cap,
+        storageBytes: bytes,
+        serverBaselineAt,
+        editTrackingActive,
+        supported: true,
+        disconnected: false,
+        metrics: afterSnap.metrics
+      };
+      emitState(next);
+      return next;
+    } finally {
+      running = false;
+      if (rerunPending && !stopped) {
+        rerunPending = false;
+        scheduleEvaluation();
+      }
+    }
+  };
+
+  function scheduleEvaluation(): void {
+    if (stopped) return;
+    if (debounceTimer) clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      debounceTimer = null;
+      void evaluateCycle();
+    }, debounceMs);
+    if (sawStylesheetInBatch) {
+      if (followupTimer) clearTimeout(followupTimer);
+      followupTimer = setTimeout(() => {
+        followupTimer = null;
+        void evaluateCycle();
+      }, followupMs);
+    }
+  }
+
+  // ---- Input, mutation, and resize observers ------------------------------------------------
+  const onFocus = () => { lastFocusAt = nowClock(); };
+  const onInput = (e: Event) => {
+    if ('composedPath' in e && e.composedPath().some(n => n instanceof Element && isLuciElement(n))) return;
+    if (e.target instanceof Element && isLuciElement(e.target)) return;
+    if (e.type === 'pointerdown' && nowClock() - lastFocusAt < 150) return;
+    lastUserInputAt = nowClock();
+  };
+  win.addEventListener('focus', onFocus);
+  doc.addEventListener('pointerdown', onInput, true);
+  doc.addEventListener('keydown', onInput, true);
+  doc.addEventListener('input', onInput, true);
+
+  const onResize = () => {
+    if (stopped || !currentBaseline) return;
+    const vw = win.innerWidth || 1280;
+    const vh = win.innerHeight || 800;
+    if (
+      Math.abs(vw - currentBaseline.viewport.width) >= BLINK_VIEWPORT_RESET_PX
+      || Math.abs(vh - currentBaseline.viewport.height) >= BLINK_VIEWPORT_RESET_PX
+    ) {
+      scheduleEvaluation();
+    }
+  };
+  win.addEventListener('resize', onResize);
+
+  const onSheetLoad = (e: Event) => {
+    const t = e.target;
+    if (t instanceof HTMLLinkElement && (t.rel ?? '').toLowerCase().includes('stylesheet')) {
+      const href = t.getAttribute('href')?.trim();
+      if (href) observedHmrUrls.add(href);
+      sawStylesheetInBatch = true;
+      scheduleEvaluation();
+    }
+  };
+  doc.addEventListener('load', onSheetLoad, true);
+
+  const onPageHide = () => {
+    writeStorageTab(true);
+    broadcastTab('bye');
+  };
+  win.addEventListener('pagehide', onPageHide);
+  win.addEventListener('beforeunload', onPageHide);
+
+  const observer = typeof MutationObserver !== 'undefined'
+    ? new MutationObserver(records => {
+        if (stopped) return;
+        let sawNonLuci = false;
+        for (const m of records) {
+          if (isLuciOrPeekMutation(m)) continue;
+          sawNonLuci = true;
+          if (isStylesheetMutationRecord(m)) {
+            sawStylesheetInBatch = true;
+            const targetEl = m.target instanceof Element ? m.target : m.target.parentElement;
+            const devId = targetEl?.closest('style[data-vite-dev-id]')?.getAttribute('data-vite-dev-id')?.trim();
+            if (devId) observedHmrUrls.add(devId);
+            for (const n of m.addedNodes) {
+              if (n instanceof Element) {
+                const nId = n.getAttribute('data-vite-dev-id')?.trim() || n.getAttribute('href')?.trim();
+                if (nId) observedHmrUrls.add(nId);
+              }
+            }
+          }
+          if (m.type === 'attributes' && m.attributeName === 'style' && m.target instanceof Element) {
+            const count = (styleMutationCounts.get(m.target) ?? 0) + 1;
+            styleMutationCounts.set(m.target, count);
+            if (inSettleWindow || count >= 2) {
+              styleAnimatedInSettle.add(m.target);
+              runtimeStyleEls.add(m.target);
+            }
+          }
+        }
+        if (sawNonLuci) scheduleEvaluation();
+      })
+    : null;
+
+  if (observer) {
+    if (doc.body) {
+      observer.observe(doc.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        characterData: true
+      });
+    }
+    if (doc.head) {
+      observer.observe(doc.head, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        characterData: true
+      });
+    }
+  }
+
+  return {
+    run: (runOpts) => evaluateCycle(runOpts),
+    keepChanges: async () => {
+      if (stopped) return state;
+      const snap = await captureSnapshot();
+      let ctx: BlinkContextGetResponse | null = null;
+      try {
+        ctx = await options.bridge.getBlinkContext();
+      } catch {
+        const next: BlinkWatcherState = { ...state, disconnected: true };
+        emitState(next);
+        return next;
+      }
+      serverBaselineAt = ctx.serverBaselineAt;
+      editTrackingActive = ctx.editTracking.active;
+      serverSupported = ctx.supported && detectPageReactViteMarkers(doc).supported;
+      currentBaseline = { ...snap.baseline, serverBaselineAt };
+      baselineCapturedPerfTime = nowPerf();
+      const bytes = saveBaselineToStorage(currentBaseline);
+      writeStorageTab(false);
+      broadcastTab('heartbeat');
+      styleAnimatedInSettle = new WeakSet<Element>();
+      runtimeStyleEls = new WeakSet<Element>();
+
+      const emptyResult: BlinkClassificationResult = {
+        status: 'no-change',
+        summaryLine: BLINK_TEXT.noVisibleChange,
+        changesNotChecked: false,
+        partlyChecked: Boolean(snap.baseline.coverage),
+        canShowCleanLine: false,
+        sideEffects: [],
+        askedFor: [],
+        movedAlong: [],
+        externalNotChecked: [],
+        unattributedNotChecked: [],
+        ...(snap.baseline.coverage
+          ? { coverageLine: BLINK_TEXT.coverageLine(snap.baseline.coverage.checked, snap.baseline.coverage.total, snap.baseline.coverage.reason) }
+          : {})
+      };
+      const emptySummary: BlinkSummary = {
+        version: 1,
+        updatedAt: new Date().toISOString(),
+        pageUrl,
+        status: 'no-change',
+        summaryLine: BLINK_TEXT.noVisibleChange,
+        counts: { askedFor: 0, movedAlong: 0, sideEffects: 0, notChecked: 0 },
+        findings: []
+      };
+      try {
+        await options.bridge.postBlinkSummary(emptySummary);
+      } catch {
+        // best-effort
+      }
+      const next: BlinkWatcherState = {
+        classification: emptyResult,
+        summary: emptySummary,
+        peekStylesByKey: {},
+        eligibleCount: snap.eligibleCount,
+        cap,
+        storageBytes: bytes,
+        serverBaselineAt,
+        editTrackingActive,
+        supported: serverSupported,
+        disconnected: false,
+        metrics: snap.metrics
+      };
+      emitState(next);
+      return next;
+    },
+    getState: () => state,
+    setAnnotations: (ann) => {
+      currentAnnotation = ann;
+    },
+    stop: () => {
+      stopped = true;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      if (followupTimer) clearTimeout(followupTimer);
+      clearInterval(heartbeatInterval);
+      observer?.disconnect();
+      win.removeEventListener('focus', onFocus);
+      doc.removeEventListener('pointerdown', onInput, true);
+      doc.removeEventListener('keydown', onInput, true);
+      doc.removeEventListener('input', onInput, true);
+      win.removeEventListener('resize', onResize);
+      doc.removeEventListener('load', onSheetLoad, true);
+      win.removeEventListener('pagehide', onPageHide);
+      win.removeEventListener('beforeunload', onPageHide);
+      writeStorageTab(true);
+      broadcastTab('bye');
+      try { channel?.close(); } catch { /* ignore */ }
+    }
+  };
+}
