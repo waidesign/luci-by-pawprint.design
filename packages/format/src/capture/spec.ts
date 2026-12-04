@@ -85,6 +85,11 @@ export const onSpecConfigSchema = z.object({
 });
 export type OnSpecConfig = z.infer<typeof onSpecConfigSchema>;
 
+export const blinkConfigSchema = z.object({
+  editTracking: z.boolean().optional()
+});
+export type BlinkConfig = z.infer<typeof blinkConfigSchema>;
+
 export const specDifferenceSchema = z.object({
   kind: z.enum(CHECK_KINDS),
   part: z.string().max(200),

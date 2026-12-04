@@ -25,7 +25,13 @@ import { configureAgent, projectAgents } from '../agents/agentFiles.js';
 import { hasCodeFiles, mapFreshness } from '../codemap/codeMap.js';
 import { readAllPackageRules, readPackageRules, readProjectGoal, readProjectRules } from '../context/projectContext.js';
 import { detectProject, type WorkspacePackage } from '../detect/detector.js';
-import { GATE_SHIM_REL, inspectAgentHooks, isHooksDirGitIgnored, legacyManualHookDetail } from '../hooks/agentGate.js';
+import {
+  BLINK_UNSUPPORTED_AGENTS,
+  GATE_SHIM_REL,
+  inspectAgentHooks,
+  isHooksDirGitIgnored,
+  legacyManualHookDetail
+} from '../hooks/agentGate.js';
 import { TEMPLATES_DIR, findProjectRoot, memoryDir, memoryPath, readBrainJson } from '../layout/brainLayout.js';
 import { detectProjectRuleConflicts } from '../memory/conflicts.js';
 import { DEFAULT_BRAIN_DIR, userBrainDir } from '../memory/paths.js';
@@ -302,8 +308,10 @@ async function projectChecks(
         .sort((a, b) => b.path.length - a.path.length)[0] ?? null
     : null;
 
-  for (const id of projectAgents(dir)) agentCheck(id, dir, info, add);
-  const hooks = inspectAgentHooks(dir);
+  const configuredAgents = projectAgents(dir);
+  for (const id of configuredAgents) agentCheck(id, dir, info, add);
+  const hooks = inspectAgentHooks(dir, { kinds: ['gate'] });
+  const blinkHooks = inspectAgentHooks(dir, { kinds: ['blink'] });
   const gateExplicitlyOn = Boolean(brain?.ok && brain.value.onSpec?.blockDone === true);
   const writableLegacy = hooks.legacy.filter(l => l.writable);
   const manualLegacy = hooks.legacy.filter(l => !l.writable);
@@ -357,7 +365,35 @@ async function projectChecks(
       add('info', 'Agent hooks', 'none');
     }
   }
-  if ((hooks.installed.length > 0 || fs.existsSync(path.join(root, MEMORY_FILES.hooks))) && isHooksDirGitIgnored(dir)) {
+  if (blinkHooks.installed.length > 0) {
+    const manualSet = new Set(blinkHooks.manual);
+    const allManual = blinkHooks.installed.every(a => manualSet.has(a));
+    const anyManual = blinkHooks.installed.some(a => manualSet.has(a));
+    if (allManual) {
+      add('ok', 'Edit tracking', blinkHooks.installed.map(a => `${gateAgentLabel(a)} (added by hand)`).join(', '));
+    } else if (anyManual) {
+      add(
+        'ok',
+        'Edit tracking',
+        blinkHooks.installed.map(a => `${gateAgentLabel(a)} (${manualSet.has(a) ? 'added by hand' : 'added by Luci'})`).join(', ')
+      );
+    } else {
+      add('ok', 'Edit tracking', `${formatGateAgents(blinkHooks.installed)} (added by Luci)`);
+    }
+  } else if (blinkHooks.unparseable.length > 0) {
+    add(
+      'warn',
+      'Edit tracking',
+      `couldn't read ${blinkHooks.unparseable.map(u => u.file).join(', ')}`,
+      blinkHooks.unparseable[0]!.error
+    );
+  } else {
+    add('info', 'Edit tracking', 'off (side effects not checked)');
+  }
+  if (configuredAgents.some(id => BLINK_UNSUPPORTED_AGENTS.includes(id))) {
+    add('info', 'Edit tracking', 'not available for Cursor, Copilot and Gemini CLI (side effects not checked)');
+  }
+  if ((hooks.installed.length > 0 || blinkHooks.installed.length > 0 || fs.existsSync(path.join(root, MEMORY_FILES.hooks))) && isHooksDirGitIgnored(dir)) {
     add(
       'warn',
       "Git ignores .luci/hooks/, so other copies won't run Luci's hooks. Stop ignoring it, or run luci doctor --remove-hooks.",

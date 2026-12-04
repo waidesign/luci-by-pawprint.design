@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { diagnose, initProject, installAgentHooks, installedAgentHooks, readOnSpecConfig, writeOnSpecConfig, type Check } from '@luci-dev/brain';
+import { diagnose, initProject, installAgentHooks, installedAgentHooks, readBlinkConfig, readOnSpecConfig, writeBlinkConfig, writeOnSpecConfig, type Check } from '@luci-dev/brain';
 import { run } from '../src/index.js';
 import { fakeContext, tempDir, tempProject } from './helpers.js';
 
@@ -505,5 +505,40 @@ describe('every problem has a fix', () => {
     expect(editableDoc.text()).toContain("Moved Luci's hooks to .luci/hooks/.");
     expect(editableDoc.text()).not.toContain('\u2014');
     expect(fs.existsSync(path.join(dirEditable, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(false);
+  });
+
+  it('doctor reports edit tracking lines and --remove-hooks handles both On spec and edit-tracking hooks', async () => {
+    const dir = await setUp();
+    installAgentHooks(dir, ['claude', 'cursor'], { kinds: ['gate', 'blink'] });
+    writeOnSpecConfig(dir, { blockDone: true });
+    writeBlinkConfig(dir, { editTracking: true });
+
+    const doc = fakeContext(dir);
+    expect(await run(['doctor'], doc.ctx)).toBe(0);
+    expect(doc.text()).toContain('[ok]   Edit tracking: Claude Code (added by Luci)');
+    expect(doc.text()).toContain('[info] Edit tracking: not available for Cursor, Copilot and Gemini CLI (side effects not checked)');
+
+    // Non-TTY without --yes prints both Stop and PostToolUse and hints --yes
+    const remNoYes = fakeContext(dir, { isTTY: false });
+    expect(await run(['doctor', '--remove-hooks'], remNoYes.ctx)).toBe(1);
+    expect(remNoYes.text()).toContain('PostToolUse');
+    expect(remNoYes.text()).toContain('Run again with --yes to remove them.');
+    expect(installedAgentHooks(dir, { kinds: ['blink'] })).toEqual(['claude']);
+
+    // TTY prompt lists Claude Code Stop, Claude Code PostToolUse, Cursor stop
+    const remTtyYes = fakeContext(dir, { isTTY: true, answers: ['y'] });
+    expect(await run(['doctor', '--remove-hooks'], remTtyYes.ctx)).toBe(0);
+    expect(remTtyYes.asked[0]).toBe("This removes Luci's hooks from: .claude/settings.json, .cursor/hooks.json (Claude Code Stop, Claude Code PostToolUse, Cursor stop). Other hooks stay. Remove? [y/N] ");
+    expect(installedAgentHooks(dir)).toEqual([]);
+    expect(readOnSpecConfig(dir).blockDone).toBe(false);
+    expect(readBlinkConfig(dir).editTracking).toBe(false);
+
+    // Reinstall and remove with --yes
+    installAgentHooks(dir, ['claude'], { kinds: ['blink'] });
+    writeBlinkConfig(dir, { editTracking: true });
+    const remYes = fakeContext(dir, { isTTY: false });
+    expect(await run(['doctor', '--remove-hooks', '--yes'], remYes.ctx)).toBe(0);
+    expect(installedAgentHooks(dir, { kinds: ['blink'] })).toEqual([]);
+    expect(readBlinkConfig(dir).editTracking).toBe(false);
   });
 });

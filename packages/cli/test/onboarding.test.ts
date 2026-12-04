@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
-import { initProject } from '@luci-dev/brain';
+import { initProject, readBlinkConfig } from '@luci-dev/brain';
 import { SkillRegistry, addedPacks, readLock } from '@luci-dev/skills';
 import { createLineAsker, parseSelection, runOnboarding } from '../src/index.js';
 import { readMemory, tempProject } from './helpers.js';
@@ -33,7 +33,7 @@ describe('onboarding', () => {
 
   it('UI goal: saves the goal, selects matching skills, saves rules', async () => {
     const dir = await initialised();
-    const res = await runOnboarding({ projectDir: dir, registry, ask: scripted('A SaaS landing page with pricing for my startup', '', 'Support Safari 15+', '', 'n').ask, log: silent });
+    const res = await runOnboarding({ projectDir: dir, registry, ask: scripted('A SaaS landing page with pricing for my startup', '', 'Support Safari 15+', '', 'n', 'n').ask, log: silent });
 
     expect(readMemory(dir, 'context.md')).toContain('## Project Goal\nA SaaS landing page with pricing for my startup');
     expect(readMemory(dir, 'context.md')).not.toContain('Not written yet: one or two sentences');
@@ -72,7 +72,7 @@ describe('onboarding', () => {
     const dir = await initialised();
     const contextBefore = readMemory(dir, 'context.md');
     const rulesBefore = readMemory(dir, 'rules.md');
-    const res = await runOnboarding({ projectDir: dir, registry, ask: scripted('', '', 'n').ask, log: silent });
+    const res = await runOnboarding({ projectDir: dir, registry, ask: scripted('', '', 'n', 'n').ask, log: silent });
     expect(res.written).toEqual([]);
     expect(res.onSpecBlockDone).toBe(false);
     expect(readMemory(dir, 'context.md')).toBe(contextBefore);
@@ -92,6 +92,39 @@ describe('onboarding', () => {
     expect(fs.existsSync(path.join(dir, '.cursor', 'hooks.json'))).toBe(true);
     expect(fs.existsSync(path.join(dir, '.luci', 'hooks', 'on-spec-gate.mjs'))).toBe(true);
     expect(fs.existsSync(path.join(dir, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(false);
+    expect(res.blinkEditTracking).toBe(true);
+    expect(logs.join('\n')).toContain('[6/6] Track which files your agent edits?');
+    expect(logs.join('\n')).toContain('Lets Luci spot side effects outside the files your agent edited. Works with Claude Code. Changes: .claude/settings.json.');
+    expect(logs.join('\n')).toContain('- Edit tracking (.claude/settings.json)');
+    expect(fs.existsSync(path.join(dir, '.luci', 'hooks', 'blink-hook.mjs'))).toBe(true);
+    expect(readBlinkConfig(dir)).toEqual({ editTracking: true });
+  });
+
+  it('step 6 records editTracking: false on no, prints approved off line, and skips step 6 when no agent supports edit tracking', async () => {
+    const dirNo = await initialised();
+    const logsNo: string[] = [];
+    const resNo = await runOnboarding({
+      projectDir: dirNo,
+      registry,
+      ask: scripted('', '', 'n', 'n').ask,
+      log: (m) => logsNo.push(m)
+    });
+    expect(resNo.blinkEditTracking).toBe(false);
+    expect(readBlinkConfig(dirNo)).toEqual({ editTracking: false });
+    expect(logsNo.join('\n')).toContain('Off. Turn it on any time with `luci init`.');
+    expect(fs.existsSync(path.join(dirNo, '.luci', 'hooks', 'blink-hook.mjs'))).toBe(false);
+
+    const dirCursorOnly = await initialised();
+    const logsCursor: string[] = [];
+    await runOnboarding({
+      projectDir: dirCursorOnly,
+      registry,
+      agents: ['cursor'],
+      ask: scripted('', '', 'n').ask,
+      log: (m) => logsCursor.push(m)
+    });
+    expect(logsCursor.join('\n')).not.toContain('Track which files your agent edits?');
+    expect(logsCursor.join('\n')).toContain('[5/5]');
   });
 
   it('running twice does not duplicate rules', async () => {

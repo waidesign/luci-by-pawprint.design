@@ -10,8 +10,10 @@ import {
   installedAgentHooks,
   listRemovableAgentHooks,
   migrateAgentHooks,
+  readBlinkConfig,
   readBrainJsonObject,
   removeAgentHooks,
+  writeBlinkConfig,
   writeGateShim,
   writeOnSpecConfig,
   type Check,
@@ -73,8 +75,13 @@ export const doctorCommand: Command = async (args, ctx) => {
     }
 
     const removed = removeAgentHooks(root);
-    if (readBrainJsonObject(root) !== null && installedAgentHooks(root).length === 0) {
-      writeOnSpecConfig(root, { blockDone: false });
+    if (readBrainJsonObject(root) !== null) {
+      if (installedAgentHooks(root, { kinds: ['gate'] }).length === 0) {
+        writeOnSpecConfig(root, { blockDone: false });
+      }
+      if (installedAgentHooks(root, { kinds: ['blink'] }).length === 0 && readBlinkConfig(root).editTracking === true) {
+        writeBlinkConfig(root, { editTracking: false });
+      }
     }
     if (flags.has('--json')) {
       ctx.out(JSON.stringify({ removed }, null, 2));
@@ -142,7 +149,7 @@ export const doctorCommand: Command = async (args, ctx) => {
 
   if (result.project) {
     const root = findProjectRoot(ctx.cwd).root;
-    const hookInspection = inspectAgentHooks(root);
+    const hookInspection = inspectAgentHooks(root, { kinds: ['gate'] });
     if (hookInspection.legacy.some(l => !l.writable) && !fs.existsSync(path.join(root, GATE_SHIM_REL))) {
       writeGateShim(root);
     }

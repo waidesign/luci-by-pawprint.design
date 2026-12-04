@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { installedAgentHooks, readOnSpecConfig } from '@luci-dev/brain';
+import { installedAgentHooks, readBlinkConfig, readOnSpecConfig, writeBlinkConfig } from '@luci-dev/brain';
 import { run } from '../src/index.js';
 import { fakeContext, readMemory, tempDir, tempProject } from './helpers.js';
 
@@ -55,8 +55,8 @@ describe('luci init', () => {
     expect(fAll.text()).toContain("Couldn't read .claude/settings.json, so Luci didn't change it.");
     expect(fAll.text()).toContain("Couldn't read .cursor/hooks.json, so Luci didn't change it.");
 
-    // When both commented files already have on-spec-gate.mjs added by hand, init --yes --hooks lists them under "Added by hand:" and omits "Hook files:"
-    const claudeHand = '{\n  // hand-added\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/hooks/on-spec-gate.mjs --agent claude" }] }] }\n}\n';
+    // When both commented files already have Luci hooks added by hand, init --yes --hooks lists them under "Added by hand:" and omits "Hook files:"
+    const claudeHand = '{\n  // hand-added\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/hooks/on-spec-gate.mjs --agent claude" }] }], "PostToolUse": [{ "matcher": "Edit|Write|NotebookEdit", "hooks": [{ "type": "command", "command": "node .luci/hooks/blink-hook.mjs --agent claude" }] }] }\n}\n';
     const cursorHand = '{\n  // hand-added\n  "version": 1,\n  "hooks": { "stop": [{ "command": "node .luci/hooks/on-spec-gate.mjs --agent cursor" }] }\n}\n';
     const dirHand = tempProject({
       '.claude/settings.json': claudeHand,
@@ -65,6 +65,7 @@ describe('luci init', () => {
     const fHand = fakeContext(dirHand, { isTTY: true });
     expect(await run(['init', '--yes', '--hooks'], fHand.ctx)).toBe(0);
     expect(readOnSpecConfig(dirHand).blockDone).toBe(true);
+    expect(readBlinkConfig(dirHand).editTracking).toBe(true);
     expect(fHand.text()).toContain('Added by hand: .claude/settings.json, .cursor/hooks.json.');
     expect(fHand.text()).not.toContain('Hook files:');
     expect(fs.readFileSync(path.join(dirHand, '.claude', 'settings.json'), 'utf8')).toBe(claudeHand);
@@ -129,9 +130,9 @@ describe('luci init', () => {
   it('init -i with n or EOF leaves index.html untouched and skips toolbar (B-76)', async () => {
     const htmlContent = '<!DOCTYPE html><html><head></head><body><h1>Hello</h1></body></html>';
 
-    // Answering 'n' to toolbar offer (Goal, packs=n, Rule, finish rules, step 5 On spec gate=Enter/Yes, toolbar=n)
+    // Answering 'n' to toolbar offer (Goal, packs=n, Rule, finish rules, step 5 On spec gate=Enter/Yes, step 6 edit tracking=Enter/Yes, toolbar=n)
     const dirN = tempProject({ 'index.html': htmlContent });
-    const fN = fakeContext(dirN, { isTTY: true, answers: ['Goal', 'n', 'Rule', '', '', 'n'] });
+    const fN = fakeContext(dirN, { isTTY: true, answers: ['Goal', 'n', 'Rule', '', '', '', 'n'] });
     expect(await run(['init', '-i'], fN.ctx)).toBe(0);
     expect(fs.readFileSync(path.join(dirN, 'index.html'), 'utf8')).toBe(htmlContent);
     expect(fN.text()).toContain('Not added.');
@@ -232,8 +233,8 @@ describe('luci init', () => {
       'my-app-main/index.html': '<!doctype html><html><body><div id="root"></div></body></html>'
     });
     fs.rmSync(path.join(dirInt, 'package.json'), { force: true });
-    // Answers: wrapper=Enter(Yes), goal='', packs='n', rules='', step5-gate=Enter(Yes), toolbar=Enter(Yes)
-    const fInt = fakeContext(dirInt, { isTTY: true, answers: ['', '', 'n', '', '', ''] });
+    // Answers: wrapper=Enter(Yes), goal='', packs='n', rules='', step5-gate=Enter(Yes), step6-blink=Enter(Yes), toolbar=Enter(Yes)
+    const fInt = fakeContext(dirInt, { isTTY: true, answers: ['', '', 'n', '', '', '', ''] });
     expect(await run(['init', '-i'], fInt.ctx)).toBe(0);
     expect(fs.existsSync(path.join(dirInt, 'my-app-main', '.luci', 'brain.json'))).toBe(true);
     expect(fs.existsSync(path.join(dirInt, '.luci'))).toBe(false);
@@ -269,12 +270,12 @@ describe('luci init', () => {
       '.gitignore': '.luci/hooks/\n'
     });
     execFileSync('git', ['init'], { cwd: dirInt, stdio: 'pipe' });
-    const fDecline = fakeContext(dirInt, { isTTY: true, answers: ['', 'n', '', 'n'] });
+    const fDecline = fakeContext(dirInt, { isTTY: true, answers: ['', 'n', '', 'n', 'n'] });
     expect(await run(['init', '-i'], fDecline.ctx)).toBe(0);
     expect(fDecline.asked.some(q => q.includes("Move Luci's hooks to .luci/hooks/? This changes: .claude/settings.json."))).toBe(true);
     expect(fs.readFileSync(path.join(dirInt, '.claude', 'settings.json'), 'utf8')).toBe(claudeOld);
 
-    const fAccept = fakeContext(dirInt, { isTTY: true, answers: ['', 'n', '', 'y'] });
+    const fAccept = fakeContext(dirInt, { isTTY: true, answers: ['', 'n', '', 'y', 'n'] });
     expect(await run(['init', '-i'], fAccept.ctx)).toBe(0);
     expect(fAccept.text()).toContain("Moved Luci's hooks to .luci/hooks/.");
     expect(fAccept.text()).toContain("[warn] Git ignores .luci/hooks/, so other copies won't run Luci's hooks. Stop ignoring it, or run luci doctor --remove-hooks.");
@@ -439,7 +440,7 @@ describe('luci init', () => {
       '.claude/settings.json': claudeOld,
       '.codex/hooks.json': codexOld
     });
-    const fMixed = fakeContext(dirMixed, { isTTY: true, answers: ['', 'n', '', 'y', 'n'] });
+    const fMixed = fakeContext(dirMixed, { isTTY: true, answers: ['', 'n', '', 'y', '', 'n'] });
     expect(await run(['init', '-i'], fMixed.ctx)).toBe(0);
     const movePrompt = fMixed.asked.find(q => q.includes("Move Luci's hooks"));
     expect(movePrompt).toContain('.claude/settings.json');
@@ -458,10 +459,38 @@ describe('luci init', () => {
       '.luci/local/on-spec-gate.mjs': '// old shim\n',
       '.claude/settings.json': claudeOld
     });
-    const fEditable = fakeContext(dirEditable, { isTTY: true, answers: ['', 'n', '', 'y', 'n'] });
+    const fEditable = fakeContext(dirEditable, { isTTY: true, answers: ['', 'n', '', 'y', '', 'n'] });
     expect(await run(['init', '-i'], fEditable.ctx)).toBe(0);
     expect(fEditable.text()).toContain("Moved Luci's hooks to .luci/hooks/.");
     expect(fEditable.text()).not.toContain('\u2014');
     expect(fs.existsSync(path.join(dirEditable, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(false);
+  });
+
+  it('init --hooks installs Claude Code edit tracking unless blink.editTracking is false', async () => {
+    const dir = tempProject();
+    const f = fakeContext(dir, { isTTY: false });
+    expect(await run(['init', '--yes', '--hooks'], f.ctx)).toBe(0);
+    expect(f.text()).toContain('Edit tracking: enabled for Claude Code. Hook files: .claude/settings.json.');
+    expect(fs.existsSync(path.join(dir, '.luci', 'hooks', 'blink-hook.mjs'))).toBe(true);
+    expect(readBlinkConfig(dir)).toEqual({ editTracking: true });
+
+    const claudeCfg = JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8'));
+    expect(claudeCfg.hooks.PostToolUse).toEqual([
+      {
+        matcher: 'Edit|Write|NotebookEdit',
+        hooks: [{ type: 'command', command: 'node "${CLAUDE_PROJECT_DIR}/.luci/hooks/blink-hook.mjs" --agent claude', timeout: 15 }]
+      }
+    ]);
+
+    // When blink.editTracking is explicitly false, init --hooks skips edit tracking while keeping On spec gate
+    const dirOff = tempProject();
+    expect(await run(['init', '--yes'], fakeContext(dirOff, { isTTY: false }).ctx)).toBe(0);
+    writeBlinkConfig(dirOff, { editTracking: false });
+    const fOff = fakeContext(dirOff, { isTTY: false });
+    expect(await run(['init', '--yes', '--hooks'], fOff.ctx)).toBe(0);
+    expect(fOff.text()).toContain('On spec gate: enabled for Claude Code, Cursor.');
+    expect(fOff.text()).not.toContain('Edit tracking: enabled');
+    expect(readBlinkConfig(dirOff)).toEqual({ editTracking: false });
+    expect(fs.existsSync(path.join(dirOff, '.luci', 'hooks', 'blink-hook.mjs'))).toBe(false);
   });
 });

@@ -16,10 +16,14 @@ import {
   legacyManualHookWarning,
   migrateAgentHooks,
   partitionTargetHookFiles,
+  readBlinkConfig,
   readBrainJsonObject,
+  toBlinkAgent,
   toGateAgent,
+  writeBlinkConfig,
   writeGateShim,
   writeOnSpecConfig,
+  type BlinkAgent,
   type GateAgent
 } from '@luci-dev/brain';
 import { SkillRegistry } from '@luci-dev/skills';
@@ -163,7 +167,7 @@ export const initCommand: Command = async (rawArgs, ctx) => {
       asker?.close();
     }
   } else {
-    const hookInspection = inspectAgentHooks(report.projectPath);
+    const hookInspection = inspectAgentHooks(report.projectPath, { kinds: ['gate'] });
     const preLegacy = hookInspection.legacy.filter(l => l.writable);
     const manualLegacy = hookInspection.legacy.filter(l => !l.writable);
     if (flags.has('--hooks')) {
@@ -181,10 +185,10 @@ export const initCommand: Command = async (rawArgs, ctx) => {
       for (const m of manualLegacy) {
         ctx.out(`\n${legacyManualHookWarning(m.file)}`);
       }
-      const installed = installAgentHooks(report.projectPath, configuredAgents);
+      const installed = installAgentHooks(report.projectPath, configuredAgents, { kinds: ['gate'] });
       const okResults = installed.results.filter(r => r.action !== 'error');
       const errResults = installed.results.filter(r => r.action === 'error');
-      const hasAnyHooks = okResults.length > 0 || installedAgentHooks(report.projectPath).length > 0;
+      const hasAnyHooks = okResults.length > 0 || installedAgentHooks(report.projectPath, { kinds: ['gate'] }).length > 0;
       writeOnSpecConfig(report.projectPath, { blockDone: hasAnyHooks });
       if (okResults.length > 0) {
         const okAgents = okResults.map(r => r.agent);
@@ -209,6 +213,38 @@ export const initCommand: Command = async (rawArgs, ctx) => {
         hookInstallFailed = true;
         for (const r of errResults) {
           if (r.error) ctx.err(r.error);
+        }
+      }
+
+      const blinkTargets = configuredAgents.map(toBlinkAgent).filter((a): a is BlinkAgent => a !== null);
+      const blinkCfg = readBlinkConfig(report.projectPath);
+      if (blinkTargets.length > 0 && blinkCfg.editTracking !== false) {
+        const blinkInstalled = installAgentHooks(report.projectPath, configuredAgents, { kinds: ['blink'] });
+        const okBlink = blinkInstalled.results.filter(r => r.action !== 'error');
+        const errBlink = blinkInstalled.results.filter(r => r.action === 'error');
+        const hasBlinkHooks = okBlink.length > 0 || installedAgentHooks(report.projectPath, { kinds: ['blink'] }).length > 0;
+        if (hasBlinkHooks) {
+          writeBlinkConfig(report.projectPath, { editTracking: true });
+        }
+        if (okBlink.length > 0) {
+          const okAgents = okBlink.map(r => r.agent);
+          const writtenFiles = okBlink.filter(r => !r.manual).map(r => r.file);
+          const manualFiles = okBlink.filter(r => r.manual).map(r => r.file);
+          const parts = [
+            `Edit tracking: enabled for ${formatGateAgents(okAgents)}.`,
+            ...(writtenFiles.length > 0 ? [`Hook files: ${writtenFiles.join(', ')}.`] : []),
+            ...(manualFiles.length > 0 ? [`Added by hand: ${manualFiles.join(', ')}.`] : [])
+          ];
+          ctx.out(parts.join(' '));
+        } else {
+          ctx.out('Edit tracking: no agent hooks were added.');
+        }
+        if (errBlink.length > 0) {
+          hookInstallFailed = true;
+          const reported = new Set(errResults.map(r => r.error).filter(Boolean));
+          for (const r of errBlink) {
+            if (r.error && !reported.has(r.error)) ctx.err(r.error);
+          }
         }
       }
     } else {
@@ -249,7 +285,7 @@ export const initCommand: Command = async (rawArgs, ctx) => {
   }
 
   if (
-    (installedAgentHooks(report.projectPath).length > 0
+    (inspectAgentHooks(report.projectPath).installed.length > 0
       || fs.existsSync(path.join(report.projectPath, PRODUCT.projectDir, MEMORY_FILES.hooks)))
     && isHooksDirGitIgnored(report.projectPath)
   ) {

@@ -102,7 +102,7 @@ export const specCommand: Command = async (args, ctx) => {
   if (sub === 'status') {
     const state = new SpecStore(root).readState();
     const config = readOnSpecConfig(root);
-    const hooks = installedAgentHooks(root);
+    const hooks = installedAgentHooks(root, { kinds: ['gate'] });
     const claim = formatGateClaim(hooks);
     ctx.out(formatSpecSummary(state.components));
     ctx.out(`Agent gate: ${config.blockDone ? 'on' : 'off'} (hooks: ${hooks.length ? formatGateAgents(hooks) : 'none'}).${claim ? ` ${claim}` : ''}`);
@@ -151,10 +151,10 @@ export const specCommand: Command = async (args, ctx) => {
 
     if (mode === 'on') {
       const targets = agent ? [agent] : projectAgents(root);
-      const installed = installAgentHooks(root, targets);
+      const installed = installAgentHooks(root, targets, { kinds: ['gate'] });
       const okResults = installed.results.filter(r => r.action !== 'error');
       const errResults = installed.results.filter(r => r.action === 'error');
-      const hasAnyHooks = okResults.length > 0 || installedAgentHooks(root).length > 0;
+      const hasAnyHooks = okResults.length > 0 || installedAgentHooks(root, { kinds: ['gate'] }).length > 0;
       writeOnSpecConfig(root, { blockDone: hasAnyHooks });
       if (okResults.length > 0) {
         const okAgents = okResults.map(r => r.agent);
@@ -186,7 +186,7 @@ export const specCommand: Command = async (args, ctx) => {
 
     if (mode === 'install') {
       const targets = agent ? [agent] : projectAgents(root);
-      const installed = installAgentHooks(root, targets);
+      const installed = installAgentHooks(root, targets, { kinds: ['gate'] });
       if (installed.results.length === 0) {
         ctx.out('No hook-capable agents configured (Claude Code, Cursor, or Codex).');
         return 0;
@@ -207,8 +207,8 @@ export const specCommand: Command = async (args, ctx) => {
     }
 
     if (mode === 'remove') {
-      const removed = removeAgentHooks(root, agent ? [agent] : GATE_AGENTS);
-      if (readBrainJsonObject(root) !== null && installedAgentHooks(root).length === 0) {
+      const removed = removeAgentHooks(root, agent ? [agent] : GATE_AGENTS, { kinds: ['gate'] });
+      if (readBrainJsonObject(root) !== null && installedAgentHooks(root, { kinds: ['gate'] }).length === 0) {
         writeOnSpecConfig(root, { blockDone: false });
       }
       if (removed.length === 0) {
@@ -238,7 +238,7 @@ export const specCommand: Command = async (args, ctx) => {
 
     // Direct CLI invocation (`luci spec gate`): always print clear human-readable gate state
     const config = readOnSpecConfig(root);
-    const hooks = installedAgentHooks(root);
+    const hooks = installedAgentHooks(root, { kinds: ['gate'] });
     const claim = formatGateClaim(hooks);
     const state = new SpecStore(root).readState();
     ctx.out(`On spec gate: ${config.blockDone ? 'on' : 'off'} (hooks: ${hooks.length ? formatGateAgents(hooks) : 'none'}).${claim ? ` ${claim}` : ''}`);

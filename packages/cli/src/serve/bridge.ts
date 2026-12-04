@@ -654,10 +654,10 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
         return;
       }
       if (route === '/spec/settings' && req.method === 'GET') {
-        const partitioned = partitionTargetHookFiles(options.projectDir, projectAgents(options.projectDir));
+        const partitioned = partitionTargetHookFiles(options.projectDir, projectAgents(options.projectDir), { kinds: ['gate'] });
         send(200, {
           ...readOnSpecConfig(options.projectDir),
-          hooks: installedAgentHooks(options.projectDir),
+          hooks: installedAgentHooks(options.projectDir, { kinds: ['gate'] }),
           hookFiles: partitioned.writable,
           ...(partitioned.unparseable.length ? { hookErrors: partitioned.unparseable.map(u => u.error) } : {})
         });
@@ -668,9 +668,9 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
         let hookErrors: string[] = [];
         let effectiveBlockDone = body.blockDone;
         if (body.blockDone === true) {
-          const installed = installAgentHooks(options.projectDir, projectAgents(options.projectDir));
+          const installed = installAgentHooks(options.projectDir, projectAgents(options.projectDir), { kinds: ['gate'] });
           const errMessages = installed.results.filter(r => r.error).map(r => r.error!);
-          const hooksAfter = installedAgentHooks(options.projectDir);
+          const hooksAfter = installedAgentHooks(options.projectDir, { kinds: ['gate'] });
           if (hooksAfter.length === 0) {
             effectiveBlockDone = false;
             hookErrors = ['On spec gate: no agent hooks were added.', ...errMessages];
@@ -682,10 +682,10 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
           ...body,
           ...(effectiveBlockDone !== undefined ? { blockDone: effectiveBlockDone } : {})
         });
-        const partitioned = partitionTargetHookFiles(options.projectDir, projectAgents(options.projectDir));
+        const partitioned = partitionTargetHookFiles(options.projectDir, projectAgents(options.projectDir), { kinds: ['gate'] });
         send(200, {
           ...settings,
-          hooks: installedAgentHooks(options.projectDir),
+          hooks: installedAgentHooks(options.projectDir, { kinds: ['gate'] }),
           hookFiles: partitioned.writable,
           ...(hookErrors.length ? { hookErrors } : {})
         });

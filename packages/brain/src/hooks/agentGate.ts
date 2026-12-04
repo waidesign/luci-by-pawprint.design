@@ -19,9 +19,11 @@ import {
 } from '@luci-dev/format';
 import {
   MAX_AUTO_FIX_ROUNDS,
+  blinkConfigSchema,
   formatAgentSummaryLine,
   formatDriftDetail,
   onSpecConfigSchema,
+  type BlinkConfig,
   type OnSpecConfig,
   type SpecComponent
 } from '@luci-dev/format/capture';
@@ -33,9 +35,22 @@ import { SpecStore } from '../design/specStore.js';
 export const GATE_AGENTS = ['claude', 'cursor', 'codex'] as const;
 export type GateAgent = (typeof GATE_AGENTS)[number];
 
+export const HOOK_KINDS = ['gate', 'blink'] as const;
+export type HookKind = (typeof HOOK_KINDS)[number];
+
+/** Agents that support Blink edit-tracking hooks in Milestone 1 (Claude Code only). */
+export const BLINK_AGENTS = ['claude'] as const;
+export type BlinkAgent = (typeof BLINK_AGENTS)[number];
+export const BLINK_UNSUPPORTED_AGENTS: readonly AgentId[] = ['cursor', 'copilot', 'gemini'];
+
 export const GATE_SHIM_FILE = 'on-spec-gate.mjs';
 export const LEGACY_GATE_SHIM_REL = `${PRODUCT.projectDir}/${MEMORY_FILES.local}/${GATE_SHIM_FILE}`;
 export const GATE_SHIM_REL = `${PRODUCT.projectDir}/${MEMORY_FILES.hooks}/${GATE_SHIM_FILE}`;
+
+export const BLINK_SHIM_FILE = 'blink-hook.mjs';
+export const BLINK_SHIM_REL = `${PRODUCT.projectDir}/${MEMORY_FILES.hooks}/${BLINK_SHIM_FILE}`;
+export const BLINK_POST_TOOL_MATCHER = 'Edit|Write|NotebookEdit';
+export const EDITED_FILES_REL = `${PRODUCT.projectDir}/${MEMORY_FILES.local}/edited-files.jsonl`;
 
 export const DEFAULT_ON_SPEC_CONFIG: Required<OnSpecConfig> = {
   blockDone: true,
@@ -46,12 +61,26 @@ export function isGateAgent(value: string): value is GateAgent {
   return (GATE_AGENTS as readonly string[]).includes(value);
 }
 
+export function isBlinkAgent(value: string): value is BlinkAgent {
+  return (BLINK_AGENTS as readonly string[]).includes(value);
+}
+
 /** Map an AgentId (e.g. 'claudeCode') or CLI GateAgent ('claude') to a GateAgent, or null if unsupported. */
 export function toGateAgent(agent: AgentId | GateAgent | string): GateAgent | null {
   if (agent === 'claudeCode' || agent === 'claude' || agent === 'claude-code') return 'claude';
   if (agent === 'cursor') return 'cursor';
   if (agent === 'codex') return 'codex';
   return null;
+}
+
+/** Map an AgentId or GateAgent to a BlinkAgent if edit tracking is supported for it, else null. */
+export function toBlinkAgent(agent: AgentId | GateAgent | string): BlinkAgent | null {
+  const g = toGateAgent(agent);
+  return g && isBlinkAgent(g) ? g : null;
+}
+
+export function supportsEditTracking(agent: AgentId | GateAgent | string): boolean {
+  return toBlinkAgent(agent) !== null;
 }
 
 /** Command installed in agent hook configs: always invokes Node on Luci's committed hook shim. */
@@ -62,8 +91,24 @@ export function gateHookCommand(agent: GateAgent): string {
   return `node ${GATE_SHIM_REL} --agent ${agent}`;
 }
 
-export function isLuciGateCommand(cmd: unknown): boolean {
-  return typeof cmd === 'string' && (cmd.includes(GATE_SHIM_FILE) || cmd.includes(`${PRODUCT.command} spec gate`));
+/** Command installed for Blink edit-tracking PostToolUse hooks. */
+export function blinkHookCommand(agent: BlinkAgent = 'claude'): string {
+  if (agent === 'claude') {
+    return `node "\${CLAUDE_PROJECT_DIR}/${BLINK_SHIM_REL}" --agent claude`;
+  }
+  return `node ${BLINK_SHIM_REL} --agent ${agent}`;
+}
+
+export function isLuciBlinkCommand(cmd: unknown): boolean {
+  return typeof cmd === 'string' && cmd.includes(BLINK_SHIM_FILE);
+}
+
+export function isLuciGateCommand(cmd: unknown, options?: { kinds?: readonly HookKind[] }): boolean {
+  if (typeof cmd !== 'string') return false;
+  const kinds = options?.kinds ?? HOOK_KINDS;
+  const matchGate = kinds.includes('gate') && (cmd.includes(GATE_SHIM_FILE) || cmd.includes(`${PRODUCT.command} spec gate`));
+  const matchBlink = kinds.includes('blink') && cmd.includes(BLINK_SHIM_FILE);
+  return matchGate || matchBlink;
 }
 
 export function isLegacyLuciGateCommand(cmd: unknown): boolean {
@@ -101,6 +146,36 @@ export function writeOnSpecConfig(projectDir: string, patch: Partial<OnSpecConfi
   return {
     blockDone: next.blockDone ?? DEFAULT_ON_SPEC_CONFIG.blockDone,
     hoverBadge: next.hoverBadge ?? DEFAULT_ON_SPEC_CONFIG.hoverBadge
+  };
+}
+
+/** Read Blink settings from .luci/brain.json (editTracking undefined means not decided). */
+export function readBlinkConfig(projectDir: string): BlinkConfig {
+  const obj = readBrainJsonObject(projectDir);
+  if (!obj || !isRecord(obj['blink'])) return {};
+  const parsed = blinkConfigSchema.safeParse(obj['blink']);
+  if (!parsed.success) return {};
+  return {
+    ...(parsed.data.editTracking !== undefined ? { editTracking: parsed.data.editTracking } : {})
+  };
+}
+
+/** Update Blink settings in .luci/brain.json without disturbing other keys. */
+export function writeBlinkConfig(projectDir: string, patch: Partial<BlinkConfig>): BlinkConfig {
+  const brainPath = path.join(memoryDir(projectDir), MEMORY_FILES.brain);
+  const existing = readBrainJsonObject(projectDir);
+  if (!existing) {
+    throw new Error(`No ${PRODUCT.projectDir}/${MEMORY_FILES.brain} in ${projectDir}. Run \`${PRODUCT.command} init\` first.`);
+  }
+  const current = readBlinkConfig(projectDir);
+  const next = blinkConfigSchema.parse({
+    ...current,
+    ...(patch.editTracking !== undefined ? { editTracking: patch.editTracking } : {})
+  });
+  const merged = { ...existing, blink: next };
+  writeAtomic(brainPath, `${JSON.stringify(merged, null, 2)}\n`);
+  return {
+    ...(next.editTracking !== undefined ? { editTracking: next.editTracking } : {})
   };
 }
 
@@ -191,6 +266,130 @@ export function writeGateShim(projectDir: string): string {
   return GATE_SHIM_REL;
 }
 
+/** Source of the cross-platform Node shim written to .luci/hooks/blink-hook.mjs. */
+export function renderBlinkShim(): string {
+  return `#!/usr/bin/env node
+// Generated by Luci. Records agent-edited files for Blink 0.9 without spawning a CLI.
+import { appendFileSync, existsSync } from 'node:fs';
+import { dirname, join, posix, resolve, win32 } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const TRACKED_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit']);
+
+function lowerWinDrive(p) {
+  return /^[A-Za-z]:/.test(p) ? p[0].toLowerCase() + p.slice(1) : p;
+}
+
+function toProjectRelative(rootDir, rawPath, cwdPath) {
+  const winMode = /^[A-Za-z]:[\\\\/]/.test(rootDir) || /^[A-Za-z]:[\\\\/]/.test(rawPath);
+  const pMod = winMode ? win32 : posix;
+  const normRoot = lowerWinDrive(pMod.resolve(rootDir));
+  const baseDir = typeof cwdPath === 'string' && cwdPath ? lowerWinDrive(pMod.resolve(cwdPath)) : normRoot;
+  const absTarget = pMod.isAbsolute(rawPath)
+    ? lowerWinDrive(pMod.resolve(rawPath))
+    : lowerWinDrive(pMod.resolve(baseDir, rawPath));
+  const rel = pMod.relative(normRoot, absTarget);
+  if (!rel || rel === '.' || rel === '..' || rel.startsWith('..' + pMod.sep) || pMod.isAbsolute(rel)) {
+    return null;
+  }
+  return rel.split(pMod.sep).join('/');
+}
+
+async function readStdinText() {
+  if (process.stdin.isTTY) return '';
+  const chunks = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk);
+  }
+  return Buffer.concat(chunks).toString('utf8').replace(/^\\uFEFF/, '').trim();
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const agentIdx = args.indexOf('--agent');
+  const agent = agentIdx >= 0 && args[agentIdx + 1] ? args[agentIdx + 1] : 'claude';
+
+  const shimDir = dirname(fileURLToPath(import.meta.url));
+  const projectRoot = resolve(shimDir, '..', '..');
+  const localDir = join(projectRoot, '${PRODUCT.projectDir}', '${MEMORY_FILES.local}');
+  if (!existsSync(localDir)) {
+    process.exit(0);
+  }
+
+  const raw = await readStdinText();
+  if (!raw) {
+    process.exit(0);
+  }
+
+  let payload;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    process.exit(0);
+  }
+  if (!payload || typeof payload !== 'object' || !TRACKED_TOOLS.has(payload.tool_name)) {
+    process.exit(0);
+  }
+
+  const input = payload.tool_input;
+  if (!input || typeof input !== 'object') {
+    process.exit(0);
+  }
+
+  const rawPath = typeof input.file_path === 'string' && input.file_path
+    ? input.file_path
+    : (typeof input.notebook_path === 'string' && input.notebook_path ? input.notebook_path : '');
+  if (!rawPath) {
+    process.exit(0);
+  }
+
+  const relFile = toProjectRelative(projectRoot, rawPath, payload.cwd);
+  if (!relFile) {
+    process.exit(0);
+  }
+
+  const line = JSON.stringify({
+    file: relFile,
+    serverAt: Date.now(),
+    agent,
+    tool: payload.tool_name
+  });
+  appendFileSync(join(localDir, 'edited-files.jsonl'), line + '\\n', 'utf8');
+}
+
+main().catch(() => {
+  process.exit(0);
+});
+`;
+}
+
+/** Resolve a hook payload file path to a `/` project-relative path (or null if outside `projectDir`), case-insensitive on Windows drive letters. */
+export function resolveBlinkHookFile(projectDir: string, rawPath: string, cwdPath?: string): string | null {
+  const lowerDrive = (p: string) => (/^[A-Za-z]:/.test(p) ? p[0]!.toLowerCase() + p.slice(1) : p);
+  const winMode = /^[A-Za-z]:[\\/]/.test(projectDir) || /^[A-Za-z]:[\\/]/.test(rawPath);
+  const pMod = winMode ? path.win32 : path.posix;
+  const normRoot = lowerDrive(pMod.resolve(projectDir));
+  const baseDir = cwdPath ? lowerDrive(pMod.resolve(cwdPath)) : normRoot;
+  const absTarget = pMod.isAbsolute(rawPath)
+    ? lowerDrive(pMod.resolve(rawPath))
+    : lowerDrive(pMod.resolve(baseDir, rawPath));
+  const rel = pMod.relative(normRoot, absTarget);
+  if (!rel || rel === '.' || rel === '..' || rel.startsWith(`..${pMod.sep}`) || pMod.isAbsolute(rel)) {
+    return null;
+  }
+  return rel.split(pMod.sep).join('/');
+}
+
+/** Write .luci/hooks/blink-hook.mjs (committed in git, ignored by CSS scanners). Returns its project-relative path. */
+export function writeBlinkShim(projectDir: string): string {
+  const hooksDir = path.join(memoryDir(projectDir), MEMORY_FILES.hooks);
+  fs.mkdirSync(hooksDir, { recursive: true });
+  if (fs.existsSync(memoryDir(projectDir))) ensureLuciIgnore(projectDir);
+  const full = path.join(hooksDir, BLINK_SHIM_FILE);
+  writeAtomic(full, renderBlinkShim());
+  return BLINK_SHIM_REL;
+}
+
 export const GATE_HOOK_FILES: Readonly<Record<GateAgent, string>> = {
   claude: '.claude/settings.json',
   cursor: '.cursor/hooks.json',
@@ -203,8 +402,15 @@ export function hookParseErrorMessage(file: string): string {
   return `Couldn't read ${file}, so Luci didn't change it. Fix the file, or add Luci's hook by hand: ${HOOKS_DOCS_URL}.`;
 }
 
-export function hookManualRemoveMessage(file: string): string {
-  return `Luci can't edit ${file}. Remove Luci's hook from it by hand: the entry that runs ${GATE_SHIM_FILE}.`;
+export function hookManualRemoveMessage(file: string, raw?: string): string {
+  const hasGate = raw ? hasManualGateHook(raw, { kinds: ['gate'] }) : true;
+  const hasBlink = raw ? hasManualGateHook(raw, { kinds: ['blink'] }) : false;
+  const which = hasGate && hasBlink
+    ? `${GATE_SHIM_FILE} and ${BLINK_SHIM_FILE}`
+    : hasBlink
+      ? BLINK_SHIM_FILE
+      : GATE_SHIM_FILE;
+  return `Luci can't edit ${file}. Remove Luci's hook from it by hand: the entry that runs ${which}.`;
 }
 
 export function legacyManualHookDetail(file: string): string {
@@ -288,12 +494,14 @@ export function stripJsonComments(raw: string): string {
   return out;
 }
 
-export function hasManualGateHook(raw: string): boolean {
+export function hasManualGateHook(raw: string, options?: { kinds?: readonly HookKind[] }): boolean {
   const stripped = stripJsonComments(raw);
+  const kinds = options?.kinds ?? HOOK_KINDS;
   const commandPattern = /"command"\s*:\s*"((?:[^"\\]|\\.)*)"/g;
   for (const match of stripped.matchAll(commandPattern)) {
     const value = match[1] ?? '';
-    if (value.includes(GATE_SHIM_FILE)) return true;
+    if (kinds.includes('gate') && value.includes(GATE_SHIM_FILE)) return true;
+    if (kinds.includes('blink') && value.includes(BLINK_SHIM_FILE)) return true;
   }
   return false;
 }
@@ -308,12 +516,19 @@ export function hasLegacyManualGateHook(raw: string): boolean {
   return false;
 }
 
+function agentsForKinds(agents: readonly (AgentId | GateAgent)[], kinds: readonly HookKind[]): GateAgent[] {
+  const uniq = [...new Set(agents.map(toGateAgent).filter((a): a is GateAgent => a !== null))];
+  return uniq.filter(a => (kinds.includes('gate') && isGateAgent(a)) || (kinds.includes('blink') && isBlinkAgent(a)));
+}
+
 /** Split target hook config files into ones Luci can write/merge and ones that cannot be parsed. */
 export function partitionTargetHookFiles(
   projectDir: string,
-  agents: readonly (AgentId | GateAgent)[]
+  agents: readonly (AgentId | GateAgent)[],
+  options?: { kinds?: readonly HookKind[] }
 ): PartitionedHookTargets {
-  const targets = [...new Set(agents.map(toGateAgent).filter((a): a is GateAgent => a !== null))];
+  const kinds = options?.kinds ?? (['gate'] as const);
+  const targets = agentsForKinds(agents, kinds);
   const writable: string[] = [];
   const unparseable: { agent: GateAgent; file: string; error: string }[] = [];
   for (const agent of targets) {
@@ -321,7 +536,7 @@ export function partitionTargetHookFiles(
     const full = path.join(projectDir, rel);
     const read = readJsonObject(full);
     if (read.exists && !read.ok) {
-      if (!hasManualGateHook(read.raw)) {
+      if (!hasManualGateHook(read.raw, { kinds })) {
         unparseable.push({ agent, file: rel, error: hookParseErrorMessage(rel) });
       }
     } else {
@@ -351,48 +566,91 @@ export function readJsonObject(file: string): JsonObjectRead {
 function upsertClaudeOrCodexHook(
   file: string,
   rel: string,
-  agent: 'claude' | 'codex'
+  agent: 'claude' | 'codex',
+  kinds: readonly HookKind[] = ['gate']
 ): { action: 'created' | 'updated' | 'unchanged' | 'error'; manual?: boolean; error?: string } {
   const read = readJsonObject(file);
   if (read.exists && !read.ok) {
-    return hasManualGateHook(read.raw)
+    return hasManualGateHook(read.raw, { kinds })
       ? { action: 'unchanged', manual: true }
       : { action: 'error', error: hookParseErrorMessage(rel) };
   }
   const exists = read.exists;
   const data = read.exists ? read.data : {};
   const hooks = isRecord(data['hooks']) ? { ...data['hooks'] } : {};
-  const existingStop = Array.isArray(hooks['Stop']) ? [...hooks['Stop']] : [];
+  const prevJson = exists ? JSON.stringify(data) : '';
 
-  const desiredHook = {
-    type: 'command',
-    command: gateHookCommand(agent),
-    timeout: 15
-  };
-  const desiredEntry = { hooks: [desiredHook] };
+  if (kinds.includes('gate')) {
+    const existingStop = Array.isArray(hooks['Stop']) ? [...hooks['Stop']] : [];
+    const desiredHook = {
+      type: 'command',
+      command: gateHookCommand(agent),
+      timeout: 15
+    };
+    const desiredEntry = { hooks: [desiredHook] };
 
-  let foundIdx = -1;
-  for (let i = 0; i < existingStop.length; i++) {
-    const item = existingStop[i];
-    if (isRecord(item) && Array.isArray(item['hooks'])) {
-      if (item['hooks'].some(h => isRecord(h) && isLuciGateCommand(h['command']))) {
-        foundIdx = i;
-        break;
+    let foundIdx = -1;
+    for (let i = 0; i < existingStop.length; i++) {
+      const item = existingStop[i];
+      if (isRecord(item) && Array.isArray(item['hooks'])) {
+        if (item['hooks'].some(h => isRecord(h) && isLuciGateCommand(h['command'], { kinds: ['gate'] }))) {
+          foundIdx = i;
+          break;
+        }
       }
     }
+
+    if (foundIdx >= 0) {
+      const existingItem = existingStop[foundIdx] as Record<string, unknown>;
+      const otherHooks = (existingItem['hooks'] as unknown[]).filter(
+        h => !(isRecord(h) && isLuciGateCommand(h['command'], { kinds: ['gate'] }))
+      );
+      existingStop[foundIdx] = otherHooks.length > 0
+        ? { ...existingItem, hooks: [...otherHooks, desiredHook] }
+        : desiredEntry;
+    } else {
+      existingStop.push(desiredEntry);
+    }
+    hooks['Stop'] = existingStop;
   }
 
-  const prevJson = exists ? JSON.stringify(data) : '';
-  if (foundIdx >= 0) {
-    const existingItem = existingStop[foundIdx] as Record<string, unknown>;
-    const otherHooks = (existingItem['hooks'] as unknown[]).filter(h => !(isRecord(h) && isLuciGateCommand(h['command'])));
-    existingStop[foundIdx] = otherHooks.length > 0
-      ? { ...existingItem, hooks: [...otherHooks, desiredHook] }
-      : desiredEntry;
-  } else {
-    existingStop.push(desiredEntry);
+  if (kinds.includes('blink') && agent === 'claude') {
+    const existingPost = Array.isArray(hooks['PostToolUse']) ? [...hooks['PostToolUse']] : [];
+    const desiredBlinkHook = {
+      type: 'command',
+      command: blinkHookCommand('claude'),
+      timeout: 15
+    };
+    const desiredBlinkEntry = {
+      matcher: BLINK_POST_TOOL_MATCHER,
+      hooks: [desiredBlinkHook]
+    };
+
+    let foundIdx = -1;
+    for (let i = 0; i < existingPost.length; i++) {
+      const item = existingPost[i];
+      if (isRecord(item) && Array.isArray(item['hooks'])) {
+        if (item['hooks'].some(h => isRecord(h) && isLuciBlinkCommand(h['command']))) {
+          foundIdx = i;
+          break;
+        }
+      }
+    }
+
+    if (foundIdx >= 0) {
+      const existingItem = existingPost[foundIdx] as Record<string, unknown>;
+      const otherHooks = (existingItem['hooks'] as unknown[]).filter(
+        h => !(isRecord(h) && isLuciBlinkCommand(h['command']))
+      );
+      existingPost[foundIdx] = otherHooks.length > 0
+        ? { ...existingItem, matcher: BLINK_POST_TOOL_MATCHER, hooks: [...otherHooks, desiredBlinkHook] }
+        : desiredBlinkEntry;
+    } else {
+      existingPost.push(desiredBlinkEntry);
+    }
+    hooks['PostToolUse'] = existingPost;
   }
-  hooks['Stop'] = existingStop;
+
   const next = { ...data, hooks };
   if (exists && JSON.stringify(next) === prevJson) return { action: 'unchanged' };
 
@@ -403,11 +661,12 @@ function upsertClaudeOrCodexHook(
 
 function upsertCursorHook(
   file: string,
-  rel: string
+  rel: string,
+  kinds: readonly HookKind[] = ['gate']
 ): { action: 'created' | 'updated' | 'unchanged' | 'error'; manual?: boolean; error?: string } {
   const read = readJsonObject(file);
   if (read.exists && !read.ok) {
-    return hasManualGateHook(read.raw)
+    return hasManualGateHook(read.raw, { kinds })
       ? { action: 'unchanged', manual: true }
       : { action: 'error', error: hookParseErrorMessage(rel) };
   }
@@ -421,7 +680,7 @@ function upsertCursorHook(
     loop_limit: MAX_AUTO_FIX_ROUNDS
   };
 
-  const foundIdx = existingStop.findIndex(item => isRecord(item) && isLuciGateCommand(item['command']));
+  const foundIdx = existingStop.findIndex(item => isRecord(item) && isLuciGateCommand(item['command'], { kinds: ['gate'] }));
   const prevJson = exists ? JSON.stringify(data) : '';
   if (foundIdx >= 0) {
     existingStop[foundIdx] = desiredEntry;
@@ -437,23 +696,31 @@ function upsertCursorHook(
   return { action: exists ? 'updated' : 'created' };
 }
 
-/** Install On spec stop hooks for the requested agents without clobbering existing hooks. */
+/** Install Luci hooks (`gate` and/or `blink`) for the requested agents without clobbering existing hooks. */
 export function installAgentHooks(
   projectDir: string,
-  agents: readonly (AgentId | GateAgent)[]
-): { shim: string | null; results: HookInstallResult[] } {
-  const targets = [...new Set(agents.map(toGateAgent).filter((a): a is GateAgent => a !== null))];
-  if (targets.length === 0) return { shim: null, results: [] };
+  agents: readonly (AgentId | GateAgent)[],
+  options?: { kinds?: readonly HookKind[] }
+): { shim: string | null; shims: string[]; results: HookInstallResult[] } {
+  const kinds: readonly HookKind[] = options?.kinds && options.kinds.length > 0 ? [...new Set(options.kinds)] : ['gate'];
+  const targets = agentsForKinds(agents, kinds);
+  if (targets.length === 0) return { shim: null, shims: [], results: [] };
 
-  const shim = writeGateShim(projectDir);
+  const shims: string[] = [];
+  if (kinds.includes('gate')) shims.push(writeGateShim(projectDir));
+  if (kinds.includes('blink')) shims.push(writeBlinkShim(projectDir));
+  const shim = shims[0] ?? null;
+
   const results: HookInstallResult[] = [];
   for (const agent of targets) {
+    const agentKinds = kinds.filter(k => k === 'gate' || isBlinkAgent(agent));
+    if (agentKinds.length === 0) continue;
     const rel = GATE_HOOK_FILES[agent];
     const full = path.join(projectDir, rel);
     const outcome = agent === 'cursor'
-      ? upsertCursorHook(full, rel)
-      : upsertClaudeOrCodexHook(full, rel, agent);
-    const note = outcome.action === 'error'
+      ? upsertCursorHook(full, rel, agentKinds)
+      : upsertClaudeOrCodexHook(full, rel, agent, agentKinds);
+    const note = outcome.action === 'error' || !agentKinds.includes('gate')
       ? undefined
       : agent === 'codex'
         ? 'Best effort: Codex asks you to approve new hooks with /hooks.'
@@ -469,20 +736,41 @@ export function installAgentHooks(
       ...(outcome.error ? { error: outcome.error } : {})
     });
   }
-  if (inspectAgentHooks(projectDir).legacy.length === 0) {
+  if (kinds.includes('gate') && inspectAgentHooks(projectDir, { kinds: ['gate'] }).legacy.length === 0) {
     const legacyShimPath = path.join(memoryDir(projectDir), MEMORY_FILES.local, GATE_SHIM_FILE);
     if (fs.existsSync(legacyShimPath)) {
       fs.rmSync(legacyShimPath, { force: true });
     }
   }
-  return { shim, results };
+  return { shim, shims, results };
 }
 
-/** Remove only Luci's On spec hook entries, leaving any other user hooks intact. */
+function stripHooksArray(list: unknown[], kinds: readonly HookKind[]): { changed: boolean; next: unknown[] } {
+  let changed = false;
+  const filtered: unknown[] = [];
+  for (const item of list) {
+    if (!isRecord(item) || !Array.isArray(item['hooks'])) {
+      filtered.push(item);
+      continue;
+    }
+    const inner = item['hooks'].filter(h => !(isRecord(h) && isLuciGateCommand(h['command'], { kinds })));
+    if (inner.length === item['hooks'].length) {
+      filtered.push(item);
+    } else {
+      changed = true;
+      if (inner.length > 0) filtered.push({ ...item, hooks: inner });
+    }
+  }
+  return { changed, next: filtered };
+}
+
+/** Remove only Luci's hook entries, leaving any other user hooks intact. */
 export function removeAgentHooks(
   projectDir: string,
-  agents: readonly GateAgent[] = GATE_AGENTS
+  agents: readonly GateAgent[] = GATE_AGENTS,
+  options?: { kinds?: readonly HookKind[] }
 ): HookInstallResult[] {
+  const kinds = options?.kinds && options.kinds.length > 0 ? options.kinds : HOOK_KINDS;
   const results: HookInstallResult[] = [];
   for (const agent of agents) {
     const rel = GATE_HOOK_FILES[agent];
@@ -494,8 +782,8 @@ export function removeAgentHooks(
         agent,
         file: rel,
         action: 'error',
-        error: hasManualGateHook(read.raw)
-          ? hookManualRemoveMessage(rel)
+        error: hasManualGateHook(read.raw, { kinds })
+          ? hookManualRemoveMessage(rel, read.raw)
           : hookParseErrorMessage(rel)
       });
       continue;
@@ -503,34 +791,40 @@ export function removeAgentHooks(
     const { data } = read;
     if (!isRecord(data['hooks'])) continue;
     const hooks = { ...data['hooks'] };
+    let changed = false;
 
     if (agent === 'cursor') {
-      const list = Array.isArray(hooks['stop']) ? hooks['stop'] : [];
-      const filtered = list.filter(item => !(isRecord(item) && isLuciGateCommand(item['command'])));
-      if (filtered.length === list.length) continue;
-      if (filtered.length > 0) hooks['stop'] = filtered;
-      else delete hooks['stop'];
-    } else {
-      const list = Array.isArray(hooks['Stop']) ? hooks['Stop'] : [];
-      let changed = false;
-      const filtered: unknown[] = [];
-      for (const item of list) {
-        if (!isRecord(item) || !Array.isArray(item['hooks'])) {
-          filtered.push(item);
-          continue;
-        }
-        const inner = item['hooks'].filter(h => !(isRecord(h) && isLuciGateCommand(h['command'])));
-        if (inner.length === item['hooks'].length) {
-          filtered.push(item);
-        } else {
+      if (kinds.includes('gate')) {
+        const list = Array.isArray(hooks['stop']) ? hooks['stop'] : [];
+        const filtered = list.filter(item => !(isRecord(item) && isLuciGateCommand(item['command'], { kinds: ['gate'] })));
+        if (filtered.length !== list.length) {
           changed = true;
-          if (inner.length > 0) filtered.push({ ...item, hooks: inner });
+          if (filtered.length > 0) hooks['stop'] = filtered;
+          else delete hooks['stop'];
         }
       }
-      if (!changed) continue;
-      if (filtered.length > 0) hooks['Stop'] = filtered;
-      else delete hooks['Stop'];
+    } else {
+      if (kinds.includes('gate')) {
+        const list = Array.isArray(hooks['Stop']) ? hooks['Stop'] : [];
+        const res = stripHooksArray(list, ['gate']);
+        if (res.changed) {
+          changed = true;
+          if (res.next.length > 0) hooks['Stop'] = res.next;
+          else delete hooks['Stop'];
+        }
+      }
+      if (kinds.includes('blink')) {
+        const list = Array.isArray(hooks['PostToolUse']) ? hooks['PostToolUse'] : [];
+        const res = stripHooksArray(list, ['blink']);
+        if (res.changed) {
+          changed = true;
+          if (res.next.length > 0) hooks['PostToolUse'] = res.next;
+          else delete hooks['PostToolUse'];
+        }
+      }
     }
+
+    if (!changed) continue;
 
     const next: Record<string, unknown> = { ...data };
     if (Object.keys(hooks).length > 0) next['hooks'] = hooks;
@@ -541,25 +835,29 @@ export function removeAgentHooks(
   return results;
 }
 
-/** Inspect installed Luci On spec hooks, legacy .luci/local/ hooks, and unparseable files. */
-export function inspectAgentHooks(projectDir: string): HookInspection {
+/** Inspect installed Luci hooks (gate and/or blink), legacy .luci/local/ hooks, and unparseable files. */
+export function inspectAgentHooks(
+  projectDir: string,
+  options?: { kinds?: readonly HookKind[] }
+): HookInspection {
+  const kinds = options?.kinds && options.kinds.length > 0 ? options.kinds : HOOK_KINDS;
   const installed: GateAgent[] = [];
   const manual: GateAgent[] = [];
   const unparseable: { agent: GateAgent; file: string; error: string }[] = [];
   const legacy: LegacyGateHookLocation[] = [];
-  for (const agent of GATE_AGENTS) {
+  for (const agent of agentsForKinds(GATE_AGENTS, kinds)) {
     const rel = GATE_HOOK_FILES[agent];
     const full = path.join(projectDir, rel);
     const read = readJsonObject(full);
     if (!read.exists) continue;
     if (!read.ok) {
-      if (hasManualGateHook(read.raw)) {
+      if (hasManualGateHook(read.raw, { kinds })) {
         installed.push(agent);
         manual.push(agent);
-        if (hasLegacyManualGateHook(read.raw)) {
+        if (kinds.includes('gate') && hasLegacyManualGateHook(read.raw)) {
           legacy.push({ agent, file: rel, writable: false });
         }
-      } else {
+      } else if (!hasManualGateHook(read.raw)) {
         unparseable.push({ agent, file: rel, error: hookParseErrorMessage(rel) });
       }
       continue;
@@ -567,20 +865,29 @@ export function inspectAgentHooks(projectDir: string): HookInspection {
     const { data } = read;
     if (!isRecord(data['hooks'])) continue;
     if (agent === 'cursor') {
-      const list = Array.isArray(data['hooks']['stop']) ? data['hooks']['stop'] : [];
-      if (list.some(item => isRecord(item) && isLuciGateCommand(item['command']))) {
-        installed.push(agent);
-      }
-      if (list.some(item => isRecord(item) && isLegacyLuciGateCommand(item['command']))) {
-        legacy.push({ agent, file: rel, writable: true });
+      if (kinds.includes('gate')) {
+        const list = Array.isArray(data['hooks']['stop']) ? data['hooks']['stop'] : [];
+        if (list.some(item => isRecord(item) && isLuciGateCommand(item['command'], { kinds: ['gate'] }))) {
+          installed.push(agent);
+        }
+        if (list.some(item => isRecord(item) && isLegacyLuciGateCommand(item['command']))) {
+          legacy.push({ agent, file: rel, writable: true });
+        }
       }
     } else {
-      const list = Array.isArray(data['hooks']['Stop']) ? data['hooks']['Stop'] : [];
-      const hasCommand = (pred: (cmd: unknown) => boolean) => list.some(
-        item => isRecord(item) && Array.isArray(item['hooks']) && item['hooks'].some(h => isRecord(h) && pred(h['command']))
-      );
-      if (hasCommand(isLuciGateCommand)) installed.push(agent);
-      if (hasCommand(isLegacyLuciGateCommand)) legacy.push({ agent, file: rel, writable: true });
+      const hooksObj = data['hooks'] as Record<string, unknown>;
+      const hasCommandIn = (eventName: string, pred: (cmd: unknown) => boolean) => {
+        const list = Array.isArray(hooksObj[eventName]) ? (hooksObj[eventName] as unknown[]) : [];
+        return list.some(
+          item => isRecord(item) && Array.isArray(item['hooks']) && item['hooks'].some(h => isRecord(h) && pred(h['command']))
+        );
+      };
+      const hasGate = kinds.includes('gate') && hasCommandIn('Stop', cmd => isLuciGateCommand(cmd, { kinds: ['gate'] }));
+      const hasBlink = kinds.includes('blink') && hasCommandIn('PostToolUse', isLuciBlinkCommand);
+      if (hasGate || hasBlink) installed.push(agent);
+      if (kinds.includes('gate') && hasCommandIn('Stop', isLegacyLuciGateCommand)) {
+        legacy.push({ agent, file: rel, writable: true });
+      }
     }
   }
   return { installed, manual, unparseable, legacy };
@@ -600,7 +907,7 @@ export interface HookMigrationResult {
  * removes `.luci/local/on-spec-gate.mjs` only after all new hooks are written and no legacy hooks remain.
  */
 export function migrateAgentHooks(projectDir: string): HookMigrationResult {
-  const inspection = inspectAgentHooks(projectDir);
+  const inspection = inspectAgentHooks(projectDir, { kinds: ['gate'] });
   const writableLegacy = inspection.legacy.filter(l => l.writable);
   const unparseableLegacy = inspection.legacy
     .filter(l => !l.writable)
@@ -636,7 +943,7 @@ export function migrateAgentHooks(projectDir: string): HookMigrationResult {
   }
 
   let removedLegacyShim = false;
-  const remaining = inspectAgentHooks(projectDir).legacy;
+  const remaining = inspectAgentHooks(projectDir, { kinds: ['gate'] }).legacy;
   if (remaining.length === 0) {
     const legacyShimPath = path.join(memoryDir(projectDir), MEMORY_FILES.local, GATE_SHIM_FILE);
     if (fs.existsSync(legacyShimPath)) {
@@ -665,23 +972,28 @@ export function isHooksDirGitIgnored(projectDir: string): boolean {
   return !res.error && res.status === 0;
 }
 
-/** List which agents currently have Luci's On spec gate hook installed. */
-export function installedAgentHooks(projectDir: string): GateAgent[] {
-  return inspectAgentHooks(projectDir).installed;
+/** List which agents currently have Luci's hooks installed (defaults to On spec gate hooks). */
+export function installedAgentHooks(
+  projectDir: string,
+  options?: { kinds?: readonly HookKind[] }
+): GateAgent[] {
+  return inspectAgentHooks(projectDir, { kinds: options?.kinds ?? ['gate'] }).installed;
 }
 
 export interface RemovableHookEntry {
   agent: GateAgent;
   file: string;
-  event: 'Stop' | 'stop';
+  event: 'Stop' | 'stop' | 'PostToolUse';
   command: string;
 }
 
 /** List every Luci hook entry in writable settings files that `removeAgentHooks` can remove. */
 export function listRemovableAgentHooks(
   projectDir: string,
-  agents: readonly GateAgent[] = GATE_AGENTS
+  agents: readonly GateAgent[] = GATE_AGENTS,
+  options?: { kinds?: readonly HookKind[] }
 ): RemovableHookEntry[] {
+  const kinds = options?.kinds && options.kinds.length > 0 ? options.kinds : HOOK_KINDS;
   const entries: RemovableHookEntry[] = [];
   for (const agent of agents) {
     const rel = GATE_HOOK_FILES[agent];
@@ -691,19 +1003,34 @@ export function listRemovableAgentHooks(
     const { data } = read;
     if (!isRecord(data['hooks'])) continue;
     if (agent === 'cursor') {
-      const list = Array.isArray(data['hooks']['stop']) ? data['hooks']['stop'] : [];
-      for (const item of list) {
-        if (isRecord(item) && isLuciGateCommand(item['command'])) {
-          entries.push({ agent, file: rel, event: 'stop', command: String(item['command']) });
+      if (kinds.includes('gate')) {
+        const list = Array.isArray(data['hooks']['stop']) ? data['hooks']['stop'] : [];
+        for (const item of list) {
+          if (isRecord(item) && isLuciGateCommand(item['command'], { kinds: ['gate'] })) {
+            entries.push({ agent, file: rel, event: 'stop', command: String(item['command']) });
+          }
         }
       }
     } else {
-      const list = Array.isArray(data['hooks']['Stop']) ? data['hooks']['Stop'] : [];
-      for (const item of list) {
-        if (!isRecord(item) || !Array.isArray(item['hooks'])) continue;
-        for (const h of item['hooks']) {
-          if (isRecord(h) && isLuciGateCommand(h['command'])) {
-            entries.push({ agent, file: rel, event: 'Stop', command: String(h['command']) });
+      if (kinds.includes('gate')) {
+        const list = Array.isArray(data['hooks']['Stop']) ? data['hooks']['Stop'] : [];
+        for (const item of list) {
+          if (!isRecord(item) || !Array.isArray(item['hooks'])) continue;
+          for (const h of item['hooks']) {
+            if (isRecord(h) && isLuciGateCommand(h['command'], { kinds: ['gate'] })) {
+              entries.push({ agent, file: rel, event: 'Stop', command: String(h['command']) });
+            }
+          }
+        }
+      }
+      if (kinds.includes('blink')) {
+        const list = Array.isArray(data['hooks']['PostToolUse']) ? data['hooks']['PostToolUse'] : [];
+        for (const item of list) {
+          if (!isRecord(item) || !Array.isArray(item['hooks'])) continue;
+          for (const h of item['hooks']) {
+            if (isRecord(h) && isLuciBlinkCommand(h['command'])) {
+              entries.push({ agent, file: rel, event: 'PostToolUse', command: String(h['command']) });
+            }
           }
         }
       }

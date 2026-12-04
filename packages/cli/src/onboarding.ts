@@ -16,8 +16,11 @@ import {
   projectAgents,
   readBrainJsonObject,
   readOnSpecConfig,
+  toBlinkAgent,
+  writeBlinkConfig,
   writeGateShim,
-  writeOnSpecConfig
+  writeOnSpecConfig,
+  type BlinkAgent
 } from '@luci-dev/brain';
 import { SkillDiscovery, addPack, detectPacks, explainMatch, loadPacks, packSkills, readLock, selectSkills, writeCatalog, type SkillSource } from '@luci-dev/skills';
 
@@ -76,6 +79,7 @@ export interface OnboardingResult {
   rules: string[];
   written: string[];
   onSpecBlockDone: boolean;
+  blinkEditTracking?: boolean;
 }
 
 async function askSelection(ask: OnboardingOptions['ask'], log: (l: string) => void, question: string, count: number): Promise<number[]> {
@@ -98,10 +102,12 @@ async function askSelection(ask: OnboardingOptions['ask'], log: (l: string) => v
 export async function runOnboarding(options: OnboardingOptions): Promise<OnboardingResult> {
   const { projectDir, ask, registry } = options;
   const log = options.log ?? ((line: string) => console.log(line));
+  const agents = options.agents && options.agents.length > 0 ? options.agents : projectAgents(projectDir);
+  const blinkAgents = [...new Set(agents.map(toBlinkAgent).filter((a): a is BlinkAgent => a !== null))];
   const root = memoryDir(projectDir);
   fs.mkdirSync(root, { recursive: true });
   const written: string[] = [];
-  const steps = 5;
+  const steps = blinkAgents.length > 0 ? 6 : 5;
   const step = (n: number, title: string) => log(`\n[${n}/${steps}] ${title}`);
 
   log('\nProject onboarding (press Enter to skip any question)');
@@ -189,11 +195,10 @@ export async function runOnboarding(options: OnboardingOptions): Promise<Onboard
     log('    Skipped.');
   }
 
-  const agents = options.agents && options.agents.length > 0 ? options.agents : projectAgents(projectDir);
-  const hookInspection = inspectAgentHooks(projectDir);
+  const hookInspection = inspectAgentHooks(projectDir, { kinds: ['gate'] });
   const writableLegacy = hookInspection.legacy.filter(l => l.writable);
   const manualLegacy = hookInspection.legacy.filter(l => !l.writable);
-  const { writable: writableHookFiles, unparseable: unparseableHookFiles } = partitionTargetHookFiles(projectDir, agents);
+  const { writable: writableHookFiles, unparseable: unparseableHookFiles } = partitionTargetHookFiles(projectDir, agents, { kinds: ['gate'] });
   step(5, 'Stop your agent from finishing while components drift?');
   let onSpecBlockDone = false;
   if (hookInspection.legacy.length > 0) {
@@ -218,12 +223,12 @@ export async function runOnboarding(options: OnboardingOptions): Promise<Onboard
         for (const r of migrated.results) {
           if (r.action === 'error' && r.error) log(`    ! ${r.error}`);
         }
-        onSpecBlockDone = installedAgentHooks(projectDir).length > 0;
+        onSpecBlockDone = installedAgentHooks(projectDir, { kinds: ['gate'] }).length > 0;
       } else {
         onSpecBlockDone = readOnSpecConfig(projectDir).blockDone;
       }
     } else {
-      onSpecBlockDone = installedAgentHooks(projectDir).length > 0;
+      onSpecBlockDone = installedAgentHooks(projectDir, { kinds: ['gate'] }).length > 0;
     }
   } else {
     log('    Should Luci stop your agent from finishing until every changed component matches your rules?');
@@ -237,10 +242,10 @@ export async function runOnboarding(options: OnboardingOptions): Promise<Onboard
     const gateAnswer = String((await ask('    (Y/n, Enter = Yes) > ')) ?? '').trim().toLowerCase();
     const wantsGate = !(gateAnswer === 'n' || gateAnswer === 'no');
     if (wantsGate) {
-      const installed = installAgentHooks(projectDir, agents);
+      const installed = installAgentHooks(projectDir, agents, { kinds: ['gate'] });
       const okResults = installed.results.filter(r => r.action !== 'error');
       const errResults = installed.results.filter(r => r.action === 'error');
-      onSpecBlockDone = okResults.length > 0 || installedAgentHooks(projectDir).length > 0;
+      onSpecBlockDone = okResults.length > 0 || installedAgentHooks(projectDir, { kinds: ['gate'] }).length > 0;
       if (okResults.length > 0) {
         const okAgents = okResults.map(r => r.agent);
         const claim = formatGateClaim(okAgents);
@@ -276,12 +281,67 @@ export async function runOnboarding(options: OnboardingOptions): Promise<Onboard
     writeOnSpecConfig(projectDir, { blockDone: onSpecBlockDone });
   }
 
+  let blinkEditTracking = false;
+  if (blinkAgents.length > 0) {
+    const { writable: writableBlinkFiles, unparseable: unparseableBlinkFiles } = partitionTargetHookFiles(projectDir, agents, { kinds: ['blink'] });
+    step(6, 'Track which files your agent edits?');
+    const blinkAgentLabels = formatGateAgents(blinkAgents);
+    if (writableBlinkFiles.length > 0) {
+      log(`    Lets Luci spot side effects outside the files your agent edited. Works with ${blinkAgentLabels}. Changes: ${writableBlinkFiles.join(', ')}.`);
+    } else {
+      log(`    Lets Luci spot side effects outside the files your agent edited. Works with ${blinkAgentLabels}.`);
+    }
+    for (const u of unparseableBlinkFiles) {
+      log(`    ${u.error}`);
+    }
+    const trackAnswer = String((await ask('    (Y/n, Enter = Yes) > ')) ?? '').trim().toLowerCase();
+    const wantsTracking = !(trackAnswer === 'n' || trackAnswer === 'no');
+    if (wantsTracking) {
+      const installed = installAgentHooks(projectDir, agents, { kinds: ['blink'] });
+      const okResults = installed.results.filter(r => r.action !== 'error');
+      const errResults = installed.results.filter(r => r.action === 'error');
+      blinkEditTracking = okResults.length > 0 || installedAgentHooks(projectDir, { kinds: ['blink'] }).length > 0;
+      if (readBrainJsonObject(projectDir) !== null) {
+        writeBlinkConfig(projectDir, { editTracking: blinkEditTracking });
+      }
+      if (okResults.length > 0) {
+        const okAgents = okResults.map(r => r.agent);
+        const writtenFiles = okResults.filter(r => !r.manual).map(r => r.file);
+        const manualFiles = okResults.filter(r => r.manual).map(r => r.file);
+        if (writtenFiles.length > 0) {
+          written.push(`Edit tracking (${writtenFiles.join(', ')})`);
+        } else if (manualFiles.length > 0) {
+          written.push('Edit tracking (enabled; hooks added by hand)');
+        }
+        const parts = [
+          `Enabled for ${formatGateAgents(okAgents)}.`,
+          ...(writtenFiles.length > 0 ? [`Hook files: ${writtenFiles.join(', ')}.`] : []),
+          ...(manualFiles.length > 0 ? [`Added by hand: ${manualFiles.join(', ')}.`] : [])
+        ];
+        log(`    ${parts.join(' ')}`);
+        for (const r of okResults) {
+          if (r.note) log(`    Note (${gateAgentLabel(r.agent)}): ${r.note}`);
+        }
+      } else {
+        log('    No agent hooks were added.');
+      }
+      for (const r of errResults) {
+        if (r.error) log(`    ! ${r.error}`);
+      }
+    } else {
+      if (readBrainJsonObject(projectDir) !== null) {
+        writeBlinkConfig(projectDir, { editTracking: false });
+      }
+      log(`    Off. Turn it on any time with \`${PRODUCT.command} init\`.`);
+    }
+  }
+
   log('\nOnboarding complete.');
   if (written.length) {
     log('Saved:');
     for (const w of written) log(`  - ${w}`);
   }
-  return { goal, rules, written, onSpecBlockDone };
+  return { goal, rules, written, onSpecBlockDone, ...(blinkAgents.length > 0 ? { blinkEditTracking } : {}) };
 }
 
 /**
