@@ -143,6 +143,48 @@ describe('stacks, paths and source maps (pure)', () => {
       'src/pages/Dashboard.tsx:22'
     ]);
   });
+
+  it('does not cache a fiber-type lookup that found no file and retries on the next call', async () => {
+    function LazyCard() { return null; }
+    const cardFiber = {
+      tag: 0,
+      type: LazyCard,
+      key: null,
+      _debugOwner: null,
+      _debugStack: { stack: '' }
+    };
+    const btnFiber = {
+      tag: 5,
+      type: 'button',
+      key: null,
+      _debugOwner: cardFiber,
+      _debugStack: { stack: 'Error\n    at LazyCard (http://localhost:5173/src/LazyCard.tsx:8:5)' }
+    };
+    const el = { __reactFiber$test: btnFiber, parentElement: null } as unknown as Element;
+
+    let ready = false;
+    let calls = 0;
+    const resolve = async (frame: CodeFrame) => {
+      calls += 1;
+      if (!ready) return null;
+      return { file: projectPath(frame.url), line: frame.line, column: frame.column };
+    };
+
+    const first = await frameworkDetails(el, resolve);
+    expect(first.componentFiles).toBeUndefined();
+    expect(calls).toBe(2);
+
+    // Next call retries because no file was found
+    ready = true;
+    const second = await frameworkDetails(el, resolve);
+    expect(second.componentFiles).toEqual(['src/LazyCard.tsx']);
+    expect(calls).toBe(4);
+
+    // Third call hits the cache for LazyCard (only element source resolves)
+    const third = await frameworkDetails(el, resolve);
+    expect(third.componentFiles).toEqual(['src/LazyCard.tsx']);
+    expect(calls).toBe(5);
+  });
 });
 
 describe('feedback targets on real React 19, Vue 3 and Svelte 5 apps (FR23, FR24, FR25)', { timeout: 60_000 }, () => {

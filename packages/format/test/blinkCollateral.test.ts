@@ -1229,6 +1229,83 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     expect(zeroExternalGroup.canShowCleanLine).toBe(false);
   });
 
+  it('Asked-for and Moved-along changes with an untraced external edit show those lists with no summary line and canShowCleanLine false', () => {
+    const cardBefore = el({
+      name: 'Card',
+      selector: '#card',
+      sourceFile: 'src/Card.tsx',
+      ownerFiles: ['src/Card.tsx'],
+      domOrder: 0,
+      rect: { left: 0, top: 0, width: 200, height: 40 },
+      styles: { color: 'rgb(0, 0, 0)' }
+    });
+    const footerBefore = el({
+      name: 'Footer',
+      selector: '#footer',
+      sourceFile: 'src/Footer.tsx',
+      ownerFiles: ['src/Footer.tsx'],
+      domOrder: 1,
+      rect: { left: 0, top: 48, width: 200, height: 40 }
+    });
+    const bannerBefore = el({
+      name: 'Banner',
+      selector: '#banner',
+      sourceFile: 'src/Banner.tsx',
+      ownerFiles: ['src/Banner.tsx'],
+      domOrder: 2,
+      rect: { left: 0, top: 100, width: 200, height: 40 }
+    });
+    const res = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/Card.tsx'],
+      externalEditedFiles: ['src/Banner.tsx'],
+      sharedFileEdited: null,
+      singleComponentStylesheets: [],
+      before: [cardBefore, footerBefore, bannerBefore],
+      after: [
+        { ...cardBefore, styles: { color: 'rgb(37, 99, 235)' }, rect: { left: 0, top: 0, width: 200, height: 56 } },
+        { ...footerBefore, rect: { left: 0, top: 64, width: 200, height: 40 } },
+        bannerBefore
+      ]
+    });
+    expect(res.askedFor.map(i => i.name)).toEqual(['Card']);
+    expect(res.movedAlong.map(i => i.name)).toEqual(['Footer']);
+    expect(res.sideEffects).toEqual([]);
+    expect(res.externalNotChecked).toEqual([]);
+    expect(res.summaryLine).toBe('');
+    expect(res.summaryLine).not.toBe('Only the changes you asked for.');
+    expect(res.summaryLine).not.toBe("Changes not checked: Luci couldn't check your project's files.");
+    expect(res.canShowCleanLine).toBe(false);
+    expect(res.changesNotChecked).toBe(true);
+  });
+
+  it('uses server sharedFileEdited instead of re-deciding when present', () => {
+    const res = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/Card.css'],
+      sharedFileEdited: null,
+      singleComponentStylesheets: ['src/Card.css'],
+      before: [extItem],
+      after: [extItem]
+    });
+    expect(res.status).toBe('no-change');
+    expect(res.summaryLine).toBe('No visible change on this page.');
+
+    const blocked = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/Card.tsx'],
+      sharedFileEdited: 'src/shared.css',
+      singleComponentStylesheets: [],
+      before: [extItem],
+      after: [extItem]
+    });
+    expect(blocked.status).toBe('not-checked');
+    expect(blocked.summaryLine).toBe('Changes not checked: a shared file was edited (src/shared.css)');
+  });
+
   it('missing annotated element uses required annotatedName and requires annotatedName in the type', () => {
     const missingAnnotated = classifyBlinkCollateral({
       supportedDevServer: true,

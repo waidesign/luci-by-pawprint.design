@@ -142,6 +142,24 @@ describe('blink-hook.mjs with real Claude Code payloads (v0.9 §3.4)', () => {
     const outsidePayload = loadPayload('post-tool-use-edit.json', 'e:\\somewhere-outside');
     expect(runBlinkHook(dir, outsidePayload).status).toBe(0);
 
+    // Empty stdin, invalid JSON, and "<root>\..\x" traversal all exit 0 and append nothing
+    const emptyRes = runBlinkHook(dir, '');
+    expect(emptyRes.status).toBe(0);
+    expect(emptyRes.stdout).toBe('');
+    expect(emptyRes.stderr).toBe('');
+
+    const badJsonRes = runBlinkHook(dir, '{not-json');
+    expect(badJsonRes.status).toBe(0);
+    expect(badJsonRes.stdout).toBe('');
+    expect(badJsonRes.stderr).toBe('');
+
+    const traversalPayload = loadPayload('post-tool-use-edit.json', dir);
+    (traversalPayload['tool_input'] as Record<string, unknown>)['file_path'] = `${dir}\\..\\x`;
+    const traversalRes = runBlinkHook(dir, traversalPayload);
+    expect(traversalRes.status).toBe(0);
+    expect(traversalRes.stdout).toBe('');
+    expect(traversalRes.stderr).toBe('');
+
     const lines = fs.readFileSync(path.join(dir, EDITED_FILES_REL), 'utf8').trim().split('\n').map(l => JSON.parse(l) as Record<string, unknown>);
     expect(lines).toHaveLength(3);
     expect(lines[0]).toMatchObject({ file: 'src/Button.tsx', agent: 'claude', tool: 'Edit' });
@@ -235,6 +253,41 @@ describe('unified installAgentHooks / removeAgentHooks / inspectAgentHooks / dia
     expect(afterAllRemove.hooks.PostToolUse).toEqual([
       { matcher: 'Bash', hooks: [{ type: 'command', command: 'echo user-post' }] }
     ]);
+  });
+
+  it('never changes another PostToolUse entry matcher when Luci blink hook shares it; splits Luci hook into its own entry', () => {
+    const dir = makeProject();
+    fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), JSON.stringify({
+      hooks: {
+        PostToolUse: [
+          {
+            matcher: 'Bash',
+            hooks: [
+              { type: 'command', command: 'echo user-bash' },
+              { type: 'command', command: 'node .luci/hooks/blink-hook.mjs --agent claude' }
+            ]
+          }
+        ]
+      }
+    }, null, 2));
+
+    const res = installAgentHooks(dir, ['claude'], { kinds: ['blink'] });
+    expect(res.results[0]?.action).toBe('updated');
+    const cfg = JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8'));
+    expect(cfg.hooks.PostToolUse).toEqual([
+      {
+        matcher: 'Bash',
+        hooks: [{ type: 'command', command: 'echo user-bash' }]
+      },
+      {
+        matcher: BLINK_POST_TOOL_MATCHER,
+        hooks: [{ type: 'command', command: 'node "${CLAUDE_PROJECT_DIR}/.luci/hooks/blink-hook.mjs" --agent claude', timeout: 15 }]
+      }
+    ]);
+
+    const again = installAgentHooks(dir, ['claude'], { kinds: ['blink'] });
+    expect(again.results[0]?.action).toBe('unchanged');
   });
 
   it('recognises blink-hook.mjs in commented settings files via inspectAgentHooks, hasManualGateHook, and isLuciGateCommand', () => {
@@ -337,5 +390,25 @@ describe('unified installAgentHooks / removeAgentHooks / inspectAgentHooks / dia
         label: "Git ignores .luci/hooks/, so other copies won't run Luci's hooks. Stop ignoring it, or run luci doctor --remove-hooks."
       })
     ]));
+  });
+
+  it('diagnose omits "Edit tracking: off" on a Cursor-only project and shows only the unsupported-agents line', async () => {
+    const dir = makeProject();
+    fs.writeFileSync(path.join(dir, '.luci', 'README.md'), '# Luci\n');
+    fs.writeFileSync(path.join(dir, '.luci', 'context.md'), '# Context\n## Project Goal\nDemo\n');
+    fs.writeFileSync(path.join(dir, '.luci', 'rules.md'), '# Rules\n');
+    fs.writeFileSync(path.join(dir, '.luci', 'playbook.md'), '# Playbook\n');
+    fs.writeFileSync(path.join(dir, '.cursorrules'), '<!-- LUCI — CURSOR CONFIGURATION -->\n<!-- END LUCI -->\n');
+
+    const diag = await diagnose(dir);
+    const editChecks = diag.checks.filter(c => c.label === 'Edit tracking');
+    expect(editChecks).toEqual([
+      {
+        area: 'project',
+        status: 'info',
+        label: 'Edit tracking',
+        detail: 'not available for Cursor, Copilot and Gemini CLI (side effects not checked)'
+      }
+    ]);
   });
 });

@@ -129,9 +129,15 @@ function resolveReactEntry(entry: ReactOwnerEntry, resolve: FrameResolver): Prom
   const hit = byType.get(entry.typeKey);
   if (hit) return hit;
   const pending = firstUserLocation(entry.frames, resolve)
-    .then(s => ({ name: entry.name, ...(s?.file ? { file: s.file } : {}) }))
+    .then(s => {
+      if (!s?.file) {
+        if (byType!.get(entry.typeKey!) === pending) byType!.delete(entry.typeKey!);
+        return { name: entry.name };
+      }
+      return { name: entry.name, file: s.file };
+    })
     .catch((err) => {
-      byType!.delete(entry.typeKey!);
+      if (byType!.get(entry.typeKey!) === pending) byType!.delete(entry.typeKey!);
       throw err;
     });
   byType.set(entry.typeKey, pending);

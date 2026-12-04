@@ -626,29 +626,32 @@ function upsertClaudeOrCodexHook(
       hooks: [desiredBlinkHook]
     };
 
-    let foundIdx = -1;
-    for (let i = 0; i < existingPost.length; i++) {
-      const item = existingPost[i];
-      if (isRecord(item) && Array.isArray(item['hooks'])) {
-        if (item['hooks'].some(h => isRecord(h) && isLuciBlinkCommand(h['command']))) {
-          foundIdx = i;
-          break;
-        }
+    const nextPost: unknown[] = [];
+    let replacedStandalone = false;
+    for (const item of existingPost) {
+      if (!isRecord(item) || !Array.isArray(item['hooks'])) {
+        nextPost.push(item);
+        continue;
       }
-    }
-
-    if (foundIdx >= 0) {
-      const existingItem = existingPost[foundIdx] as Record<string, unknown>;
-      const otherHooks = (existingItem['hooks'] as unknown[]).filter(
+      const hasBlink = item['hooks'].some(h => isRecord(h) && isLuciBlinkCommand(h['command']));
+      if (!hasBlink) {
+        nextPost.push(item);
+        continue;
+      }
+      const otherHooks = (item['hooks'] as unknown[]).filter(
         h => !(isRecord(h) && isLuciBlinkCommand(h['command']))
       );
-      existingPost[foundIdx] = otherHooks.length > 0
-        ? { ...existingItem, matcher: BLINK_POST_TOOL_MATCHER, hooks: [...otherHooks, desiredBlinkHook] }
-        : desiredBlinkEntry;
-    } else {
-      existingPost.push(desiredBlinkEntry);
+      if (otherHooks.length > 0) {
+        nextPost.push({ ...item, hooks: otherHooks });
+      } else if (!replacedStandalone) {
+        nextPost.push(desiredBlinkEntry);
+        replacedStandalone = true;
+      }
     }
-    hooks['PostToolUse'] = existingPost;
+    if (!replacedStandalone) {
+      nextPost.push(desiredBlinkEntry);
+    }
+    hooks['PostToolUse'] = nextPost;
   }
 
   const next = { ...data, hooks };

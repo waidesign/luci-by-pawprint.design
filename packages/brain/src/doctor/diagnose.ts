@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import {
+  AGENT_FILES,
   DEFAULT_AGENTS,
   MEMORY_FILES,
   PRODUCT,
@@ -27,10 +28,13 @@ import { readAllPackageRules, readPackageRules, readProjectGoal, readProjectRule
 import { detectProject, type WorkspacePackage } from '../detect/detector.js';
 import {
   BLINK_UNSUPPORTED_AGENTS,
+  GATE_HOOK_FILES,
   GATE_SHIM_REL,
   inspectAgentHooks,
   isHooksDirGitIgnored,
-  legacyManualHookDetail
+  legacyManualHookDetail,
+  supportsEditTracking,
+  toGateAgent
 } from '../hooks/agentGate.js';
 import { TEMPLATES_DIR, findProjectRoot, memoryDir, memoryPath, readBrainJson } from '../layout/brainLayout.js';
 import { detectProjectRuleConflicts } from '../memory/conflicts.js';
@@ -365,6 +369,11 @@ async function projectChecks(
       add('info', 'Agent hooks', 'none');
     }
   }
+  const presentAgents = configuredAgents.filter(id => {
+    if (fs.existsSync(path.join(dir, AGENT_FILES[id]))) return true;
+    const gateAgent = toGateAgent(id);
+    return gateAgent !== null && fs.existsSync(path.join(dir, GATE_HOOK_FILES[gateAgent]));
+  });
   if (blinkHooks.installed.length > 0) {
     const manualSet = new Set(blinkHooks.manual);
     const allManual = blinkHooks.installed.every(a => manualSet.has(a));
@@ -387,10 +396,10 @@ async function projectChecks(
       `couldn't read ${blinkHooks.unparseable.map(u => u.file).join(', ')}`,
       blinkHooks.unparseable[0]!.error
     );
-  } else {
+  } else if (presentAgents.some(id => supportsEditTracking(id))) {
     add('info', 'Edit tracking', 'off (side effects not checked)');
   }
-  if (configuredAgents.some(id => BLINK_UNSUPPORTED_AGENTS.includes(id))) {
+  if (presentAgents.some(id => BLINK_UNSUPPORTED_AGENTS.includes(id))) {
     add('info', 'Edit tracking', 'not available for Cursor, Copilot and Gemini CLI (side effects not checked)');
   }
   if ((hooks.installed.length > 0 || blinkHooks.installed.length > 0 || fs.existsSync(path.join(root, MEMORY_FILES.hooks))) && isHooksDirGitIgnored(dir)) {

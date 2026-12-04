@@ -11,6 +11,7 @@ import {
 } from '@luci-dev/brain';
 import {
   blinkSummarySchema,
+  isSharedFile,
   matchesSharedResourceConvention,
   normalizeProjectPath,
   type BlinkContextGetResponse,
@@ -42,7 +43,6 @@ export const BLINK_SCAN_IGNORE_DIRS = new Set([
 ]);
 
 const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
-const STYLE_FILE_RE = /\.(?:css|scss|sass|less)$/i;
 const SOURCE_IMPORT_SCAN_RE = /\.(?:[cm]?[jt]sx?)$/i;
 const CSS_IMPORT_RE = /(?:import\s+(?:[^'"]*\s+from\s+)?|import\s*\(|require\s*\()\s*['"]([^'"]+\.(?:css|scss|sass|less))(?:\?[^'"]*)?['"]/g;
 
@@ -71,15 +71,19 @@ export interface BlinkGuardOptions extends BlinkEditReaderOptions {
 
 const defaultSleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
+function hasDotDotSegment(p: string): boolean {
+  return p.split(/[\\/]+/).some(seg => seg === '..');
+}
+
 /**
  * Normalize a Vite URL, `/@fs/` path, or OS path to a `/` project-relative path,
- * or return null for virtual modules, external origins, `node_modules`, or outside-project paths.
+ * or return null for virtual modules, external origins, ignored dirs, or outside-project paths.
  */
 export function toProjectRelativeBlinkPath(projectDir: string, raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
   if (/^(?:data|blob|about):/i.test(trimmed)) return null;
-  if (trimmed.startsWith('\0')) return null;
+  if (trimmed.includes('\0')) return null;
 
   let candidate = trimmed;
   if (/^https?:\/\//i.test(candidate)) {
@@ -89,6 +93,7 @@ export function toProjectRelativeBlinkPath(projectDir: string, raw: string): str
       if (host !== 'localhost' && host !== '127.0.0.1' && host !== '[::1]' && !host.endsWith('.localhost')) {
         return null;
       }
+      if (hasDotDotSegment(u.pathname)) return null;
       candidate = decodeURIComponent(u.pathname);
     } catch {
       return null;
@@ -102,9 +107,9 @@ export function toProjectRelativeBlinkPath(projectDir: string, raw: string): str
     }
   }
 
-  if (candidate.startsWith('/@fs/')) {
-    candidate = candidate.slice(4).replace(/^\/([A-Za-z]:)/, '$1');
-  } else if (
+  if (candidate.includes('\0') || hasDotDotSegment(candidate)) return null;
+
+  if (
     candidate.startsWith('/@vite/')
     || candidate.startsWith('/@react-refresh')
     || candidate.startsWith('/@id/')
@@ -115,25 +120,42 @@ export function toProjectRelativeBlinkPath(projectDir: string, raw: string): str
     return null;
   }
 
+  const isWinRoot = /^[A-Za-z]:[\\/]/.test(projectDir);
+
+  if (candidate.startsWith('/@fs/')) {
+    const fsTarget = candidate.slice(4).replace(/^\/([A-Za-z]:)/, '$1');
+    if (hasDotDotSegment(fsTarget)) return null;
+    if (isWinRoot && !/^[A-Za-z]:[\\/]/.test(fsTarget)) return null;
+    if (!isWinRoot && /^[A-Za-z]:[\\/]/.test(fsTarget)) return null;
+    const rel = resolveBlinkHookFile(projectDir, fsTarget);
+    if (!rel || hasDotDotSegment(rel)) return null;
+    return isIgnoredRelPath(rel) ? null : rel;
+  }
+
   // Absolute filesystem path (Windows drive or POSIX root when matching projectDir)
   if (/^[A-Za-z]:[\\/]/.test(candidate)) {
     const rel = resolveBlinkHookFile(projectDir, candidate);
-    if (!rel) return null;
+    if (!rel || hasDotDotSegment(rel)) return null;
     return isIgnoredRelPath(rel) ? null : rel;
   }
-  if (candidate.startsWith('/') && path.isAbsolute(projectDir) && !/^[A-Za-z]:/.test(projectDir)) {
+  if (candidate.startsWith('/') && path.isAbsolute(projectDir) && !isWinRoot) {
     const rel = resolveBlinkHookFile(projectDir, candidate);
-    if (rel) return isIgnoredRelPath(rel) ? null : rel;
+    if (rel) {
+      if (hasDotDotSegment(rel)) return null;
+      return isIgnoredRelPath(rel) ? null : rel;
+    }
   }
 
   const norm = normalizeProjectPath(candidate);
-  if (!norm || norm === '..' || norm.startsWith('../')) return null;
-  return isIgnoredRelPath(norm) ? null : norm;
+  if (!norm || hasDotDotSegment(norm)) return null;
+  const resolved = resolveBlinkHookFile(projectDir, norm);
+  if (!resolved || hasDotDotSegment(resolved)) return null;
+  return isIgnoredRelPath(resolved) ? null : resolved;
 }
 
 function isIgnoredRelPath(rel: string): boolean {
   const parts = rel.split('/');
-  return parts.some(p => BLINK_SCAN_IGNORE_DIRS.has(p));
+  return parts.some(p => BLINK_SCAN_IGNORE_DIRS.has(p.toLowerCase()));
 }
 
 function parseJsonlRecords(content: string, projectDir: string): BlinkEditRecord[] {
@@ -145,7 +167,7 @@ function parseJsonlRecords(content: string, projectDir: string): BlinkEditRecord
       const parsed = JSON.parse(line) as Record<string, unknown>;
       if (!parsed || typeof parsed !== 'object') continue;
       if (typeof parsed['file'] !== 'string' || typeof parsed['serverAt'] !== 'number') continue;
-      const file = toProjectRelativeBlinkPath(projectDir, parsed['file']) ?? normalizeProjectPath(parsed['file']);
+      const file = toProjectRelativeBlinkPath(projectDir, parsed['file']);
       if (!file) continue;
       out.push({
         file,
@@ -299,6 +321,31 @@ interface ProjectScanResult {
   singleComponentStylesheets: Set<string>;
 }
 
+function readHtmlEntryScripts(projectDir: string): Set<string> {
+  const out = new Set<string>();
+  const htmlPath = path.join(projectDir, 'index.html');
+  if (!fs.existsSync(htmlPath)) return out;
+  try {
+    const html = fs.readFileSync(htmlPath, 'utf8');
+    for (const m of html.matchAll(/<script\b[^>]*\bsrc\s*=\s*['"]([^'"]+)['"]/gi)) {
+      const src = m[1];
+      if (!src) continue;
+      const rel = toProjectRelativeBlinkPath(projectDir, src);
+      if (rel) out.add(rel);
+    }
+  } catch {
+    // Ignore unreadable index.html
+  }
+  return out;
+}
+
+function isEntryScriptFile(rel: string, htmlEntries: ReadonlySet<string>): boolean {
+  if (htmlEntries.has(rel)) return true;
+  if (/(?:^|\/)main\.[cm]?[jt]sx?$/i.test(rel)) return true;
+  if (/^(?:src\/)?(?:index|entry(?:-[^/]+)?)\.[cm]?[jt]sx?$/i.test(rel)) return true;
+  return false;
+}
+
 function scanProjectForBlinkGuard(
   projectDir: string,
   maxScanFiles: number,
@@ -306,6 +353,7 @@ function scanProjectForBlinkGuard(
 ): ProjectScanResult {
   const sharedCandidates = new Set<string>();
   const stylesheetImporters = new Map<string, Set<string>>();
+  const htmlEntries = readHtmlEntryScripts(projectDir);
   let scanned = 0;
 
   const walk = (dir: string): boolean => {
@@ -316,7 +364,7 @@ function scanProjectForBlinkGuard(
       return false;
     }
     for (const entry of entries) {
-      if (BLINK_SCAN_IGNORE_DIRS.has(entry.name)) continue;
+      if (BLINK_SCAN_IGNORE_DIRS.has(entry.name.toLowerCase())) continue;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         if (!walk(full)) return false;
@@ -347,7 +395,7 @@ function scanProjectForBlinkGuard(
             if (!spec || !spec.startsWith('.')) continue;
             const resolvedCss = path.resolve(dir, spec);
             const relCss = resolveBlinkHookFile(projectDir, resolvedCss);
-            if (!relCss) continue;
+            if (!relCss || isIgnoredRelPath(relCss)) continue;
             const importers = stylesheetImporters.get(relCss) ?? new Set<string>();
             importers.add(rel);
             stylesheetImporters.set(relCss, importers);
@@ -372,8 +420,10 @@ function scanProjectForBlinkGuard(
   const multiImportedStylesheets = new Set<string>();
   const singleComponentStylesheets = new Set<string>();
   for (const [cssRel, importers] of stylesheetImporters) {
-    const importsFromEntry = [...importers].some(imp => /(?:^|\/)main\.[cm]?[jt]sx?$/i.test(imp));
-    if (importers.size >= 2 || importsFromEntry) {
+    const importsFromEntryOrShared = [...importers].some(
+      imp => isEntryScriptFile(imp, htmlEntries) || matchesSharedResourceConvention(imp)
+    );
+    if (matchesSharedResourceConvention(cssRel) || importers.size >= 2 || importsFromEntryOrShared) {
       multiImportedStylesheets.add(cssRel);
       sharedCandidates.add(cssRel);
     } else if (importers.size === 1) {
@@ -417,6 +467,7 @@ export async function evaluateBlinkContext(
       editedFiles: [],
       externalEditedFiles: [],
       sharedFileEdited: null,
+      singleComponentStylesheets: [],
       noRecords: false,
       guardError: true,
       editTrackingActive
@@ -436,6 +487,7 @@ export async function evaluateBlinkContext(
       editedFiles,
       externalEditedFiles: [],
       sharedFileEdited: null,
+      singleComponentStylesheets: [],
       noRecords: false,
       guardError: true,
       editTrackingActive
@@ -472,6 +524,7 @@ export async function evaluateBlinkContext(
         editedFiles,
         externalEditedFiles: [],
         sharedFileEdited: null,
+        singleComponentStylesheets: [],
         noRecords: false,
         guardError: true,
         editTrackingActive
@@ -483,17 +536,14 @@ export async function evaluateBlinkContext(
   }
 
   const externalEditedFiles = [...diskChanged].filter(f => !editedSet.has(f));
-
-  const isGuardSharedFile = (file: string): boolean => {
-    if (matchesSharedResourceConvention(file)) return true;
-    if (scan.multiImportedStylesheets.has(file)) return true;
-    if (STYLE_FILE_RE.test(file) && !scan.singleComponentStylesheets.has(file) && !ownerSet.has(file)) return true;
-    return !ownerSet.has(file) && !scan.singleComponentStylesheets.has(file);
+  const sharedCtx = {
+    trackedOwnerFiles: ownerSet,
+    singleComponentStylesheets: scan.singleComponentStylesheets
   };
 
   let sharedFileEdited: string | null = null;
   for (const file of [...editedFiles, ...externalEditedFiles]) {
-    if (isGuardSharedFile(file)) {
+    if (isSharedFile(file, sharedCtx) || scan.multiImportedStylesheets.has(file)) {
       sharedFileEdited = file;
       break;
     }
@@ -505,6 +555,7 @@ export async function evaluateBlinkContext(
     editedFiles,
     externalEditedFiles,
     sharedFileEdited,
+    singleComponentStylesheets: [...scan.singleComponentStylesheets].sort(),
     noRecords,
     guardError: false,
     editTrackingActive

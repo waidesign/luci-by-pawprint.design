@@ -301,8 +301,8 @@ export async function runOnboarding(options: OnboardingOptions): Promise<Onboard
       const okResults = installed.results.filter(r => r.action !== 'error');
       const errResults = installed.results.filter(r => r.action === 'error');
       blinkEditTracking = okResults.length > 0 || installedAgentHooks(projectDir, { kinds: ['blink'] }).length > 0;
-      if (readBrainJsonObject(projectDir) !== null) {
-        writeBlinkConfig(projectDir, { editTracking: blinkEditTracking });
+      if (blinkEditTracking && readBrainJsonObject(projectDir) !== null) {
+        writeBlinkConfig(projectDir, { editTracking: true });
       }
       if (okResults.length > 0) {
         const okAgents = okResults.map(r => r.agent);

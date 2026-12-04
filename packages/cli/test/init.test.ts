@@ -55,8 +55,9 @@ describe('luci init', () => {
     expect(fAll.text()).toContain("Couldn't read .claude/settings.json, so Luci didn't change it.");
     expect(fAll.text()).toContain("Couldn't read .cursor/hooks.json, so Luci didn't change it.");
 
-    // When both commented files already have Luci hooks added by hand, init --yes --hooks lists them under "Added by hand:" and omits "Hook files:"
-    const claudeHand = '{\n  // hand-added\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/hooks/on-spec-gate.mjs --agent claude" }] }], "PostToolUse": [{ "matcher": "Edit|Write|NotebookEdit", "hooks": [{ "type": "command", "command": "node .luci/hooks/blink-hook.mjs --agent claude" }] }] }\n}\n';
+    // When both commented files already have on-spec-gate.mjs added by hand, init --yes --hooks lists them under "Added by hand:" and omits "Hook files:",
+    // and warns without failing (exit 0) because edit tracking can't be added to the commented .claude/settings.json
+    const claudeHand = '{\n  // hand-added\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/hooks/on-spec-gate.mjs --agent claude" }] }] }\n}\n';
     const cursorHand = '{\n  // hand-added\n  "version": 1,\n  "hooks": { "stop": [{ "command": "node .luci/hooks/on-spec-gate.mjs --agent cursor" }] }\n}\n';
     const dirHand = tempProject({
       '.claude/settings.json': claudeHand,
@@ -65,19 +66,42 @@ describe('luci init', () => {
     const fHand = fakeContext(dirHand, { isTTY: true });
     expect(await run(['init', '--yes', '--hooks'], fHand.ctx)).toBe(0);
     expect(readOnSpecConfig(dirHand).blockDone).toBe(true);
-    expect(readBlinkConfig(dirHand).editTracking).toBe(true);
+    expect(readBlinkConfig(dirHand)).toEqual({});
     expect(fHand.text()).toContain('Added by hand: .claude/settings.json, .cursor/hooks.json.');
     expect(fHand.text()).not.toContain('Hook files:');
+    expect(fHand.text()).toContain('Edit tracking: no agent hooks were added.');
+    expect(fHand.errors()).toContain("Couldn't read .claude/settings.json, so Luci didn't change it.");
     expect(fs.readFileSync(path.join(dirHand, '.claude', 'settings.json'), 'utf8')).toBe(claudeHand);
     expect(fs.readFileSync(path.join(dirHand, '.cursor', 'hooks.json'), 'utf8')).toBe(cursorHand);
 
-    // Mixed: one hand-added and one writable lists them separately
+    // Mixed: one hand-added and one writable lists them separately (and edit tracking failure still exits 0)
     const dirMix = tempProject({ '.claude/settings.json': claudeHand });
     const fMix = fakeContext(dirMix, { isTTY: true });
     expect(await run(['init', '--yes', '--hooks'], fMix.ctx)).toBe(0);
     expect(fMix.text()).toContain('Hook files: .cursor/hooks.json.');
     expect(fMix.text()).toContain('Added by hand: .claude/settings.json.');
     expect(fMix.text()).not.toContain('Hook files: .claude/settings.json');
+    expect(fMix.text()).toContain('Edit tracking: no agent hooks were added.');
+    expect(fMix.errors()).toContain("Couldn't read .claude/settings.json, so Luci didn't change it.");
+  });
+
+  it('recognises hand-added gate + blink hooks together in commented .claude/settings.json on init --yes --hooks', async () => {
+    const claudeHandBoth = '{\n  // hand-added\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/hooks/on-spec-gate.mjs --agent claude" }] }], "PostToolUse": [{ "matcher": "Edit|Write|NotebookEdit", "hooks": [{ "type": "command", "command": "node .luci/hooks/blink-hook.mjs --agent claude" }] }] }\n}\n';
+    const cursorHand = '{\n  // hand-added\n  "version": 1,\n  "hooks": { "stop": [{ "command": "node .luci/hooks/on-spec-gate.mjs --agent cursor" }] }\n}\n';
+    const dir = tempProject({
+      '.claude/settings.json': claudeHandBoth,
+      '.cursor/hooks.json': cursorHand
+    });
+    const f = fakeContext(dir, { isTTY: true });
+    expect(await run(['init', '--yes', '--hooks'], f.ctx)).toBe(0);
+    expect(readOnSpecConfig(dir).blockDone).toBe(true);
+    expect(readBlinkConfig(dir).editTracking).toBe(true);
+    expect(f.text()).toContain('Added by hand: .claude/settings.json, .cursor/hooks.json.');
+    expect(f.text()).toContain('Edit tracking: enabled for Claude Code. Added by hand: .claude/settings.json.');
+    expect(f.text()).not.toContain('Hook files:');
+    expect(f.errors()).toBe('');
+    expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe(claudeHandBoth);
+    expect(fs.readFileSync(path.join(dir, '.cursor', 'hooks.json'), 'utf8')).toBe(cursorHand);
   });
 
   it('init --yes --hooks exits non-zero when any hook file cannot be parsed and names only added agents', async () => {

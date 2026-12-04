@@ -324,6 +324,8 @@ export interface BlinkClassifyBaseInput {
   missingAgentEditList?: boolean;
   editedFiles: readonly string[];
   externalEditedFiles?: readonly string[];
+  /** Server-decided shared file result when coming from POST /blink/context (null = verified none shared). */
+  sharedFileEdited?: string | null;
   singleComponentStylesheets?: readonly string[];
   before: readonly BlinkElementState[];
   after: readonly BlinkElementState[];
@@ -603,9 +605,15 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
   }
 
   // Shared-file rule takes priority over missing edit list (plan §3.2.2)
-  for (const file of [...editedFiles, ...externalFiles]) {
-    if (isSharedFile(file, { trackedOwnerFiles, singleComponentStylesheets: singleSheets })) {
-      return emptyNotCheckedResult(BLINK_TEXT.sharedFileEdited(file), coverageLine, partlyChecked);
+  if (input.sharedFileEdited !== undefined) {
+    if (input.sharedFileEdited) {
+      return emptyNotCheckedResult(BLINK_TEXT.sharedFileEdited(normalizeProjectPath(input.sharedFileEdited)), coverageLine, partlyChecked);
+    }
+  } else {
+    for (const file of [...editedFiles, ...externalFiles]) {
+      if (isSharedFile(file, { trackedOwnerFiles, singleComponentStylesheets: singleSheets })) {
+        return emptyNotCheckedResult(BLINK_TEXT.sharedFileEdited(file), coverageLine, partlyChecked);
+      }
     }
   }
 
@@ -1200,7 +1208,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     summaryLine = BLINK_TEXT.noVisibleChange;
   } else if (!canShowCleanLine) {
     status = 'not-checked';
-    summaryLine = BLINK_TEXT.guardError;
+    summaryLine = '';
   } else {
     status = 'clean';
     summaryLine = BLINK_TEXT.cleanSummary;
@@ -1248,6 +1256,7 @@ export const blinkContextPostResponseSchema = z.object({
   editedFiles: z.array(z.string()),
   externalEditedFiles: z.array(z.string()),
   sharedFileEdited: z.string().nullable(),
+  singleComponentStylesheets: z.array(z.string()),
   noRecords: z.boolean(),
   guardError: z.boolean(),
   editTrackingActive: z.boolean()
@@ -1288,13 +1297,15 @@ export type BlinkSummary = z.infer<typeof blinkSummarySchema>;
 /** Turn a POST /blink/context response into the classifier's edit-tracking and guard fields. */
 export function blinkContextToClassifyFields(ctx: BlinkContextPostResponse): Pick<
   BlinkClassifyBaseInput,
-  'hooksInstalled' | 'guardError' | 'missingAgentEditList' | 'editedFiles' | 'externalEditedFiles'
+  'hooksInstalled' | 'guardError' | 'missingAgentEditList' | 'editedFiles' | 'externalEditedFiles' | 'sharedFileEdited' | 'singleComponentStylesheets'
 > {
   return {
     hooksInstalled: ctx.editTrackingActive,
     guardError: ctx.guardError,
     missingAgentEditList: ctx.noRecords,
     editedFiles: ctx.editedFiles,
-    externalEditedFiles: ctx.externalEditedFiles
+    externalEditedFiles: ctx.externalEditedFiles,
+    sharedFileEdited: ctx.sharedFileEdited,
+    singleComponentStylesheets: ctx.singleComponentStylesheets
   };
 }

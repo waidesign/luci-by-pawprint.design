@@ -1,8 +1,9 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { initProject, installAgentHooks } from '@luci-dev/brain';
+import { BLINK_SHIM_REL, initProject, installAgentHooks, writeBlinkShim } from '@luci-dev/brain';
 import {
   blinkContextGetResponseSchema,
   blinkContextPostResponseSchema,
@@ -212,14 +213,21 @@ describe('edit-record reader, piece lifecycle, and Windows rename retries (v0.9 
     writeJsonl(pFreshRec, [{ file: 'src/FreshRec.tsx', serverAt: recentMs, agent: 'claude', tool: 'Edit' }]);
     setMtime(pFreshRec, oldMs);
 
-    // 4. Both > 11m, BUT oldest tab baseline is 15 minutes ago (record is newer than oldestTabBaselineAt) -> kept!
+    // 4. Both > 11m, BUT oldest tab baseline is still older than this record -> kept and returned!
     const pNeededByOldTab = path.join(localDir, `edited-files.${oldMs}-103.jsonl`);
     writeJsonl(pNeededByOldTab, [{ file: 'src/NeededByOldTab.tsx', serverAt: oldMs + 30_000, agent: 'claude', tool: 'Edit' }]);
     setMtime(pNeededByOldTab, oldMs);
 
-    // First test with oldestTabBaselineAt = recentMs (so pDelete deletes, pNeededByOldTab is older than recentMs too if tested separately)
-    await readBlinkEditRecords(dir, recentMs, { now: () => now, maxMemoryRecords: 50 });
+    const oldTabNeededRes = await readBlinkEditRecords(dir, oldMs + 5_000, { now: () => now, maxMemoryRecords: 50 });
     expect(fs.existsSync(pDelete)).toBe(false);
+    expect(fs.existsSync(pFreshMtime)).toBe(true);
+    expect(fs.existsSync(pFreshRec)).toBe(true);
+    expect(fs.existsSync(pNeededByOldTab)).toBe(true);
+    expect(oldTabNeededRes.ok && oldTabNeededRes.records.some(r => r.file === 'src/NeededByOldTab.tsx')).toBe(true);
+
+    // Once oldestTabBaselineAt moves past pNeededByOldTab (to recentMs), it is deleted
+    await readBlinkEditRecords(dir, recentMs, { now: () => now, maxMemoryRecords: 50 });
+    expect(fs.existsSync(pNeededByOldTab)).toBe(false);
     expect(fs.existsSync(pFreshMtime)).toBe(true);
     expect(fs.existsSync(pFreshRec)).toBe(true);
 
@@ -281,6 +289,57 @@ describe('edit-record reader, piece lifecycle, and Windows rename retries (v0.9 
       expect(trimMixed.records.some(r => r.file.startsWith('src/TooOld'))).toBe(false);
     }
   });
+
+  it('real two-writer race: spawning blink-hook.mjs concurrently while reader trims loses no record', async () => {
+    const dir = await makeViteProject();
+    writeBlinkShim(dir);
+    const shim = path.join(dir, BLINK_SHIM_REL);
+    const activePath = path.join(dir, '.luci', 'local', EDITED_FILES_FILE);
+    const now = Date.now();
+    const seedCount = 10;
+    writeJsonl(
+      activePath,
+      Array.from({ length: seedCount }, (_, i) => ({
+        file: `src/Seed${i}.tsx`,
+        serverAt: now - 1_000 + i,
+        agent: 'claude',
+        tool: 'Edit'
+      }))
+    );
+
+    const spawnHook = (fileName: string) =>
+      new Promise<number>((resolve, reject) => {
+        const child = spawn(process.execPath, [shim, '--agent', 'claude'], {
+          cwd: dir,
+          stdio: ['pipe', 'ignore', 'ignore'],
+          windowsHide: true
+        });
+        child.on('error', reject);
+        child.on('close', code => resolve(code ?? -1));
+        child.stdin.end(JSON.stringify({
+          tool_name: 'Edit',
+          tool_input: { file_path: path.join(dir, 'src', fileName) },
+          cwd: dir
+        }));
+      });
+
+    const writerNames = ['Race0.tsx', 'Race1.tsx', 'Race2.tsx', 'Race3.tsx'];
+    const [trimRes, ...codes] = await Promise.all([
+      readBlinkEditRecords(dir, now - 5_000, { now: () => now, trimLineThreshold: 5 }),
+      ...writerNames.map(spawnHook)
+    ]);
+    expect(codes).toEqual([0, 0, 0, 0]);
+    expect(trimRes.ok).toBe(true);
+    if (trimRes.ok) expect(trimRes.trimmedToPiece).toBe(true);
+
+    const afterRes = await readBlinkEditRecords(dir, now - 5_000, { now: () => now, trimLineThreshold: 100 });
+    expect(afterRes.ok).toBe(true);
+    if (afterRes.ok) {
+      const files = new Set(afterRes.records.map(r => r.file));
+      for (let i = 0; i < seedCount; i++) expect(files.has(`src/Seed${i}.tsx`)).toBe(true);
+      for (const name of writerNames) expect(files.has(`src/${name}`)).toBe(true);
+    }
+  });
 });
 
 describe('Vite human-edit guard, path matching, and /blink/* bridge endpoints (v0.9 §3.2.2, §3.6 step 4)', () => {
@@ -315,12 +374,13 @@ describe('Vite human-edit guard, path matching, and /blink/* bridge endpoints (v
       editedFiles: ['src/Card.tsx'],
       externalEditedFiles: [],
       sharedFileEdited: null,
+      singleComponentStylesheets: ['src/Card.css'],
       noRecords: false,
       guardError: false,
       editTrackingActive: true
     });
 
-    // Now a human edits Card.css (loaded stylesheet) without an agent edit record -> flagged as external edit
+    // Now a human edits Card.css (loaded stylesheet, imported only by Card.tsx) without an agent edit record -> flagged as external edit, NOT shared
     setMtime(path.join(dir, 'src/Card.css'), newTime);
     const extSheetRes = await evaluateBlinkContext(dir, {
       tabId: 'tab-1',
@@ -332,15 +392,255 @@ describe('Vite human-edit guard, path matching, and /blink/* bridge endpoints (v
     });
     expect(extSheetRes.externalEditedFiles).toEqual(['src/Card.css']);
     expect(extSheetRes.sharedFileEdited).toBeNull();
+    expect(extSheetRes.singleComponentStylesheets).toEqual(['src/Card.css']);
     expect(extSheetRes.guardError).toBe(false);
   });
 
-  it('normalizes e:\\ and E:\\ paths and Vite /@fs/ URLs to the exact same project-relative key', () => {
+  it('normalizes e:\\ and E:\\ paths and Vite /@fs/ URLs and rejects traversal, /@fs/<outside>, and ignored dirs case-insensitively', async () => {
     expect(toProjectRelativeBlinkPath('e:\\blink-app', 'E:\\blink-app\\src\\Card.tsx')).toBe('src/Card.tsx');
     expect(toProjectRelativeBlinkPath('E:\\blink-app', 'e:\\blink-app\\src\\Card.tsx')).toBe('src/Card.tsx');
     expect(toProjectRelativeBlinkPath('e:\\blink-app', 'http://localhost:5173/@fs/E:/blink-app/src/Card.css?t=1')).toBe('src/Card.css');
     expect(toProjectRelativeBlinkPath('E:\\blink-app', '/@fs/e:/blink-app/src/Card.css?direct')).toBe('src/Card.css');
     expect(toProjectRelativeBlinkPath('e:\\blink-app', 'E:\\other-app\\src\\Card.tsx')).toBeNull();
+
+    // Path traversal & encoded traversal & outside /@fs/ & ignored dirs (case-insensitive)
+    for (const root of ['e:\\blink-app', '/srv/blink-app']) {
+      expect(toProjectRelativeBlinkPath(root, 'src/../../x')).toBeNull();
+      expect(toProjectRelativeBlinkPath(root, '/src/..%2f..%2fx')).toBeNull();
+      expect(toProjectRelativeBlinkPath(root, 'http://localhost:5173/src/..%2f..%2fx')).toBeNull();
+      expect(toProjectRelativeBlinkPath(root, '/@fs/outside/secret.ts')).toBeNull();
+      expect(toProjectRelativeBlinkPath(root, '.luci/local/edited-files.jsonl')).toBeNull();
+      expect(toProjectRelativeBlinkPath(root, '.LUCI/hooks/blink-hook.mjs')).toBeNull();
+      expect(toProjectRelativeBlinkPath(root, 'src/Node_Modules/pkg/a.ts')).toBeNull();
+    }
+    expect(toProjectRelativeBlinkPath('e:\\blink-app', '/@fs/E:/outside/secret.ts')).toBeNull();
+
+    // statFn spy proves POST /blink/context never stats outside the project (even with malicious inputs or JSONL records)
+    const dir = await makeViteProject();
+    installAgentHooks(dir, ['claude'], { kinds: ['blink'] });
+    const fixedBaseline = 1_700_000_000_000;
+    for (const rel of ['package.json', 'vite.config.ts', 'index.html', 'src/main.tsx', 'src/index.css', 'src/Card.tsx', 'src/Card.css']) {
+      setMtime(path.join(dir, rel), fixedBaseline - 5000);
+    }
+    writeJsonl(path.join(dir, '.luci', 'local', EDITED_FILES_FILE), [
+      { file: 'src/../../outside.ts', serverAt: fixedBaseline + 100, agent: 'claude', tool: 'Edit' },
+      { file: '.LUCI/brain.json', serverAt: fixedBaseline + 100, agent: 'claude', tool: 'Edit' },
+      { file: 'src/Card.tsx', serverAt: fixedBaseline + 200, agent: 'claude', tool: 'Edit' }
+    ]);
+
+    const stattedPaths: string[] = [];
+    const spyStat = (fullPath: string) => {
+      stattedPaths.push(fullPath);
+      return fs.statSync(fullPath);
+    };
+
+    const bridge = await startBridge({ projectDir: dir, port: 0, blinkOptions: { now: () => fixedBaseline, statFn: spyStat } });
+    try {
+      const outsideFs = path.join(path.dirname(dir), 'outside-secret.ts').replace(/\\/g, '/');
+      const res = await fetch(`${bridge.url}/blink/context`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', [BRIDGE_HEADER]: '1' },
+        body: JSON.stringify({
+          tabId: 'tab-sec',
+          baselineAt: fixedBaseline,
+          oldestTabBaselineAt: fixedBaseline,
+          hmrUrls: ['src/../../x', '/src/..%2f..%2fx', `/@fs/${outsideFs}`, '.LUCI/secret.ts', 'Node_Modules/x.css'],
+          loadedStylesheets: ['/src/..%2f..%2fevil.css', '/src/Card.css'],
+          ownerFiles: ['src/../../owner.tsx', '/src/Card.tsx']
+        })
+      });
+      expect(res.status).toBe(200);
+      const body = blinkContextPostResponseSchema.parse(await res.json());
+      expect(body.editedFiles).toEqual(['src/Card.tsx']);
+      expect(body.guardError).toBe(false);
+
+      const resolvedRoot = path.resolve(dir).toLowerCase();
+      expect(stattedPaths.length).toBeGreaterThan(0);
+      for (const p of stattedPaths) {
+        const resolved = path.resolve(p).toLowerCase();
+        expect(resolved.startsWith(resolvedRoot + path.sep)).toBe(true);
+        expect(resolved).not.toContain(`${path.sep}.luci${path.sep}`);
+        expect(resolved).not.toContain(`${path.sep}node_modules${path.sep}`);
+      }
+    } finally {
+      await bridge.close();
+    }
+  });
+
+  it('stat failure gives guardError, and HMR / owner files with newer mtimeMs and no record land in externalEditedFiles', async () => {
+    const dir = await makeViteProject({
+      'src/HmrComp.tsx': 'export function HmrComp() { return null; }\n'
+    });
+    installAgentHooks(dir, ['claude'], { kinds: ['blink'] });
+    const now = Date.now();
+    const baselineAt = now - 5000;
+    for (const rel of ['package.json', 'vite.config.ts', 'index.html', 'src/main.tsx', 'src/index.css', 'src/Card.tsx', 'src/Card.css', 'src/HmrComp.tsx']) {
+      setMtime(path.join(dir, rel), baselineAt - 5000);
+    }
+
+    // statFn throwing on a project file produces guardError: true
+    const errRes = await evaluateBlinkContext(
+      dir,
+      { tabId: 't1', baselineAt, oldestTabBaselineAt: baselineAt, hmrUrls: [], loadedStylesheets: [], ownerFiles: ['/src/Card.tsx'] },
+      {
+        statFn: (fullPath) => {
+          if (fullPath.endsWith('Card.tsx')) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+          return fs.statSync(fullPath);
+        }
+      }
+    );
+    expect(errRes.guardError).toBe(true);
+
+    // Both an HMR file and an owner file with newer mtimeMs and no edit record land in externalEditedFiles
+    setMtime(path.join(dir, 'src/HmrComp.tsx'), now - 1000);
+    setMtime(path.join(dir, 'src/Card.tsx'), now - 1000);
+    const extRes = await evaluateBlinkContext(dir, {
+      tabId: 't1',
+      baselineAt,
+      oldestTabBaselineAt: baselineAt,
+      hmrUrls: ['http://localhost:5173/src/HmrComp.tsx?t=123'],
+      loadedStylesheets: [],
+      ownerFiles: ['/src/Card.tsx']
+    });
+    expect(extRes.guardError).toBe(false);
+    expect(extRes.externalEditedFiles.sort()).toEqual(['src/Card.tsx', 'src/HmrComp.tsx']);
+  });
+
+  it('files in ignored folders (case-insensitive) do not count toward the 600-file limit', async () => {
+    const extra: Record<string, string> = {};
+    for (let i = 0; i < 310; i++) extra[`Node_Modules/pkg/f${i}.js`] = `export const n${i} = ${i};\n`;
+    for (let i = 0; i < 310; i++) extra[`.LUCI/scratch/s${i}.txt`] = `x${i}\n`;
+    const dir = await makeViteProject(extra);
+    installAgentHooks(dir, ['claude'], { kinds: ['blink'] });
+    const baselineAt = Date.now() - 2000;
+
+    const res = await evaluateBlinkContext(dir, {
+      tabId: 't1',
+      baselineAt,
+      oldestTabBaselineAt: baselineAt,
+      hmrUrls: [],
+      loadedStylesheets: [],
+      ownerFiles: ['/src/Card.tsx']
+    });
+    expect(res.guardError).toBe(false);
+  });
+
+  it('decides shared files on the server: Card.css (single component) is not shared, while index.css, main.tsx-imported, and 2-component stylesheets are shared', async () => {
+    const dir = await makeViteProject({
+      'src/main.tsx': "import './index.css';\nimport './entry-base.css';\nimport './Card';\nimport './Badge';\n",
+      'src/entry-base.css': '* { box-sizing: border-box; }\n',
+      'src/Card.tsx': "import './Card.css';\nimport './shared-pill.css';\nexport function Card() { return null; }\n",
+      'src/Badge.tsx': "import './shared-pill.css';\nexport function Badge() { return null; }\n",
+      'src/shared-pill.css': '.pill { border-radius: 4px; }\n'
+    });
+    installAgentHooks(dir, ['claude'], { kinds: ['blink'] });
+    const now = Date.now();
+    const baselineAt = now - 5000;
+    for (const rel of [
+      'package.json', 'vite.config.ts', 'index.html', 'src/main.tsx', 'src/index.css',
+      'src/entry-base.css', 'src/Card.tsx', 'src/Card.css', 'src/Badge.tsx', 'src/shared-pill.css'
+    ]) {
+      setMtime(path.join(dir, rel), baselineAt - 5000);
+    }
+
+    // 1. Card.css imported only by Card.tsx -> NOT shared (and classifier does not re-decide it as shared)
+    writeJsonl(path.join(dir, '.luci', 'local', EDITED_FILES_FILE), [
+      { file: 'src/Card.css', serverAt: now - 1000, agent: 'claude', tool: 'Edit' }
+    ]);
+    const cardCssRes = await evaluateBlinkContext(dir, {
+      tabId: 't1',
+      baselineAt,
+      oldestTabBaselineAt: baselineAt,
+      hmrUrls: [],
+      loadedStylesheets: ['/src/Card.css'],
+      ownerFiles: ['/src/Card.tsx']
+    });
+    expect(cardCssRes.sharedFileEdited).toBeNull();
+    expect(cardCssRes.singleComponentStylesheets).toContain('src/Card.css');
+    const cardBefore = makeEl({
+      name: 'Card',
+      selector: '#card',
+      sourceFile: 'src/Card.tsx',
+      ownerFiles: ['src/Card.tsx'],
+      componentStylesheets: ['src/Card.css'],
+      styles: { padding: '12px' }
+    });
+    const cardCssClassified = classifyBlinkCollateral({
+      supportedDevServer: true,
+      ...blinkContextToClassifyFields(cardCssRes),
+      annotatedSelectors: ['#card'],
+      annotatedName: 'Card',
+      before: [cardBefore],
+      after: [{ ...cardBefore, styles: { padding: '16px' } }]
+    });
+    expect(cardCssClassified.status).toBe('clean');
+    expect(cardCssClassified.summaryLine).toBe('Only the changes you asked for.');
+
+    // 2. index.css -> shared
+    writeJsonl(path.join(dir, '.luci', 'local', EDITED_FILES_FILE), [
+      { file: 'src/index.css', serverAt: now - 900, agent: 'claude', tool: 'Edit' }
+    ]);
+    const indexRes = await evaluateBlinkContext(dir, {
+      tabId: 't1',
+      baselineAt: now - 1500,
+      oldestTabBaselineAt: now - 1500,
+      hmrUrls: [],
+      loadedStylesheets: ['/src/index.css'],
+      ownerFiles: ['/src/Card.tsx']
+    });
+    expect(indexRes.sharedFileEdited).toBe('src/index.css');
+    expect(indexRes.singleComponentStylesheets).not.toContain('src/index.css');
+
+    // 3. entry-base.css imported by main.tsx -> shared
+    writeJsonl(path.join(dir, '.luci', 'local', EDITED_FILES_FILE), [
+      { file: 'src/entry-base.css', serverAt: now - 800, agent: 'claude', tool: 'Edit' }
+    ]);
+    const mainSheetRes = await evaluateBlinkContext(dir, {
+      tabId: 't1',
+      baselineAt: now - 1500,
+      oldestTabBaselineAt: now - 1500,
+      hmrUrls: [],
+      loadedStylesheets: ['/src/entry-base.css'],
+      ownerFiles: ['/src/Card.tsx']
+    });
+    expect(mainSheetRes.sharedFileEdited).toBe('src/entry-base.css');
+    expect(mainSheetRes.singleComponentStylesheets).not.toContain('src/entry-base.css');
+
+    // 4. shared-pill.css imported by two components -> shared
+    writeJsonl(path.join(dir, '.luci', 'local', EDITED_FILES_FILE), [
+      { file: 'src/shared-pill.css', serverAt: now - 700, agent: 'claude', tool: 'Edit' }
+    ]);
+    const twoCompRes = await evaluateBlinkContext(dir, {
+      tabId: 't1',
+      baselineAt: now - 1500,
+      oldestTabBaselineAt: now - 1500,
+      hmrUrls: [],
+      loadedStylesheets: ['/src/shared-pill.css'],
+      ownerFiles: ['/src/Card.tsx']
+    });
+    expect(twoCompRes.sharedFileEdited).toBe('src/shared-pill.css');
+    expect(twoCompRes.singleComponentStylesheets).not.toContain('src/shared-pill.css');
+  });
+
+  it('GET /blink/context returns supported: false on a non-Vite project', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'luci-blink-nonvite-'));
+    temps.push(dir);
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({
+      name: 'next-app',
+      scripts: { dev: 'next dev' },
+      dependencies: { next: '^15.0.0', react: '^19.0.0', 'react-dom': '^19.0.0' }
+    }, null, 2));
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+
+    const bridge = await startBridge({ projectDir: dir, port: 0 });
+    try {
+      const res = await fetch(`${bridge.url}/blink/context`);
+      expect(res.status).toBe(200);
+      const json = blinkContextGetResponseSchema.parse(await res.json());
+      expect(json.supported).toBe(false);
+    } finally {
+      await bridge.close();
+    }
   });
 
   it('returns guardError on > 600 files (MAX_SCAN_FILES) and maps to the approved message', async () => {
@@ -475,6 +775,7 @@ describe('Vite human-edit guard, path matching, and /blink/* bridge endpoints (v
         editedFiles: ['src/Card.tsx'],
         externalEditedFiles: [],
         sharedFileEdited: null,
+        singleComponentStylesheets: ['src/Card.css'],
         noRecords: false,
         guardError: false,
         editTrackingActive: true

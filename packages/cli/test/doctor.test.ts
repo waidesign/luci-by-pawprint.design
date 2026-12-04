@@ -541,4 +541,14 @@ describe('every problem has a fix', () => {
     expect(installedAgentHooks(dir, { kinds: ['blink'] })).toEqual([]);
     expect(readBlinkConfig(dir).editTracking).toBe(false);
   });
+
+  it('Cursor-only project shows only the unsupported-agents edit-tracking line and omits "off"', async () => {
+    const dir = tempProject();
+    await initProject(dir, { agents: ['cursor'] });
+    fs.rmSync(path.join(dir, 'CLAUDE.md'), { force: true });
+    const doc = fakeContext(dir);
+    await run(['doctor'], doc.ctx);
+    expect(doc.text()).toContain('[info] Edit tracking: not available for Cursor, Copilot and Gemini CLI (side effects not checked)');
+    expect(doc.text()).not.toContain('off (side effects not checked)');
+  });
 });

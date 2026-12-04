@@ -127,6 +127,24 @@ describe('onboarding', () => {
     expect(logsCursor.join('\n')).toContain('[5/5]');
   });
 
+  it('step 6 leaves blink.editTracking absent (not false) after Yes when no edit-tracking hook was installed', async () => {
+    const dir = await initialised({
+      '.claude/settings.json': '// user comment\n{\n  "permissions": {}\n}\n'
+    });
+    const logs: string[] = [];
+    const res = await runOnboarding({
+      projectDir: dir,
+      registry,
+      agents: ['claudeCode'],
+      ask: scripted('', '', '', '').ask,
+      log: (m) => logs.push(m)
+    });
+    expect(res.blinkEditTracking).toBe(false);
+    expect(logs.join('\n')).toContain('No agent hooks were added.');
+    expect(logs.join('\n')).toContain("Couldn't read .claude/settings.json, so Luci didn't change it.");
+    expect(readBlinkConfig(dir)).toEqual({});
+  });
+
   it('running twice does not duplicate rules', async () => {
     const dir = await initialised();
     await runOnboarding({ projectDir: dir, registry, ask: scripted('', 'Use UTC everywhere', '').ask, log: silent });

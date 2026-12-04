@@ -240,7 +240,6 @@ export const initCommand: Command = async (rawArgs, ctx) => {
           ctx.out('Edit tracking: no agent hooks were added.');
         }
         if (errBlink.length > 0) {
-          hookInstallFailed = true;
           const reported = new Set(errResults.map(r => r.error).filter(Boolean));
           for (const r of errBlink) {
             if (r.error && !reported.has(r.error)) ctx.err(r.error);
