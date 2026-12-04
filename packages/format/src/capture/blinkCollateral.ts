@@ -3,6 +3,7 @@
  * Pure and browser-safe: no Node, DOM, file system, or network imports.
  * Receives editedFiles as project-relative paths with '/' separators.
  */
+import { z } from 'zod';
 import { compareStyleMaps, type CheckOptions } from './check.js';
 
 export type BlinkCoverageReason = 'the rest are below the fold' | 'the page is too large';
@@ -1218,5 +1219,82 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     externalNotChecked,
     unattributedNotChecked,
     ...(unattributedMessage ? { unattributedMessage } : {})
+  };
+}
+
+export const blinkContextGetResponseSchema = z.object({
+  serverBaselineAt: z.number(),
+  framework: z.string(),
+  buildSystem: z.string(),
+  supported: z.boolean(),
+  editTracking: z.object({
+    active: z.boolean(),
+    agents: z.array(z.string())
+  })
+});
+export type BlinkContextGetResponse = z.infer<typeof blinkContextGetResponseSchema>;
+
+export const blinkContextPostRequestSchema = z.object({
+  tabId: z.string().min(1).max(200),
+  baselineAt: z.number(),
+  oldestTabBaselineAt: z.number(),
+  hmrUrls: z.array(z.string().max(4096)).max(1000).default([]),
+  loadedStylesheets: z.array(z.string().max(4096)).max(1000).default([]),
+  ownerFiles: z.array(z.string().max(4096)).max(2000).default([])
+});
+export type BlinkContextPostRequest = z.infer<typeof blinkContextPostRequestSchema>;
+
+export const blinkContextPostResponseSchema = z.object({
+  editedFiles: z.array(z.string()),
+  externalEditedFiles: z.array(z.string()),
+  sharedFileEdited: z.string().nullable(),
+  noRecords: z.boolean(),
+  guardError: z.boolean(),
+  editTrackingActive: z.boolean()
+});
+export type BlinkContextPostResponse = z.infer<typeof blinkContextPostResponseSchema>;
+
+export const BLINK_SUMMARY_BUCKETS = ['side-effect', 'asked-for', 'moved-along', 'not-checked'] as const;
+export type BlinkSummaryBucket = (typeof BLINK_SUMMARY_BUCKETS)[number];
+
+export const BLINK_SUMMARY_STATUSES = ['clean', 'side-effects', 'not-checked', 'no-change', 'missing-annotated'] as const;
+
+export const blinkSummaryFindingSchema = z.object({
+  bucket: z.enum(BLINK_SUMMARY_BUCKETS),
+  name: z.string().max(300),
+  selector: z.string().max(1000),
+  sourceFile: z.string().max(1000).nullable(),
+  reason: z.string().max(2000),
+  insideCount: z.number().int().nonnegative()
+});
+export type BlinkSummaryFinding = z.infer<typeof blinkSummaryFindingSchema>;
+
+export const blinkSummarySchema = z.object({
+  version: z.literal(1),
+  updatedAt: z.string().min(1).max(100),
+  pageUrl: z.string().min(1).max(2000),
+  status: z.enum(BLINK_SUMMARY_STATUSES),
+  summaryLine: z.string().max(500),
+  counts: z.object({
+    askedFor: z.number().int().nonnegative(),
+    movedAlong: z.number().int().nonnegative(),
+    sideEffects: z.number().int().nonnegative(),
+    notChecked: z.number().int().nonnegative()
+  }),
+  findings: z.array(blinkSummaryFindingSchema).max(20)
+});
+export type BlinkSummary = z.infer<typeof blinkSummarySchema>;
+
+/** Turn a POST /blink/context response into the classifier's edit-tracking and guard fields. */
+export function blinkContextToClassifyFields(ctx: BlinkContextPostResponse): Pick<
+  BlinkClassifyBaseInput,
+  'hooksInstalled' | 'guardError' | 'missingAgentEditList' | 'editedFiles' | 'externalEditedFiles'
+> {
+  return {
+    hooksInstalled: ctx.editTrackingActive,
+    guardError: ctx.guardError,
+    missingAgentEditList: ctx.noRecords,
+    editedFiles: ctx.editedFiles,
+    externalEditedFiles: ctx.externalEditedFiles
   };
 }

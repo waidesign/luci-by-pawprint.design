@@ -49,12 +49,20 @@ import {
   figmaLayerEntrySchema
 } from '@luci-dev/format/figma';
 import {
+  blinkContextPostRequestSchema,
+  blinkSummarySchema,
   buildBaseline,
   checkRunSchema,
   onSpecConfigSchema,
   ruleMetaSchema,
   specComponentSchema
 } from '@luci-dev/format/capture';
+import {
+  evaluateBlinkContext,
+  getBlinkContext,
+  writeBlinkSummary,
+  type BlinkGuardOptions
+} from './blinkContext.js';
 import { serverResolver } from './resolve.js';
 import { cliVersion } from '../version.js';
 import { PRODUCT } from '@luci-dev/format';
@@ -81,6 +89,8 @@ export interface BridgeOptions {
   fetchImpl?: FetchLike;
   upgradeRunner?: CommandRunner;
   entryFile?: string;
+  /** Optional test overrides for Blink edit-record reader / file-system guard. */
+  blinkOptions?: BlinkGuardOptions;
 }
 
 export interface Bridge {
@@ -689,6 +699,23 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
           hookFiles: partitioned.writable,
           ...(hookErrors.length ? { hookErrors } : {})
         });
+        return;
+      }
+      // Blink collateral detection (v0.9): server baseline, human-edit guard, and concise active summary
+      if (route === '/blink/context' && req.method === 'GET') {
+        send(200, getBlinkContext(options.projectDir, options.blinkOptions?.now));
+        return;
+      }
+      if (route === '/blink/context' && req.method === 'POST') {
+        const body = parse(blinkContextPostRequestSchema, await readBody(req, res));
+        const result = await evaluateBlinkContext(options.projectDir, body, options.blinkOptions);
+        send(200, result);
+        return;
+      }
+      if (route === '/blink/summary' && req.method === 'POST') {
+        const body = parse(blinkSummarySchema, await readBody(req, res));
+        writeBlinkSummary(options.projectDir, body);
+        send(200, { saved: true });
         return;
       }
       // Figma import review (v0.8): status, questions, human answers, pending diff decisions & local overrides
