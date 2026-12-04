@@ -5,10 +5,11 @@ All notable changes to Luci will be documented in this file.
 ## 0.8.2 (2026-12-04)
 
 ### Small fixes
-- **Committed stop hook folder (`.luci/hooks/`):** Moves `on-spec-gate.mjs` out of git-ignored `.luci/local/` into committed `.luci/hooks/` (kept out of CSS content scanners via `.luci/.ignore`), quotes `${CLAUDE_PROJECT_DIR}` for Claude Code projects with spaces in their paths, exits quietly when `.luci/local/` or `.luci/brain.json` is missing (while keeping `{}` for Cursor), and warns in `luci init` and `luci doctor` if Git ignores `.luci/hooks/`.
-- **Safe migration from `.luci/local/`:** `luci doctor` warns when hooks still point to the old path, `luci doctor` and `luci init` show a by-hand instruction for files Luci can't edit (writing `.luci/hooks/on-spec-gate.mjs` if missing), and both offer to move writable hook entries to `.luci/hooks/` with your consent (never overwriting malformed settings files, and removing the old script only once no hook points to it).
-- **Safer `luci doctor --remove-hooks` and clearer status:** `luci doctor --remove-hooks` lists Luci's hooks and asks for confirmation in a terminal (use `--yes` non-interactively), `luci doctor` distinguishes hooks added by hand from hooks added by Luci, and `luci init`'s `Saved:` summary leaves out files added by hand.
-- **Dev Settings and CLI polish:** Fixes dark-mode inset contrast on the Dev Settings gate confirmation card, stops `luci figma diff` from repeating diff group headings, and stabilizes toolbar Playwright tests by waiting for `/health` before navigation.
+- The On spec hook script moved from the git-ignored .luci/local/ folder to .luci/hooks/, which you commit with your project. It works in Claude Code projects with spaces in their path, and does nothing in a copy where Luci isn't set up. luci init and luci doctor warn if Git ignores .luci/hooks/.
+- luci doctor and luci init move old hooks from .luci/local/ to .luci/hooks/ when you agree. If Luci can't edit a settings file, they tell you which path to change by hand. The old script stays until no hook uses it.
+- luci doctor --remove-hooks now lists Luci's hooks and asks before removing them (use --yes in scripts). luci doctor shows which hooks Luci added and which you added by hand, and luci init no longer lists hand-added hook files as saved.
+- Fixed: the confirm card in Dev Settings is easier to see in dark mode, and luci figma diff no longer repeats group names.
+- Current limits: the Codex hook is best effort and was checked only by running its command, not in a real Codex session. The On spec gate runs when Claude Code is started in the project folder.
 
 ## 0.8.1 (2026-12-03)
 
