@@ -83,6 +83,52 @@ describe('After-Edit Blink helpers (v0.7)', () => {
       after: 'rgb(220, 38, 38)'
     });
   });
+
+  it('ignores equivalent color/font/shadow/flow values and cross-axis flex gap while catching real changes (v0.9 regression)', () => {
+    const base = snap({
+      styles: {
+        color: '#111827',
+        'background-color': 'rgb(15, 98, 254)',
+        'font-family': '"Inter", system-ui, sans-serif',
+        'box-shadow': 'transparent 0px 0px 0px 0px',
+        display: 'flex',
+        'flex-direction': 'row',
+        'justify-content': 'flow-start',
+        gap: '12px'
+      }
+    });
+    const equivalent = snap({
+      styles: {
+        color: 'rgb(17, 24, 39)',
+        'background-color': '#0f62fe',
+        'font-family': 'Inter, Arial, sans-serif',
+        'box-shadow': 'none',
+        display: 'flex',
+        'flex-direction': 'row',
+        'justify-content': 'flex-start',
+        'column-gap': '12px',
+        'row-gap': '4px'
+      }
+    });
+    expect(diffSnapshots(base, equivalent).changed).toBe(false);
+
+    // Declared-string padding change (8px vs 0.5rem) and main-axis gap change still trigger
+    const changed = diffSnapshots(base, snap({
+      styles: {
+        color: 'rgb(17, 24, 39)',
+        'background-color': '#0f62fe',
+        'font-family': 'Inter, Arial, sans-serif',
+        'box-shadow': 'none',
+        display: 'flex',
+        'flex-direction': 'row',
+        'justify-content': 'flex-start',
+        'padding-top': '0.5rem',
+        gap: '20px'
+      }
+    }));
+    expect(changed.changed).toBe(true);
+    expect(changed.props).toEqual(['padding', 'gap']);
+  });
 });
 
 describe('After-Edit Blink in Chrome (v0.7)', { timeout: 60_000 }, () => {

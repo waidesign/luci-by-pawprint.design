@@ -6,8 +6,10 @@
  * is one sentence a person can pin on the element as a feedback note. Pure and browser-safe.
  */
 import { z } from 'zod';
-import { colorKey, isFlowAlignmentProperty, isNothingStyleValue, normalizeFlowAlignment } from './values.js';
+import { colorKey, formatShadow, isFlowAlignmentProperty, isNothingStyleValue, normalizeFlowAlignment } from './values.js';
 import type { ComponentSpec, SpecChange, SpecCheck, SpecMotion, SpecPart, SpecState, SpecStyle, SpecVariant, ComponentStateName } from './read.js';
+
+export { isNothingStyleValue, normalizeFlowAlignment };
 
 export const CHECK_KINDS = ['style', 'token', 'part', 'state', 'motion', 'accessibility'] as const;
 export type CheckKind = (typeof CHECK_KINDS)[number];
@@ -158,7 +160,8 @@ function parseShadowLayers(layerTokens: string[], rootFontSize: number) {
   });
 }
 
-function sameShadow(a: string, b: string, o: Required<Pick<CheckOptions, 'tolerancePx' | 'rootFontSize'>>): boolean {
+export function sameShadow(a: string, b: string, options: CheckOptions = {}): boolean {
+  const o = { tolerancePx: options.tolerancePx ?? 0.5, rootFontSize: options.rootFontSize ?? 16 };
   if (a.trim() === b.trim()) return true;
   if (a.trim() === 'none' || b.trim() === 'none') return a.trim() === b.trim();
   const aLayers = parseShadowLayers(tokens(a), o.rootFontSize);
@@ -173,7 +176,7 @@ function sameShadow(a: string, b: string, o: Required<Pick<CheckOptions, 'tolera
 }
 
 /** The first font in a family list, as people name it: "Inter" for `"Inter", system-ui, sans-serif`. */
-const firstFamily = (value: string) => (value.split(',')[0] ?? '').trim().replace(/^["']|["']$/g, '').toLowerCase();
+export const firstFamily = (value: string) => (value.split(',')[0] ?? '').trim().replace(/^["']|["']$/g, '').toLowerCase();
 
 /** Do two written values mean the same? Font families compare by their first font; alignment flow-* matches flex-*. */
 export function sameValue(property: string, a: string, b: string, options: CheckOptions = {}): boolean {
@@ -202,7 +205,10 @@ const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const article = (word: string) => (/^[aeiou]/i.test(word) ? 'an' : 'a');
 
 /** Main axis for a non-wrapping flex container (`row` or `column`), or null for grid / wrapped flex / non-flex. */
-function flexMainAxisWithoutWrap(design: SpecPart, built: SpecPart): 'row' | 'column' | null {
+export function flexMainAxisWithoutWrap(
+  design: Pick<SpecPart, 'element' | 'styles'>,
+  built: Pick<SpecPart, 'element' | 'styles'>
+): 'row' | 'column' | null {
   const find = (prop: string) =>
     design.styles.find(s => s.property === prop)?.value.trim().toLowerCase()
     ?? built.styles.find(s => s.property === prop)?.value.trim().toLowerCase();
@@ -219,7 +225,7 @@ function flexMainAxisWithoutWrap(design: SpecPart, built: SpecPart): 'row' | 'co
 }
 
 /** Expand `gap` into axis gaps (`row-gap`, `column-gap`) and drop cross-axis gap for non-wrapping flex. */
-function expandStylesForCompare(
+export function expandStylesForCompare(
   styles: readonly SpecStyle[],
   flexAxis: 'row' | 'column' | null
 ): SpecStyle[] {
@@ -241,6 +247,105 @@ function expandStylesForCompare(
   if (flexAxis === 'column') return out.filter(s => s.property !== 'column-gap');
   if (flexAxis === 'row') return out.filter(s => s.property !== 'row-gap');
   return out;
+}
+
+/** Size, position, transform, translate, and padding-* properties compared as normalized declared cascade strings. */
+export const DECLARED_STRING_STYLE_PROPERTIES: ReadonlySet<string> = new Set([
+  'width', 'height', 'min-width', 'max-width', 'min-height', 'max-height',
+  'position', 'top', 'right', 'bottom', 'left', 'inset', 'inset-block', 'inset-inline',
+  'inset-block-start', 'inset-block-end', 'inset-inline-start', 'inset-inline-end',
+  'z-index', 'grid-template-columns', 'grid-template-rows', 'grid-template-areas', 'grid-template', 'grid',
+  'flex-grow', 'flex-shrink', 'flex-basis',
+  'transform', 'translate',
+  'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+  'padding-block', 'padding-inline', 'padding-block-start', 'padding-block-end', 'padding-inline-start', 'padding-inline-end'
+]);
+
+export interface StyleMapDiff {
+  property: string;
+  before: string;
+  after: string;
+}
+
+export interface CompareStyleMapsOptions extends CheckOptions {
+  /** Optional element tag/class hint for flexMainAxisWithoutWrap. */
+  element?: string;
+  /** Optional property allowlist (defaults to all keys present after gap expansion). */
+  properties?: readonly string[];
+  /** Override properties compared as declared cascade strings. */
+  declaredStringProperties?: ReadonlySet<string>;
+}
+
+const normalizeDeclaredString = (value: string): string => value.trim().replace(/\s+/g, ' ');
+
+/**
+ * Compare two raw CSS property maps (`Record<string, string>`), reusing On spec's `gap` expansion
+ * and semantic value comparison (`sameValue`, `sameShadow`, `firstFamily`, `normalizeFlowAlignment`).
+ * Size/position/`transform`/`translate`/`padding-*` properties compare as normalized declared strings;
+ * all other properties compare by meaning via `sameValue` (with transparent `box-shadow` layers normalized).
+ */
+export function compareStyleMaps(
+  beforeStyles: Readonly<Record<string, string>>,
+  afterStyles: Readonly<Record<string, string>>,
+  options: CompareStyleMapsOptions = {}
+): StyleMapDiff[] {
+  const toList = (map: Readonly<Record<string, string>>): SpecStyle[] =>
+    Object.entries(map)
+      .filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+      .map(([property, value]) => ({ property, value }));
+
+  const beforeRaw = toList(beforeStyles);
+  const afterRaw = toList(afterStyles);
+  const element = options.element ?? '';
+  const flexAxis = flexMainAxisWithoutWrap({ element, styles: beforeRaw }, { element, styles: afterRaw });
+  const beforeExpanded = expandStylesForCompare(beforeRaw, flexAxis);
+  const afterExpanded = expandStylesForCompare(afterRaw, flexAxis);
+
+  const beforeMap = new Map(beforeExpanded.map(s => [s.property, s.value]));
+  const afterMap = new Map(afterExpanded.map(s => [s.property, s.value]));
+
+  let propList: string[];
+  if (options.properties) {
+    const expanded = new Set<string>();
+    for (const p of options.properties) {
+      if (p === 'gap') {
+        if (flexAxis !== 'row') expanded.add('row-gap');
+        if (flexAxis !== 'column') expanded.add('column-gap');
+      } else {
+        expanded.add(p);
+      }
+    }
+    propList = [...expanded];
+  } else {
+    propList = [...new Set([...beforeMap.keys(), ...afterMap.keys()])];
+  }
+
+  const declaredProps = options.declaredStringProperties ?? DECLARED_STRING_STYLE_PROPERTIES;
+  const diffs: StyleMapDiff[] = [];
+
+  for (const prop of propList) {
+    const a = beforeMap.get(prop) ?? '';
+    const b = afterMap.get(prop) ?? '';
+    if (declaredProps.has(prop)) {
+      if (normalizeDeclaredString(a) !== normalizeDeclaredString(b)) {
+        diffs.push({ property: prop, before: a, after: b });
+      }
+      continue;
+    }
+    if (prop === 'box-shadow') {
+      const sa = a ? formatShadow(a) : 'none';
+      const sb = b ? formatShadow(b) : 'none';
+      if (!sameShadow(sa, sb, options)) {
+        diffs.push({ property: prop, before: a, after: b });
+      }
+      continue;
+    }
+    if (!sameValue(prop, a, b, options)) {
+      diffs.push({ property: prop, before: a, after: b });
+    }
+  }
+
+  return diffs;
 }
 
 interface ComparePartContext {

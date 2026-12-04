@@ -3,6 +3,7 @@
  * edits, detects real post-edit visual changes on HMR / DOM updates (ignoring user input and Luci's
  * own UI), and powers a non-destructive "Blink before/after" peek toggle.
  */
+import { compareStyleMaps } from '@luci-dev/format/capture';
 
 export const BLINK_PULSE_MS = 950;
 export const BLINK_PILL_MS = 3800;
@@ -82,6 +83,7 @@ export interface PeekRestore {
 function logicalPropName(prop: string): string {
   if (prop.startsWith('padding-')) return 'padding';
   if (prop.startsWith('margin-')) return 'margin';
+  if (prop === 'row-gap' || prop === 'column-gap') return 'gap';
   if (/^border-.+-width$/.test(prop)) return 'border-width';
   if (/^border-.+-color$/.test(prop)) return 'border-color';
   if (/^border-.+-radius$/.test(prop)) return 'border-radius';
@@ -108,13 +110,9 @@ export function diffSnapshots(before: BlinkSnapshot, after: BlinkSnapshot): Blin
   const changedStyles: Record<string, StyleChange> = {};
   const logical = new Set<string>();
 
-  for (const prop of BLINK_STYLE_PROPS) {
-    const a = before.styles[prop] ?? '';
-    const b = after.styles[prop] ?? '';
-    if (a !== b) {
-      changedStyles[prop] = { before: a, after: b };
-      logical.add(logicalPropName(prop));
-    }
+  for (const diff of compareStyleMaps(before.styles, after.styles, { properties: BLINK_STYLE_PROPS })) {
+    changedStyles[diff.property] = { before: diff.before, after: diff.after };
+    logical.add(logicalPropName(diff.property));
   }
 
   const sizeChanged =

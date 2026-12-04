@@ -4,6 +4,10 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   checkComponent,
+  compareStyleMaps,
+  expandStylesForCompare,
+  firstFamily,
+  flexMainAxisWithoutWrap,
   formatCapture,
   formatCheckReport,
   isNothingStyleValue,
@@ -11,6 +15,7 @@ import {
   readComponentFile,
   readStyles,
   readValue,
+  sameShadow,
   sameValue,
   type Capture,
   type CaptureSettings,
@@ -771,5 +776,41 @@ method: measured
     const alignDiffs = checkComponent(mk('display flex, align-items flex-start'), mk('display flex, align-items normal')).differences;
     expect(alignDiffs).toHaveLength(1);
     expect(alignDiffs[0]?.property).toBe('align-items');
+  });
+
+  it('exports On spec compare helpers and adapts raw style maps with compareStyleMaps (v0.9)', () => {
+    expect(firstFamily('"Inter", system-ui')).toBe('inter');
+    expect(sameShadow('rgba(0,0,0,0.1) 0 1px 2px', '0px 1px 2px 0px #0000001a')).toBe(true);
+    const axis = flexMainAxisWithoutWrap(
+      { element: 'div', styles: [{ property: 'display', value: 'flex' }, { property: 'flex-direction', value: 'column' }] },
+      { element: 'div', styles: [] }
+    );
+    expect(axis).toBe('column');
+    expect(expandStylesForCompare([{ property: 'gap', value: '12px' }], axis)).toEqual([{ property: 'row-gap', value: '12px' }]);
+
+    // Declared-string properties (width, transform, padding-top) compare declared strings, while visual properties canonicalize
+    const diffs = compareStyleMaps(
+      {
+        color: '#0f62fe',
+        'font-family': '"Inter", sans-serif',
+        'box-shadow': 'transparent 0px 0px 0px 0px',
+        'padding-top': '1rem',
+        transform: 'translateX(0px)',
+        width: 'no declaration'
+      },
+      {
+        color: 'rgb(15, 98, 254)',
+        'font-family': 'Inter, Arial',
+        'box-shadow': 'none',
+        'padding-top': '16px',
+        transform: 'none',
+        width: '240px'
+      }
+    );
+    expect(diffs).toEqual([
+      { property: 'padding-top', before: '1rem', after: '16px' },
+      { property: 'transform', before: 'translateX(0px)', after: 'none' },
+      { property: 'width', before: 'no declaration', after: '240px' }
+    ]);
   });
 });

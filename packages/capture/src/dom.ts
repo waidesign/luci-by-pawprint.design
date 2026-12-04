@@ -4,9 +4,48 @@
  * come from the stylesheet rules that match each element, where the page lets us read them.
  */
 import { normalizeFlowAlignment, plumbingOnly } from '@luci-dev/format/capture';
+import {
+  authoredValue,
+  backgroundColorPart,
+  collectRules,
+  declared,
+  declaredCustomProperties,
+  declaredDetailed,
+  matchRules,
+  matchRulesChunked,
+  resolveAuthoredValue,
+  sheetsOf,
+  specificity,
+  topLevelParts,
+  type AuthoredValueResult,
+  type CascadeMatch,
+  type CascadeState,
+  type ContainerCondition,
+  type DeclaredDetailedResult,
+  type MatchRulesOptions
+} from './cascade.js';
 import { SNAPSHOT_PROPERTIES, type ElementSnapshot, type PageSnapshot, type SnapshotProperty } from './model.js';
 import { implicitRole } from './naming.js';
-import { hasRules, isDocument, isMediaRule, isShadowRoot, isStyleRule, isSupportsRule, mediaMatches, windowOf } from './realm.js';
+import { isDocument, isShadowRoot, windowOf } from './realm.js';
+
+export {
+  authoredValue,
+  backgroundColorPart,
+  declared,
+  declaredCustomProperties,
+  declaredDetailed,
+  matchRules,
+  matchRulesChunked,
+  resolveAuthoredValue,
+  specificity,
+  topLevelParts,
+  type AuthoredValueResult,
+  type CascadeMatch,
+  type CascadeState,
+  type ContainerCondition,
+  type DeclaredDetailedResult,
+  type MatchRulesOptions
+};
 
 /** Elements the toolbar adds to the page carry this attribute; the reader skips them. */
 export const LUCI_UI_ATTRIBUTE = 'data-luci-ui';
@@ -15,87 +54,6 @@ const SKIP_TAGS = new Set(['script', 'style', 'link', 'meta', 'head', 'title', '
 const INHERITED = new Set<SnapshotProperty>(['font-family', 'font-size', 'font-weight', 'line-height', 'letter-spacing', 'font-style', 'text-transform', 'color', 'fill', 'stroke']);
 /** Not inherited, so with no declaration their value can only be the browser's default. */
 const BOX_PROPERTIES: readonly SnapshotProperty[] = ['padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left'];
-/** Selectors that depend on interaction or style pseudo-elements: they don't describe the resting element. */
-const STATEFUL = /::|:(hover|focus|focus-visible|focus-within|active|visited|target|checked)\b/;
-
-// Longhand -> [shorthand, index among top/right/bottom/left (or row/column for gap)]
-const SHORTHANDS: Partial<Record<SnapshotProperty, [string, number]>> = {
-  'padding-top': ['padding', 0], 'padding-right': ['padding', 1], 'padding-bottom': ['padding', 2], 'padding-left': ['padding', 3],
-  'margin-top': ['margin', 0], 'margin-right': ['margin', 1], 'margin-bottom': ['margin', 2], 'margin-left': ['margin', 3],
-  'border-top-color': ['border-color', 0], 'border-right-color': ['border-color', 1], 'border-bottom-color': ['border-color', 2], 'border-left-color': ['border-color', 3],
-  'row-gap': ['gap', 0], 'column-gap': ['gap', 1]
-};
-
-/** Split a value on spaces that are not inside parentheses: "var(--a) 2px" -> ["var(--a)", "2px"]. */
-export function topLevelParts(value: string): string[] {
-  const parts: string[] = [];
-  let depth = 0;
-  let current = '';
-  for (const ch of value.trim()) {
-    if (ch === '(') depth++;
-    if (ch === ')') depth--;
-    if (/\s/.test(ch) && depth === 0) { if (current) parts.push(current); current = ''; } else current += ch;
-  }
-  if (current) parts.push(current);
-  return parts;
-}
-
-function sideOf(parts: readonly string[], index: number, isGap: boolean): string | undefined {
-  if (isGap) return parts.length === 1 ? parts[0] : parts[index];
-  const map = parts.length === 1 ? [0, 0, 0, 0] : parts.length === 2 ? [0, 1, 0, 1] : parts.length === 3 ? [0, 1, 2, 1] : [0, 1, 2, 3];
-  return parts[map[index]!];
-}
-
-const BORDER_STYLES = /^(none|hidden|dotted|dashed|solid|double|groove|ridge|inset|outset)$/;
-const LENGTH = /^-?\d*\.?\d+[a-z%]*$|^(thin|medium|thick)$|^calc\(/;
-
-/** The color part of a border shorthand ("1px solid var(--line)" -> "var(--line)"). */
-function borderColorPart(value: string): string | undefined {
-  return topLevelParts(value).find(p => !BORDER_STYLES.test(p) && !LENGTH.test(p));
-}
-
-const BACKGROUND_WORDS = /^(none|repeat|repeat-x|repeat-y|no-repeat|space|round|scroll|fixed|local|border-box|padding-box|content-box|text|left|right|top|bottom|center|auto|cover|contain|\/)$/i;
-
-/**
- * The color of a background shorthand's last layer: "var(--brand)", "url(a.png) var(--bg) no-repeat"
- * -> the variable. Images, gradients, positions, sizes and keywords are not it.
- */
-export function backgroundColorPart(value: string): string | undefined {
-  const layers = value.split(/,(?![^(]*\))/);
-  const parts = topLevelParts(layers[layers.length - 1]!.replace(/\//g, ' / '));
-  const colors = parts.filter(p => !BACKGROUND_WORDS.test(p) && !LENGTH.test(p) && !/^(url|image|image-set|cross-fade|element|(repeating-)?(linear|radial|conic)-gradient)\(/i.test(p));
-  return colors.length === 1 ? colors[0] : undefined;
-}
-
-/** A property's declared value in one style block, from its longhand or its shorthand. */
-export function declared(style: CSSStyleDeclaration, prop: string): { value: string; important: boolean } | null {
-  const own = style.getPropertyValue(prop).trim();
-  if (own) return { value: own, important: style.getPropertyPriority(prop) === 'important' };
-  // "background: var(--brand)": Chromium leaves background-color empty while the shorthand holds a
-  // variable, so the color comes from the shorthand's color part (B-01)
-  if (prop === 'background-color') {
-    const bg = style.getPropertyValue('background').trim();
-    const color = bg ? backgroundColorPart(bg) : undefined;
-    return color ? { value: color, important: style.getPropertyPriority('background') === 'important' } : null;
-  }
-  const short = SHORTHANDS[prop as SnapshotProperty];
-  if (!short) return null;
-  const value = style.getPropertyValue(short[0]).trim();
-  if (value) {
-    const side = sideOf(topLevelParts(value), short[1], short[0] === 'gap');
-    return side ? { value: side, important: style.getPropertyPriority(short[0]) === 'important' } : null;
-  }
-  // A border color can also come from "border-top: 1px solid x" or "border: 1px solid x"
-  const side = /^border-(top|right|bottom|left)-color$/.exec(prop)?.[1];
-  if (side) {
-    for (const shorthand of [`border-${side}`, 'border']) {
-      const v = style.getPropertyValue(shorthand).trim();
-      const color = v ? borderColorPart(v) : undefined;
-      if (color) return { value: color, important: style.getPropertyPriority(shorthand) === 'important' };
-    }
-  }
-  return null;
-}
 
 /** SVG shapes can be lines with no height (or width) and still paint. */
 const SVG_SHAPE_TAGS = new Set(['path', 'circle', 'rect', 'ellipse', 'line', 'polyline', 'polygon', 'text', 'tspan']);
@@ -110,76 +68,8 @@ function ownText(el: Element): boolean {
   return Array.from(el.children).some(c => c.tagName === 'SLOT' && (c as HTMLSlotElement).assignedNodes({ flatten: true }).some(nonEmpty));
 }
 
-/** Approximate selector specificity as one number (ids, then classes/attributes/pseudo-classes, then types). */
-export function specificity(selector: string): number {
-  const s = selector.replace(/:(not|is|has)\(([^)]*)\)/g, ' $2').replace(/:where\([^)]*\)/g, '');
-  const ids = (s.match(/#[\w-]+/g) ?? []).length;
-  const classes = (s.match(/\.[\w-]+|\[[^\]]*\]|:(?!:)[\w-]+(\([^)]*\))?/g) ?? []).length;
-  const types = (s.replace(/\[[^\]]*\]/g, '').match(/(^|[\s>+~])[a-z][\w-]*/gi) ?? []).length + (s.match(/::[\w-]+/g) ?? []).length;
-  return ids * 10000 + classes * 100 + types;
-}
-
-interface Match { style: CSSStyleDeclaration; specificity: number; order: number }
-
-/** Every readable style rule of these sheets, with nested @media/@supports/@layer rules that apply. */
-function collectRules(sheets: Iterable<CSSStyleSheet>, out: CSSStyleRule[], state: { allReadable: boolean }, win: Window): void {
-  const walk = (rules: CSSRuleList) => {
-    for (const rule of Array.from(rules)) {
-      if (isStyleRule(rule)) out.push(rule);
-      else if (isMediaRule(rule)) { if (mediaMatches(win, rule.conditionText)) walk(rule.cssRules); }
-      else if (isSupportsRule(rule)) { if (CSS.supports(rule.conditionText)) walk(rule.cssRules); }
-      else if (hasRules(rule)) walk(rule.cssRules);
-    }
-  };
-  for (const sheet of sheets) {
-    if (sheet.disabled) continue;
-    try { walk(sheet.cssRules); } catch { state.allReadable = false; } // a cross-origin sheet
-  }
-}
-
-const sheetsOf = (root: Document | ShadowRoot): CSSStyleSheet[] => [...Array.from(root.styleSheets), ...(root.adoptedStyleSheets ?? [])];
-
-/** Which rules match which elements in one tree (document or shadow root). */
-function matchRules(root: Document | ShadowRoot, state: { allReadable: boolean; order: number }): Map<Element, Match[]> {
-  const rules: CSSStyleRule[] = [];
-  collectRules(sheetsOf(root), rules, state, windowOf(root));
-  const map = new Map<Element, Match[]>();
-  const host = isShadowRoot(root) ? root.host : null;
-  for (const rule of rules) {
-    const order = state.order++;
-    for (const part of rule.selectorText.split(/,(?![^(]*\))/).map(p => p.trim()).filter(Boolean)) {
-      if (STATEFUL.test(part)) continue;
-      if (host && /^:host(\(.*\))?$/.test(part)) {
-        // :host rules style the host element from inside its shadow root
-        const inner = /^:host\((.*)\)$/.exec(part)?.[1];
-        if (!inner || host.matches(inner)) map.set(host, [...(map.get(host) ?? []), { style: rule.style, specificity: specificity(part), order }]);
-        continue;
-      }
-      let found: NodeListOf<Element>;
-      try { found = root.querySelectorAll(part); } catch { continue; }
-      for (const el of Array.from(found)) map.set(el, [...(map.get(el) ?? []), { style: rule.style, specificity: specificity(part), order }]);
-    }
-  }
-  return map;
-}
-
-/** The winning declared value of a property for an element: inline style, then the cascade. */
-function authoredValue(el: Element, prop: string, matches: readonly Match[]): string | null {
-  // !important first, then inline style, then specificity, then source order
-  const candidates: { value: string; important: boolean; rank: number }[] = [];
-  const inline = (el as HTMLElement).style ? declared((el as HTMLElement).style, prop) : null;
-  if (inline) candidates.push({ ...inline, rank: Number.MAX_SAFE_INTEGER });
-  for (const m of matches) {
-    const d = declared(m.style, prop);
-    if (d) candidates.push({ ...d, rank: m.specificity * 1e6 + m.order });
-  }
-  candidates.sort((a, b) => Number(b.important) - Number(a.important) || b.rank - a.rank);
-  return candidates[0]?.value ?? null;
-}
-
 const CSS_WIDE = /^(inherit|initial|unset|revert|revert-layer)$/;
 
-/** Stylesheet rules per tree, kept for one capture so several authoredFor calls collect them once. */
 export type RuleCache = Map<Node, CSSStyleRule[]>;
 
 /**
@@ -195,10 +85,10 @@ export function authoredFor(el: Element, props: readonly string[], cache?: RuleC
     collectRules(sheetsOf(root), rules, { allReadable: true }, windowOf(root));
     cache?.set(root, rules);
   }
-  const matches: Match[] = [];
+  const matches: CascadeMatch[] = [];
   rules.forEach((rule, order) => {
     for (const part of rule.selectorText.split(/,(?![^(]*\))/).map(p => p.trim()).filter(Boolean)) {
-      if (STATEFUL.test(part)) continue;
+      if (/::|:(hover|focus|focus-visible|focus-within|active|visited|target|checked)\b/.test(part)) continue;
       let hit = false;
       try { hit = el.matches(part); } catch { /* a selector this browser can't match */ }
       if (hit) matches.push({ style: rule.style, specificity: specificity(part), order });
