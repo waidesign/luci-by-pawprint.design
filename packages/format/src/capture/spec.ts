@@ -414,6 +414,65 @@ export function formatSpecSummary(components: readonly SpecComponent[]): string 
   return parts.join(' · ');
 }
 
+export interface UrgentPillInput {
+  components?: readonly SpecComponent[];
+  specCounts?: Pick<SpecCounts, 'needsHuman' | 'onSpec' | 'total'>;
+  needYou?: number;
+  sideEffects?: number;
+  changesNotChecked?: boolean;
+  partlyChecked?: boolean;
+  figmaQuestions?: number;
+  figmaChanges?: number;
+  onSpec?: number;
+  onSpecTotal?: number;
+}
+
+export interface UrgentPillOutput {
+  text: string;
+  icon: 'warning' | 'on-spec';
+  parts: string[];
+  overflowCount: number;
+}
+
+/**
+ * Format the single unified pill using urgent-first priority, max 2 parts, `+N more` overflow,
+ * `Changes not checked` overriding `Partly checked`, and clean `"<X>/<Y> on spec"`, fed from `summarizeSpecCounts`.
+ */
+export function formatUrgentPill(input: UrgentPillInput): UrgentPillOutput {
+  const counts = input.components ? summarizeSpecCounts(input.components) : input.specCounts;
+  const parts: string[] = [];
+  const needYou = Math.max(0, Math.floor(input.needYou ?? counts?.needsHuman ?? 0));
+  const sideEffects = Math.max(0, Math.floor(input.sideEffects ?? 0));
+  const figmaQuestions = Math.max(0, Math.floor(input.figmaQuestions ?? 0));
+  const figmaChanges = Math.max(0, Math.floor(input.figmaChanges ?? 0));
+  const onSpec = Math.max(0, Math.floor(input.onSpec ?? counts?.onSpec ?? 0));
+  const onSpecTotal = Math.max(0, Math.floor(input.onSpecTotal ?? counts?.total ?? 0));
+
+  if (needYou > 0) parts.push(`${needYou} need you`);
+  if (sideEffects > 0) parts.push(sideEffects === 1 ? '1 side effect' : `${sideEffects} side effects`);
+  if (input.changesNotChecked) parts.push('Changes not checked');
+  else if (input.partlyChecked) parts.push('Partly checked');
+  if (figmaQuestions > 0) parts.push(figmaQuestions === 1 ? '1 Figma question' : `${figmaQuestions} Figma questions`);
+  if (figmaChanges > 0) parts.push(figmaChanges === 1 ? '1 Figma change' : `${figmaChanges} Figma changes`);
+  if (onSpecTotal > 0) parts.push(`${onSpec}/${onSpecTotal} on spec`);
+
+  if (parts.length === 0) {
+    return { text: '0/0 on spec', icon: 'on-spec', parts: [], overflowCount: 0 };
+  }
+
+  const shown = parts.slice(0, 2);
+  const overflowCount = Math.max(0, parts.length - 2);
+  const text = overflowCount > 0 ? `${shown.join(' · ')} · +${overflowCount} more` : shown.join(' · ');
+  return {
+    text,
+    icon: sideEffects > 0 ? 'warning' : 'on-spec',
+    parts: shown,
+    overflowCount
+  };
+}
+
+export const formatUrgentPillText = (input: UrgentPillInput): string => formatUrgentPill(input).text;
+
 /** Suggested agent closing line (Brief 01 req. 18): "Done · 10/12 on spec · 2 need you". */
 export function formatAgentSummaryLine(stateOrComponents: Pick<SpecTaskState, 'components'> | readonly SpecComponent[]): string {
   const list = 'components' in stateOrComponents ? stateOrComponents.components : stateOrComponents;

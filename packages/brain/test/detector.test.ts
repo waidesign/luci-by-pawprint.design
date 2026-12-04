@@ -158,7 +158,16 @@ describe('detector', () => {
       'astro.config.mjs': 'export default {};'
     }));
     expect(astro.framework).toBe('astro');
+    expect(astro.hasUi).toBe(true);
+    expect(astro.isReact).toBe(true);
     expect(isBlinkSupportedStack(astro)).toBe(false);
+
+    const astroMonorepo = detectProject(tempProject({
+      'package.json': pkg({ private: true, workspaces: ['apps/*'] }),
+      'apps/docs/package.json': pkg({ dependencies: { astro: '^5', '@astrojs/react': '^4', react: '^19', 'react-dom': '^19' } }),
+      'apps/docs/astro.config.mjs': 'export default {};'
+    }));
+    expect(astroMonorepo.packages[0]).toMatchObject({ path: 'apps/docs', kind: 'app', framework: 'astro' });
 
     // Excludes Vitest-only Vite configs and monorepo roots without app Vite
     const vitestConfigOnly = detectProject(tempProject({

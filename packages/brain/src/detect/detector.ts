@@ -70,10 +70,10 @@ const LOCKFILES = [
   'poetry.lock', 'Pipfile.lock', 'uv.lock', 'Cargo.lock', 'go.sum', 'composer.lock', 'Gemfile.lock'
 ];
 export const UI_FRAMEWORKS: ReadonlySet<string> = new Set([
-  'nextjs', 'remix', 'react-vite', 'react', 'preact', 'vue', 'nuxt', 'svelte', 'angular', 'plain-frontend'
+  'nextjs', 'remix', 'astro', 'react-vite', 'react', 'preact', 'vue', 'nuxt', 'svelte', 'angular', 'plain-frontend'
 ]);
 /** Frameworks that are a whole app (the others can also be a component library). */
-const APP_FRAMEWORKS: ReadonlySet<string> = new Set(['nextjs', 'remix', 'react-vite', 'nuxt', 'angular', 'plain-frontend']);
+const APP_FRAMEWORKS: ReadonlySet<string> = new Set(['nextjs', 'remix', 'astro', 'react-vite', 'nuxt', 'angular', 'plain-frontend']);
 /** Tools that build browser extensions. */
 const EXTENSION_TOOLS = ['wxt', 'plasmo', '@crxjs/vite-plugin', 'webextension-polyfill'];
 /** At most this many packages are read in a monorepo. */

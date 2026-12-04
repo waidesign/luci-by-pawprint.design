@@ -75,8 +75,10 @@ describe('cascade reader (dom.ts / cascade.ts)', () => {
         @layer base, utilities;
         @layer utilities {
           #target.btn.primary { color: rgb(37, 99, 235); background-color: rgb(37, 99, 235) !important; }
+          .btn { border-bottom-color: rgb(37, 99, 235); }
         }
         @layer base {
+          #target.btn.primary { border-bottom-color: rgb(220, 38, 38); }
           .btn { color: rgb(100, 100, 100); background-color: rgb(22, 163, 74) !important; border-top-color: rgb(1, 2, 3); }
           @layer inner {
             .btn { border-top-color: rgb(9, 9, 9); }
@@ -97,7 +99,8 @@ describe('cascade reader (dom.ts / cascade.ts)', () => {
       return {
         color: L.authoredValue(el, 'color', m),
         bg: L.authoredValue(el, 'background-color', m),
-        borderTop: L.authoredValue(el, 'border-top-color', m)
+        borderTop: L.authoredValue(el, 'border-top-color', m),
+        borderBottom: L.authoredValue(el, 'border-bottom-color', m)
       };
     });
 
@@ -107,6 +110,8 @@ describe('cascade reader (dom.ts / cascade.ts)', () => {
     expect(result.bg).toBe('rgb(22, 163, 74)');
     // Direct rule in @layer base beats nested @layer base.inner in normal cascade
     expect(result.borderTop).toBe('rgb(1, 2, 3)');
+    // Later layer (@layer utilities) beats earlier layer (@layer base) in normal cascade despite lower selector specificity
+    expect(result.borderBottom).toBe('rgb(37, 99, 235)');
     await page.close();
   });
 
