@@ -10,7 +10,7 @@ import { build, transform } from 'esbuild';
 import { chromium, type Browser, type Page } from 'playwright';
 import { FeedbackStore, initProject } from '../../brain/src/index.js';
 import { SkillRegistry } from '../../skills/src/index.js';
-import { browserBackend, bridgeBackend, decodeMappings, originalPosition, projectPath, stackFrames, type NewItem } from '../src/index.js';
+import { browserBackend, bridgeBackend, decodeMappings, frameworkDetails, originalPosition, projectPath, stackFrames, type CodeFrame, type NewItem } from '../src/index.js';
 import { startBridge } from '../../cli/src/serve/bridge.js';
 import { serveApp, serveSvelteApp, serveVueApp, type AppServer } from './app.js';
 import { tempProject } from '../../cli/test/helpers.js';
@@ -51,6 +51,97 @@ describe('stacks, paths and source maps (pure)', () => {
     const genLine = out.code.split('\n').findIndex(l => l.includes('"button"')) + 1;
     const col = out.code.split('\n')[genLine - 1]!.indexOf('jsxDEV(') + 1;
     expect(originalPosition(map, decodeMappings(map.mappings), genLine, col)).toMatchObject({ source: '/src/Card.jsx', line: 4 });
+  });
+
+  it('frameworkDetails returns nearest-first componentFiles, source.line, reactKey (present and null), and caches per fiber type', async () => {
+    function App() { return null; }
+    function Pricing() { return null; }
+    function Dashboard() { return null; }
+    function PlanCard() { return null; }
+
+    const appFiber1 = { tag: 0, type: App, key: null, _debugOwner: null, _debugStack: { stack: '' } };
+    const pricingFiber = {
+      tag: 0,
+      type: Pricing,
+      key: null,
+      _debugOwner: appFiber1,
+      _debugStack: { stack: 'Error\n    at App (http://localhost:5173/src/App.tsx:10:5)' }
+    };
+    const cardFiber1 = {
+      tag: 0,
+      type: PlanCard,
+      key: 'card-pro',
+      _debugOwner: pricingFiber,
+      _debugStack: { stack: 'Error\n    at Pricing (http://localhost:5173/src/pages/Pricing.tsx:18:7)' }
+    };
+    const btnFiber1 = {
+      tag: 5,
+      type: 'button',
+      key: 'cta-primary',
+      _debugOwner: cardFiber1,
+      _debugStack: { stack: 'Error\n    at PlanCard (http://localhost:5173/src/components/PlanCard.tsx:12:9)' }
+    };
+    const el1 = { __reactFiber$test: btnFiber1, parentElement: null } as unknown as Element;
+
+    const appFiber2 = { tag: 0, type: App, key: null, _debugOwner: null, _debugStack: { stack: '' } };
+    const dashFiber = {
+      tag: 0,
+      type: Dashboard,
+      key: null,
+      _debugOwner: appFiber2,
+      _debugStack: { stack: 'Error\n    at App (http://localhost:5173/src/App.tsx:14:5)' }
+    };
+    const cardFiber2 = {
+      tag: 0,
+      type: PlanCard,
+      key: null,
+      _debugOwner: dashFiber,
+      _debugStack: { stack: 'Error\n    at Dashboard (http://localhost:5173/src/pages/Dashboard.tsx:22:7)' }
+    };
+    const btnFiber2 = {
+      tag: 5,
+      type: 'button',
+      key: null,
+      _debugOwner: cardFiber2,
+      _debugStack: { stack: 'Error\n    at PlanCard (http://localhost:5173/src/components/PlanCard.tsx:31:9)' }
+    };
+    const el2 = { __reactFiber$test: btnFiber2, parentElement: null } as unknown as Element;
+
+    const resolvedCalls: string[] = [];
+    const resolve = async (frame: CodeFrame) => {
+      resolvedCalls.push(`${projectPath(frame.url)}:${frame.line}`);
+      return { file: projectPath(frame.url), line: frame.line, column: frame.column };
+    };
+
+    const details1 = await frameworkDetails(el1, resolve);
+    expect(details1).toEqual({
+      components: ['App', 'Pricing', 'PlanCard'],
+      componentFiles: ['src/components/PlanCard.tsx', 'src/pages/Pricing.tsx', 'src/App.tsx'],
+      source: { file: 'src/components/PlanCard.tsx', line: 12, column: 9 },
+      pageSource: 'src/pages/Pricing.tsx',
+      reactKey: 'cta-primary'
+    });
+    expect(resolvedCalls).toEqual([
+      'src/components/PlanCard.tsx:12',
+      'src/App.tsx:10',
+      'src/pages/Pricing.tsx:18',
+      'src/components/PlanCard.tsx:12'
+    ]);
+
+    resolvedCalls.length = 0;
+    const details2 = await frameworkDetails(el2, resolve);
+    expect(details2).toEqual({
+      components: ['App', 'Dashboard', 'PlanCard'],
+      componentFiles: ['src/components/PlanCard.tsx', 'src/pages/Dashboard.tsx', 'src/App.tsx'],
+      source: { file: 'src/components/PlanCard.tsx', line: 31, column: 9 },
+      pageSource: 'src/pages/Dashboard.tsx',
+      reactKey: null
+    });
+    // App and PlanCard hit the WeakMap cache; only element source + uncached Dashboard resolve
+    expect(resolvedCalls).toEqual([
+      'src/components/PlanCard.tsx:31',
+      'src/pages/Dashboard.tsx:22'
+    ]);
   });
 });
 
@@ -102,6 +193,19 @@ describe('feedback targets on real React 19, Vue 3 and Svelte 5 apps (FR23, FR24
     expect(await page.evaluate(sel => document.querySelectorAll(sel).length === 1 && document.querySelectorAll(sel)[0] === document.querySelectorAll('.plan button')[1], target.selector)).toBe(true);
     expect(target.styles['background-color']).toBe('rgb(15, 98, 254)');
     expect(target.rect.width).toBeGreaterThan(0);
+
+    const rawDetails = await page.evaluate(async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const L = (window as any).LuciFeedback;
+      return L.frameworkDetails(document.querySelector('.plan:nth-of-type(2) button'));
+    });
+    expect(rawDetails).toMatchObject({
+      components: ['App', 'Pricing', 'PlanCard'],
+      componentFiles: ['src/components/PlanCard.jsx', 'src/pages/Pricing.jsx', 'src/App.jsx'],
+      source: { file: 'src/components/PlanCard.jsx', line: 6 },
+      pageSource: 'src/pages/Pricing.jsx',
+      reactKey: null
+    });
     await page.close();
   });
 

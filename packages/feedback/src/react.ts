@@ -125,12 +125,22 @@ export const ownerOf = (x: Fiber): Fiber | null => (isServerRecord(x) ? x.owner 
 /** At most this many components, innermost kept (the outer ones are the app's shell). */
 export const MAX_COMPONENTS = 8;
 
+export interface ReactOwnerEntry {
+  name: string;
+  frames: CodeFrame[];
+  typeKey: object | null;
+}
+
+export interface ReactOwnerChain {
+  framework: 'react';
+  components: ReactOwnerEntry[];
+  frames: CodeFrame[];
+}
+
 /**
- * Components around an element and where each one's JSX may be. The owner chain is used (who
- * created whom), through server components too, so library wrappers that only pass elements
- * through (routers, providers) stay out; when a build has no owners, the parent chain is used.
+ * Components around an element and where each one's JSX may be, plus each fiber's type object for caching.
  */
-export function reactInfo(el: Element): FrameworkInfo | null {
+export function reactOwnerChain(el: Element): ReactOwnerChain | null {
   const host = nearestFiber(el);
   if (!host) return null;
   // Innermost first: the element's fiber, then each owner
@@ -143,21 +153,42 @@ export function reactInfo(el: Element): FrameworkInfo | null {
   const userFrames = (x: Fiber) => creationFrames(x).filter(f => !isLibraryFrame(f));
   // A component's own JSX is where the next one inward was created. A component whose JSX is all
   // library code (Next's Link, a UI kit's wrapper) is left out of the list
-  const named: { name: string; frames: CodeFrame[] }[] = [];
+  const named: ReactOwnerEntry[] = [];
   for (let i = 1; i < chain.length; i++) {
-    const name = componentName(chain[i]);
+    const owner = chain[i];
+    const name = componentName(owner);
     if (!name) continue;
     const all = creationFrames(chain[i - 1]);
     const frames = all.filter(f => !isLibraryFrame(f));
     if (all.length && !frames.length) continue;
-    named.push({ name, frames });
+    const rawType = owner?.type;
+    const typeKey = !isServerRecord(owner) && (typeof rawType === 'function' || (typeof rawType === 'object' && rawType !== null))
+      ? (rawType as object)
+      : null;
+    named.push({ name, frames, typeKey });
   }
   named.reverse();
   const kept = named.slice(-MAX_COMPONENTS);
   // The element's JSX: where it was created, else (made inside library code) where the nearest
   // component around it was used
   const frames = chain.flatMap(userFrames);
-  return { framework: 'react', components: kept.map(n => n.name), frames, componentFrames: kept.map(n => n.frames) };
+  return { framework: 'react', components: kept, frames };
+}
+
+/**
+ * Components around an element and where each one's JSX may be. The owner chain is used (who
+ * created whom), through server components too, so library wrappers that only pass elements
+ * through (routers, providers) stay out; when a build has no owners, the parent chain is used.
+ */
+export function reactInfo(el: Element): FrameworkInfo | null {
+  const chain = reactOwnerChain(el);
+  if (!chain) return null;
+  return {
+    framework: 'react',
+    components: chain.components.map(n => n.name),
+    frames: chain.frames,
+    componentFrames: chain.components.map(n => n.frames)
+  };
 }
 
 /**

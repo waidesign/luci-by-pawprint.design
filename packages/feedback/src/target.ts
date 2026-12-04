@@ -5,7 +5,18 @@
  */
 import { elementName, implicitRole, selectorFor } from '@luci-dev/capture';
 import type { FeedbackItem, SourceLocation } from '@luci-dev/format/feedback';
-import { PAGE_FOLDER, firstUserLocation, frameResolver, reactInfo, type FrameResolver, type FrameworkInfo, type ServerResolver } from './react.js';
+import {
+  PAGE_FOLDER,
+  fiberOf,
+  firstUserLocation,
+  frameResolver,
+  reactInfo,
+  reactOwnerChain,
+  type FrameResolver,
+  type FrameworkInfo,
+  type ReactOwnerEntry,
+  type ServerResolver
+} from './react.js';
 import { sourceMapLoader } from './sourcemap.js';
 import { svelteInfo } from './svelte.js';
 import { vueInfo } from './vue.js';
@@ -90,17 +101,91 @@ export function frameworkInfo(el: Element): FrameworkInfo | null {
   return null;
 }
 
-/** The framework details of an element: components, its JSX location, and the page component's file. */
-export async function frameworkDetails(el: Element, resolve: FrameResolver = resolverFor(el.ownerDocument)): Promise<{ components?: string[]; source?: SourceLocation; pageSource?: string }> {
+export interface FrameworkDetails {
+  components?: string[];
+  /** Source file of each component in the owner chain, nearest first. */
+  componentFiles?: string[];
+  source?: SourceLocation;
+  pageSource?: string;
+  /** React fiber.key on `fiberOf(el)`, or null when absent/non-React. */
+  reactKey?: string | null;
+}
+
+// Per-resolver WeakMap caching each React component fiber type's resolved name and source file.
+const fiberTypeCache = new WeakMap<FrameResolver, WeakMap<object, Promise<{ name: string; file?: string }>>>();
+
+function resolveReactEntry(entry: ReactOwnerEntry, resolve: FrameResolver): Promise<{ name: string; file?: string }> {
+  if (!entry.typeKey) {
+    return firstUserLocation(entry.frames, resolve).then(s => ({
+      name: entry.name,
+      ...(s?.file ? { file: s.file } : {})
+    }));
+  }
+  let byType = fiberTypeCache.get(resolve);
+  if (!byType) {
+    byType = new WeakMap();
+    fiberTypeCache.set(resolve, byType);
+  }
+  const hit = byType.get(entry.typeKey);
+  if (hit) return hit;
+  const pending = firstUserLocation(entry.frames, resolve)
+    .then(s => ({ name: entry.name, ...(s?.file ? { file: s.file } : {}) }))
+    .catch((err) => {
+      byType!.delete(entry.typeKey!);
+      throw err;
+    });
+  byType.set(entry.typeKey, pending);
+  return pending;
+}
+
+function nearestFirstUnique(filesOutermostFirst: readonly (string | undefined)[]): string[] {
+  const out: string[] = [];
+  for (let i = filesOutermostFirst.length - 1; i >= 0; i--) {
+    const f = filesOutermostFirst[i];
+    if (f && !out.includes(f)) out.push(f);
+  }
+  return out;
+}
+
+/** The framework details of an element: components, nearest-first owner files, JSX location, page file, and React key. */
+export async function frameworkDetails(el: Element, resolve: FrameResolver = resolverFor(el.ownerDocument)): Promise<FrameworkDetails> {
+  const rawFiber = fiberOf(el);
+  const reactKey = rawFiber && rawFiber.key !== undefined && rawFiber.key !== null ? String(rawFiber.key) : null;
+
+  const reactChain = reactOwnerChain(el);
+  if (reactChain) {
+    const [source, resolvedEntries] = await Promise.all([
+      firstUserLocation(reactChain.frames, resolve),
+      Promise.all(reactChain.components.map(c => resolveReactEntry(c, resolve)))
+    ]);
+    const components = resolvedEntries.map(e => e.name);
+    const filesOutermost = resolvedEntries.map(e => e.file).filter((f): f is string => Boolean(f));
+    const componentFiles = nearestFirstUnique(filesOutermost);
+    const pageSource = pageFile(filesOutermost);
+    return {
+      ...(components.length ? { components } : {}),
+      ...(componentFiles.length ? { componentFiles } : {}),
+      ...(source ? { source } : {}),
+      ...(pageSource ? { pageSource } : {}),
+      reactKey
+    };
+  }
+
   const info = frameworkInfo(el);
   if (!info) return {};
-  const source = await firstUserLocation(info.frames, resolve);
-  const files = await Promise.all(info.componentFrames.map(f => firstUserLocation(f, resolve).then(s => s?.file)));
-  const pageSource = pageFile(files.filter((f): f is string => Boolean(f)));
+  const [source, files] = await Promise.all([
+    firstUserLocation(info.frames, resolve),
+    Promise.all(info.componentFrames.map(f => firstUserLocation(f, resolve).then(s => s?.file)))
+  ]);
+  const filesOutermost = files.filter((f): f is string => Boolean(f));
+  const componentFiles = nearestFirstUnique(filesOutermost);
+  const pageSource = pageFile(filesOutermost);
   return {
     ...(info.components.length ? { components: info.components } : {}),
+    ...(componentFiles.length ? { componentFiles } : {}),
     ...(source ? { source } : {}),
-    ...(pageSource ? { pageSource } : {})
+    ...(pageSource ? { pageSource } : {}),
+    reactKey
   };
 }
 
