@@ -8,12 +8,14 @@ import {
   inspectAgentHooks,
   installAgentHooks,
   installedAgentHooks,
+  legacyManualHookWarning,
   memoryDir,
   migrateAgentHooks,
   partitionTargetHookFiles,
   projectAgents,
   readBrainJsonObject,
   readOnSpecConfig,
+  writeGateShim,
   writeOnSpecConfig
 } from '@luci-dev/brain';
 import { SkillDiscovery, addPack, detectPacks, explainMatch, loadPacks, packSkills, readLock, selectSkills, writeCatalog, type SkillSource } from '@luci-dev/skills';
@@ -189,30 +191,36 @@ export async function runOnboarding(options: OnboardingOptions): Promise<Onboard
   const agents = options.agents && options.agents.length > 0 ? options.agents : projectAgents(projectDir);
   const hookInspection = inspectAgentHooks(projectDir);
   const writableLegacy = hookInspection.legacy.filter(l => l.writable);
+  const manualLegacy = hookInspection.legacy.filter(l => !l.writable);
   const { writable: writableHookFiles, unparseable: unparseableHookFiles } = partitionTargetHookFiles(projectDir, agents);
   step(5, 'Stop your agent from finishing while components drift?');
   let onSpecBlockDone = false;
-  if (writableLegacy.length > 0) {
+  if (hookInspection.legacy.length > 0) {
     for (const u of unparseableHookFiles) {
       log(`    ${u.error}`);
     }
-    const moveAnswer = await ask(`    Move Luci's hooks to .luci/hooks/? This changes: ${writableLegacy.map(l => l.file).join(', ')}. [Y/n] `);
-    const consented = moveAnswer !== null && moveAnswer !== undefined && !/^\s*n/i.test(String(moveAnswer));
-    if (consented) {
-      const migrated = migrateAgentHooks(projectDir);
-      if (migrated.movedFiles.length > 0) {
-        log("    Moved Luci's hooks to .luci/hooks/.");
-        written.push(`On spec gate (${migrated.movedFiles.join(', ')})`);
+    for (const m of manualLegacy) {
+      log(`    ${legacyManualHookWarning(m.file)}`);
+    }
+    if (writableLegacy.length > 0) {
+      const moveAnswer = await ask(`    Move Luci's hooks to .luci/hooks/? This changes: ${writableLegacy.map(l => l.file).join(', ')}. [Y/n] `);
+      const consented = moveAnswer !== null && moveAnswer !== undefined && !/^\s*n/i.test(String(moveAnswer));
+      if (consented) {
+        const migrated = migrateAgentHooks(projectDir);
+        if (migrated.movedFiles.length > 0) {
+          log("    Moved Luci's hooks to .luci/hooks/.");
+          written.push(`On spec gate (${migrated.movedFiles.join(', ')})`);
+        }
+        for (const r of migrated.results) {
+          if (r.action === 'error' && r.error) log(`    ! ${r.error}`);
+        }
+        onSpecBlockDone = installedAgentHooks(projectDir).length > 0;
+      } else {
+        onSpecBlockDone = readOnSpecConfig(projectDir).blockDone;
       }
-      for (const u of migrated.unparseable) {
-        log(`    ${u.error}`);
-      }
-      for (const r of migrated.results) {
-        if (r.action === 'error' && r.error) log(`    ! ${r.error}`);
-      }
-      onSpecBlockDone = installedAgentHooks(projectDir).length > 0;
     } else {
-      onSpecBlockDone = readOnSpecConfig(projectDir).blockDone;
+      writeGateShim(projectDir);
+      onSpecBlockDone = installedAgentHooks(projectDir).length > 0;
     }
   } else {
     log('    Should Luci stop your agent from finishing until every changed component matches your rules?');

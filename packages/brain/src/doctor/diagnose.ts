@@ -25,7 +25,7 @@ import { configureAgent, projectAgents } from '../agents/agentFiles.js';
 import { hasCodeFiles, mapFreshness } from '../codemap/codeMap.js';
 import { readAllPackageRules, readPackageRules, readProjectGoal, readProjectRules } from '../context/projectContext.js';
 import { detectProject, type WorkspacePackage } from '../detect/detector.js';
-import { inspectAgentHooks, isHooksDirGitIgnored } from '../hooks/agentGate.js';
+import { GATE_SHIM_REL, inspectAgentHooks, isHooksDirGitIgnored, legacyManualHookDetail } from '../hooks/agentGate.js';
 import { TEMPLATES_DIR, findProjectRoot, memoryDir, memoryPath, readBrainJson } from '../layout/brainLayout.js';
 import { detectProjectRuleConflicts } from '../memory/conflicts.js';
 import { DEFAULT_BRAIN_DIR, userBrainDir } from '../memory/paths.js';
@@ -305,12 +305,22 @@ async function projectChecks(
   for (const id of projectAgents(dir)) agentCheck(id, dir, info, add);
   const hooks = inspectAgentHooks(dir);
   const gateExplicitlyOn = Boolean(brain?.ok && brain.value.onSpec?.blockDone === true);
-  if (hooks.legacy.length > 0) {
+  const writableLegacy = hooks.legacy.filter(l => l.writable);
+  const manualLegacy = hooks.legacy.filter(l => !l.writable);
+  if (writableLegacy.length > 0) {
     add(
       'warn',
       'Agent hooks',
       'old hook location. Run luci init to move them.',
       `Run ${run('init --hooks')} (or ${run('doctor')}) to move them to ${memoryPath(MEMORY_FILES.hooks)}/.`
+    );
+  }
+  for (const entry of manualLegacy) {
+    add(
+      'warn',
+      'Agent hooks',
+      legacyManualHookDetail(entry.file),
+      `Change the path to ${GATE_SHIM_REL} by hand.`
     );
   }
   if (hooks.unparseable.length > 0) {

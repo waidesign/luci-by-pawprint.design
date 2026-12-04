@@ -366,6 +366,31 @@ describe('installAgentHooks & removeAgentHooks', () => {
       else process.env.PATH = prevPath;
     }
   });
+
+  it('keeps .luci/local/on-spec-gate.mjs when only an uneditable commented file points to it and leaves the file untouched', () => {
+    const dir = makeProject();
+    const oldShimPath = path.join(dir, '.luci', 'local', 'on-spec-gate.mjs');
+    fs.writeFileSync(oldShimPath, '// old shim\n', 'utf8');
+    const codexCommented = '{\n  // hand-added\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/local/on-spec-gate.mjs --agent codex" }] }] }\n}\n';
+    fs.mkdirSync(path.join(dir, '.codex'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.codex', 'hooks.json'), codexCommented, 'utf8');
+
+    const insp = inspectAgentHooks(dir);
+    expect(insp.legacy).toEqual([{ agent: 'codex', file: '.codex/hooks.json', writable: false }]);
+
+    const mig = migrateAgentHooks(dir);
+    expect(mig.movedFiles).toEqual([]);
+    expect(mig.removedLegacyShim).toBe(false);
+    expect(mig.unparseable).toEqual([
+      {
+        agent: 'codex',
+        file: '.codex/hooks.json',
+        error: "[warn] Agent hooks: old hook location in .codex/hooks.json, which Luci can't edit. Change the path to .luci/hooks/on-spec-gate.mjs by hand."
+      }
+    ]);
+    expect(fs.readFileSync(path.join(dir, '.codex', 'hooks.json'), 'utf8')).toBe(codexCommented);
+    expect(fs.existsSync(oldShimPath)).toBe(true);
+  });
 });
 
 describe('evaluateAgentGate', () => {

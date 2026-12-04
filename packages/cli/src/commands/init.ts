@@ -12,6 +12,7 @@ import {
   installedAgentHooks,
   isHooksDirGitIgnored,
   isLuciOnPath,
+  legacyManualHookWarning,
   migrateAgentHooks,
   partitionTargetHookFiles,
   readBrainJsonObject,
@@ -160,8 +161,10 @@ export const initCommand: Command = async (rawArgs, ctx) => {
       asker?.close();
     }
   } else {
+    const hookInspection = inspectAgentHooks(report.projectPath);
+    const preLegacy = hookInspection.legacy.filter(l => l.writable);
+    const manualLegacy = hookInspection.legacy.filter(l => !l.writable);
     if (flags.has('--hooks')) {
-      const preLegacy = inspectAgentHooks(report.projectPath).legacy.filter(l => l.writable);
       let migratedMovedFiles: string[] = [];
       if (preLegacy.length > 0) {
         const migrated = migrateAgentHooks(report.projectPath);
@@ -172,6 +175,9 @@ export const initCommand: Command = async (rawArgs, ctx) => {
         if (migrated.results.some(r => r.action === 'error')) {
           hookInstallFailed = true;
         }
+      }
+      for (const m of manualLegacy) {
+        ctx.out(`\n${legacyManualHookWarning(m.file)}`);
       }
       const installed = installAgentHooks(report.projectPath, configuredAgents);
       const okResults = installed.results.filter(r => r.action !== 'error');
@@ -206,6 +212,9 @@ export const initCommand: Command = async (rawArgs, ctx) => {
     } else {
       if (readBrainJsonObject(report.projectPath)?.['onSpec'] === undefined) {
         writeOnSpecConfig(report.projectPath, { blockDone: false });
+      }
+      for (const m of manualLegacy) {
+        ctx.out(`\n${legacyManualHookWarning(m.file)}`);
       }
       const { writable, unparseable } = partitionTargetHookFiles(report.projectPath, configuredAgents);
       if (installedAgentHooks(report.projectPath).length === 0) {

@@ -207,6 +207,14 @@ export function hookManualRemoveMessage(file: string): string {
   return `Luci can't edit ${file}. Remove Luci's hook from it by hand: the entry that runs ${GATE_SHIM_FILE}.`;
 }
 
+export function legacyManualHookDetail(file: string): string {
+  return `old hook location in ${file}, which Luci can't edit. Change the path to ${GATE_SHIM_REL} by hand.`;
+}
+
+export function legacyManualHookWarning(file: string): string {
+  return `[warn] Agent hooks: ${legacyManualHookDetail(file)}`;
+}
+
 /** Project-relative hook config files for the given agents (deduplicated, in agent order). */
 export function targetGateHookFiles(agents: readonly (AgentId | GateAgent)[]): string[] {
   const targets = [...new Set(agents.map(toGateAgent).filter((a): a is GateAgent => a !== null))];
@@ -596,7 +604,7 @@ export function migrateAgentHooks(projectDir: string): HookMigrationResult {
   const writableLegacy = inspection.legacy.filter(l => l.writable);
   const unparseableLegacy = inspection.legacy
     .filter(l => !l.writable)
-    .map(l => ({ agent: l.agent, file: l.file, error: hookParseErrorMessage(l.file) }));
+    .map(l => ({ agent: l.agent, file: l.file, error: legacyManualHookWarning(l.file) }));
 
   if (writableLegacy.length === 0) {
     return {

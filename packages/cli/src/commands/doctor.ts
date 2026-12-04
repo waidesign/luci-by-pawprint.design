@@ -153,9 +153,6 @@ export const doctorCommand: Command = async (args, ctx) => {
         if (migrated.movedFiles.length > 0) {
           ctx.out("Moved Luci's hooks to .luci/hooks/.");
         }
-        for (const u of migrated.unparseable) {
-          ctx.err(u.error);
-        }
         if (migrated.results.some(r => r.action === 'error')) {
           for (const r of migrated.results) {
             if (r.action === 'error' && r.error) ctx.err(r.error);

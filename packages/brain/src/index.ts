@@ -209,6 +209,8 @@ export {
   isLegacyLuciGateCommand,
   hookParseErrorMessage,
   hookManualRemoveMessage,
+  legacyManualHookDetail,
+  legacyManualHookWarning,
   hasManualGateHook,
   hasLegacyManualGateHook,
   stripJsonComments,

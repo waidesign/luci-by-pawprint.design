@@ -330,4 +330,75 @@ describe('luci init', () => {
     expect(await run(['init', '--yes', '--hooks'], ignored.ctx)).toBe(0);
     expect(ignored.text()).toContain("[warn] Git ignores .luci/hooks/, so other copies won't run Luci's hooks. Stop ignoring it, or run luci doctor --remove-hooks.");
   });
+
+  it('keeps Couldn\'t read on a commented .codex/hooks.json without Luci hook, and handles uneditable vs mixed old-location hooks cleanly', async () => {
+    // 1. Commented .codex/hooks.json without Luci hook still shows 0.8.1 Couldn't read message on init --hooks
+    const codexNoHook = '{\n  // user comment\n  "hooks": {}\n}\n';
+    const dirUnparseable = tempProject({ '.codex/hooks.json': codexNoHook });
+    const fUnparseable = fakeContext(dirUnparseable, { isTTY: true });
+    expect(await run(['init', '--yes', '--hooks', '--agents', 'codex'], fUnparseable.ctx)).toBe(1);
+    expect(fUnparseable.errors()).toContain("Couldn't read .codex/hooks.json, so Luci didn't change it.");
+    expect(fs.readFileSync(path.join(dirUnparseable, '.codex', 'hooks.json'), 'utf8')).toBe(codexNoHook);
+
+    // 2. Old-location hook only in commented .codex/hooks.json: shows by-hand line, skips move question, keeps old shim and file untouched
+    const codexOld = '{\n  // hand-added\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/local/on-spec-gate.mjs --agent codex" }] }] }\n}\n';
+    const dirManualOnly = tempProject({
+      '.luci/local/on-spec-gate.mjs': '// old shim\n',
+      '.codex/hooks.json': codexOld
+    });
+    const fManualInt = fakeContext(dirManualOnly, { isTTY: true, answers: ['', 'n', '', 'n'] });
+    expect(await run(['init', '-i'], fManualInt.ctx)).toBe(0);
+    expect(fManualInt.asked.some(q => q.includes("Move Luci's hooks"))).toBe(false);
+    expect(fManualInt.text()).toContain("[warn] Agent hooks: old hook location in .codex/hooks.json, which Luci can't edit. Change the path to .luci/hooks/on-spec-gate.mjs by hand.");
+    expect(fManualInt.text()).not.toContain('Run luci init to move them.');
+    expect(fManualInt.text()).not.toContain("Moved Luci's hooks to .luci/hooks/.");
+    expect(fManualInt.text()).not.toContain("Couldn't read .codex/hooks.json");
+    expect(fManualInt.text()).not.toContain('\u2014');
+    expect(fs.readFileSync(path.join(dirManualOnly, '.codex', 'hooks.json'), 'utf8')).toBe(codexOld);
+    expect(fs.existsSync(path.join(dirManualOnly, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(true);
+
+    // Also non-interactive init --yes --hooks shows the by-hand line and never prints Moved or Couldn't read
+    const fManualHooks = fakeContext(dirManualOnly, { isTTY: false });
+    expect(await run(['init', '--yes', '--hooks', '--agents', 'codex'], fManualHooks.ctx)).toBe(0);
+    expect(fManualHooks.text()).toContain("[warn] Agent hooks: old hook location in .codex/hooks.json, which Luci can't edit. Change the path to .luci/hooks/on-spec-gate.mjs by hand.");
+    expect(fManualHooks.text()).not.toContain("Moved Luci's hooks to .luci/hooks/.");
+    expect(fManualHooks.errors()).toBe('');
+    expect(fManualHooks.text()).not.toContain('\u2014');
+    expect(fs.readFileSync(path.join(dirManualOnly, '.codex', 'hooks.json'), 'utf8')).toBe(codexOld);
+    expect(fs.existsSync(path.join(dirManualOnly, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(true);
+
+    // 3. Mixed: editable .claude/settings.json + commented .codex/hooks.json
+    const claudeOld = JSON.stringify({
+      hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node .luci/local/on-spec-gate.mjs --agent claude', timeout: 15 }] }] }
+    }, null, 2);
+    const dirMixed = tempProject({
+      '.luci/local/on-spec-gate.mjs': '// old shim\n',
+      '.claude/settings.json': claudeOld,
+      '.codex/hooks.json': codexOld
+    });
+    const fMixed = fakeContext(dirMixed, { isTTY: true, answers: ['', 'n', '', 'y', 'n'] });
+    expect(await run(['init', '-i'], fMixed.ctx)).toBe(0);
+    const movePrompt = fMixed.asked.find(q => q.includes("Move Luci's hooks"));
+    expect(movePrompt).toContain('.claude/settings.json');
+    expect(movePrompt).not.toContain('.codex/hooks.json');
+    expect(fMixed.text()).toContain("Moved Luci's hooks to .luci/hooks/.");
+    expect(fMixed.text()).toContain("[warn] Agent hooks: old hook location in .codex/hooks.json, which Luci can't edit. Change the path to .luci/hooks/on-spec-gate.mjs by hand.");
+    expect(fMixed.text()).not.toContain("Couldn't read .codex/hooks.json");
+    expect(fMixed.text()).not.toContain('\u2014');
+    expect(fs.readFileSync(path.join(dirMixed, '.codex', 'hooks.json'), 'utf8')).toBe(codexOld);
+    expect(fs.existsSync(path.join(dirMixed, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(true);
+    const claudeMoved = JSON.parse(fs.readFileSync(path.join(dirMixed, '.claude', 'settings.json'), 'utf8'));
+    expect(claudeMoved.hooks.Stop[0].hooks[0].command).toBe('node "${CLAUDE_PROJECT_DIR}/.luci/hooks/on-spec-gate.mjs" --agent claude');
+
+    // 4. Editable only: old script is removed after the move
+    const dirEditable = tempProject({
+      '.luci/local/on-spec-gate.mjs': '// old shim\n',
+      '.claude/settings.json': claudeOld
+    });
+    const fEditable = fakeContext(dirEditable, { isTTY: true, answers: ['', 'n', '', 'y', 'n'] });
+    expect(await run(['init', '-i'], fEditable.ctx)).toBe(0);
+    expect(fEditable.text()).toContain("Moved Luci's hooks to .luci/hooks/.");
+    expect(fEditable.text()).not.toContain('\u2014');
+    expect(fs.existsSync(path.join(dirEditable, '.luci', 'local', 'on-spec-gate.mjs'))).toBe(false);
+  });
 });
