@@ -11,11 +11,7 @@ export const BLINK_TEXT = {
   tabLabel: 'Changes',
   cleanSummary: 'Only the changes you asked for.',
   noVisibleChange: 'No visible change on this page.',
-  missingAnnotated: (name: string): string => {
-    const trimmed = name.trim();
-    if (!trimmed) throw new Error('annotatedName is required when the annotated element is missing.');
-    return `Can't find ${trimmed} on this page.`;
-  },
+  missingAnnotated: (name: string): string => `Can't find ${name.trim()} on this page.`,
   coverageLine: (checked: number, total: number, reason: BlinkCoverageReason): string =>
     `Checked ${checked} of ${total} elements (${reason}).`,
   sharedFileEdited: (file: string): string => `Changes not checked: a shared file was edited (${file})`,
@@ -318,17 +314,16 @@ export function isIgnoredStateAttribute(name: string): boolean {
   return lower.startsWith('aria-') || lower.startsWith('data-luci-') || STATE_ATTR_EXACT.has(lower);
 }
 
-export interface BlinkClassifyInput {
+export interface BlinkClassifyBaseInput {
   supportedDevServer: boolean;
   baselineLostOnReload?: boolean;
+  /** True when edit tracking is installed for a supported agent (false covers both "not installed" and "not supported"). */
   hooksInstalled: boolean;
   guardError?: boolean;
   missingAgentEditList?: boolean;
   editedFiles: readonly string[];
   externalEditedFiles?: readonly string[];
   singleComponentStylesheets?: readonly string[];
-  annotatedSelectors?: readonly string[];
-  annotatedName?: string;
   before: readonly BlinkElementState[];
   after: readonly BlinkElementState[];
   stylesheetRules?: {
@@ -339,6 +334,12 @@ export interface BlinkClassifyInput {
   compareOptions?: CheckOptions;
   sharedComponentCounts?: Readonly<Record<string, number>>;
 }
+
+export type BlinkAnnotationInput =
+  | { annotatedSelectors?: undefined; annotatedName?: string }
+  | { annotatedSelectors: readonly string[]; annotatedName: string };
+
+export type BlinkClassifyInput = BlinkClassifyBaseInput & BlinkAnnotationInput;
 
 export interface BlinkSideEffectItem {
   kind: 'rule' | 'markup';
@@ -595,15 +596,16 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     }
   }
 
+  // No edit tracking wins over the shared-file check (4 Dec check answers)
+  if (!input.hooksInstalled) {
+    return emptyNotCheckedResult(BLINK_TEXT.hooksMissingLead, coverageLine, partlyChecked, BLINK_TEXT.hooksMissingHint);
+  }
+
   // Shared-file rule takes priority over missing edit list (plan §3.2.2)
   for (const file of [...editedFiles, ...externalFiles]) {
     if (isSharedFile(file, { trackedOwnerFiles, singleComponentStylesheets: singleSheets })) {
       return emptyNotCheckedResult(BLINK_TEXT.sharedFileEdited(file), coverageLine, partlyChecked);
     }
-  }
-
-  if (!input.hooksInstalled) {
-    return emptyNotCheckedResult(BLINK_TEXT.hooksMissingLead, coverageLine, partlyChecked, BLINK_TEXT.hooksMissingHint);
   }
 
   if (input.missingAgentEditList && !hasAnnotation) {
@@ -1186,7 +1188,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
   if (sideEffects.length > 0) {
     status = 'side-effects';
     summaryLine = BLINK_TEXT.headingSideEffects(sideEffects.length);
-  } else if (!canShowCleanLine) {
+  } else if (notCheckedCount > 0) {
     status = 'not-checked';
     summaryLine = unattributedMessage ?? externalNotChecked[0]?.message ?? BLINK_TEXT.guardError;
   } else if (annotatedMissing) {
@@ -1195,6 +1197,9 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
   } else if (askedFor.length === 0 && movedAlong.length === 0) {
     status = 'no-change';
     summaryLine = BLINK_TEXT.noVisibleChange;
+  } else if (!canShowCleanLine) {
+    status = 'not-checked';
+    summaryLine = BLINK_TEXT.guardError;
   } else {
     status = 'clean';
     summaryLine = BLINK_TEXT.cleanSummary;
@@ -1204,7 +1209,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     status,
     summaryLine,
     ...(coverageLine ? { coverageLine } : {}),
-    changesNotChecked: notCheckedCount > 0 || hasExternalEdits,
+    changesNotChecked: notCheckedCount > 0 || (hasExternalEdits && status !== 'no-change'),
     partlyChecked,
     canShowCleanLine: status === 'clean',
     sideEffects,

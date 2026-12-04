@@ -185,36 +185,35 @@ describe('shared-file rule (v0.9 §3.2.1)', () => {
 });
 
 describe('Asked for scoping, Side effect trace rule, Moved along, and bucket completeness (v0.9 §3.2, §3.7)', () => {
-  it('scopes Asked for strictly to annotated elements on annotation edits, owner chain on chat edits, and both on mixed cycles', () => {
-    const card1Before = el({
-      liveId: 'node-card-1',
-      name: 'Card',
-      selector: '#card-1',
-      structuralKey: 'body|Card||src/Card.tsx|0',
-      sourceFile: 'src/Card.tsx',
-      ownerFiles: ['src/Card.tsx', 'src/App.tsx'],
-      styles: { 'background-color': 'rgb(255, 255, 255)' }
-    });
-    const card2Before = el({
-      liveId: 'node-card-2',
-      name: 'Card',
-      selector: '#card-2',
-      structuralKey: 'body|Card||src/Card.tsx|1',
-      sourceFile: 'src/Card.tsx',
-      ownerFiles: ['src/Card.tsx', 'src/App.tsx'],
-      styles: { 'background-color': 'rgb(255, 255, 255)' }
-    });
-    const headerBefore = el({
-      liveId: 'node-header',
-      name: 'Header',
-      selector: '#header',
-      structuralKey: 'body|Header||src/Header.tsx|0',
-      sourceFile: 'src/Header.tsx',
-      ownerFiles: ['src/Header.tsx', 'src/App.tsx'],
-      styles: { color: 'rgb(17, 24, 39)' }
-    });
+  const card1Before = el({
+    liveId: 'node-card-1',
+    name: 'Card',
+    selector: '#card-1',
+    structuralKey: 'body|Card||src/Card.tsx|0',
+    sourceFile: 'src/Card.tsx',
+    ownerFiles: ['src/Card.tsx', 'src/App.tsx'],
+    styles: { 'background-color': 'rgb(255, 255, 255)' }
+  });
+  const card2Before = el({
+    liveId: 'node-card-2',
+    name: 'Card',
+    selector: '#card-2',
+    structuralKey: 'body|Card||src/Card.tsx|1',
+    sourceFile: 'src/Card.tsx',
+    ownerFiles: ['src/Card.tsx', 'src/App.tsx'],
+    styles: { 'background-color': 'rgb(255, 255, 255)' }
+  });
+  const headerBefore = el({
+    liveId: 'node-header',
+    name: 'Header',
+    selector: '#header',
+    structuralKey: 'body|Header||src/Header.tsx|0',
+    sourceFile: 'src/Header.tsx',
+    ownerFiles: ['src/Header.tsx', 'src/App.tsx'],
+    styles: { color: 'rgb(17, 24, 39)' }
+  });
 
-    // 1. Chat edit (no annotation): ownerFiles traces both Card instances as Asked for
+  it('chat edit without annotation uses ownerFiles to mark all instances as Asked for', () => {
     const chatRes = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: true,
@@ -229,13 +228,14 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     expect(chatRes.askedFor).toHaveLength(2);
     expect(chatRes.sideEffects).toHaveLength(0);
     expect(chatRes.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+  });
 
-    // 2. Mixed cycle (annotation on #card-1 + edits to Card.tsx, Header.tsx, and App.tsx in card2.ownerFiles):
-    //    #card-1 and Header are Asked for, while #card-2 (same sourceFile) is checked under Kind (b) BEFORE owner-chain!
+  it('mixed cycle checks other instances of the annotated component under Kind (b) before owner-chain', () => {
     const mixedRes = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: true,
       annotatedSelectors: ['#card-1'],
+      annotatedName: 'Card',
       editedFiles: ['src/Card.tsx', 'src/Header.tsx', 'src/App.tsx'],
       before: [card1Before, card2Before, headerBefore],
       after: [
@@ -251,12 +251,14 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
       selector: '#card-2',
       reason: 'This changed because Card is used in other places too.'
     });
+  });
 
-    // Mixed cycle where #card-2 changes without a Kind (a)/(b) trace: goes to not checked (not Asked for via App.tsx)
+  it('mixed cycle routes untraced changes on other instances of the annotated component to not checked (never Asked for)', () => {
     const mixedUntracedRes = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: true,
       annotatedSelectors: ['#card-1'],
+      annotatedName: 'Card',
       editedFiles: ['src/Card.tsx', 'src/App.tsx'],
       before: [card1Before, card2Before],
       after: [
@@ -270,82 +272,79 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     expect(mixedUntracedRes.canShowCleanLine).toBe(false);
   });
 
-  it('flags Kind (a) winning rule changes including --* custom properties, groups descendants under Side effect ancestor, and skips overridden rules', () => {
-    const sidebarBtn = el({
-      name: 'SidebarButton',
-      selector: '#sb-btn',
-      structuralKey: 'root|SidebarButton||src/Sidebar.tsx|0',
-      sourceFile: 'src/Sidebar.tsx',
-      ownerFiles: ['src/Sidebar.tsx', 'src/App.tsx'],
-      componentStylesheets: ['src/Sidebar.css'],
-      domOrder: 0
-    });
-    const layoutBefore = el({
-      name: 'Layout',
-      selector: '#layout',
-      structuralKey: 'root|Layout||src/Layout.tsx|0',
-      sourceFile: 'src/Layout.tsx',
-      ownerFiles: ['src/Layout.tsx', 'src/App.tsx'],
-      domOrder: 1,
-      declared: {}
-    });
-    const innerBtn1Before = el({
-      name: 'Button',
-      selector: '#btn-1',
-      parentKey: layoutBefore.structuralKey,
-      structuralKey: `${layoutBefore.structuralKey}|Button||src/Button.tsx|0`,
-      sourceFile: 'src/Button.tsx',
-      ownerFiles: ['src/Button.tsx', 'src/Layout.tsx', 'src/App.tsx'],
-      domOrder: 2,
-      declared: { 'background-color': { value: 'var(--accent)' } },
-      styles: { 'background-color': 'rgb(15, 98, 254)' }
-    });
-    const innerBtn2Before = el({
-      name: 'Button',
-      selector: '#btn-2',
-      parentKey: layoutBefore.structuralKey,
-      structuralKey: `${layoutBefore.structuralKey}|Button||src/Button.tsx|1`,
-      sourceFile: 'src/Button.tsx',
-      ownerFiles: ['src/Button.tsx', 'src/Layout.tsx', 'src/App.tsx'],
-      domOrder: 3,
-      declared: { 'background-color': { value: 'var(--accent)' } },
-      styles: { 'background-color': 'rgb(15, 98, 254)' }
-    });
-    // Overridden rule in edited Sidebar.css matches #cta, and color DID change via Cta.css (unedited),
-    // so Sidebar.css does NOT win for the changed property -> not a Side effect
-    const ctaBefore = el({
-      name: 'Cta',
-      selector: '#cta',
-      structuralKey: 'root|Cta||src/Cta.tsx|0',
-      sourceFile: 'src/Cta.tsx',
-      ownerFiles: ['src/Cta.tsx', 'src/App.tsx'],
-      domOrder: 4,
-      declared: {
-        color: { value: 'rgb(255, 255, 255)', rule: { sheetFile: 'src/Cta.css', ruleText: '#cta { color: #fff; }' } }
-      },
-      styles: { color: 'rgb(255, 255, 255)' },
-      matchedRules: [
-        { sheetFile: 'src/Sidebar.css', ruleText: '.btn { color: green; }' },
-        { sheetFile: 'src/Cta.css', ruleText: '#cta { color: #fff; }' }
-      ]
-    });
+  const sidebarBtn = el({
+    name: 'SidebarButton',
+    selector: '#sb-btn',
+    structuralKey: 'root|SidebarButton||src/Sidebar.tsx|0',
+    sourceFile: 'src/Sidebar.tsx',
+    ownerFiles: ['src/Sidebar.tsx', 'src/App.tsx'],
+    componentStylesheets: ['src/Sidebar.css'],
+    domOrder: 0
+  });
+  const layoutBefore = el({
+    name: 'Layout',
+    selector: '#layout',
+    structuralKey: 'root|Layout||src/Layout.tsx|0',
+    sourceFile: 'src/Layout.tsx',
+    ownerFiles: ['src/Layout.tsx', 'src/App.tsx'],
+    domOrder: 1,
+    declared: {}
+  });
+  const innerBtn1Before = el({
+    name: 'Button',
+    selector: '#btn-1',
+    parentKey: layoutBefore.structuralKey,
+    structuralKey: `${layoutBefore.structuralKey}|Button||src/Button.tsx|0`,
+    sourceFile: 'src/Button.tsx',
+    ownerFiles: ['src/Button.tsx', 'src/Layout.tsx', 'src/App.tsx'],
+    domOrder: 2,
+    declared: { 'background-color': { value: 'var(--accent)' } },
+    styles: { 'background-color': 'rgb(15, 98, 254)' }
+  });
+  const innerBtn2Before = el({
+    name: 'Button',
+    selector: '#btn-2',
+    parentKey: layoutBefore.structuralKey,
+    structuralKey: `${layoutBefore.structuralKey}|Button||src/Button.tsx|1`,
+    sourceFile: 'src/Button.tsx',
+    ownerFiles: ['src/Button.tsx', 'src/Layout.tsx', 'src/App.tsx'],
+    domOrder: 3,
+    declared: { 'background-color': { value: 'var(--accent)' } },
+    styles: { 'background-color': 'rgb(15, 98, 254)' }
+  });
+  const ctaBefore = el({
+    name: 'Cta',
+    selector: '#cta',
+    structuralKey: 'root|Cta||src/Cta.tsx|0',
+    sourceFile: 'src/Cta.tsx',
+    ownerFiles: ['src/Cta.tsx', 'src/App.tsx'],
+    domOrder: 4,
+    declared: {
+      color: { value: 'rgb(255, 255, 255)', rule: { sheetFile: 'src/Cta.css', ruleText: '#cta { color: #fff; }' } }
+    },
+    styles: { color: 'rgb(255, 255, 255)' },
+    matchedRules: [
+      { sheetFile: 'src/Sidebar.css', ruleText: '.btn { color: green; }' },
+      { sheetFile: 'src/Cta.css', ruleText: '#cta { color: #fff; }' }
+    ]
+  });
+  const plainDivBefore = el({
+    name: 'div',
+    component: 'div',
+    selector: '#plain-div',
+    structuralKey: 'root|div|||0',
+    sourceFile: null,
+    ownerFiles: [],
+    domOrder: 5,
+    declared: {}
+  });
 
-    // Element with no owner/source file hit by an edited rule -> not checked (never shared-component reason)
-    const plainDivBefore = el({
-      name: 'div',
-      component: 'div',
-      selector: '#plain-div',
-      structuralKey: 'root|div|||0',
-      sourceFile: null,
-      ownerFiles: [],
-      domOrder: 5,
-      declared: {}
-    });
-
+  it('Kind (a) flags winning --* rule changes, groups descendants under Side effect ancestor, skips overridden rules, and routes ownerless elements to not checked', () => {
     const res = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: true,
       annotatedSelectors: ['#sb-btn'],
+      annotatedName: 'SidebarButton',
       editedFiles: ['src/Sidebar.css'],
       singleComponentStylesheets: ['src/Sidebar.css'],
       stylesheetRules: {
@@ -393,8 +392,9 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     });
     expect(res.unattributedNotChecked.map(u => u.selector).sort()).toEqual(['#cta', '#plain-div']);
     expect(res.canShowCleanLine).toBe(false);
+  });
 
-    // Leaked-rule reason never names a file the agent edited (skips edited owner file, picks unedited one)
+  it('Kind (a) leaked-rule reason never names a file the agent edited', () => {
     const layoutWithEditedParent = el({
       name: 'Layout',
       selector: '#layout',
@@ -408,6 +408,7 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
       supportedDevServer: true,
       hooksInstalled: true,
       annotatedSelectors: ['#sb-btn'],
+      annotatedName: 'SidebarButton',
       editedFiles: ['src/Sidebar.css', 'src/Sidebar.tsx'],
       singleComponentStylesheets: ['src/Sidebar.css'],
       stylesheetRules: {
@@ -428,8 +429,9 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     expect(editedSourceLeaked.sideEffects).toHaveLength(1);
     expect(editedSourceLeaked.sideEffects[0]?.reason).toBe("This is in src/Layout.tsx, which your agent didn't edit.");
     expect(editedSourceLeaked.sideEffects[0]?.reason).not.toContain('src/Sidebar.tsx');
+  });
 
-    // When every owner file was edited (and it isn't another instance of the annotated component), route to not checked
+  it('Kind (a) routes element to not checked when every owner file was edited and it is not another instance of the annotated component', () => {
     const layoutAllOwnersEdited = el({
       name: 'Layout',
       selector: '#layout',
@@ -443,6 +445,7 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
       supportedDevServer: true,
       hooksInstalled: true,
       annotatedSelectors: ['#sb-btn'],
+      annotatedName: 'SidebarButton',
       editedFiles: ['src/Sidebar.css', 'src/Sidebar.tsx'],
       singleComponentStylesheets: ['src/Sidebar.css'],
       stylesheetRules: {
@@ -464,12 +467,14 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     expect(allOwnersEdited.unattributedNotChecked.map(u => u.selector)).toEqual(['#layout']);
     expect(allOwnersEdited.unattributedMessage).toBe("1 change not checked. Luci couldn't tell which file it came from.");
     expect(allOwnersEdited.canShowCleanLine).toBe(false);
+  });
 
-    // 1-descendant singular form
+  it('Kind (a) uses singular descendant message for 1 element inside', () => {
     const oneDescendant = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: true,
       annotatedSelectors: ['#sb-btn'],
+      annotatedName: 'SidebarButton',
       editedFiles: ['src/Sidebar.css'],
       singleComponentStylesheets: ['src/Sidebar.css'],
       stylesheetRules: {
@@ -492,52 +497,53 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     expect(oneDescendant.sideEffects[0]?.descendantMessage).toBe('1 element inside changed too.');
   });
 
-  it('uses shared-component reason for Kind (a) in annotated component own stylesheet and Kind (b) own text mirror', () => {
-    const card1 = el({
-      name: 'Card',
-      selector: '#card-1',
-      structuralKey: 'root|Card||src/Card.tsx|0',
-      sourceFile: 'src/Card.tsx',
-      componentStylesheets: ['src/Card.css'],
-      domOrder: 0,
-      declared: { 'padding-top': { value: '12px', rule: { sheetFile: 'src/Card.css', ruleText: '.card { padding-top: 12px; }' } } }
-    });
-    const btn1 = el({
-      name: 'button',
-      component: 'Card',
-      selector: '#card-1 > button',
-      parentKey: card1.structuralKey,
-      structuralKey: `${card1.structuralKey}|Card||src/Card.tsx|0`,
-      sourceFile: 'src/Card.tsx',
-      componentStylesheets: ['src/Card.css'],
-      domOrder: 1,
-      ownText: 'Buy'
-    });
-    const card2 = el({
-      name: 'Card',
-      selector: '#card-2',
-      structuralKey: 'root|Card||src/Card.tsx|1',
-      sourceFile: 'src/Card.tsx',
-      componentStylesheets: ['src/Card.css'],
-      domOrder: 2,
-      declared: { 'padding-top': { value: '12px', rule: { sheetFile: 'src/Card.css', ruleText: '.card { padding-top: 12px; }' } } }
-    });
-    const btn2 = el({
-      name: 'button',
-      component: 'Card',
-      selector: '#card-2 > button',
-      parentKey: card2.structuralKey,
-      structuralKey: `${card2.structuralKey}|Card||src/Card.tsx|0`,
-      sourceFile: 'src/Card.tsx',
-      componentStylesheets: ['src/Card.css'],
-      domOrder: 3,
-      ownText: 'Buy'
-    });
+  const card1 = el({
+    name: 'Card',
+    selector: '#card-1',
+    structuralKey: 'root|Card||src/Card.tsx|0',
+    sourceFile: 'src/Card.tsx',
+    componentStylesheets: ['src/Card.css'],
+    domOrder: 0,
+    declared: { 'padding-top': { value: '12px', rule: { sheetFile: 'src/Card.css', ruleText: '.card { padding-top: 12px; }' } } }
+  });
+  const btn1 = el({
+    name: 'button',
+    component: 'Card',
+    selector: '#card-1 > button',
+    parentKey: card1.structuralKey,
+    structuralKey: `${card1.structuralKey}|Card||src/Card.tsx|0`,
+    sourceFile: 'src/Card.tsx',
+    componentStylesheets: ['src/Card.css'],
+    domOrder: 1,
+    ownText: 'Buy'
+  });
+  const card2 = el({
+    name: 'Card',
+    selector: '#card-2',
+    structuralKey: 'root|Card||src/Card.tsx|1',
+    sourceFile: 'src/Card.tsx',
+    componentStylesheets: ['src/Card.css'],
+    domOrder: 2,
+    declared: { 'padding-top': { value: '12px', rule: { sheetFile: 'src/Card.css', ruleText: '.card { padding-top: 12px; }' } } }
+  });
+  const btn2 = el({
+    name: 'button',
+    component: 'Card',
+    selector: '#card-2 > button',
+    parentKey: card2.structuralKey,
+    structuralKey: `${card2.structuralKey}|Card||src/Card.tsx|0`,
+    sourceFile: 'src/Card.tsx',
+    componentStylesheets: ['src/Card.css'],
+    domOrder: 3,
+    ownText: 'Buy'
+  });
 
+  it('Kind (a) uses shared-component reason for annotated component own stylesheet', () => {
     const ruleRes = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: true,
       annotatedSelectors: ['#card-1'],
+      annotatedName: 'Card',
       editedFiles: ['src/Card.css'],
       singleComponentStylesheets: ['src/Card.css'],
       stylesheetRules: {
@@ -552,12 +558,14 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     });
     expect(ruleRes.sideEffects).toHaveLength(1);
     expect(ruleRes.sideEffects[0]?.reason).toBe('This changed because Card is used in other places too.');
+  });
 
-    // Kind (b) attribute mirror & non-runtime inline-style mirror -> Side effect; different attr values -> not a mirror
+  it('Kind (b) mirrors matching attribute transitions on un-annotated instances', () => {
     const attrMirrorRes = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: true,
       annotatedSelectors: ['#card-1'],
+      annotatedName: 'Card',
       editedFiles: ['src/Card.tsx'],
       before: [
         { ...card1, liveId: 'c1', attributes: { 'data-tone': 'neutral' } },
@@ -570,11 +578,14 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     });
     expect(attrMirrorRes.sideEffects).toHaveLength(1);
     expect(attrMirrorRes.sideEffects[0]).toMatchObject({ kind: 'markup', selector: '#card-2' });
+  });
 
+  it('Kind (b) mirrors matching non-runtime inline style transitions on un-annotated instances', () => {
     const inlineMirrorRes = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: true,
       annotatedSelectors: ['#card-1'],
+      annotatedName: 'Card',
       editedFiles: ['src/Card.tsx'],
       before: [
         { ...card1, liveId: 'c1', inlineStyle: 'gap: 8px', hasRuntimeStyleMutation: false },
@@ -587,11 +598,14 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     });
     expect(inlineMirrorRes.sideEffects).toHaveLength(1);
     expect(inlineMirrorRes.sideEffects[0]).toMatchObject({ kind: 'markup', selector: '#card-2' });
+  });
 
+  it('Kind (b) ignores differing attribute transitions and routes them to not checked', () => {
     const diffAttrValuesRes = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: true,
       annotatedSelectors: ['#card-1'],
+      annotatedName: 'Card',
       editedFiles: ['src/Card.tsx'],
       before: [
         { ...card1, liveId: 'c1', attributes: { 'data-tone': 'a' } },
@@ -605,12 +619,14 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     expect(diffAttrValuesRes.sideEffects).toHaveLength(0);
     expect(diffAttrValuesRes.unattributedNotChecked.map(u => u.selector)).toEqual(['#card-2']);
     expect(diffAttrValuesRes.canShowCleanLine).toBe(false);
+  });
 
-    // Kind (b) own text mirror on fixed-width button label inside Card.tsx
+  it('Kind (b) mirrors own text transitions on fixed-width button inside annotated component', () => {
     const textMirrorRes = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: true,
       annotatedSelectors: ['#card-1 > button'],
+      annotatedName: 'Card',
       editedFiles: ['src/Card.tsx'],
       before: [card1, btn1, card2, btn2],
       after: [
@@ -636,7 +652,7 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     expect(isIgnoredStateAttribute('value')).toBe(true);
     expect(isIgnoredStateAttribute('hidden')).toBe(true);
 
-    const card1 = el({
+    const acc1 = el({
       name: 'Card',
       selector: '#card-1',
       structuralKey: 'root|Card||src/Card.tsx|0',
@@ -645,7 +661,7 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
       attributes: { 'aria-expanded': 'true', 'data-state': 'open' },
       inlineStyle: 'opacity: 1'
     });
-    const card2 = el({
+    const acc2 = el({
       name: 'Card',
       selector: '#card-2',
       structuralKey: 'root|Card||src/Card.tsx|1',
@@ -655,16 +671,16 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
       inlineStyle: 'opacity: 1'
     });
 
-    // Remount (no matching liveId) removes `accordion--open` (not in any name list), resets aria-expanded/data-state, and script mutates inline style on both Cards
     const res = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: true,
       annotatedSelectors: ['#card-1'],
+      annotatedName: 'Card',
       editedFiles: ['src/Card.tsx'],
-      before: [card1, card2],
+      before: [acc1, acc2],
       after: [
-        { ...card1, classes: ['card'], attributes: { 'aria-expanded': 'false', 'data-state': 'closed' }, inlineStyle: 'opacity: 0.9', hasRuntimeStyleMutation: true },
-        { ...card2, classes: ['card'], attributes: { 'aria-expanded': 'false', 'data-state': 'closed' }, inlineStyle: 'opacity: 0.9', hasRuntimeStyleMutation: true }
+        { ...acc1, classes: ['card'], attributes: { 'aria-expanded': 'false', 'data-state': 'closed' }, inlineStyle: 'opacity: 0.9', hasRuntimeStyleMutation: true },
+        { ...acc2, classes: ['card'], attributes: { 'aria-expanded': 'false', 'data-state': 'closed' }, inlineStyle: 'opacity: 0.9', hasRuntimeStyleMutation: true }
       ]
     });
 
@@ -675,14 +691,14 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
   });
 
   it('never treats differing per-instance text as a Kind (b) mirror (routes to not checked, never Side effect)', () => {
-    const card1 = el({
+    const pCard1 = el({
       name: 'Card',
       selector: '#card-1',
       structuralKey: 'root|Card||src/Card.tsx|0',
       sourceFile: 'src/Card.tsx',
       ownText: 'Starter'
     });
-    const card2 = el({
+    const pCard2 = el({
       name: 'Card',
       selector: '#card-2',
       structuralKey: 'root|Card||src/Card.tsx|1',
@@ -690,16 +706,16 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
       ownText: 'Enterprise'
     });
 
-    // Case 1: different per-instance prop text values change on both Cards
     const diffPropsRes = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: true,
       annotatedSelectors: ['#card-1'],
+      annotatedName: 'Card',
       editedFiles: ['src/Card.tsx'],
-      before: [card1, card2],
+      before: [pCard1, pCard2],
       after: [
-        { ...card1, ownText: 'Starter Plan' },
-        { ...card2, ownText: 'Enterprise Plan' }
+        { ...pCard1, ownText: 'Starter Plan' },
+        { ...pCard2, ownText: 'Enterprise Plan' }
       ]
     });
     expect(diffPropsRes.sideEffects).toHaveLength(0);
@@ -707,70 +723,70 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     expect(diffPropsRes.canShowCleanLine).toBe(false);
   });
 
-  it('classifies normal-flow shifts, flex: 1 resizes, inherited/var() children, and @container flips under Moved along without false Side effects', () => {
-    const heading = el({
-      name: 'Heading',
-      selector: '#heading',
-      structuralKey: 'root|Heading||src/Page.tsx|0',
-      sourceFile: 'src/Page.tsx',
-      domOrder: 0,
-      rect: { left: 0, top: 0, width: 400, height: 32 },
-      ownText: 'Short'
-    });
-    const section = el({
-      name: 'Section',
-      selector: '#section',
-      structuralKey: 'root|Section||src/Page.tsx|0',
-      sourceFile: 'src/Page.tsx',
-      domOrder: 1,
-      rect: { left: 0, top: 48, width: 400, height: 120 }
-    });
-    // Non-moving child inside moved Section (parent-relative rect stays identical) -> gets no row of its own
-    const sectionChild = el({
-      name: 'SectionTitle',
-      selector: '#section-title',
-      parentKey: section.structuralKey,
-      structuralKey: `${section.structuralKey}|SectionTitle||src/SectionTitle.tsx|0`,
-      sourceFile: 'src/SectionTitle.tsx',
-      domOrder: 2,
-      rect: { left: 16, top: 16, width: 200, height: 24 }
-    });
-    const flexSidebar = el({
-      name: 'Sidebar',
-      selector: '#sidebar',
-      structuralKey: 'root|Sidebar||src/Sidebar.tsx|0',
-      sourceFile: 'src/Sidebar.tsx',
-      containerId: 'row',
-      inFlexOrGrid: true,
-      domOrder: 3,
-      rect: { left: 0, top: 200, width: 200, height: 300 },
-      styles: { color: 'rgb(17, 24, 39)' }
-    });
-    const flexContainerCard = el({
-      name: 'Card',
-      selector: '#flex-card',
-      structuralKey: 'root|Card||src/Card.tsx|0',
-      sourceFile: 'src/Card.tsx',
-      containerId: 'row',
-      inFlexOrGrid: true,
-      domOrder: 4,
-      rect: { left: 200, top: 200, width: 600, height: 300 },
-      declared: { 'padding-top': { value: '24px', rule: { sheetFile: 'src/Card.css', ruleText: '@container (min-width: 500px) | .card { padding-top: 24px; }' } } }
-    });
-    const childBadge = el({
-      name: 'Badge',
-      selector: '#badge',
-      parentKey: flexContainerCard.structuralKey,
-      structuralKey: `${flexContainerCard.structuralKey}|Badge||src/Badge.tsx|0`,
-      sourceFile: 'src/Badge.tsx',
-      domOrder: 5,
-      styles: { 'border-top-color': 'rgb(17, 24, 39)' } // currentColor from Card
-    });
+  const heading = el({
+    name: 'Heading',
+    selector: '#heading',
+    structuralKey: 'root|Heading||src/Page.tsx|0',
+    sourceFile: 'src/Page.tsx',
+    domOrder: 0,
+    rect: { left: 0, top: 0, width: 400, height: 32 },
+    ownText: 'Short'
+  });
+  const section = el({
+    name: 'Section',
+    selector: '#section',
+    structuralKey: 'root|Section||src/Page.tsx|0',
+    sourceFile: 'src/Page.tsx',
+    domOrder: 1,
+    rect: { left: 0, top: 48, width: 400, height: 120 }
+  });
+  const sectionChild = el({
+    name: 'SectionTitle',
+    selector: '#section-title',
+    parentKey: section.structuralKey,
+    structuralKey: `${section.structuralKey}|SectionTitle||src/SectionTitle.tsx|0`,
+    sourceFile: 'src/SectionTitle.tsx',
+    domOrder: 2,
+    rect: { left: 16, top: 16, width: 200, height: 24 }
+  });
+  const flexSidebar = el({
+    name: 'Sidebar',
+    selector: '#sidebar',
+    structuralKey: 'root|Sidebar||src/Sidebar.tsx|0',
+    sourceFile: 'src/Sidebar.tsx',
+    containerId: 'row',
+    inFlexOrGrid: true,
+    domOrder: 3,
+    rect: { left: 0, top: 200, width: 200, height: 300 },
+    styles: { color: 'rgb(17, 24, 39)' }
+  });
+  const flexContainerCard = el({
+    name: 'Card',
+    selector: '#flex-card',
+    structuralKey: 'root|Card||src/Card.tsx|0',
+    sourceFile: 'src/Card.tsx',
+    containerId: 'row',
+    inFlexOrGrid: true,
+    domOrder: 4,
+    rect: { left: 200, top: 200, width: 600, height: 300 },
+    declared: { 'padding-top': { value: '24px', rule: { sheetFile: 'src/Card.css', ruleText: '@container (min-width: 500px) | .card { padding-top: 24px; }' } } }
+  });
+  const childBadge = el({
+    name: 'Badge',
+    selector: '#badge',
+    parentKey: flexContainerCard.structuralKey,
+    structuralKey: `${flexContainerCard.structuralKey}|Badge||src/Badge.tsx|0`,
+    sourceFile: 'src/Badge.tsx',
+    domOrder: 5,
+    styles: { 'border-top-color': 'rgb(17, 24, 39)' }
+  });
 
+  it('classifies normal-flow shifts, flex: 1 resize, and currentColor child under Moved along while omitting non-moving children', () => {
     const res = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: true,
       annotatedSelectors: ['#heading', '#sidebar'],
+      annotatedName: 'Heading',
       editedFiles: ['src/Page.tsx', 'src/Sidebar.tsx'],
       stylesheetRules: {
         before: { 'src/Card.css': ['@container (min-width: 500px) | .card { padding-top: 24px; }', '.card { padding-top: 12px; }'] },
@@ -801,8 +817,9 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     ]);
     expect(res.movedAlong.some(m => m.selector === '#section-title')).toBe(false);
     expect(res.unattributedNotChecked.some(u => u.selector === '#section-title')).toBe(false);
+  });
 
-    // Direct child (passed via children prop, unedited ownerFiles) of an Asked-for parent changing via var()/inheritance
+  it('classifies direct child of Asked-for parent changing via var()/inheritance under Moved along', () => {
     const sidebarLink = el({
       name: 'SidebarLink',
       selector: '#sidebar-link',
@@ -829,12 +846,53 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     expect(varInheritedFromAskedParent.movedAlong).toEqual([
       expect.objectContaining({ selector: '#sidebar-link', reason: 'Changed because Sidebar changed.' })
     ]);
+  });
 
-    // @container flip with Card.css IN editedFiles: with stylesheetRules -> Moved along; without stylesheetRules -> not checked (never Side effect)
+  it('Asked-for child cannot explain its parent colour change (child relation explains only size)', () => {
+    const parentBox = el({
+      name: 'Wrapper',
+      selector: '#wrapper',
+      structuralKey: 'root|Wrapper||src/Wrapper.tsx|0',
+      sourceFile: 'src/Wrapper.tsx',
+      ownerFiles: ['src/Wrapper.tsx'],
+      domOrder: 0,
+      styles: { 'background-color': 'rgb(255, 255, 255)' }
+    });
+    const innerBtn = el({
+      name: 'Button',
+      selector: '#inner-btn',
+      parentKey: parentBox.structuralKey,
+      structuralKey: `${parentBox.structuralKey}|Button||src/Button.tsx|0`,
+      sourceFile: 'src/Button.tsx',
+      ownerFiles: ['src/Button.tsx', 'src/Wrapper.tsx'],
+      domOrder: 1,
+      styles: { color: 'rgb(0, 0, 0)' }
+    });
+    const res = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      annotatedSelectors: ['#inner-btn'],
+      annotatedName: 'Button',
+      editedFiles: ['src/Button.tsx'],
+      before: [parentBox, innerBtn],
+      after: [
+        { ...parentBox, styles: { 'background-color': 'rgb(220, 38, 38)' } },
+        { ...innerBtn, styles: { color: 'rgb(255, 255, 255)' } }
+      ]
+    });
+    expect(res.askedFor.map(a => a.selector)).toEqual(['#inner-btn']);
+    expect(res.sideEffects).toHaveLength(0);
+    expect(res.movedAlong).toHaveLength(0);
+    expect(res.unattributedNotChecked.map(u => u.selector)).toEqual(['#wrapper']);
+    expect(res.canShowCleanLine).toBe(false);
+  });
+
+  it('@container flip with Card.css edited and stylesheetRules present lands in Moved along', () => {
     const containerCardEditedWithRules = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: true,
       annotatedSelectors: ['#sidebar'],
+      annotatedName: 'Sidebar',
       editedFiles: ['src/Sidebar.tsx', 'src/Card.css'],
       singleComponentStylesheets: ['src/Card.css'],
       stylesheetRules: {
@@ -853,11 +911,14 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     });
     expect(containerCardEditedWithRules.sideEffects).toHaveLength(0);
     expect(containerCardEditedWithRules.movedAlong.map(m => m.selector)).toEqual(['#flex-card']);
+  });
 
+  it('@container flip with Card.css edited and stylesheetRules missing lands in not checked', () => {
     const containerCardEditedWithoutRules = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: true,
       annotatedSelectors: ['#sidebar'],
+      annotatedName: 'Sidebar',
       editedFiles: ['src/Sidebar.tsx', 'src/Card.css'],
       singleComponentStylesheets: ['src/Card.css'],
       before: [flexSidebar, flexContainerCard],
@@ -873,18 +934,20 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     expect(containerCardEditedWithoutRules.sideEffects).toHaveLength(0);
     expect(containerCardEditedWithoutRules.unattributedNotChecked.map(u => u.selector)).toEqual(['#flex-card']);
     expect(containerCardEditedWithoutRules.canShowCleanLine).toBe(false);
+  });
 
-    // @media flip -> not a Side effect (Moved along when under Asked-for ancestor, not checked when unexplained)
-    const mediaBoxBefore = el({
-      name: 'MediaBox',
-      selector: '#media-box',
-      parentKey: flexSidebar.structuralKey,
-      structuralKey: `${flexSidebar.structuralKey}|MediaBox||src/MediaBox.tsx|0`,
-      sourceFile: 'src/MediaBox.tsx',
-      ownerFiles: ['src/MediaBox.tsx', 'src/App.tsx'],
-      domOrder: 7,
-      declared: { 'padding-top': { value: '12px', rule: { sheetFile: 'src/Media.css', ruleText: '.m { padding-top: 12px; }' } } }
-    });
+  const mediaBoxBefore = el({
+    name: 'MediaBox',
+    selector: '#media-box',
+    parentKey: flexSidebar.structuralKey,
+    structuralKey: `${flexSidebar.structuralKey}|MediaBox||src/MediaBox.tsx|0`,
+    sourceFile: 'src/MediaBox.tsx',
+    ownerFiles: ['src/MediaBox.tsx', 'src/App.tsx'],
+    domOrder: 7,
+    declared: { 'padding-top': { value: '12px', rule: { sheetFile: 'src/Media.css', ruleText: '.m { padding-top: 12px; }' } } }
+  });
+
+  it('@media flip under Asked-for ancestor lands in Moved along', () => {
     const mediaRes = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: true,
@@ -902,11 +965,14 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     });
     expect(mediaRes.sideEffects).toHaveLength(0);
     expect(mediaRes.movedAlong[0]).toMatchObject({ selector: '#media-box', reason: 'Changed because Sidebar changed.' });
+  });
 
+  it('unexplained @media flip lands in not checked', () => {
     const mediaUnexplained = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: true,
       annotatedSelectors: ['#heading'],
+      annotatedName: 'Heading',
       editedFiles: ['src/Page.tsx', 'src/Media.css'],
       singleComponentStylesheets: ['src/Media.css'],
       stylesheetRules: {
@@ -927,12 +993,14 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     expect(mediaUnexplained.sideEffects).toHaveLength(0);
     expect(mediaUnexplained.unattributedNotChecked.map(u => u.selector)).toEqual(['#media-box']);
     expect(mediaUnexplained.canShowCleanLine).toBe(false);
+  });
 
-    // Script class switch: explained by flex/grid container -> Moved along; unexplained -> not checked
+  it('ResizeObserver script class switch explained by flex/grid container lands in Moved along', () => {
     const roExplained = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: true,
       annotatedSelectors: ['#sidebar'],
+      annotatedName: 'Sidebar',
       editedFiles: ['src/Sidebar.tsx'],
       before: [flexSidebar, { ...flexContainerCard, liveId: 'fc', declared: {}, classes: ['wide'] }],
       after: [
@@ -942,11 +1010,14 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     });
     expect(roExplained.sideEffects).toHaveLength(0);
     expect(roExplained.movedAlong[0]).toMatchObject({ selector: '#flex-card', reason: 'Resized because Sidebar changed.' });
+  });
 
+  it('unexplained ResizeObserver script class switch lands in not checked', () => {
     const roUnexplained = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: true,
       annotatedSelectors: ['#heading'],
+      annotatedName: 'Heading',
       editedFiles: ['src/Page.tsx'],
       before: [heading, { ...section, liveId: 'sec', classes: ['wide'] }],
       after: [
@@ -958,8 +1029,9 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     expect(roUnexplained.movedAlong).toHaveLength(0);
     expect(roUnexplained.unattributedNotChecked.map(u => u.selector)).toEqual(['#section']);
     expect(roUnexplained.canShowCleanLine).toBe(false);
+  });
 
-    // Untraced colour change on an unrelated element after an Asked-for element -> not checked, never clean
+  it('untraced colour change on an unrelated element after an Asked-for element lands in not checked', () => {
     const footerUnrelated = el({
       name: 'Footer',
       selector: '#footer',
@@ -972,6 +1044,7 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
       supportedDevServer: true,
       hooksInstalled: true,
       annotatedSelectors: ['#heading'],
+      annotatedName: 'Heading',
       editedFiles: ['src/Page.tsx'],
       before: [heading, footerUnrelated],
       after: [
@@ -985,8 +1058,18 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     expect(untracedAfterAsked.unattributedNotChecked.map(u => u.selector)).toEqual(['#footer']);
     expect(untracedAfterAsked.canShowCleanLine).toBe(false);
   });
+});
 
-  it('emits exact approved not-checked and coverage wording and never returns the clean line on not-checked or external edits', () => {
+describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)', () => {
+  const extItem = el({
+    name: 'Banner',
+    selector: '#banner',
+    sourceFile: 'src/Banner.tsx',
+    ownerFiles: ['src/Banner.tsx'],
+    styles: { color: 'rgb(0, 0, 0)' }
+  });
+
+  it('returns approved message for unsupported dev server', () => {
     const unsupported = classifyBlinkCollateral({
       supportedDevServer: false,
       hooksInstalled: true,
@@ -997,7 +1080,9 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     expect(unsupported.status).toBe('not-checked');
     expect(unsupported.summaryLine).toBe('Changes not checked: side effects work with Vite apps for now.');
     expect(unsupported.canShowCleanLine).toBe(false);
+  });
 
+  it('returns approved message when baseline is lost on reload', () => {
     const reloaded = classifyBlinkCollateral({
       supportedDevServer: true,
       baselineLostOnReload: true,
@@ -1009,7 +1094,9 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     expect(reloaded.status).toBe('not-checked');
     expect(reloaded.summaryLine).toBe('Changes not checked: the page reloaded.');
     expect(reloaded.canShowCleanLine).toBe(false);
+  });
 
+  it('returns approved message on guard error', () => {
     const guardErr = classifyBlinkCollateral({
       supportedDevServer: true,
       guardError: true,
@@ -1021,7 +1108,9 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     expect(guardErr.status).toBe('not-checked');
     expect(guardErr.summaryLine).toBe("Changes not checked: Luci couldn't check your project's files.");
     expect(guardErr.canShowCleanLine).toBe(false);
+  });
 
+  it('returns approved lead and hint when edit-tracking hooks are missing', () => {
     const hooksMissing = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: false,
@@ -1033,15 +1122,9 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     expect(hooksMissing.summaryLine).toBe("Luci can't see which files your agent edited, so it didn't check for changes you didn't ask for.");
     expect(hooksMissing.statusDetail).toBe('Edit tracking works with Claude Code, Codex and Antigravity. Run luci init to turn it on.');
     expect(hooksMissing.canShowCleanLine).toBe(false);
+  });
 
-    // No edit tracking with an annotation still returns Changes not checked (never clean line)
-    const extItem = el({
-      name: 'Banner',
-      selector: '#banner',
-      sourceFile: 'src/Banner.tsx',
-      ownerFiles: ['src/Banner.tsx'],
-      styles: { color: 'rgb(0, 0, 0)' }
-    });
+  it('still returns Changes not checked when hooks are missing and an annotation is present', () => {
     const hooksMissingWithAnnotation = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: false,
@@ -1055,7 +1138,26 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     expect(hooksMissingWithAnnotation.summaryLine).toBe("Luci can't see which files your agent edited, so it didn't check for changes you didn't ask for.");
     expect(hooksMissingWithAnnotation.statusDetail).toBe('Edit tracking works with Claude Code, Codex and Antigravity. Run luci init to turn it on.');
     expect(hooksMissingWithAnnotation.canShowCleanLine).toBe(false);
+  });
 
+  it('no edit tracking wins over the shared-file check even when a shared file is in the outside-edit list', () => {
+    const hooksMissingWithSharedExternal = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: false,
+      annotatedSelectors: ['#banner'],
+      annotatedName: 'Banner',
+      editedFiles: [],
+      externalEditedFiles: ['src/tokens.css'],
+      before: [extItem],
+      after: [{ ...extItem, styles: { color: 'rgb(220, 38, 38)' } }]
+    });
+    expect(hooksMissingWithSharedExternal.status).toBe('not-checked');
+    expect(hooksMissingWithSharedExternal.summaryLine).toBe("Luci can't see which files your agent edited, so it didn't check for changes you didn't ask for.");
+    expect(hooksMissingWithSharedExternal.statusDetail).toBe('Edit tracking works with Claude Code, Codex and Antigravity. Run luci init to turn it on.');
+    expect(hooksMissingWithSharedExternal.canShowCleanLine).toBe(false);
+  });
+
+  it('returns approved message when agent edit list is missing', () => {
     const missingList = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: true,
@@ -1067,7 +1169,9 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     expect(missingList.status).toBe('not-checked');
     expect(missingList.summaryLine).toBe("Changes not checked: Luci didn't get your agent's edit list.");
     expect(missingList.canShowCleanLine).toBe(false);
+  });
 
+  it('returns approved message when a shared file is edited', () => {
     const sharedEdited = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: true,
@@ -1078,8 +1182,9 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     expect(sharedEdited.status).toBe('not-checked');
     expect(sharedEdited.summaryLine).toBe('Changes not checked: a shared file was edited (src/tokens.css)');
     expect(sharedEdited.canShowCleanLine).toBe(false);
+  });
 
-    // Shared file + missing edit list -> shared-file message wins
+  it('shared file edited wins over missing edit list', () => {
     const sharedPlusMissingList = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: true,
@@ -1091,7 +1196,9 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     expect(sharedPlusMissingList.status).toBe('not-checked');
     expect(sharedPlusMissingList.summaryLine).toBe('Changes not checked: a shared file was edited (src/tokens.css)');
     expect(sharedPlusMissingList.canShowCleanLine).toBe(false);
+  });
 
+  it('external edit with visible change returns singular outside-agent message and coverage line', () => {
     const externalEdit = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: true,
@@ -1105,8 +1212,9 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     expect(externalEdit.canShowCleanLine).toBe(false);
     expect(externalEdit.externalNotChecked[0]?.message).toBe('1 change not checked. src/Banner.tsx was changed outside your agent.');
     expect(externalEdit.coverageLine).toBe('Checked 100 of 140 elements (the rest are below the fold).');
+  });
 
-    // Don't emit a group with a count of 0
+  it('external edit with nothing changed on the page returns no-change without emitting a zero-count group or clean line', () => {
     const zeroExternalGroup = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: true,
@@ -1115,11 +1223,13 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
       before: [extItem],
       after: [extItem]
     });
-    expect(zeroExternalGroup.status).toBe('not-checked');
+    expect(zeroExternalGroup.status).toBe('no-change');
+    expect(zeroExternalGroup.summaryLine).toBe('No visible change on this page.');
     expect(zeroExternalGroup.externalNotChecked).toEqual([]);
     expect(zeroExternalGroup.canShowCleanLine).toBe(false);
+  });
 
-    // Missing annotated element requires annotatedName (never falls back to "element")
+  it('missing annotated element uses required annotatedName and requires annotatedName in the type', () => {
     const missingAnnotated = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: true,
@@ -1130,15 +1240,20 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
       after: [extItem]
     });
     expect(missingAnnotated.summaryLine).toBe("Can't find Buy button on this page.");
-    expect(() => classifyBlinkCollateral({
+
+    // @ts-expect-error annotatedName is required whenever annotatedSelectors is provided
+    const missingNameInput: Parameters<typeof classifyBlinkCollateral>[0] = {
       supportedDevServer: true,
       hooksInstalled: true,
       annotatedSelectors: ['#gone'],
       editedFiles: ['src/Banner.tsx'],
       before: [extItem],
       after: [extItem]
-    })).toThrow();
+    };
+    expect(missingNameInput.annotatedSelectors).toEqual(['#gone']);
+  });
 
+  it('returns No visible change on this page when nothing changed', () => {
     const noChange = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: true,
