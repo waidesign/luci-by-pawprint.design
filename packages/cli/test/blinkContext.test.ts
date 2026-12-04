@@ -290,18 +290,18 @@ describe('edit-record reader, piece lifecycle, and Windows rename retries (v0.9 
     }
   });
 
-  it('real two-writer race: spawning blink-hook.mjs concurrently while reader trims loses no record', async () => {
+  it('real two-writer race: reader keeps trimming in a loop while blink-hook.mjs processes write and loses no record', async () => {
     const dir = await makeViteProject();
     writeBlinkShim(dir);
     const shim = path.join(dir, BLINK_SHIM_REL);
     const activePath = path.join(dir, '.luci', 'local', EDITED_FILES_FILE);
-    const now = Date.now();
-    const seedCount = 10;
+    const startMs = Date.now();
+    const seedCount = 6;
     writeJsonl(
       activePath,
       Array.from({ length: seedCount }, (_, i) => ({
         file: `src/Seed${i}.tsx`,
-        serverAt: now - 1_000 + i,
+        serverAt: startMs - 1_000 + i,
         agent: 'claude',
         tool: 'Edit'
       }))
@@ -323,16 +323,35 @@ describe('edit-record reader, piece lifecycle, and Windows rename retries (v0.9 
         }));
       });
 
-    const writerNames = ['Race0.tsx', 'Race1.tsx', 'Race2.tsx', 'Race3.tsx'];
-    const [trimRes, ...codes] = await Promise.all([
-      readBlinkEditRecords(dir, now - 5_000, { now: () => now, trimLineThreshold: 5 }),
-      ...writerNames.map(spawnHook)
-    ]);
-    expect(codes).toEqual([0, 0, 0, 0]);
-    expect(trimRes.ok).toBe(true);
-    if (trimRes.ok) expect(trimRes.trimmedToPiece).toBe(true);
+    const writerNames = Array.from({ length: 12 }, (_, i) => `Race${i}.tsx`);
+    let allWritersDone = false;
+    const writersPromise = Promise.all(writerNames.map(spawnHook)).then(codes => {
+      allWritersDone = true;
+      return codes;
+    });
 
-    const afterRes = await readBlinkEditRecords(dir, now - 5_000, { now: () => now, trimLineThreshold: 100 });
+    let trimCount = 0;
+    let loopReads = 0;
+    while (!allWritersDone) {
+      const loopRes = await readBlinkEditRecords(dir, startMs - 5_000, {
+        trimLineThreshold: 2,
+        maxMemoryRecords: 100
+      });
+      expect(loopRes.ok).toBe(true);
+      if (loopRes.ok && loopRes.trimmedToPiece) trimCount += 1;
+      loopReads += 1;
+      await new Promise(resolve => setTimeout(resolve, 2));
+    }
+
+    const codes = await writersPromise;
+    expect(codes).toEqual(writerNames.map(() => 0));
+    expect(loopReads).toBeGreaterThanOrEqual(1);
+    expect(trimCount).toBeGreaterThanOrEqual(1);
+
+    const afterRes = await readBlinkEditRecords(dir, startMs - 5_000, {
+      trimLineThreshold: 100,
+      maxMemoryRecords: 100
+    });
     expect(afterRes.ok).toBe(true);
     if (afterRes.ok) {
       const files = new Set(afterRes.records.map(r => r.file));
@@ -403,7 +422,7 @@ describe('Vite human-edit guard, path matching, and /blink/* bridge endpoints (v
     expect(toProjectRelativeBlinkPath('E:\\blink-app', '/@fs/e:/blink-app/src/Card.css?direct')).toBe('src/Card.css');
     expect(toProjectRelativeBlinkPath('e:\\blink-app', 'E:\\other-app\\src\\Card.tsx')).toBeNull();
 
-    // Path traversal & encoded traversal & outside /@fs/ & ignored dirs (case-insensitive)
+    // Path traversal & encoded traversal & outside /@fs/ & Windows short names / streams / trailing dots-spaces & ignored dirs
     for (const root of ['e:\\blink-app', '/srv/blink-app']) {
       expect(toProjectRelativeBlinkPath(root, 'src/../../x')).toBeNull();
       expect(toProjectRelativeBlinkPath(root, '/src/..%2f..%2fx')).toBeNull();
@@ -412,11 +431,23 @@ describe('Vite human-edit guard, path matching, and /blink/* bridge endpoints (v
       expect(toProjectRelativeBlinkPath(root, '.luci/local/edited-files.jsonl')).toBeNull();
       expect(toProjectRelativeBlinkPath(root, '.LUCI/hooks/blink-hook.mjs')).toBeNull();
       expect(toProjectRelativeBlinkPath(root, 'src/Node_Modules/pkg/a.ts')).toBeNull();
+      expect(toProjectRelativeBlinkPath(root, 'LUCI~1/secret.md')).toBeNull();
+      expect(toProjectRelativeBlinkPath(root, 'NODE_M~1/pkg/a.ts')).toBeNull();
+      expect(toProjectRelativeBlinkPath(root, '.luci::$INDEX_ALLOCATION/secret.md')).toBeNull();
+      expect(toProjectRelativeBlinkPath(root, 'http://localhost:5173/.luci%3A%3A%24INDEX_ALLOCATION/secret.md')).toBeNull();
+      expect(toProjectRelativeBlinkPath(root, '.luci./secret.md')).toBeNull();
+      expect(toProjectRelativeBlinkPath(root, '.luci /secret.md')).toBeNull();
+      expect(toProjectRelativeBlinkPath(root, 'node_modules./pkg/a.ts')).toBeNull();
+      expect(toProjectRelativeBlinkPath(root, 'src/Card.tsx:Zone.Identifier')).toBeNull();
     }
     expect(toProjectRelativeBlinkPath('e:\\blink-app', '/@fs/E:/outside/secret.ts')).toBeNull();
+    expect(toProjectRelativeBlinkPath('e:\\blink-app', '/@fs/E:/blink-app/LUCI~1/secret.md')).toBeNull();
 
-    // statFn spy proves POST /blink/context never stats outside the project (even with malicious inputs or JSONL records)
-    const dir = await makeViteProject();
+    // statFn spy proves POST /blink/context never stats outside the project or under .luci/ / node_modules/
+    const dir = await makeViteProject({
+      '.luci/secret.md': 'secret\n',
+      'node_modules/pkg/a.ts': 'export const a = 1;\n'
+    });
     installAgentHooks(dir, ['claude'], { kinds: ['blink'] });
     const fixedBaseline = 1_700_000_000_000;
     for (const rel of ['package.json', 'vite.config.ts', 'index.html', 'src/main.tsx', 'src/index.css', 'src/Card.tsx', 'src/Card.css']) {
@@ -425,6 +456,8 @@ describe('Vite human-edit guard, path matching, and /blink/* bridge endpoints (v
     writeJsonl(path.join(dir, '.luci', 'local', EDITED_FILES_FILE), [
       { file: 'src/../../outside.ts', serverAt: fixedBaseline + 100, agent: 'claude', tool: 'Edit' },
       { file: '.LUCI/brain.json', serverAt: fixedBaseline + 100, agent: 'claude', tool: 'Edit' },
+      { file: 'LUCI~1/secret.md', serverAt: fixedBaseline + 100, agent: 'claude', tool: 'Edit' },
+      { file: '.luci::$INDEX_ALLOCATION/secret.md', serverAt: fixedBaseline + 100, agent: 'claude', tool: 'Edit' },
       { file: 'src/Card.tsx', serverAt: fixedBaseline + 200, agent: 'claude', tool: 'Edit' }
     ]);
 
@@ -437,30 +470,114 @@ describe('Vite human-edit guard, path matching, and /blink/* bridge endpoints (v
     const bridge = await startBridge({ projectDir: dir, port: 0, blinkOptions: { now: () => fixedBaseline, statFn: spyStat } });
     try {
       const outsideFs = path.join(path.dirname(dir), 'outside-secret.ts').replace(/\\/g, '/');
+      const maliciousInputs = [
+        'src/../../x',
+        '/src/..%2f..%2fx',
+        `/@fs/${outsideFs}`,
+        '.LUCI/secret.ts',
+        'Node_Modules/x.css',
+        'LUCI~1/secret.md',
+        '.luci::$INDEX_ALLOCATION/secret.md',
+        'NODE_M~1/pkg/a.ts',
+        '.luci./secret.md',
+        '.luci /secret.md'
+      ];
+      const resolvedRoot = fs.realpathSync(dir).toLowerCase();
+
+      // One request per input proves none of these bypass the guard or reach statFn
+      for (const badInput of maliciousInputs) {
+        stattedPaths.length = 0;
+        const res = await fetch(`${bridge.url}/blink/context`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', [BRIDGE_HEADER]: '1' },
+          body: JSON.stringify({
+            tabId: 'tab-sec',
+            baselineAt: fixedBaseline,
+            oldestTabBaselineAt: fixedBaseline,
+            hmrUrls: [badInput],
+            loadedStylesheets: [badInput, '/src/Card.css'],
+            ownerFiles: [badInput, '/src/Card.tsx']
+          })
+        });
+        expect(res.status).toBe(200);
+        const body = blinkContextPostResponseSchema.parse(await res.json());
+        expect(body.editedFiles).toEqual(['src/Card.tsx']);
+        expect(body.guardError).toBe(false);
+
+        expect(stattedPaths.length).toBeGreaterThan(0);
+        for (const p of stattedPaths) {
+          const resolved = fs.realpathSync(p).toLowerCase();
+          expect(resolved.startsWith(resolvedRoot + path.sep)).toBe(true);
+          expect(resolved).not.toContain(`${path.sep}.luci${path.sep}`);
+          expect(resolved).not.toContain(`${path.sep}node_modules${path.sep}`);
+          expect(p).not.toContain('~');
+          expect(p).not.toContain('$INDEX_ALLOCATION');
+        }
+      }
+    } finally {
+      await bridge.close();
+    }
+  });
+
+  it('skips junctions/symlinks pointing outside the project during both import scan and POST /blink/context', async () => {
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'luci-blink-outside-'));
+    temps.push(outsideDir);
+    const outsideTs = path.join(outsideDir, 'outside.ts');
+    const outsideCss = path.join(outsideDir, 'outside.css');
+    fs.writeFileSync(outsideTs, 'export const secret = 1;\n', 'utf8');
+    fs.writeFileSync(outsideCss, '.outside { color: red; }\n', 'utf8');
+
+    const dir = await makeViteProject({
+      'src/Card.tsx': "import './Card.css';\nimport './out-link/outside.css';\nexport function Card() { return null; }\n",
+      'src/main.tsx': "import './index.css';\nimport './out-link/outside.css';\nimport './Card';\n"
+    });
+    installAgentHooks(dir, ['claude'], { kinds: ['blink'] });
+    const linkPath = path.join(dir, 'src', 'out-link');
+    fs.symlinkSync(outsideDir, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+
+    const fixedBaseline = 1_700_000_000_000;
+    for (const rel of ['package.json', 'vite.config.ts', 'index.html', 'src/main.tsx', 'src/index.css', 'src/Card.tsx', 'src/Card.css']) {
+      setMtime(path.join(dir, rel), fixedBaseline - 5000);
+    }
+    // Outside files are newer than baseline, so if they were stat'ed they would also appear in externalEditedFiles
+    setMtime(outsideTs, fixedBaseline + 1000);
+    setMtime(outsideCss, fixedBaseline + 1000);
+
+    const stattedPaths: string[] = [];
+    const spyStat = (fullPath: string) => {
+      stattedPaths.push(fullPath);
+      return fs.statSync(fullPath);
+    };
+
+    const bridge = await startBridge({ projectDir: dir, port: 0, blinkOptions: { now: () => fixedBaseline, statFn: spyStat } });
+    try {
       const res = await fetch(`${bridge.url}/blink/context`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', [BRIDGE_HEADER]: '1' },
         body: JSON.stringify({
-          tabId: 'tab-sec',
+          tabId: 'tab-junction',
           baselineAt: fixedBaseline,
           oldestTabBaselineAt: fixedBaseline,
-          hmrUrls: ['src/../../x', '/src/..%2f..%2fx', `/@fs/${outsideFs}`, '.LUCI/secret.ts', 'Node_Modules/x.css'],
-          loadedStylesheets: ['/src/..%2f..%2fevil.css', '/src/Card.css'],
-          ownerFiles: ['src/../../owner.tsx', '/src/Card.tsx']
+          hmrUrls: ['/src/out-link/outside.ts'],
+          loadedStylesheets: ['/src/out-link/outside.css', '/src/Card.css'],
+          ownerFiles: ['/src/out-link/outside.ts', '/src/Card.tsx']
         })
       });
       expect(res.status).toBe(200);
       const body = blinkContextPostResponseSchema.parse(await res.json());
-      expect(body.editedFiles).toEqual(['src/Card.tsx']);
       expect(body.guardError).toBe(false);
+      expect(body.externalEditedFiles).toEqual([]);
+      expect(body.sharedFileEdited).toBeNull();
+      expect(body.singleComponentStylesheets).toEqual(['src/Card.css']);
 
-      const resolvedRoot = path.resolve(dir).toLowerCase();
+      const outsideReal = fs.realpathSync(outsideDir).toLowerCase();
+      const projectReal = fs.realpathSync(dir).toLowerCase();
       expect(stattedPaths.length).toBeGreaterThan(0);
       for (const p of stattedPaths) {
-        const resolved = path.resolve(p).toLowerCase();
-        expect(resolved.startsWith(resolvedRoot + path.sep)).toBe(true);
-        expect(resolved).not.toContain(`${path.sep}.luci${path.sep}`);
-        expect(resolved).not.toContain(`${path.sep}node_modules${path.sep}`);
+        const real = fs.realpathSync(p).toLowerCase();
+        expect(real.startsWith(projectReal + path.sep)).toBe(true);
+        expect(real.startsWith(outsideReal)).toBe(false);
+        expect(p.toLowerCase()).not.toContain('out-link');
       }
     } finally {
       await bridge.close();
@@ -491,6 +608,21 @@ describe('Vite human-edit guard, path matching, and /blink/* bridge endpoints (v
     );
     expect(errRes.guardError).toBe(true);
 
+    // Stat failure on a file the scan doesn't visit (owner, HMR, or loaded-stylesheet file) also gives guardError: true
+    for (const unvisitedReq of [
+      { hmrUrls: [], loadedStylesheets: [], ownerFiles: ['/src/UnvisitedOwner.tsx'] },
+      { hmrUrls: ['http://localhost:5173/src/UnvisitedHmr.tsx'], loadedStylesheets: [], ownerFiles: [] },
+      { hmrUrls: [], loadedStylesheets: ['/src/UnvisitedSheet.css'], ownerFiles: [] }
+    ]) {
+      const unvisitedErrRes = await evaluateBlinkContext(dir, {
+        tabId: 't1',
+        baselineAt,
+        oldestTabBaselineAt: baselineAt,
+        ...unvisitedReq
+      });
+      expect(unvisitedErrRes.guardError).toBe(true);
+    }
+
     // Both an HMR file and an owner file with newer mtimeMs and no edit record land in externalEditedFiles
     setMtime(path.join(dir, 'src/HmrComp.tsx'), now - 1000);
     setMtime(path.join(dir, 'src/Card.tsx'), now - 1000);
@@ -506,10 +638,10 @@ describe('Vite human-edit guard, path matching, and /blink/* bridge endpoints (v
     expect(extRes.externalEditedFiles.sort()).toEqual(['src/Card.tsx', 'src/HmrComp.tsx']);
   });
 
-  it('files in ignored folders (case-insensitive) do not count toward the 600-file limit', async () => {
+  it('files in ignored folders (lowercase node_modules > 600 and case-insensitive .LUCI) do not count toward the 600-file limit', async () => {
     const extra: Record<string, string> = {};
-    for (let i = 0; i < 310; i++) extra[`Node_Modules/pkg/f${i}.js`] = `export const n${i} = ${i};\n`;
-    for (let i = 0; i < 310; i++) extra[`.LUCI/scratch/s${i}.txt`] = `x${i}\n`;
+    for (let i = 0; i < 610; i++) extra[`node_modules/pkg/f${i}.js`] = `export const n${i} = ${i};\n`;
+    for (let i = 0; i < 100; i++) extra[`.LUCI/scratch/s${i}.txt`] = `x${i}\n`;
     const dir = await makeViteProject(extra);
     installAgentHooks(dir, ['claude'], { kinds: ['blink'] });
     const baselineAt = Date.now() - 2000;
@@ -842,6 +974,24 @@ describe('Vite human-edit guard, path matching, and /blink/* bridge endpoints (v
       expect(okSummary.status).toBe(200);
       const savedRaw = fs.readFileSync(path.join(dir, '.luci', 'local', BLINK_SUMMARY_FILE), 'utf8');
       expect(blinkSummarySchema.parse(JSON.parse(savedRaw))).toEqual(summaryPayload);
+
+      // Nullable summaryLine (no summary line) is accepted by /blink/summary and blink.json, while empty string is rejected
+      const emptyLineRes = await fetch(`${bridge.url}/blink/summary`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', [BRIDGE_HEADER]: '1' },
+        body: JSON.stringify({ ...summaryPayload, status: 'not-checked', summaryLine: '' })
+      });
+      expect(emptyLineRes.status).toBe(400);
+
+      const nullLinePayload = { ...summaryPayload, status: 'not-checked' as const, summaryLine: null };
+      const nullLineRes = await fetch(`${bridge.url}/blink/summary`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', [BRIDGE_HEADER]: '1' },
+        body: JSON.stringify(nullLinePayload)
+      });
+      expect(nullLineRes.status).toBe(200);
+      const savedNullRaw = fs.readFileSync(path.join(dir, '.luci', 'local', BLINK_SUMMARY_FILE), 'utf8');
+      expect(blinkSummarySchema.parse(JSON.parse(savedNullRaw))).toEqual(nullLinePayload);
     } finally {
       await bridge.close();
     }

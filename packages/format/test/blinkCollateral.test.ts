@@ -1273,7 +1273,7 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     expect(res.movedAlong.map(i => i.name)).toEqual(['Footer']);
     expect(res.sideEffects).toEqual([]);
     expect(res.externalNotChecked).toEqual([]);
-    expect(res.summaryLine).toBe('');
+    expect(res.summaryLine).toBeNull();
     expect(res.summaryLine).not.toBe('Only the changes you asked for.');
     expect(res.summaryLine).not.toBe("Changes not checked: Luci couldn't check your project's files.");
     expect(res.canShowCleanLine).toBe(false);

@@ -387,7 +387,7 @@ export interface BlinkExternalNotCheckedGroup {
 
 export interface BlinkClassificationResult {
   status: 'clean' | 'side-effects' | 'not-checked' | 'no-change' | 'missing-annotated';
-  summaryLine: string;
+  summaryLine: string | null;
   statusDetail?: string;
   coverageLine?: string;
   changesNotChecked: boolean;
@@ -1192,7 +1192,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
 
   const annotatedMissing = hasAnnotation && directAnnotatedAfter.size === 0;
   let status: BlinkClassificationResult['status'];
-  let summaryLine: string;
+  let summaryLine: string | null;
 
   if (sideEffects.length > 0) {
     status = 'side-effects';
@@ -1208,7 +1208,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     summaryLine = BLINK_TEXT.noVisibleChange;
   } else if (!canShowCleanLine) {
     status = 'not-checked';
-    summaryLine = '';
+    summaryLine = null;
   } else {
     status = 'clean';
     summaryLine = BLINK_TEXT.cleanSummary;
@@ -1283,7 +1283,7 @@ export const blinkSummarySchema = z.object({
   updatedAt: z.string().min(1).max(100),
   pageUrl: z.string().min(1).max(2000),
   status: z.enum(BLINK_SUMMARY_STATUSES),
-  summaryLine: z.string().max(500),
+  summaryLine: z.string().min(1).max(500).nullable(),
   counts: z.object({
     askedFor: z.number().int().nonnegative(),
     movedAlong: z.number().int().nonnegative(),

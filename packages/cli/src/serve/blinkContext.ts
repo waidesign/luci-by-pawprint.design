@@ -129,20 +129,20 @@ export function toProjectRelativeBlinkPath(projectDir: string, raw: string): str
     if (!isWinRoot && /^[A-Za-z]:[\\/]/.test(fsTarget)) return null;
     const rel = resolveBlinkHookFile(projectDir, fsTarget);
     if (!rel || hasDotDotSegment(rel)) return null;
-    return isIgnoredRelPath(rel) ? null : rel;
+    return isUnsafeOrIgnoredRelPath(rel) ? null : rel;
   }
 
   // Absolute filesystem path (Windows drive or POSIX root when matching projectDir)
   if (/^[A-Za-z]:[\\/]/.test(candidate)) {
     const rel = resolveBlinkHookFile(projectDir, candidate);
     if (!rel || hasDotDotSegment(rel)) return null;
-    return isIgnoredRelPath(rel) ? null : rel;
+    return isUnsafeOrIgnoredRelPath(rel) ? null : rel;
   }
   if (candidate.startsWith('/') && path.isAbsolute(projectDir) && !isWinRoot) {
     const rel = resolveBlinkHookFile(projectDir, candidate);
     if (rel) {
       if (hasDotDotSegment(rel)) return null;
-      return isIgnoredRelPath(rel) ? null : rel;
+      return isUnsafeOrIgnoredRelPath(rel) ? null : rel;
     }
   }
 
@@ -150,12 +150,71 @@ export function toProjectRelativeBlinkPath(projectDir: string, raw: string): str
   if (!norm || hasDotDotSegment(norm)) return null;
   const resolved = resolveBlinkHookFile(projectDir, norm);
   if (!resolved || hasDotDotSegment(resolved)) return null;
-  return isIgnoredRelPath(resolved) ? null : resolved;
+  return isUnsafeOrIgnoredRelPath(resolved) ? null : resolved;
 }
 
-function isIgnoredRelPath(rel: string): boolean {
+function isUnsafeOrIgnoredRelPath(rel: string): boolean {
   const parts = rel.split('/');
-  return parts.some(p => BLINK_SCAN_IGNORE_DIRS.has(p.toLowerCase()));
+  return parts.some(p => {
+    if (!p || p.includes(':') || /~\d+/.test(p) || p.endsWith('.') || p.endsWith(' ')) {
+      return true;
+    }
+    return BLINK_SCAN_IGNORE_DIRS.has(p.toLowerCase());
+  });
+}
+
+function isCanonicalPathInsideProject(
+  projectReal: string,
+  candidateReal: string,
+  allowEqual = false
+): boolean {
+  const isWin = process.platform === 'win32' || /^[A-Za-z]:[\\/]/.test(projectReal);
+  const pMod = isWin ? path.win32 : path.posix;
+  const normRoot = pMod.resolve(projectReal);
+  const normCandidate = pMod.resolve(candidateReal);
+  const cmpRoot = isWin ? normRoot.toLowerCase() : normRoot;
+  const cmpCandidate = isWin ? normCandidate.toLowerCase() : normCandidate;
+  const rel = pMod.relative(cmpRoot, cmpCandidate);
+  if (!rel || rel === '.') return allowEqual;
+  if (rel === '..' || rel.startsWith(`..${pMod.sep}`) || pMod.isAbsolute(rel)) {
+    return false;
+  }
+  const slashRel = rel.split(pMod.sep).join('/');
+  return !isUnsafeOrIgnoredRelPath(slashRel);
+}
+
+/**
+ * True when `fullPath` (or its deepest existing ancestor when missing) resolves via `fs.realpathSync`
+ * inside `projectReal` and outside ignored directories. Broken symlinks and links pointing outside return false.
+ */
+function isInsideProjectReal(projectReal: string, fullPath: string): boolean {
+  try {
+    const real = fs.realpathSync(fullPath);
+    return isCanonicalPathInsideProject(projectReal, real, false);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+      return true;
+    }
+    try {
+      if (fs.lstatSync(fullPath).isSymbolicLink()) return false;
+    } catch {
+      // Missing target (not a broken symlink); fall through to ancestor check
+    }
+    let cur = path.dirname(fullPath);
+    while (true) {
+      try {
+        const ancReal = fs.realpathSync(cur);
+        return isCanonicalPathInsideProject(projectReal, ancReal, true);
+      } catch (ancErr) {
+        const ancCode = (ancErr as NodeJS.ErrnoException).code;
+        if (ancCode !== 'ENOENT' && ancCode !== 'ENOTDIR') return true;
+        const parent = path.dirname(cur);
+        if (parent === cur) return false;
+        cur = parent;
+      }
+    }
+  }
 }
 
 function parseJsonlRecords(content: string, projectDir: string): BlinkEditRecord[] {
@@ -321,17 +380,17 @@ interface ProjectScanResult {
   singleComponentStylesheets: Set<string>;
 }
 
-function readHtmlEntryScripts(projectDir: string): Set<string> {
+function readHtmlEntryScripts(projectDir: string, projectReal: string): Set<string> {
   const out = new Set<string>();
   const htmlPath = path.join(projectDir, 'index.html');
-  if (!fs.existsSync(htmlPath)) return out;
+  if (!fs.existsSync(htmlPath) || !isInsideProjectReal(projectReal, htmlPath)) return out;
   try {
     const html = fs.readFileSync(htmlPath, 'utf8');
     for (const m of html.matchAll(/<script\b[^>]*\bsrc\s*=\s*['"]([^'"]+)['"]/gi)) {
       const src = m[1];
       if (!src) continue;
       const rel = toProjectRelativeBlinkPath(projectDir, src);
-      if (rel) out.add(rel);
+      if (rel && isInsideProjectReal(projectReal, path.join(projectDir, rel))) out.add(rel);
     }
   } catch {
     // Ignore unreadable index.html
@@ -348,12 +407,13 @@ function isEntryScriptFile(rel: string, htmlEntries: ReadonlySet<string>): boole
 
 function scanProjectForBlinkGuard(
   projectDir: string,
+  projectReal: string,
   maxScanFiles: number,
   statFn: (fullPath: string) => fs.Stats
 ): ProjectScanResult {
   const sharedCandidates = new Set<string>();
   const stylesheetImporters = new Map<string, Set<string>>();
-  const htmlEntries = readHtmlEntryScripts(projectDir);
+  const htmlEntries = readHtmlEntryScripts(projectDir, projectReal);
   let scanned = 0;
 
   const walk = (dir: string): boolean => {
@@ -367,15 +427,17 @@ function scanProjectForBlinkGuard(
       if (BLINK_SCAN_IGNORE_DIRS.has(entry.name.toLowerCase())) continue;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
+        if (!isInsideProjectReal(projectReal, full)) continue;
         if (!walk(full)) return false;
         continue;
       }
       if (!entry.isFile()) continue;
+      if (!isInsideProjectReal(projectReal, full)) continue;
       scanned += 1;
       if (scanned > maxScanFiles) return false;
 
       const rel = normalizeProjectPath(path.relative(projectDir, full));
-      if (!rel) continue;
+      if (!rel || isUnsafeOrIgnoredRelPath(rel)) continue;
 
       try {
         statFn(full);
@@ -395,7 +457,8 @@ function scanProjectForBlinkGuard(
             if (!spec || !spec.startsWith('.')) continue;
             const resolvedCss = path.resolve(dir, spec);
             const relCss = resolveBlinkHookFile(projectDir, resolvedCss);
-            if (!relCss || isIgnoredRelPath(relCss)) continue;
+            if (!relCss || isUnsafeOrIgnoredRelPath(relCss)) continue;
+            if (!isInsideProjectReal(projectReal, resolvedCss)) continue;
             const importers = stylesheetImporters.get(relCss) ?? new Set<string>();
             importers.add(rel);
             stylesheetImporters.set(relCss, importers);
@@ -474,14 +537,34 @@ export async function evaluateBlinkContext(
     };
   }
 
+  let projectReal: string;
+  try {
+    projectReal = fs.realpathSync(projectDir);
+  } catch {
+    return {
+      editedFiles: [],
+      externalEditedFiles: [],
+      sharedFileEdited: null,
+      singleComponentStylesheets: [],
+      noRecords: false,
+      guardError: true,
+      editTrackingActive
+    };
+  }
+
+  const filterRealInside = (files: string[]): string[] =>
+    files.filter(rel => isInsideProjectReal(projectReal, path.join(projectDir, rel)));
+
   const thresholdMs = req.baselineAt - GUARD_MARGIN_MS;
   const cycleRecords = readerRes.records.filter(r => r.serverAt >= thresholdMs);
-  const editedFiles = [...new Set(cycleRecords.map(r => normalizeProjectPath(r.file)).filter(Boolean))];
+  const editedFiles = filterRealInside(
+    [...new Set(cycleRecords.map(r => normalizeProjectPath(r.file)).filter(Boolean))]
+  );
   const editedSet = new Set(editedFiles);
 
   const statFn = options.statFn ?? fs.statSync;
   const maxScanFiles = options.maxScanFiles ?? MAX_SCAN_FILES;
-  const scan = scanProjectForBlinkGuard(projectDir, maxScanFiles, statFn);
+  const scan = scanProjectForBlinkGuard(projectDir, projectReal, maxScanFiles, statFn);
   if (scan.guardError) {
     return {
       editedFiles,
@@ -494,9 +577,15 @@ export async function evaluateBlinkContext(
     };
   }
 
-  const hmrFiles = [...new Set(req.hmrUrls.map(u => toProjectRelativeBlinkPath(projectDir, u)).filter((f): f is string => Boolean(f)))];
-  const stylesheetFiles = [...new Set(req.loadedStylesheets.map(u => toProjectRelativeBlinkPath(projectDir, u)).filter((f): f is string => Boolean(f)))];
-  const ownerFiles = [...new Set(req.ownerFiles.map(u => toProjectRelativeBlinkPath(projectDir, u)).filter((f): f is string => Boolean(f)))];
+  const hmrFiles = filterRealInside(
+    [...new Set(req.hmrUrls.map(u => toProjectRelativeBlinkPath(projectDir, u)).filter((f): f is string => Boolean(f)))]
+  );
+  const stylesheetFiles = filterRealInside(
+    [...new Set(req.loadedStylesheets.map(u => toProjectRelativeBlinkPath(projectDir, u)).filter((f): f is string => Boolean(f)))]
+  );
+  const ownerFiles = filterRealInside(
+    [...new Set(req.ownerFiles.map(u => toProjectRelativeBlinkPath(projectDir, u)).filter((f): f is string => Boolean(f)))]
+  );
   const ownerSet = new Set(ownerFiles);
 
   const sharedCandidates = new Set<string>(scan.sharedCandidates);
@@ -516,6 +605,7 @@ export async function evaluateBlinkContext(
   const diskChanged = new Set<string>();
   for (const rel of filesToStat) {
     const full = path.join(projectDir, rel);
+    if (!isInsideProjectReal(projectReal, full)) continue;
     let st: fs.Stats;
     try {
       st = statFn(full);
