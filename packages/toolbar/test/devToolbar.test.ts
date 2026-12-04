@@ -13,7 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
-import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
+import type { Browser, BrowserContext, Page } from 'playwright';
 import { FeedbackStore, initProject } from '@luci-dev/brain';
 import { SkillRegistry } from '@luci-dev/skills';
 import { refsIn } from '@luci-dev/format/feedback';
@@ -21,7 +21,7 @@ import { LUCI_VERSION } from '@luci-dev/ui';
 import { handleTool } from '../../mcp/src/index.js';
 import { startBridge, type Bridge } from '../../cli/src/serve/bridge.js';
 import { serveApp, type AppServer } from '../../feedback/test/app.js';
-import { captureBundle } from '../../capture/test/browser.js';
+import { captureBundle, launch } from '../../capture/test/browser.js';
 import { waitForLuciServer } from './helpers.js';
 
 /** A project that lives for the whole file (the cli helper's projects are removed after each test). */
@@ -40,7 +40,7 @@ let bundle: string;
 beforeAll(async () => {
   const entry = fileURLToPath(new URL('../src/script.ts', import.meta.url));
   const built = build({ entryPoints: [entry], bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, logLevel: 'silent' });
-  [browser, app, bundle] = await Promise.all([chromium.launch(), serveApp(), built.then(r => r.outputFiles[0]!.text)]);
+  [browser, app, bundle] = await Promise.all([launch(), serveApp(), built.then(r => r.outputFiles[0]!.text)]);
 }, 60_000);
 afterAll(async () => {
   await browser?.close();

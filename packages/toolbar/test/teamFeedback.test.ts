@@ -14,10 +14,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { chromium, type Browser } from 'playwright';
+import type { Browser } from 'playwright';
 import { DesignStore, FeedbackStore, initProject } from '../../brain/src/index.js';
 import { startBridge, type Bridge } from '../../cli/src/serve/bridge.js';
 import { serveApp, type AppServer } from '../../feedback/test/app.js';
+import { launch } from '../../capture/test/browser.js';
 import { formatTeamReview, type TeamReview } from '@luci-dev/format/feedback';
 
 const BUNDLE = fileURLToPath(new URL('../dist/luci-toolbar.js', import.meta.url));
@@ -66,7 +67,7 @@ describe('Team Feedback Builder E2E on Vite-style React app', { timeout: 60_000 
     execFileSync('git', ['commit', '-m', 'init'], { cwd: projectDir, stdio: 'ignore' });
 
     [browser, app, bridge] = await Promise.all([
-      chromium.launch(),
+      launch(),
       serveApp(),
       startBridge({ projectDir, port: 0, toolbarScript: () => fs.readFileSync(BUNDLE, 'utf8') })
     ]);

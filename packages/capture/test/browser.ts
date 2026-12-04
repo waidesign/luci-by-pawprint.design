@@ -38,8 +38,22 @@ export async function captureBundle(): Promise<string> {
   return result.outputFiles[0]!.text;
 }
 
-export async function launch(): Promise<Browser> {
+export async function launch(options: { local?: boolean } = {}): Promise<Browser> {
   try {
+    let endpoints: string[] | undefined;
+    if (!options.local) {
+      try {
+        const { inject } = await import('vitest');
+        endpoints = inject('luciBrowserEndpoints' as keyof import('vitest').ProvidedContext) as string[] | undefined;
+      } catch {
+        endpoints = undefined;
+      }
+    }
+    if (endpoints && endpoints.length > 0) {
+      const workerId = Math.max(1, Number(process.env['VITEST_WORKER_ID'] || '1'));
+      const endpoint = endpoints[(workerId - 1) % endpoints.length]!;
+      return await chromium.connect(endpoint);
+    }
     return await chromium.launch();
   } catch (err) {
     throw new Error(`Chromium for Playwright is not installed. Run: pnpm exec playwright install chromium\n${err instanceof Error ? err.message : String(err)}`);

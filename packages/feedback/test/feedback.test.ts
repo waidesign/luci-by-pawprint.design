@@ -7,13 +7,14 @@
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build, transform } from 'esbuild';
-import { chromium, type Browser, type Page } from 'playwright';
+import type { Browser, Page } from 'playwright';
 import { FeedbackStore, initProject } from '../../brain/src/index.js';
 import { SkillRegistry } from '../../skills/src/index.js';
 import { browserBackend, bridgeBackend, decodeMappings, frameworkDetails, originalPosition, projectPath, stackFrames, type CodeFrame, type NewItem } from '../src/index.js';
 import { startBridge } from '../../cli/src/serve/bridge.js';
 import { serveApp, serveSvelteApp, serveVueApp, type AppServer } from './app.js';
 import { tempProject } from '../../cli/test/helpers.js';
+import { launch } from '../../capture/test/browser.js';
 
 describe('stacks, paths and source maps (pure)', () => {
   it('reads Chrome and Firefox stack frames', () => {
@@ -196,7 +197,7 @@ describe('feedback targets on real React 19, Vue 3 and Svelte 5 apps (FR23, FR24
   beforeAll(async () => {
     const entry = fileURLToPath(new URL('../src/index.ts', import.meta.url));
     const built = build({ entryPoints: [entry], bundle: true, format: 'iife', globalName: 'LuciFeedback', platform: 'browser', target: 'chrome120', write: false, logLevel: 'silent' });
-    [browser, app, vueApp, svelteApp, bundle] = await Promise.all([chromium.launch(), serveApp(), serveVueApp(), serveSvelteApp(), built.then(r => r.outputFiles[0]!.text)]);
+    [browser, app, vueApp, svelteApp, bundle] = await Promise.all([launch(), serveApp(), serveVueApp(), serveSvelteApp(), built.then(r => r.outputFiles[0]!.text)]);
   }, 60_000);
   afterAll(async () => {
     await browser?.close();

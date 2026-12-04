@@ -14,7 +14,7 @@ describe('section scope (v0.2)', () => {
   let server: Awaited<ReturnType<typeof serveSites>>;
   let bundle: string;
   beforeAll(async () => {
-    [browser, server, bundle] = await Promise.all([launch(), serveSites(), captureBundle()]);
+    [browser, server, bundle] = await Promise.all([launch({ local: true }), serveSites(), captureBundle()]);
   }, 60_000);
   afterAll(async () => {
     await browser?.close();

@@ -2,9 +2,10 @@
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
-import { chromium, type Browser } from 'playwright';
+import type { Browser } from 'playwright';
 import { stalenessNotice } from '../src/ui/builder.js';
 import type { TeamReview } from '@luci-dev/format/feedback';
+import { launch } from '../../capture/test/browser.js';
 
 describe('Team Feedback anchor matching and staleness (pure + browser)', { timeout: 60_000 }, () => {
   let browser: Browser;
@@ -13,7 +14,7 @@ describe('Team Feedback anchor matching and staleness (pure + browser)', { timeo
   beforeAll(async () => {
     const entry = fileURLToPath(new URL('../src/index.ts', import.meta.url));
     const built = build({ entryPoints: [entry], bundle: true, format: 'iife', globalName: 'LuciFeedback', platform: 'browser', target: 'chrome120', write: false, logLevel: 'silent' });
-    [browser, bundle] = await Promise.all([chromium.launch(), built.then(r => r.outputFiles[0]!.text)]);
+    [browser, bundle] = await Promise.all([launch(), built.then(r => r.outputFiles[0]!.text)]);
   }, 60_000);
 
   afterAll(async () => {

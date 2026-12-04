@@ -11,13 +11,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
-import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
+import type { Browser, BrowserContext, Page } from 'playwright';
 import { FeedbackStore, initProject } from '@luci-dev/brain';
 import { SkillRegistry } from '@luci-dev/skills';
 import { refsIn } from '@luci-dev/format/feedback';
 import { handleTool } from '../../mcp/src/index.js';
 import { startBridge, type Bridge } from '../../cli/src/serve/bridge.js';
-import { serveSites } from '../../capture/test/browser.js';
+import { launch, serveSites } from '../../capture/test/browser.js';
 import { THREE_DIFFERENCES } from '../../capture/test/checkFixture.js';
 
 let browser: Browser;
@@ -31,7 +31,7 @@ const mcp = async (name: string, args: Record<string, unknown> = {}) => (await h
 beforeAll(async () => {
   const entry = fileURLToPath(new URL('../src/script.ts', import.meta.url));
   const built = build({ entryPoints: [entry], bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, logLevel: 'silent' });
-  [browser, site, bundle] = await Promise.all([chromium.launch(), serveSites(), built.then(r => r.outputFiles[0]!.text)]);
+  [browser, site, bundle] = await Promise.all([launch(), serveSites(), built.then(r => r.outputFiles[0]!.text)]);
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'luci-check-project-'));
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'shop' }), 'utf8');
   await initProject(dir, { registry });

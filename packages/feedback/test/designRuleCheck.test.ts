@@ -2,8 +2,9 @@
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
-import { chromium, type Browser } from 'playwright';
+import type { Browser } from 'playwright';
 import { detectNoteTopics, parseBaselineFiles } from '../src/designRuleCheck.js';
+import { launch } from '../../capture/test/browser.js';
 
 const BUTTON_CAPTURE = `---
 name: primary-button
@@ -74,7 +75,7 @@ describe('Team Feedback design-rule check (component captures + baseline tokens)
   beforeAll(async () => {
     const entry = fileURLToPath(new URL('../src/index.ts', import.meta.url));
     const built = build({ entryPoints: [entry], bundle: true, format: 'iife', globalName: 'LuciFeedback', platform: 'browser', target: 'chrome120', write: false, logLevel: 'silent' });
-    [browser, bundle] = await Promise.all([chromium.launch(), built.then(r => r.outputFiles[0]!.text)]);
+    [browser, bundle] = await Promise.all([launch(), built.then(r => r.outputFiles[0]!.text)]);
   }, 60_000);
 
   afterAll(async () => {

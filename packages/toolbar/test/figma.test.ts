@@ -5,12 +5,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
-import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
+import type { Browser, BrowserContext, Page } from 'playwright';
 import { DesignStore, FigmaStore, SpecStore, initProject } from '@luci-dev/brain';
 import type { FigmaImportPayload } from '@luci-dev/format/figma';
 import { SkillRegistry } from '@luci-dev/skills';
 import { startBridge, type Bridge } from '../../cli/src/serve/bridge.js';
 import { serveApp, type AppServer } from '../../feedback/test/app.js';
+import { launch } from '../../capture/test/browser.js';
 import { waitForLuciServer } from './helpers.js';
 
 const FILE_KEY = 'SampleFileKey12345678901';
@@ -44,7 +45,7 @@ const bridges: Bridge[] = [];
 beforeAll(async () => {
   const entry = fileURLToPath(new URL('../src/script.ts', import.meta.url));
   const built = build({ entryPoints: [entry], bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, logLevel: 'silent' });
-  [browser, app, bundle] = await Promise.all([chromium.launch(), serveApp(), built.then(r => r.outputFiles[0]!.text)]);
+  [browser, app, bundle] = await Promise.all([launch(), serveApp(), built.then(r => r.outputFiles[0]!.text)]);
 }, 60_000);
 
 afterAll(async () => {

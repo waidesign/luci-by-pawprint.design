@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
 import { chromium, type Browser } from 'playwright';
+import { launch } from '../../capture/test/browser.js';
 import { FigmaStore, SpecStore, initProject } from '@luci-dev/brain';
 import type { FigmaImportPayload } from '@luci-dev/format/figma';
 import { SkillRegistry } from '@luci-dev/skills';
@@ -364,7 +365,7 @@ beforeAll(async () => {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const channel = process.env.LUCI_TEST_CHANNEL?.trim();
-  [browser, bundle] = await Promise.all([chromium.launch(channel ? { channel } : {}), built.then(r => r.outputFiles[0]!.text)]);
+  [browser, bundle] = await Promise.all([channel ? chromium.launch({ channel }) : launch(), built.then(r => r.outputFiles[0]!.text)]);
 }, 60_000);
 
 afterAll(async () => {

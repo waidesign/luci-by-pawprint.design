@@ -7,8 +7,9 @@
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
-import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
+import type { Browser, BrowserContext, Page } from 'playwright';
 import { serveApp, type AppServer } from '../../feedback/test/app.js';
+import { launch } from '../../capture/test/browser.js';
 
 let browser: Browser;
 let app: AppServer;
@@ -16,7 +17,7 @@ let bundle: string;
 beforeAll(async () => {
   const entry = fileURLToPath(new URL('../src/script.ts', import.meta.url));
   const built = build({ entryPoints: [entry], bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, logLevel: 'silent' });
-  [browser, app, bundle] = await Promise.all([chromium.launch(), serveApp(), built.then(r => r.outputFiles[0]!.text)]);
+  [browser, app, bundle] = await Promise.all([launch(), serveApp(), built.then(r => r.outputFiles[0]!.text)]);
 }, 60_000);
 afterAll(async () => {
   await browser?.close();

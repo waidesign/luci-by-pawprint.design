@@ -11,12 +11,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { build, transform } from 'esbuild';
-import { chromium } from 'playwright';
 import { initProject } from '@luci-dev/brain';
 import { run } from '../src/run.js';
 import type { CliContext } from '../src/context.js';
 import { startBridge } from '../src/serve/bridge.js';
 import { addToolbar, agentFixPrompt, detectWrapperFolder, findAllToolbarTargets, findToolbarTarget, loaderLines, removeToolbar, toolbarInstalledIn } from '../src/toolbarSetup.js';
+import { launch } from '../../capture/test/browser.js';
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
@@ -356,7 +356,7 @@ describe('"Luci isn\'t running" loader badge in Chrome (Vite and Next.js)', { ti
     const entry = fileURLToPath(new URL('../../toolbar/src/script.ts', import.meta.url));
     const built = await build({ entryPoints: [entry], bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, logLevel: 'silent' });
     const toolbarBundle = built.outputFiles[0]!.text;
-    const browser = await chromium.launch();
+    const browser = await launch();
 
     try {
       for (const kind of ['vite', 'nextjs'] as const) {

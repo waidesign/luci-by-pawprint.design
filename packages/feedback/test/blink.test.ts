@@ -4,8 +4,9 @@ import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
-import { chromium, type Browser, type Page } from 'playwright';
+import type { Browser, Page } from 'playwright';
 import { baselineFromItem, diffSnapshots, expandBoxShorthand, isOffscreen, type BlinkSnapshot } from '../src/ui/blink.js';
+import { launch } from '../../capture/test/browser.js';
 
 function snap(overrides: Partial<BlinkSnapshot> = {}): BlinkSnapshot {
   return {
@@ -183,7 +184,7 @@ describe('After-Edit Blink in Chrome (v0.7)', { timeout: 60_000 }, () => {
     await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()));
     const port = (server.address() as AddressInfo).port;
     origin = `http://127.0.0.1:${port}`;
-    browser = await chromium.launch();
+    browser = await launch();
   }, 60_000);
 
   afterAll(async () => {
