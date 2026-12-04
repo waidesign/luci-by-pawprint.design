@@ -1,0 +1,10 @@
+{
+  "session_id": "0938bb2f-6be4-49ba-aaa2-5cd0faa03c58",
+  "transcript_path": "<TRANSCRIPT_PATH>",
+  "cwd": "<PROJECT_ROOT>",
+  "scratchpad_dir": "<SCRATCHPAD_DIR>",
+  "prompt_id": "cc98717b-f386-4e40-9bc8-b36bf1e3d60e",
+  "hook_event_name": "FileChanged",
+  "file_path": "<PROJECT_ROOT>\\bash-target.txt",
+  "event": "change"
+}

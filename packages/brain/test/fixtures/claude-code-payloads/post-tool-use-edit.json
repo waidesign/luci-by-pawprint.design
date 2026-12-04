@@ -1,0 +1,43 @@
+{
+  "session_id": "6e1ec01a-032a-4f65-ac21-93f6961b6aaa",
+  "transcript_path": "<TRANSCRIPT_PATH>",
+  "cwd": "<PROJECT_ROOT>",
+  "scratchpad_dir": "<SCRATCHPAD_DIR>",
+  "prompt_id": "48bb1b5d-258a-4409-89bf-b105f3524297",
+  "permission_mode": "auto",
+  "effort": {
+    "level": "high"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Edit",
+  "tool_input": {
+    "file_path": "<PROJECT_ROOT>\\src\\Button.tsx",
+    "old_string": "<button className=\"btn\">Save</button>",
+    "new_string": "<button className=\"btn\">Save changes</button>",
+    "replace_all": false
+  },
+  "tool_response": {
+    "filePath": "<PROJECT_ROOT>\\src\\Button.tsx",
+    "oldString": "<button className=\"btn\">Save</button>",
+    "newString": "<button className=\"btn\">Save changes</button>",
+    "originalFile": "export function Button() {\n  return <button className=\"btn\">Save</button>;\n}\n",
+    "structuredPatch": [
+      {
+        "oldStart": 1,
+        "oldLines": 3,
+        "newStart": 1,
+        "newLines": 3,
+        "lines": [
+          " export function Button() {",
+          "-  return <button className=\"btn\">Save</button>;",
+          "+  return <button className=\"btn\">Save changes</button>;",
+          " }"
+        ]
+      }
+    ],
+    "userModified": false,
+    "replaceAll": false
+  },
+  "tool_use_id": "toolu_01G3G7LeJRbWx1nmSxkVXtmM",
+  "duration_ms": 70
+}

@@ -1,0 +1,10 @@
+{
+  "session_id": "6e1ec01a-032a-4f65-ac21-93f6961b6aaa",
+  "transcript_path": "<TRANSCRIPT_PATH>",
+  "cwd": "<PROJECT_ROOT>",
+  "scratchpad_dir": "<SCRATCHPAD_DIR>",
+  "prompt_id": "d2751c0f-557d-4d72-ae25-2f2bb7deba4d",
+  "hook_event_name": "FileChanged",
+  "file_path": "<PROJECT_ROOT>\\notes.ipynb",
+  "event": "change"
+}

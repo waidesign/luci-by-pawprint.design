@@ -1,0 +1,28 @@
+{
+  "session_id": "0938bb2f-6be4-49ba-aaa2-5cd0faa03c58",
+  "transcript_path": "<TRANSCRIPT_PATH>",
+  "cwd": "<PROJECT_ROOT>",
+  "scratchpad_dir": "<SCRATCHPAD_DIR>",
+  "prompt_id": "cc98717b-f386-4e40-9bc8-b36bf1e3d60e",
+  "permission_mode": "auto",
+  "effort": {
+    "level": "high"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Read",
+  "tool_input": {
+    "file_path": "<PROJECT_ROOT>\\bash-target.txt"
+  },
+  "tool_response": {
+    "type": "text",
+    "file": {
+      "filePath": "<PROJECT_ROOT>\\bash-target.txt",
+      "content": "line 1\nline 2\n",
+      "numLines": 3,
+      "startLine": 1,
+      "totalLines": 3
+    }
+  },
+  "tool_use_id": "toolu_0182fHTXpG5gjFHi6DBqX5L9",
+  "duration_ms": 53
+}

@@ -1,0 +1,25 @@
+{
+  "session_id": "0938bb2f-6be4-49ba-aaa2-5cd0faa03c58",
+  "transcript_path": "<TRANSCRIPT_PATH>",
+  "cwd": "<PROJECT_ROOT>",
+  "scratchpad_dir": "<SCRATCHPAD_DIR>",
+  "prompt_id": "cc98717b-f386-4e40-9bc8-b36bf1e3d60e",
+  "permission_mode": "auto",
+  "effort": {
+    "level": "high"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "PowerShell",
+  "tool_input": {
+    "command": "Add-Content -Path \"<PROJECT_ROOT>\\bash-target.txt\" -Value \"line 3\" -Encoding utf8; Get-Content \"<PROJECT_ROOT>\\bash-target.txt\"",
+    "description": "Append \"line 3\" to bash-target.txt and show the result"
+  },
+  "tool_response": {
+    "stdout": "line 1\r\nline 2\r\nline 3",
+    "stderr": "",
+    "interrupted": false,
+    "isImage": false
+  },
+  "tool_use_id": "toolu_01VLhU1Tt5NKfJgZZWb7jNgq",
+  "duration_ms": 326
+}
