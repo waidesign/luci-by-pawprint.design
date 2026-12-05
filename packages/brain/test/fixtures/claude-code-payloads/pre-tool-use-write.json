@@ -1,0 +1,18 @@
+{
+  "session_id": "<SESSION_ID>",
+  "transcript_path": "<TRANSCRIPT_PATH>",
+  "cwd": "<PROJECT_ROOT>",
+  "scratchpad_dir": "<SCRATCHPAD_DIR>",
+  "prompt_id": "bd45de79-6235-4af0-8e00-0cea14ed2cca",
+  "permission_mode": "acceptEdits",
+  "effort": {
+    "level": "high"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Write",
+  "tool_input": {
+    "file_path": "<PROJECT_ROOT>\\src\\Card.tsx",
+    "content": "import type { ReactNode } from \"react\";\n\nexport function Card({ title, children }: { title: string; children?: ReactNode }) {\n  return (\n    <div className=\"card\">\n      <h2>{title}</h2>\n      {children}\n    </div>\n  );\n}\n"
+  },
+  "tool_use_id": "toolu_01RybrBWs7m1HE9ain3ZEAPW"
+}

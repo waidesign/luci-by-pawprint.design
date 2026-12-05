@@ -1,0 +1,16 @@
+{
+  "session_id": "<SESSION_ID>",
+  "transcript_path": "<TRANSCRIPT_PATH>",
+  "cwd": "<PROJECT_ROOT>",
+  "scratchpad_dir": "<SCRATCHPAD_DIR>",
+  "prompt_id": "7c829783-56c3-43eb-9a24-d05d7a3ed033",
+  "permission_mode": "acceptEdits",
+  "effort": {
+    "level": "high"
+  },
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "last_assistant_message": "I changed the button label in `src/Button.tsx` from \"Save\" to \"Save changes\". I made no other changes.",
+  "background_tasks": [],
+  "session_crons": []
+}

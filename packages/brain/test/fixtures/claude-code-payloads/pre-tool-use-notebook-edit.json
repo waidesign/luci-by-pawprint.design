@@ -1,0 +1,21 @@
+{
+  "session_id": "<SESSION_ID>",
+  "transcript_path": "<TRANSCRIPT_PATH>",
+  "cwd": "<PROJECT_ROOT>",
+  "scratchpad_dir": "<SCRATCHPAD_DIR>",
+  "prompt_id": "bd45de79-6235-4af0-8e00-0cea14ed2cca",
+  "permission_mode": "acceptEdits",
+  "effort": {
+    "level": "high"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "NotebookEdit",
+  "tool_input": {
+    "notebook_path": "<PROJECT_ROOT>\\notes.ipynb",
+    "cell_id": "cell-1",
+    "new_source": "## Notes\n\nAdded a small `Card` component in `src/Card.tsx`.",
+    "cell_type": "markdown",
+    "edit_mode": "insert"
+  },
+  "tool_use_id": "toolu_01S86xBSaS4fB8KMGDKvKe7q"
+}

@@ -1,0 +1,20 @@
+{
+  "session_id": "<SESSION_ID>",
+  "transcript_path": "<TRANSCRIPT_PATH>",
+  "cwd": "<PROJECT_ROOT>",
+  "scratchpad_dir": "<SCRATCHPAD_DIR>",
+  "prompt_id": "4d8f00e2-6cf4-4722-87ff-c38890efdf18",
+  "permission_mode": "default",
+  "effort": {
+    "level": "high"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Edit",
+  "tool_input": {
+    "file_path": "<PROJECT_ROOT>\\src\\Button.tsx",
+    "old_string": ">Save</button>",
+    "new_string": ">Keep</button>",
+    "replace_all": false
+  },
+  "tool_use_id": "toolu_01R1TWZ8vX2LNqbAbVLZT2R9"
+}
