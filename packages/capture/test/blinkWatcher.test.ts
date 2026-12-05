@@ -369,6 +369,11 @@ describe('blinkWatcher pure helpers', () => {
       expect(isViteHmrResourceUrl('https://cdn.example.com/img.png?t=123', 'http://localhost:5173')).toBe(false);
       expect(isUnsupportedHotReloadResourceUrl('http://localhost:3000/_next/static/webpack/123.hot-update.json', 'http://localhost:3000')).toBe(true);
       expect(isUnsupportedHotReloadResourceUrl('http://localhost:3000/_next/static/chunks/main.js', 'http://localhost:3000')).toBe(false);
+      expect(isUnsupportedHotReloadResourceUrl('http://localhost:3000/__webpack_hmr', 'http://localhost:3000')).toBe(true);
+      expect(isUnsupportedHotReloadResourceUrl('http://localhost:3000/__parcel_hmr', 'http://localhost:3000')).toBe(true);
+      // A query on an ordinary file (cache busting, a lazy route) is not a hot reload
+      expect(isUnsupportedHotReloadResourceUrl('http://localhost:3000/main.js?t=1764900000000', 'http://localhost:3000')).toBe(false);
+      expect(isUnsupportedHotReloadResourceUrl('http://localhost:3000/app.css?v=3', 'http://localhost:3000')).toBe(false);
     });
 
     it('normalizes stylesheet IDs and /@fs/ URLs into project-relative paths', () => {

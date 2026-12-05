@@ -378,19 +378,43 @@ function isViteDevStyleElement(el: Element): boolean {
   return el.tagName.toUpperCase() === 'STYLE' && el.hasAttribute('data-vite-dev-id');
 }
 
-function isAnyStylesheetNode(n: Node): boolean {
-  if (!(n instanceof Element)) return false;
-  const tag = n.tagName.toUpperCase();
-  if (tag === 'STYLE') return true;
-  if (tag === 'LINK' && (n.getAttribute('rel') ?? '').toLowerCase().includes('stylesheet')) return true;
-  return false;
+function stylesheetLinkHref(n: Node): string | null {
+  if (!(n instanceof Element) || n.tagName.toUpperCase() !== 'LINK') return null;
+  if (!(n.getAttribute('rel') ?? '').toLowerCase().includes('stylesheet')) return null;
+  return n.getAttribute('href')?.trim() || null;
 }
 
-function isAnyStylesheetMutation(m: MutationRecord): boolean {
-  if (isAnyStylesheetNode(m.target)) return true;
-  if (m.target instanceof Element && m.target.closest('style')) return true;
-  for (const n of m.addedNodes) if (isAnyStylesheetNode(n)) return true;
-  for (const n of m.removedNodes) if (isAnyStylesheetNode(n)) return true;
+/** True when two hrefs name the same stylesheet file with a different query (a hot reload's new copy). */
+function isNewQueryForSamePath(oldHref: string, newHref: string, base: string): boolean {
+  try {
+    const a = new URL(oldHref, base);
+    const b = new URL(newHref, base);
+    return a.origin === b.origin && a.pathname === b.pathname && a.search !== b.search;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * On unsupported stacks: a stylesheet link replaced by one with the same path and a new query,
+ * either by changing its `href` or by removing it once its new copy is in the page. Inserting a
+ * style or a link on its own (a menu, a lazy route) is not a hot reload.
+ */
+function isReplacedStylesheetLink(m: MutationRecord, doc: Document, base: string): boolean {
+  if (m.type === 'attributes') {
+    if (m.attributeName !== 'href' || !m.oldValue) return false;
+    const href = stylesheetLinkHref(m.target);
+    return href !== null && isNewQueryForSamePath(m.oldValue.trim(), href, base);
+  }
+  if (m.type !== 'childList') return false;
+  for (const removed of Array.from(m.removedNodes)) {
+    const oldHref = stylesheetLinkHref(removed);
+    if (!oldHref) continue;
+    for (const link of Array.from(doc.querySelectorAll('link[rel~="stylesheet"][href]'))) {
+      const href = stylesheetLinkHref(link);
+      if (href && isNewQueryForSamePath(oldHref, href, base)) return true;
+    }
+  }
   return false;
 }
 
@@ -488,8 +512,8 @@ export function normalizeBlinkSheetFile(
  */
 const VITE_HMR_TIMESTAMP_RE = /[?&]t=\d+(?:[&#]|$)/;
 const VITE_INTERNAL_URL_RE = /\/(?:@vite|@react-refresh|node_modules\/\.vite\/deps)\//;
-const UNSUPPORTED_HOT_RELOAD_URL_RE =
-  /(?:\.hot-update\.(?:json|js|mjs)(?:[?#]|$)|[?&](?:t|ts|hmr|reload)=\d+(?:[&#]|$)|\.css\?(?:[^#]*&)?(?:v|t|ts|hmr|hash|reload)=|\/__(?:webpack_hmr|parcel_hmr)\b)/i;
+/** Dev-server update requests only (webpack and Parcel); a query on an ordinary file is not one. */
+const UNSUPPORTED_HOT_RELOAD_URL_RE = /(?:\.hot-update\.(?:json|js|mjs)(?:[?#]|$)|\/__(?:webpack_hmr|parcel_hmr)\b)/i;
 
 function isSameOriginOrRelative(url: string, origin?: string): boolean {
   if (!origin || !/^https?:\/\//i.test(url)) return true;
@@ -1311,6 +1335,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   let serverSupported = true;
   let unsupportedInitialized = false;
   let unsupportedEditSeen = false;
+  let unsupportedSincePerf = 0;
   let currentAnnotation: BlinkAnnotationContext | null = null;
   let stopped = false;
   let running = false;
@@ -1945,6 +1970,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   };
 
   const emitUnsupportedState = (editSeen: boolean): BlinkWatcherState => {
+    // The resource observer is buffered, so requests from before this page state don't count.
+    if (!editSeen) unsupportedSincePerf = nowPerf();
     const classification = editSeen
       ? classifyBlinkCollateral({
           supportedDevServer: false,
@@ -1987,7 +2014,11 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         continue;
       }
       if (!serverSupported) {
-        if (unsupportedInitialized && isUnsupportedHotReloadResourceUrl(name, origin)) {
+        if (
+          unsupportedInitialized
+          && (typeof entry.startTime !== 'number' || entry.startTime >= unsupportedSincePerf)
+          && isUnsupportedHotReloadResourceUrl(name, origin)
+        ) {
           sawUnsupportedHotReload = true;
         }
         continue;
@@ -2582,10 +2613,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     if (stopped) return;
     const t = e.target;
     if (t instanceof HTMLLinkElement && (t.rel ?? '').toLowerCase().includes('stylesheet')) {
-      if (!serverSupported) {
-        if (unsupportedInitialized) markUnsupportedHotReload();
-        return;
-      }
+      if (!serverSupported) return;
       const href = t.getAttribute('href')?.trim() ?? '';
       if (href && hasViteHmrTimestamp(href)) {
         observedHmrUrls.add(href);
@@ -2737,7 +2765,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         for (const m of records) {
           if (isLuciOrPeekMutation(m)) continue;
           if (!serverSupported) {
-            if (unsupportedInitialized && isAnyStylesheetMutation(m)) {
+            if (unsupportedInitialized && isReplacedStylesheetLink(m, doc, win.location.href)) {
               markUnsupportedHotReload();
             }
             continue;

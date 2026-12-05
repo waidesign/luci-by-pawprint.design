@@ -1195,6 +1195,73 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
     }
   });
 
+  it('on a non-Vite stack, adds "Changes not checked" only after a hot reload, not for menus, routes or new styles', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    try {
+      await page.goto(`${origin}/`);
+      await page.addScriptTag({ content: bundle });
+      await page.evaluate(async () => {
+        const L = (window as any).LuciCapture;
+        const first = document.createElement('link');
+        first.rel = 'stylesheet';
+        first.href = '/app.css?v=1';
+        first.id = 'app-css';
+        document.head.appendChild(first);
+        (window as any).__watcher = L.startBlinkWatcher({
+          doc: document,
+          debounceMs: 50,
+          bridge: {
+            getBlinkContext: async () => ({
+              supported: false,
+              framework: 'next',
+              buildSystem: 'webpack',
+              editTracking: { active: false, agents: [] },
+              serverBaselineAt: 1000
+            }),
+            postBlinkContext: async () => { throw new Error('no posts on unsupported stacks'); },
+            postBlinkSummary: async () => ({ ok: true })
+          },
+          onUpdate: () => {}
+        });
+        await (window as any).__watcher.run();
+      });
+      const marked = () => page.evaluate(() => (window as any).__watcher.getState().classification?.changesNotChecked ?? false);
+
+      // A client route change, an Emotion menu, a lazy stylesheet and a cache-busted file stay quiet
+      await page.evaluate(async () => {
+        history.pushState({}, '', '/settings');
+        const emotion = document.createElement('style');
+        emotion.setAttribute('data-emotion', 'css');
+        emotion.textContent = '.menu { padding: 8px; }';
+        document.head.appendChild(emotion);
+        const lazy = document.createElement('link');
+        lazy.rel = 'stylesheet';
+        lazy.href = '/lazy.css?v=1';
+        document.head.appendChild(lazy);
+        await new Promise(resolve => lazy.addEventListener('load', resolve, { once: true }));
+        await fetch('/chunk.js?t=1764900000000');
+        lazy.remove();
+        emotion.remove();
+      });
+      await page.waitForTimeout(250);
+      expect(await marked()).toBe(false);
+
+      // The same stylesheet replaced by a copy with a new query is a hot reload
+      await page.evaluate(async () => {
+        const old = document.getElementById('app-css') as HTMLLinkElement;
+        const next = old.cloneNode() as HTMLLinkElement;
+        next.href = '/app.css?v=2';
+        old.after(next);
+        await new Promise(resolve => next.addEventListener('load', resolve, { once: true }));
+        old.remove();
+      });
+      await expect.poll(marked, { timeout: 5_000 }).toBe(true);
+      await page.evaluate(() => (window as any).__watcher.stop());
+    } finally {
+      await page.close();
+    }
+  });
+
   it('expires pending View on spec reveal after 5 seconds so a later re-check cannot open a popover', async () => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     try {
