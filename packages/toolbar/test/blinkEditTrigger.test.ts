@@ -1,0 +1,351 @@
+/// <reference lib="dom" />
+/**
+ * Blink compares when the agent's turn ends: a real Vite dev server with React Fast Refresh, a real
+ * `luci serve` bridge, and the installed hook script fed with payloads captured from Claude Code.
+ * An agent's edit is: the before-edit hook, the file saved, the after-edit hook, then Stop.
+ */
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import net, { type AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { build } from 'esbuild';
+import type { Browser, BrowserContext, Page } from 'playwright';
+import react from '@vitejs/plugin-react';
+import { createServer, type ViteDevServer } from 'vite';
+import { BLINK_SHIM_REL, initProject, installAgentHooks } from '@luci-dev/brain';
+import { SkillRegistry } from '@luci-dev/skills';
+import { type BlinkSummary } from '@luci-dev/format/capture';
+import { startBridge, type Bridge } from '../../cli/src/serve/bridge.js';
+import { launch } from '../../capture/test/browser.js';
+import { waitForLuciServer } from './helpers.js';
+
+const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
+const FIXTURES = path.join(ROOT, 'packages', 'brain', 'test', 'fixtures', 'claude-code-payloads');
+const SESSION = 'blink-session';
+
+const APP_FILES: Record<string, string> = {
+  'package.json': JSON.stringify({
+    name: 'blink-app',
+    type: 'module',
+    dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+    devDependencies: { vite: '8.3.8' }
+  }),
+  'vite.config.js': 'export default {};\n',
+  'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Blink app</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+  'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.jsx';\ncreateRoot(document.getElementById('root')).render(<App />);\n",
+  'src/App.jsx': [
+    "import { lazy, Suspense, useState } from 'react';",
+    "import Badge from './Badge.jsx';",
+    "import Card from './Card.jsx';",
+    "import Clock from './Clock.jsx';",
+    "import Menu from './Menu.jsx';",
+    "const Extra = lazy(() => import('./Extra.jsx'));",
+    'export default function App() {',
+    '  const [extra, setExtra] = useState(false);',
+    '  return (',
+    '    <main>',
+    '      <Badge />',
+    '      <Card />',
+    '      <Menu />',
+    '      <Clock />',
+    '      <button id="more" type="button" onClick={() => setExtra(true)}>More</button>',
+    '      {extra ? <Suspense fallback={null}><Extra /></Suspense> : null}',
+    '    </main>',
+    '  );',
+    '}',
+    ''
+  ].join('\n'),
+  'src/Card.jsx': "import './Card.css';\nexport default function Card() {\n  return <section id=\"card\" className=\"card\"><h2 id=\"card-title\">Plans</h2></section>;\n}\n",
+  'src/Card.css': '.card { padding: 12px; background: rgb(255, 255, 255); }\n',
+  'src/Badge.jsx': 'export default function Badge() {\n  return <p id="badge">New</p>;\n}\n',
+  'src/Menu.jsx': [
+    "import { useState } from 'react';",
+    'export default function Menu() {',
+    '  const [open, setOpen] = useState(false);',
+    '  return (',
+    '    <nav>',
+    '      <button id="menu-button" type="button" onClick={() => setOpen(true)}>Menu</button>',
+    '      {open ? <ul id="menu-list"><li>Account</li></ul> : null}',
+    '    </nav>',
+    '  );',
+    '}',
+    ''
+  ].join('\n'),
+  'src/Clock.jsx': [
+    "import { useEffect, useState } from 'react';",
+    'export default function Clock() {',
+    '  const [ticks, setTicks] = useState(0);',
+    '  useEffect(() => {',
+    "    if (!location.search.includes('clock')) return undefined;",
+    '    const timer = setInterval(() => setTicks(n => n + 1), 400);',
+    '    return () => clearInterval(timer);',
+    '  }, []);',
+    '  return <output id="clock">{ticks}</output>;',
+    '}',
+    ''
+  ].join('\n'),
+  'src/Extra.jsx': "import './Extra.css';\nexport default function Extra() {\n  return <aside id=\"extra\" className=\"extra\">Extra</aside>;\n}\n",
+  'src/Extra.css': '.extra { margin-top: 8px; }\n'
+};
+
+let browser: Browser;
+let bundle: string;
+beforeAll(async () => {
+  const entry = fileURLToPath(new URL('../src/script.ts', import.meta.url));
+  const built = build({ entryPoints: [entry], bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, logLevel: 'silent' });
+  [browser, bundle] = await Promise.all([launch(), built.then(r => r.outputFiles[0]!.text)]);
+}, 60_000);
+afterAll(async () => { await browser?.close(); });
+
+const cleanups: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+async function freePort(): Promise<number> {
+  const server = net.createServer();
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  await new Promise<void>(resolve => server.close(() => resolve()));
+  return port;
+}
+
+interface Compare {
+  editedFiles: string[];
+  externalEditedFiles: string[];
+}
+
+async function openApp(query = '') {
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'luci-blink-vite-')));
+  const cache = fs.mkdtempSync(path.join(os.tmpdir(), 'luci-blink-vite-cache-'));
+  const modules = path.join(dir, 'node_modules');
+  cleanups.push(() => {
+    // The link to the repo's packages goes first, so removing the project can't follow it
+    if (fs.existsSync(modules)) fs.unlinkSync(modules);
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    fs.rmSync(cache, { recursive: true, force: true, maxRetries: 5 });
+  });
+  // Saved well before the page loads, so only later saves count
+  const before = new Date(Date.now() - 60_000);
+  for (const [rel, content] of Object.entries(APP_FILES)) {
+    const file = path.join(dir, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content, 'utf8');
+    fs.utimesSync(file, before, before);
+  }
+  fs.symlinkSync(path.join(ROOT, 'node_modules'), modules, 'junction');
+  await initProject(dir, { registry: new SkillRegistry() });
+  installAgentHooks(dir, ['claude'], { kinds: ['blink'] });
+
+  const vitePort = await freePort();
+  const vite: ViteDevServer = await createServer({
+    root: dir,
+    configFile: false,
+    cacheDir: cache,
+    logLevel: 'silent',
+    plugins: [react()],
+    optimizeDeps: { include: ['react', 'react-dom/client', 'react/jsx-dev-runtime'] },
+    server: { host: '127.0.0.1', port: vitePort, strictPort: true, fs: { allow: [dir, ROOT] } }
+  });
+  await vite.listen();
+  cleanups.push(() => vite.close());
+
+  let bridge: Bridge = await startBridge({ projectDir: dir, port: 0 });
+  cleanups.push(() => bridge.close());
+  await waitForLuciServer(bridge.url);
+
+  const ctx: BrowserContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  cleanups.push(() => ctx.close());
+  await ctx.addInitScript({ content: `window.__LUCI_BRIDGE__ = ${JSON.stringify(bridge.url)};\n${bundle}` });
+  const page: Page = await ctx.newPage();
+  page.setDefaultNavigationTimeout(30_000);
+
+  const compares: Compare[] = [];
+  page.on('response', res => {
+    const req = res.request();
+    if (req.method() !== 'POST' || !res.url().endsWith('/blink/context')) return;
+    if ((req.postDataJSON() as { mode?: string }).mode !== 'compare') return;
+    void res.json().then(body => compares.push(body as Compare)).catch(() => {});
+  });
+
+  const settled = async () => {
+    await page.locator('#card').waitFor({ timeout: 30_000 });
+    await page.waitForFunction(() => Object.keys(sessionStorage).some(k => k.startsWith('luci.blink.rollingBaseline')), null, { timeout: 30_000 });
+    await page.waitForTimeout(1_200);
+  };
+  await page.goto(`http://127.0.0.1:${vitePort}/${query}`);
+  await settled();
+
+  const hook = (fixture: string, phase: string[], change: (payload: Record<string, unknown>) => void) => {
+    const payload = JSON.parse(fs.readFileSync(path.join(FIXTURES, fixture), 'utf8')) as Record<string, unknown>;
+    payload['cwd'] = dir;
+    payload['session_id'] = SESSION;
+    change(payload);
+    const run = spawnSync(process.execPath, [path.join(dir, BLINK_SHIM_REL), '--agent', 'claude', ...phase], {
+      cwd: dir,
+      input: JSON.stringify(payload),
+      encoding: 'utf8',
+      windowsHide: true
+    });
+    expect(run.status).toBe(0);
+  };
+  const toolHook = (fixture: string, phase: string[], rel: string) => hook(fixture, phase, payload => {
+    payload['tool_use_id'] = `toolu_${rel}`;
+    (payload['tool_input'] as Record<string, unknown>)['file_path'] = path.join(dir, rel);
+  });
+
+  const blinkJson = path.join(dir, '.luci', 'local', 'blink.json');
+  return {
+    page,
+    compares,
+    settled,
+    before: (rel: string) => toolHook('pre-tool-use-edit.json', ['--phase', 'pre'], rel),
+    save: (rel: string, from: string, to: string) => {
+      const file = path.join(dir, rel);
+      const text = fs.readFileSync(file, 'utf8');
+      expect(text).toContain(from);
+      fs.writeFileSync(file, text.replace(from, to), 'utf8');
+    },
+    after: (rel: string) => toolHook('post-tool-use-edit.json', [], rel),
+    stop: () => hook('stop.json', ['--phase', 'stop'], () => {}),
+    summary: (): BlinkSummary | null => (fs.existsSync(blinkJson)
+      ? JSON.parse(fs.readFileSync(blinkJson, 'utf8')) as BlinkSummary
+      : null),
+    restartServe: async () => {
+      const port = Number(new URL(bridge.url).port);
+      await bridge.close();
+      bridge = await startBridge({ projectDir: dir, port });
+      await waitForLuciServer(bridge.url);
+    }
+  };
+}
+
+const style = (page: Page, selector: string, prop: string) =>
+  page.evaluate(([s, p]) => getComputedStyle(document.querySelector(s!)!).getPropertyValue(p!), [selector, prop]);
+const text = (page: Page, selector: string) => page.locator(selector).textContent();
+const where = (summary: BlinkSummary) => summary.findings.map(f => JSON.stringify(f)).join('\n');
+
+describe('Blink compares at the end of the agent turn (real Vite and React)', { timeout: 90_000 }, () => {
+  it('compares once for a turn that edits three files, and only after Stop', async () => {
+    const app = await openApp();
+    const edits = ['src/Card.jsx', 'src/Card.css', 'src/Badge.jsx'];
+    for (const rel of edits) app.before(rel);
+    app.save('src/Card.jsx', 'Plans', 'Our plans');
+    app.save('src/Card.css', 'padding: 12px', 'padding: 28px');
+    app.save('src/Badge.jsx', 'New', 'Newest');
+    await expect.poll(() => text(app.page, '#card-title')).toBe('Our plans');
+    await expect.poll(() => style(app.page, '#card', 'padding-top')).toBe('28px');
+    await expect.poll(() => text(app.page, '#badge')).toBe('Newest');
+    for (const rel of edits) app.after(rel);
+    await app.page.waitForTimeout(1_500);
+    expect(app.compares).toHaveLength(0);
+
+    app.stop();
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+    await expect.poll(() => app.summary()?.status ?? null).not.toBeNull();
+    await app.page.waitForTimeout(2_000);
+    expect(app.compares).toHaveLength(1);
+    expect([...app.compares[0]!.editedFiles].sort()).toEqual([...edits].sort());
+    expect(app.compares[0]!.externalEditedFiles).toEqual([]);
+    const summary = app.summary()!;
+    expect(summary.counts.sideEffects).toBe(0);
+    expect(summary.counts.askedFor + summary.counts.movedAlong).toBeGreaterThan(0);
+  });
+
+  it('compares a CSS-only turn and a component-only turn, and stays quiet for a lazy import', async () => {
+    const app = await openApp();
+    app.before('src/Card.css');
+    app.save('src/Card.css', 'padding: 12px', 'padding: 30px');
+    await expect.poll(() => style(app.page, '#card', 'padding-top')).toBe('30px');
+    app.after('src/Card.css');
+    app.stop();
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+
+    await app.page.waitForTimeout(1_200);
+    app.before('src/Badge.jsx');
+    app.save('src/Badge.jsx', 'New', 'Newest');
+    await expect.poll(() => text(app.page, '#badge')).toBe('Newest');
+    app.after('src/Badge.jsx');
+    app.stop();
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(2);
+    await expect.poll(() => app.summary()?.counts.askedFor ?? 0).toBeGreaterThan(0);
+    const kept = app.summary()!;
+    expect(kept.counts.sideEffects).toBe(0);
+
+    await app.page.waitForTimeout(1_200);
+    await app.page.click('#more');
+    await app.page.locator('#extra').waitFor();
+    // Longer than the wait for a record after a change on disk
+    await app.page.waitForTimeout(4_500);
+    expect(app.compares).toHaveLength(2);
+    expect(app.summary()).toEqual(kept);
+  });
+
+  it('reports a file saved outside the agent after waiting for a record, never as clean', async () => {
+    const app = await openApp();
+    app.save('src/Card.css', 'padding: 12px', 'padding: 40px');
+    await expect.poll(() => style(app.page, '#card', 'padding-top')).toBe('40px');
+    await app.page.waitForTimeout(1_000);
+    expect(app.compares).toHaveLength(0);
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+    expect(app.compares[0]!.editedFiles).toEqual([]);
+    expect(app.compares[0]!.externalEditedFiles).toContain('src/Card.css');
+    await expect.poll(() => app.summary()?.status ?? null).toBe('not-checked');
+    expect(app.summary()!.counts.notChecked).toBeGreaterThan(0);
+    expect(where(app.summary()!)).toMatch(/changed outside your agent|a shared file was edited/);
+  });
+
+  it('keeps the earlier result after a declined edit, and compares the next turn', async () => {
+    const app = await openApp();
+    app.before('src/Card.css');
+    app.stop();
+    await app.page.waitForTimeout(3_000);
+    expect(app.summary()).toBeNull();
+
+    const count = app.compares.length;
+    app.before('src/Card.css');
+    app.save('src/Card.css', 'padding: 12px', 'padding: 22px');
+    await expect.poll(() => style(app.page, '#card', 'padding-top')).toBe('22px');
+    app.after('src/Card.css');
+    app.stop();
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(count + 1);
+    await expect.poll(() => app.summary()?.status ?? null).not.toBeNull();
+  });
+
+  it('leaves out a ticking clock, and a menu the person opens during the turn is no side effect', async () => {
+    const app = await openApp('?clock');
+    await app.page.waitForTimeout(2_000);
+    app.before('src/Card.css');
+    await app.page.click('#menu-button');
+    await app.page.locator('#menu-list').waitFor();
+    app.save('src/Card.css', 'padding: 12px', 'padding: 26px');
+    await expect.poll(() => style(app.page, '#card', 'padding-top')).toBe('26px');
+    app.after('src/Card.css');
+    app.stop();
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+    await expect.poll(() => app.summary()?.status ?? null).not.toBeNull();
+    const summary = app.summary()!;
+    expect(summary.counts.sideEffects).toBe(0);
+    expect(where(summary)).not.toContain('clock');
+  });
+
+  it('compares once against the baseline from before the turn after a reload and a luci serve restart', async () => {
+    const app = await openApp();
+    app.before('src/Card.css');
+    app.save('src/Card.css', 'padding: 12px', 'padding: 34px');
+    await expect.poll(() => style(app.page, '#card', 'padding-top')).toBe('34px');
+    await app.page.reload();
+    await app.page.locator('#card').waitFor({ timeout: 30_000 });
+    await app.restartServe();
+    await app.page.waitForTimeout(1_500);
+    expect(app.compares).toHaveLength(0);
+
+    app.after('src/Card.css');
+    app.stop();
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+    await expect.poll(() => app.summary()?.counts.askedFor ?? 0).toBeGreaterThan(0);
+  });
+});
