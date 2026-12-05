@@ -1,56 +1,53 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
+const ROOT_DIR = fileURLToPath(new URL('.', import.meta.url));
 const pkg = (name: string) => fileURLToPath(new URL(`./packages/${name}/src/index.ts`, import.meta.url));
 
-const BROWSER_SUITES = [
-  'packages/capture/test/basket.test.ts',
-  'packages/capture/test/blinkChangesUi.test.ts',
-  'packages/capture/test/cascade.test.ts',
-  'packages/capture/test/check.test.ts',
-  'packages/capture/test/images.test.ts',
-  'packages/capture/test/layout.test.ts',
-  'packages/capture/test/loading.test.ts',
-  'packages/capture/test/merge.test.ts',
-  'packages/capture/test/onSpec.test.ts',
-  'packages/capture/test/regressions.test.ts',
-  'packages/capture/test/responsive.test.ts',
-  'packages/capture/test/section.test.ts',
-  'packages/capture/test/sites.test.ts',
-  'packages/capture/test/states.test.ts',
-  'packages/capture/test/toolbar.test.ts',
-  'packages/toolbar/test/check.test.ts',
-  'packages/toolbar/test/devToolbar.test.ts',
-  'packages/toolbar/test/figma.test.ts',
-  'packages/toolbar/test/figmaMetricsSection.test.ts',
-  'packages/toolbar/test/layout.test.ts',
-  'packages/toolbar/test/mobile.test.ts',
-  'packages/toolbar/test/onSpec.test.ts',
-  'packages/toolbar/test/responsive.test.ts',
-  'packages/toolbar/test/teamFeedback.test.ts',
-  'packages/feedback/test/anchor.test.ts',
-  'packages/feedback/test/blink.test.ts',
-  'packages/feedback/test/designRuleCheck.test.ts',
-  'packages/feedback/test/feedback.test.ts',
-  'packages/cli/test/toolbarSetup.test.ts'
-];
+const BROWSER_HELPER_LAUNCH_RE = /\bimport\s+\{[^}]*\blaunch\b[^}]*\}\s+from\s+['"][^'"]*\/?browser(?:\.js)?['"]/;
+const BROWSER_HELPER_SITES_RE = /\bimport\s+\{[^}]*\bserveSites\b[^}]*\}\s+from\s+['"][^'"]*\/?browser(?:\.js)?['"]/;
+const PROCESS_IMPORT_RE = /\bfrom\s+['"](?:(?:node:)?child_process|@modelcontextprotocol\/sdk\/client\/stdio(?:\.js)?)['"]/;
 
-const PROCESS_SUITES = [
-  'packages/cli/test/doctor.test.ts',
-  'packages/mcp/test/mcp.test.ts',
-  'packages/cli/test/init.test.ts',
-  'packages/cli/test/e2e-init.test.ts',
-  'packages/cli/test/run.test.ts',
-  'packages/cli/test/upgrade.test.ts',
-  'packages/cli/test/capture.test.ts',
-  'packages/cli/test/blinkContext.test.ts',
-  'packages/extension/test/extension.test.ts',
-  'packages/brain/test/agentGate.test.ts',
-  'packages/brain/test/blinkHooks.test.ts',
-  'packages/brain/test/codemap.test.ts',
-  'packages/brain/test/crawl.test.ts',
-  'packages/brain/test/updateChecker.test.ts'
-];
+function discoverTestSuites(): { browserSuites: string[]; processSuites: string[] } {
+  const packagesDir = path.join(ROOT_DIR, 'packages');
+  const browserSuites: string[] = [];
+  const processSuites: string[] = [];
+
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.isFile() && entry.name.endsWith('.test.ts')) {
+        const rel = path.relative(ROOT_DIR, full).replace(/\\/g, '/');
+        const content = fs.readFileSync(full, 'utf8');
+        if (entry.name.endsWith('.browser.test.ts') || BROWSER_HELPER_LAUNCH_RE.test(content)) {
+          browserSuites.push(rel);
+        } else if (
+          entry.name.endsWith('.process.test.ts')
+          || PROCESS_IMPORT_RE.test(content)
+          || BROWSER_HELPER_SITES_RE.test(content)
+        ) {
+          processSuites.push(rel);
+        }
+      }
+    }
+  };
+
+  for (const pkgEntry of fs.readdirSync(packagesDir, { withFileTypes: true })) {
+    if (!pkgEntry.isDirectory()) continue;
+    const testDir = path.join(packagesDir, pkgEntry.name, 'test');
+    if (fs.existsSync(testDir)) walk(testDir);
+  }
+
+  browserSuites.sort();
+  processSuites.sort();
+  return { browserSuites, processSuites };
+}
+
+const { browserSuites: BROWSER_SUITES, processSuites: PROCESS_SUITES } = discoverTestSuites();
 
 const resolveConfig = {
   // Tests run against the TypeScript sources, so no build is needed first

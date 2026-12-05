@@ -440,6 +440,9 @@ export interface DevSettingsPanelProps {
     editTrackingActive?: boolean;
     getEditTrackingActive?: () => boolean | undefined;
     subscribe?: (listener: (editTrackingActive: boolean | undefined) => void) => () => void;
+    supported?: boolean;
+    getSupported?: () => boolean | undefined;
+    subscribeSupported?: (listener: (supported: boolean | undefined) => void) => () => void;
     onChange?: (next: BlinkClientSettings) => void;
   };
   /** Luci CLI update check, release notes, and opt-in auto-update bridge. */
@@ -514,6 +517,9 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
   const [blinkEditTracking, setBlinkEditTracking] = useState<boolean | undefined>(
     () => props.blinkSettings?.getEditTrackingActive?.() ?? props.blinkSettings?.editTrackingActive
   );
+  const [blinkSupported, setBlinkSupported] = useState<boolean | undefined>(
+    () => props.blinkSettings?.getSupported?.() ?? props.blinkSettings?.supported
+  );
   const updateBlinkCfg = (next: BlinkClientSettings) => {
     const normalized: BlinkClientSettings = { sideEffectCheck: next.sideEffectCheck !== false };
     setBlinkCfg(normalized);
@@ -529,10 +535,17 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
   useEffect(() => {
     if (!props.blinkSettings) {
       setBlinkEditTracking(undefined);
+      setBlinkSupported(undefined);
       return;
     }
     setBlinkEditTracking(props.blinkSettings.getEditTrackingActive?.() ?? props.blinkSettings.editTrackingActive);
-    return props.blinkSettings.subscribe?.(setBlinkEditTracking);
+    setBlinkSupported(props.blinkSettings.getSupported?.() ?? props.blinkSettings.supported);
+    const unsubEdit = props.blinkSettings.subscribe?.(setBlinkEditTracking);
+    const unsubSupported = props.blinkSettings.subscribeSupported?.(setBlinkSupported);
+    return () => {
+      unsubEdit?.();
+      unsubSupported?.();
+    };
   }, [props.blinkSettings]);
   useEffect(() => {
     if (!props.onSpecSettings) return;
@@ -802,6 +815,9 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
               </button>
             </div>
             <span class="dim">Watches for changes outside the files your agent edited.</span>
+            {blinkSupported === false && (
+              <span class="dim" data-part="side-effect-unsupported-note">{BLINK_TEXT.unsupportedDevServer}</span>
+            )}
             {blinkEditTracking === false && (
               <span class="dim" data-part="side-effect-edit-tracking-note">{BLINK_TEXT.hooksMissingHint}</span>
             )}

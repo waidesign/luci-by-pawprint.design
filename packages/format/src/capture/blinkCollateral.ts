@@ -708,12 +708,13 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     markup: MarkupSnapshotDiff;
     hasVisibleChange: boolean;
     hasAnyChange: boolean;
+    animatedQuiet: boolean;
   }
 
   const analyzed: AnalyzedPair[] = [];
   for (const pair of matchRes.matched) {
     const { before, after, remounted } = pair;
-    if (before.animatedQuiet || after.animatedQuiet) continue;
+    const animatedQuiet = Boolean(before.animatedQuiet || after.animatedQuiet);
 
     // Declared properties diff (size/position/transform/translate/padding-* + custom properties --*)
     const declaredKeys = new Set([...Object.keys(before.declared), ...Object.keys(after.declared)]);
@@ -792,7 +793,8 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
       resized,
       markup,
       hasVisibleChange,
-      hasAnyChange
+      hasAnyChange,
+      animatedQuiet
     });
   }
 
@@ -819,7 +821,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
 
   if (hasAnnotation) {
     for (const item of analyzed) {
-      if (!item.insideAnnotated) continue;
+      if (!item.insideAnnotated || item.animatedQuiet) continue;
       const src = item.after.sourceFile ? normalizeProjectPath(item.after.sourceFile) : null;
       if (!src || !editedSet.has(src)) continue;
       const sig = ensureMirror(src);
@@ -845,23 +847,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
       : BLINK_TEXT.sharedComponentM1(component);
   };
 
-  // 3. Bucket Asked for and direct Kind (a) / Kind (b) Side effects
-  for (const item of analyzed) {
-    if (!item.hasAnyChange) continue;
-
-    if (item.askedFor) {
-      askedFor.push({
-        name: item.after.name,
-        selector: item.after.selector,
-        sourceFile: item.after.sourceFile ? normalizeProjectPath(item.after.sourceFile) : null,
-        structuralKey: item.after.structuralKey
-      });
-      askedForPairs.push(item);
-      continue;
-    }
-
-    // Check Kind (a): edited stylesheet winning rule for an actually-changed property
-    let kindARule: BlinkRuleMatch | null = null;
+  const findKindARule = (item: AnalyzedPair): BlinkRuleMatch | null => {
     for (const prop of item.declaredChangedProps) {
       const aDecl = item.after.declared[prop];
       const bDecl = item.before.declared[prop];
@@ -871,8 +857,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
         if (editedSet.has(sheet)) {
           const verdict = isRuleAddedOrChanged(aDecl.rule, beforeSheetRules, afterSheetRules);
           if (verdict === 'changed') {
-            kindARule = { ...aDecl.rule, sheetFile: sheet };
-            break;
+            return { ...aDecl.rule, sheetFile: sheet };
           }
           if (verdict === 'unreadable' && !item.unreadableProps.includes(prop)) {
             item.unreadableProps.push(prop);
@@ -885,8 +870,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
         if (editedSet.has(sheet)) {
           const verdict = isRuleRemovedOrChanged(bDecl.rule, beforeSheetRules, afterSheetRules);
           if (verdict === 'changed') {
-            kindARule = { ...bDecl.rule, sheetFile: sheet };
-            break;
+            return { ...bDecl.rule, sheetFile: sheet };
           }
           if (verdict === 'unreadable' && !item.unreadableProps.includes(prop)) {
             item.unreadableProps.push(prop);
@@ -894,6 +878,28 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
         }
       }
     }
+    return null;
+  };
+
+  // 3. Bucket Asked for and direct Kind (a) / Kind (b) Side effects
+  for (const item of analyzed) {
+    if (!item.hasAnyChange) continue;
+
+    if (item.askedFor) {
+      if (!item.animatedQuiet || findKindARule(item)) {
+        askedFor.push({
+          name: item.after.name,
+          selector: item.after.selector,
+          sourceFile: item.after.sourceFile ? normalizeProjectPath(item.after.sourceFile) : null,
+          structuralKey: item.after.structuralKey
+        });
+        askedForPairs.push(item);
+      }
+      continue;
+    }
+
+    // Check Kind (a): edited stylesheet winning rule for an actually-changed property
+    const kindARule = findKindARule(item);
 
     if (kindARule) {
       const paths = normalizeElementPaths(item.after);
@@ -916,11 +922,13 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
       }
 
       if (!reason) {
-        unattributedNotChecked.push({
-          name: item.after.name,
-          selector: item.after.selector,
-          structuralKey: item.after.structuralKey
-        });
+        if (!item.animatedQuiet) {
+          unattributedNotChecked.push({
+            name: item.after.name,
+            selector: item.after.selector,
+            structuralKey: item.after.structuralKey
+          });
+        }
         continue;
       }
 
@@ -936,6 +944,10 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
       };
       sideEffects.push(se);
       sideEffectByKey.set(item.after.structuralKey, se);
+      continue;
+    }
+
+    if (item.animatedQuiet) {
       continue;
     }
 

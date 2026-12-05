@@ -11,7 +11,10 @@ import {
   computeOldestTabBaselineAt,
   detectPageReactViteMarkers,
   evaluateSettleFilter,
+  hasViteHmrTimestamp,
   isEligibleBlinkElement,
+  isUnsupportedHotReloadResourceUrl,
+  isViteHmrResourceUrl,
   normalizeBlinkSheetFile,
   packRollingBaseline,
   selectCappedElements,
@@ -314,7 +317,7 @@ describe('blinkWatcher pure helpers', () => {
       }
     });
 
-    it('collects loaded stylesheets and HMR URLs while skipping Vite client internals', () => {
+    it('collects loaded stylesheets and HMR URLs only for Vite timestamp queries while skipping first-time loads and Vite internals', () => {
       const makeFakeNode = (attrs: Record<string, string>) => ({
         tagName: 'STYLE',
         getAttribute: (k: string) => attrs[k] ?? null,
@@ -338,13 +341,16 @@ describe('blinkWatcher pure helpers', () => {
 
       const urls = collectViteUrls(fakeDoc, {
         sinceTime: 100,
+        origin: 'http://localhost:5173',
         observedHmrUrls: ['/src/Button.css?t=500'],
         performanceEntries: [
           { name: 'http://localhost:5173/src/Old.css?t=50', startTime: 50 },
-          { name: 'http://localhost:5173/@vite/client', startTime: 200 },
+          { name: 'http://localhost:5173/@vite/client?t=200', startTime: 200 },
           { name: 'http://localhost:5173/node_modules/.vite/deps/react.js?v=1', startTime: 220 },
+          { name: 'http://localhost:5173/src/LazyChunk.tsx', startTime: 250 },
+          { name: 'http://localhost:5173/src/Card.css?import', startTime: 270 },
           { name: 'http://localhost:5173/src/Button.tsx?t=300', startTime: 300 },
-          { name: 'http://localhost:5173/src/Card.css?import', startTime: 350 }
+          { name: 'http://localhost:5173/src/Card.css?import&t=400', startTime: 350 }
         ]
       });
 
@@ -352,8 +358,17 @@ describe('blinkWatcher pure helpers', () => {
       expect(urls.hmrUrls).toEqual([
         '/src/Button.css?t=500',
         'http://localhost:5173/src/Button.tsx?t=300',
-        'http://localhost:5173/src/Card.css?import'
+        'http://localhost:5173/src/Card.css?import&t=400'
       ]);
+
+      expect(hasViteHmrTimestamp('/src/Card.tsx?t=1733350000')).toBe(true);
+      expect(hasViteHmrTimestamp('/src/Card.css?import&t=1733350000')).toBe(true);
+      expect(hasViteHmrTimestamp('/src/Card.css?import')).toBe(false);
+      expect(hasViteHmrTimestamp('/src/Lazy.tsx')).toBe(false);
+      expect(isViteHmrResourceUrl('http://localhost:5173/src/Card.tsx?t=123', 'http://localhost:5173')).toBe(true);
+      expect(isViteHmrResourceUrl('https://cdn.example.com/img.png?t=123', 'http://localhost:5173')).toBe(false);
+      expect(isUnsupportedHotReloadResourceUrl('http://localhost:3000/_next/static/webpack/123.hot-update.json', 'http://localhost:3000')).toBe(true);
+      expect(isUnsupportedHotReloadResourceUrl('http://localhost:3000/_next/static/chunks/main.js', 'http://localhost:3000')).toBe(false);
     });
 
     it('normalizes stylesheet IDs and /@fs/ URLs into project-relative paths', () => {
@@ -703,9 +718,23 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     return { doc, win, body, primaryEl, cardEl, storage };
   }
 
-  it('reports unsupported status when server reports supported: false', async () => {
-    const { doc } = installDomHarness({ viteSupported: false });
+  it('keeps unsupported stack pill/classification null on load, writes nothing to blink.json, and marks Changes not checked only after hot reload', async () => {
+    const { doc, win } = installDomHarness({ viteSupported: false });
     const summaries: BlinkSummary[] = [];
+    const updates: unknown[] = [];
+    let poCallback: ((list: { getEntries: () => { name: string; startTime: number }[] }) => void) | null = null;
+    let observeOpts: unknown = null;
+    class MockPerformanceObserver {
+      constructor(cb: (list: { getEntries: () => { name: string; startTime: number }[] }) => void) {
+        poCallback = cb;
+      }
+      observe(opts: unknown) {
+        observeOpts = opts;
+      }
+      takeRecords() { return []; }
+      disconnect() {}
+    }
+    (win as Record<string, unknown>).PerformanceObserver = MockPerformanceObserver;
 
     const watcher = startBlinkWatcher({
       doc,
@@ -721,16 +750,31 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
         postBlinkContext: async () => { throw new Error('should not post context'); },
         postBlinkSummary: async s => { summaries.push(s); return { ok: true }; }
       },
-      onUpdate: () => {}
+      onUpdate: u => { updates.push(u); }
     });
 
     const st = await watcher.run();
-    watcher.stop();
-
+    expect(observeOpts).toEqual({ type: 'resource', buffered: true });
     expect(st.supported).toBe(false);
-    expect(st.classification?.summaryLine).toBe(BLINK_TEXT.unsupportedDevServer);
-    expect(summaries).toHaveLength(1);
-    expect(summaries[0]!.status).toBe('not-checked');
+    expect(st.classification).toBeNull();
+    expect(st.summary).toBeNull();
+    expect(summaries).toHaveLength(0);
+
+    // Normal non-update request stays quiet
+    poCallback!({ getEntries: () => [{ name: 'http://localhost:5173/_next/static/chunks/page.js', startTime: performance.now() + 100 }] });
+    expect(watcher.getState().classification).toBeNull();
+
+    // Hot-reload request marks Changes not checked without snapshots or writing blink.json
+    poCallback!({ getEntries: () => [{ name: 'http://localhost:5173/_next/static/webpack/abc.hot-update.json', startTime: performance.now() + 200 }] });
+    const afterHot = watcher.getState();
+    expect(afterHot.supported).toBe(false);
+    expect(afterHot.classification?.changesNotChecked).toBe(true);
+    expect(afterHot.classification?.summaryLine).toBe(BLINK_TEXT.unsupportedDevServer);
+    expect(afterHot.summary).toBeNull();
+    expect(summaries).toHaveLength(0);
+    expect(updates.length).toBeGreaterThanOrEqual(2);
+
+    watcher.stop();
   });
 
   it('sets disconnected: true when luci serve bridge fails', async () => {
@@ -953,11 +997,176 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     await watcher.run({ force: true });
     expect(posted.at(-1)?.oldestTabBaselineAt).toBe(400_000);
 
+    // beforeunload must NOT register a bye listener; only non-persisted pagehide removes self
+    expect(listeners.has('beforeunload')).toBe(false);
     // Persisted pagehide on current watcher does NOT remove self from storage; non-persisted pagehide DOES remove self
     for (const fn of listeners.get('pagehide') ?? []) fn({ persisted: true });
     expect(JSON.parse(local.getItem('luci.blink.tabBaselines') || '{}')).not.toEqual({});
     for (const fn of listeners.get('pagehide') ?? []) fn({ persisted: false });
     expect(JSON.parse(local.getItem('luci.blink.tabBaselines') || '{}')).toEqual({});
+
+    watcher.stop();
+  });
+
+  it('discards quiet snapshot when HMR resource entry lands during quiet capture and compares against previous baseline', async () => {
+    const { doc, win, primaryEl, cardEl } = installDomHarness({ viteSupported: true });
+    let poCallback: ((list: { getEntries: () => { name: string; startTime: number }[] }) => void) | null = null;
+    class MockPerformanceObserver {
+      constructor(cb: (list: { getEntries: () => { name: string; startTime: number }[] }) => void) {
+        poCallback = cb;
+      }
+      observe() {}
+      takeRecords() { return []; }
+      disconnect() {}
+    }
+    (win as Record<string, unknown>).PerformanceObserver = MockPerformanceObserver;
+
+    const posted: BlinkContextPostRequest[] = [];
+    let detailCalls = 0;
+    let injectHmrDuringQuiet = false;
+    const watcher = startBlinkWatcher({
+      doc,
+      skipSettleWait: true,
+      projectDir: 'E:/app',
+      getFrameworkDetails: async (el) => {
+        detailCalls += 1;
+        if (injectHmrDuringQuiet && detailCalls === 1) {
+          injectHmrDuringQuiet = false;
+          // Simulate a .tsx HMR landing mid-way through the quiet refresh capture
+          cardEl.setComputed('background-color', 'rgb(219, 234, 254)');
+          poCallback?.({
+            getEntries: () => [{ name: 'http://localhost:5173/src/Card.tsx?t=99999', startTime: performance.now() + 50 }]
+          });
+        }
+        return {
+          components: [el.id || 'Item'],
+          source: { file: el.id === 'primary-card' ? 'E:/app/src/Primary.tsx' : 'E:/app/src/SideCard.tsx', line: 10 },
+          componentFiles: [el.id === 'primary-card' ? 'E:/app/src/Primary.tsx' : 'E:/app/src/SideCard.tsx']
+        };
+      },
+      bridge: {
+        getBlinkContext: async () => ({
+          supported: true,
+          framework: 'react',
+          buildSystem: 'vite',
+          editTracking: { active: true, agents: ['claude'] },
+          serverBaselineAt: 1_000
+        }),
+        postBlinkContext: async (req) => {
+          posted.push(req);
+          return {
+            editedFiles: ['src/SideCard.tsx'],
+            externalEditedFiles: [],
+            sharedFileEdited: null,
+            singleComponentStylesheets: [],
+            noRecords: false,
+            guardError: false,
+            editTrackingActive: true
+          };
+        },
+        postBlinkSummary: async () => ({ ok: true })
+      },
+      onUpdate: () => {}
+    });
+
+    await watcher.run();
+    expect(posted).toHaveLength(0);
+
+    // Mutate primaryEl quietly and trigger quiet refresh, during which .tsx HMR lands on cardEl
+    primaryEl.setComputed('color', 'rgb(100, 100, 100)');
+    detailCalls = 0;
+    injectHmrDuringQuiet = true;
+    const res = await watcher.run();
+
+    expect(posted).toHaveLength(1);
+    expect(posted[0]!.hmrUrls).toContain('http://localhost:5173/src/Card.tsx?t=99999');
+    // Both pre-quiet change (primaryEl) and HMR change (cardEl) are seen against the OLD baseline (not discarded/masked as animatedQuiet)
+    const allSelectors = [
+      ...res.classification!.askedFor.map(i => i.selector),
+      ...res.classification!.sideEffects.map(i => i.selector),
+      ...res.classification!.unattributedNotChecked.map(i => i.selector)
+    ];
+    expect(allSelectors).toContain('#side-card');
+    expect(allSelectors).toContain('#primary-card');
+
+    watcher.stop();
+  });
+
+  it('resets route only when pathname changes (not on query-only or #anchor changes)', async () => {
+    const { doc, win } = installDomHarness({ viteSupported: true });
+    const loc = win.location as { pathname: string; search: string; hash: string; href: string };
+    const listeners = new Map<string, Set<() => void>>();
+    (win as unknown as { addEventListener: (t: string, fn: () => void) => void }).addEventListener = (t, fn) => {
+      const s = listeners.get(t) ?? new Set();
+      s.add(fn);
+      listeners.set(t, s);
+    };
+    (win as unknown as { removeEventListener: (t: string, fn: () => void) => void }).removeEventListener = (t, fn) => {
+      listeners.get(t)?.delete(fn);
+    };
+    const pushCalls: string[] = [];
+    const fakeHistory = {
+      pushState: (_s: unknown, _t: string, url: string) => {
+        pushCalls.push(url);
+        const u = new URL(url, 'http://localhost:5173');
+        loc.pathname = u.pathname;
+        loc.search = u.search;
+        loc.hash = u.hash;
+        loc.href = u.toString();
+      },
+      replaceState: (_s: unknown, _t: string, url: string) => {
+        const u = new URL(url, 'http://localhost:5173');
+        loc.pathname = u.pathname;
+        loc.search = u.search;
+        loc.hash = u.hash;
+        loc.href = u.toString();
+      }
+    };
+    (win as Record<string, unknown>).history = fakeHistory;
+
+    let getCount = 0;
+    const watcher = startBlinkWatcher({
+      doc,
+      skipSettleWait: true,
+      bridge: {
+        getBlinkContext: async () => {
+          getCount += 1;
+          return {
+            supported: true,
+            framework: 'react',
+            buildSystem: 'vite',
+            editTracking: { active: true, agents: ['claude'] },
+            serverBaselineAt: 1_000
+          };
+        },
+        postBlinkContext: async () => ({
+          editedFiles: [],
+          externalEditedFiles: [],
+          sharedFileEdited: null,
+          singleComponentStylesheets: [],
+          noRecords: false,
+          guardError: false,
+          editTrackingActive: true
+        }),
+        postBlinkSummary: async () => ({ ok: true })
+      },
+      onUpdate: () => {}
+    });
+
+    const initial = await watcher.run();
+    expect(initial.classification?.status).toBe('no-change');
+    expect(getCount).toBe(1);
+
+    // Query-only change and #anchor change do NOT reset classification
+    (win.history as typeof fakeHistory).pushState({}, '', '/?filter=open');
+    expect(watcher.getState().classification?.status).toBe('no-change');
+    (win.history as typeof fakeHistory).pushState({}, '', '/?filter=open#top');
+    for (const fn of listeners.get('hashchange') ?? []) fn();
+    expect(watcher.getState().classification?.status).toBe('no-change');
+
+    // Pathname change DOES clear classification and trigger route reset
+    (win.history as typeof fakeHistory).pushState({}, '', '/dashboard');
+    expect(watcher.getState().classification).toBeNull();
 
     watcher.stop();
   });

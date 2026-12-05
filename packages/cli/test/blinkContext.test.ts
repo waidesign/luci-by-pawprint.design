@@ -330,11 +330,17 @@ describe('edit-record reader, piece lifecycle, and Windows rename retries (v0.9 
       return codes;
     });
 
+    const MAX_RACE_LOOPS = 500;
     let trimCount = 0;
     let trimAfterFirstRace = 0;
     let sawRaceRecord = false;
     let loopReads = 0;
     while (!allWritersDone || trimAfterFirstRace === 0) {
+      if (loopReads >= MAX_RACE_LOOPS) {
+        throw new Error(
+          `Two-writer race test exceeded ${MAX_RACE_LOOPS} reads without completing (allWritersDone=${allWritersDone}, sawRaceRecord=${sawRaceRecord}, trimCount=${trimCount}, trimAfterFirstRace=${trimAfterFirstRace})`
+        );
+      }
       const loopRes = await readBlinkEditRecords(dir, startMs - 5_000, {
         trimLineThreshold: 2,
         maxMemoryRecords: 100

@@ -755,60 +755,158 @@ describe('dev toolbar with luci serve (M6 Done when, automated)', { timeout: 90_
     await ctx.close();
   });
 
-  it('shows unsupported-server line on non-Vite project, stores pageUrl without query/hash in blink.json, and updates Settings edit-tracking line when context arrives', async () => {
-    const ctx = await context(bridge.url);
+  it('non-Vite page shows 0.8.2 pill on load, Changes not checked in Changes tab & Dev Settings from start, adds pill part only after hot reload, and writes nothing to blink.json', async () => {
+    const nonViteDir = tempProject({ 'package.json': JSON.stringify({ name: 'next-shop', dependencies: { next: '^15.0.0', react: '19.3.1' } }) });
+    await initProject(nonViteDir, { registry });
+    const { DesignStore, SpecStore } = await import('@luci-dev/brain');
+    const ruleFile = 'example-com.component.primary-cta.design.md';
+    new DesignStore(nonViteDir).save(ruleFile, [
+      '---',
+      'name: primary-cta',
+      'scope: component',
+      'type: button',
+      'source: https://example.com',
+      'selector: main .plan',
+      'captured: 2026-11-29',
+      'method: measured',
+      '---',
+      '',
+      '## Tokens',
+      'None.',
+      '',
+      '## Anatomy',
+      '- container — a: padding 12px 24px',
+      '',
+      '## States',
+      'None.',
+      '',
+      '## Motion',
+      'None.',
+      ''
+    ].join('\n'));
+    new SpecStore(nonViteDir).recordRuleCreated(ruleFile, { origin: 'capture', role: 'Designer' });
+    const nonViteBridge = await startBridge({ projectDir: nonViteDir, port: 0 });
+    await waitForLuciServer(nonViteBridge.url);
+
+    const ctx = await context(nonViteBridge.url);
     const page = await ctx.newPage();
     page.setDefaultNavigationTimeout(20_000);
 
-    // Delay GET /blink/context slightly so Feedback Settings mounts before the context arrives
-    let releaseContext!: () => void;
-    const contextGate = new Promise<void>(resolve => { releaseContext = resolve; });
-    let sawContextReq = false;
-    await page.route('**/blink/context', async route => {
-      if (route.request().method() === 'GET') {
-        sawContextReq = true;
-        await contextGate;
-      }
-      await route.continue();
+    try {
+      // Delay GET /blink/context slightly so Feedback Settings mounts before the context arrives
+      let releaseContext!: () => void;
+      const contextGate = new Promise<void>(resolve => { releaseContext = resolve; });
+      let sawContextReq = false;
+      await page.route('**/blink/context', async route => {
+        if (route.request().method() === 'GET') {
+          sawContextReq = true;
+          await contextGate;
+        }
+        await route.continue();
+      });
+
+      await page.goto(`${app.origin}/pricing?plan=pro#details`);
+      await page.locator('luci-feedback [data-action="settings"]').waitFor();
+      await page.click('luci-feedback [data-action="settings"]');
+      await page.locator('luci-feedback [data-part="side-effect-check-setting"]').waitFor();
+      // Before GET /blink/context returns, neither note is shown yet
+      expect(await page.locator('luci-feedback [data-part="side-effect-edit-tracking-note"]').count()).toBe(0);
+      expect(await page.locator('luci-feedback [data-part="side-effect-unsupported-note"]').count()).toBe(0);
+
+      await expect.poll(() => sawContextReq).toBe(true);
+      releaseContext();
+
+      // Once GET /blink/context returns supported: false and editTracking.active: false, both notes appear live
+      await page.locator('luci-feedback [data-part="side-effect-unsupported-note"]').waitFor();
+      expect(await page.locator('luci-feedback [data-part="side-effect-unsupported-note"]').textContent()).toBe(
+        'Changes not checked: side effects work with Vite apps for now.'
+      );
+      await page.locator('luci-feedback [data-part="side-effect-edit-tracking-note"]').waitFor();
+      expect(await page.locator('luci-feedback [data-part="side-effect-edit-tracking-note"]').textContent()).toBe(
+        'Edit tracking works with Claude Code, Codex and Antigravity. Run luci init to turn it on.'
+      );
+      await page.click('luci-feedback [data-action="settings"]');
+
+      // On load: pill is the 0.8.2 pill (no "Changes not checked"), clicking opens On spec tab, Changes tab already explains unsupported stack
+      const pill = page.locator('[data-part="on-spec-pill"]');
+      await pill.waitFor();
+      const loadPillText = ((await pill.textContent()) ?? '').trim();
+      expect(loadPillText).toMatch(/^\d+\/2 on spec$/);
+      expect(loadPillText).not.toContain('Changes not checked');
+
+      await pill.click();
+      await page.locator('[data-part="on-spec-panel"]').waitFor();
+      expect(await page.locator('[data-tab="on-spec"]').getAttribute('aria-selected')).toBe('true');
+      await page.locator('[data-tab="changes"]').click();
+      expect(await page.locator('[data-part="changes-summary"]').textContent()).toBe(
+        'Changes not checked: side effects work with Vite apps for now.'
+      );
+      await page.locator('[data-action="close-on-spec"]').click();
+
+      // Nothing written to blink.json on non-Vite stack
+      const blinkJsonPath = path.join(nonViteDir, '.luci', 'local', 'blink.json');
+      await page.waitForTimeout(200);
+      expect(fs.existsSync(blinkJsonPath)).toBe(false);
+
+      // Hot-reload signal on that page adds "Changes not checked" to the pill and switches pill click to Changes tab, still writing nothing to blink.json
+      await page.evaluate(async () => {
+        await fetch('/_next/static/webpack/abc.hot-update.json').catch(() => undefined);
+      });
+      await expect.poll(async () => ((await pill.textContent()) ?? '').trim()).toContain('Changes not checked');
+      await pill.click();
+      expect(await page.locator('[data-tab="changes"]').getAttribute('aria-selected')).toBe('true');
+      expect(await page.locator('[data-part="changes-summary"]').textContent()).toBe(
+        'Changes not checked: side effects work with Vite apps for now.'
+      );
+      expect(fs.existsSync(blinkJsonPath)).toBe(false);
+    } finally {
+      await ctx.close();
+      await nonViteBridge.close();
+    }
+  });
+
+  it('Vite page stores pageUrl without query string or hash in blink.json on CSS HMR', async () => {
+    const viteDir = tempProject({
+      'package.json': JSON.stringify({ name: 'vite-shop', dependencies: { react: '19.3.1' }, devDependencies: { vite: '^6.0.0' } }),
+      'vite.config.ts': 'export default {};\n'
     });
+    await initProject(viteDir, { registry });
+    const viteBridge = await startBridge({ projectDir: viteDir, port: 0 });
+    await waitForLuciServer(viteBridge.url);
 
-    await page.goto(`${app.origin}/pricing?plan=pro#details`);
-    await page.locator('luci-feedback [data-action="settings"]').waitFor();
-    await page.click('luci-feedback [data-action="settings"]');
-    await page.locator('luci-feedback [data-part="side-effect-check-setting"]').waitFor();
-    // Before GET /blink/context returns, the missing-hooks hint is not yet shown
-    expect(await page.locator('luci-feedback [data-part="side-effect-edit-tracking-note"]').count()).toBe(0);
+    const ctx = await context(viteBridge.url);
+    await ctx.addInitScript({
+      content: `document.addEventListener('DOMContentLoaded', () => {
+        const st = document.createElement('style');
+        st.id = 'vite-page-css';
+        st.setAttribute('data-vite-dev-id', '/src/App.css');
+        st.textContent = '.plan{padding:16px;}';
+        document.head.appendChild(st);
+      });`
+    });
+    const page = await ctx.newPage();
+    page.setDefaultNavigationTimeout(20_000);
 
-    await expect.poll(() => sawContextReq).toBe(true);
-    releaseContext();
+    try {
+      await page.goto(`${app.origin}/pricing?plan=pro#details`);
+      await page.locator('luci-feedback [data-action="settings"]').waitFor();
+      await page.waitForTimeout(450);
 
-    // Once GET /blink/context returns editTracking.active = false, the hint appears live without remounting
-    await page.locator('luci-feedback [data-part="side-effect-edit-tracking-note"]').waitFor();
-    expect(await page.locator('luci-feedback [data-part="side-effect-edit-tracking-note"]').textContent()).toBe(
-      'Edit tracking works with Claude Code, Codex and Antigravity. Run luci init to turn it on.'
-    );
-    await page.click('luci-feedback [data-action="settings"]');
+      // Trigger Vite CSS HMR update on baseline style[data-vite-dev-id]
+      await page.evaluate(() => {
+        document.getElementById('vite-page-css')!.textContent = '.plan{padding:24px;}';
+      });
 
-    // Pill shows Changes not checked; clicking opens Changes tab with unsupported-server wording
-    const pill = page.locator('[data-part="on-spec-pill"]');
-    await pill.waitFor();
-    expect((await pill.textContent())?.trim()).toContain('Changes not checked');
-    await pill.click();
-    await page.locator('[data-part="changes-panel"]').waitFor();
-    expect(await page.locator('[data-tab="changes"]').getAttribute('aria-selected')).toBe('true');
-    expect(await page.locator('[data-part="changes-summary"]').textContent()).toBe(
-      'Changes not checked: side effects work with Vite apps for now.'
-    );
-
-    // blink.json stores pageUrl without query string and hash
-    const blinkJsonPath = path.join(dir, '.luci', 'local', 'blink.json');
-    await expect.poll(() => fs.existsSync(blinkJsonPath)).toBe(true);
-    const savedBlink = JSON.parse(fs.readFileSync(blinkJsonPath, 'utf8')) as { pageUrl?: string };
-    expect(savedBlink.pageUrl).toBe(`${app.origin}/pricing`);
-    expect(savedBlink.pageUrl).not.toContain('?');
-    expect(savedBlink.pageUrl).not.toContain('#');
-
-    await ctx.close();
+      const blinkJsonPath = path.join(viteDir, '.luci', 'local', 'blink.json');
+      await expect.poll(() => fs.existsSync(blinkJsonPath), { timeout: 10_000 }).toBe(true);
+      const savedBlink = JSON.parse(fs.readFileSync(blinkJsonPath, 'utf8')) as { pageUrl?: string };
+      expect(savedBlink.pageUrl).toBe(`${app.origin}/pricing`);
+      expect(savedBlink.pageUrl).not.toContain('?');
+      expect(savedBlink.pageUrl).not.toContain('#');
+    } finally {
+      await ctx.close();
+      await viteBridge.close();
+    }
   });
 });
 

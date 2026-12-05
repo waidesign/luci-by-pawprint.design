@@ -63,7 +63,18 @@ const SAMPLE_HTML = `<!doctype html>
 </html>`;
 
 beforeAll(async () => {
-  server = http.createServer((_req, res) => {
+  server = http.createServer((req, res) => {
+    const urlPath = (req.url ?? '/').split('?')[0] ?? '/';
+    if (/\.(?:tsx?|jsx?|mjs)$/i.test(urlPath)) {
+      res.writeHead(200, { 'content-type': 'application/javascript; charset=utf-8' });
+      res.end('export const hmr = true;\n');
+      return;
+    }
+    if (/\.css$/i.test(urlPath)) {
+      res.writeHead(200, { 'content-type': 'text/css; charset=utf-8' });
+      res.end('.lazy-link { padding: 12px; }\n');
+      return;
+    }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
     res.end(SAMPLE_HTML);
   });
@@ -538,14 +549,13 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
   it('renders Dev Settings Side effect check toggle, edit-tracking line, aria-live, keyboard order, and reduced-motion rules', async () => {
     const page = await openTestPage('reduce');
     try {
-      // 1. Reduced-motion transitions & keyboard navigation on Changes UI
-      const specState = makeSpecState([makeSpecComponent('side', 'on-spec')]);
-      await page.evaluate((initialSpecState) => {
+      // 1a. Reduced-motion transitions with 0 On spec components
+      await page.evaluate(() => {
         const L = (window as any).LuciCapture;
         const noop = async () => {};
         (window as any).__handle = L.mountOnSpec({
           initial: {
-            state: initialSpecState,
+            state: { version: 1, taskKey: 't', updatedAt: '2026-12-05T00:00:00.000Z', widths: [1280], components: [] },
             rulesMeta: {},
             report: '',
             settings: { blockDone: true, hoverBadge: false },
@@ -587,11 +597,25 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
             onKeepChanges: noop
           }
         });
-      }, specState);
+      });
 
       const pill = page.locator('[data-part="on-spec-pill"]');
       await pill.waitFor();
-      expect((await pill.textContent())?.trim()).toContain('1 side effect');
+      expect((await pill.textContent())?.trim()).toBe('1 side effect');
+      expect(await pill.evaluate(el => getComputedStyle(el).transitionDuration)).toBe('0s');
+      await pill.click();
+      await page.locator('[data-part="on-spec-panel"]').waitFor();
+      expect(await page.locator('[data-tab="changes"]').getAttribute('aria-selected')).toBe('true');
+      await page.locator('[data-action="close-on-spec"]').click();
+
+      // 1b. Reduced-motion transitions & keyboard navigation with 1 On spec component
+      const specState = makeSpecState([makeSpecComponent('side', 'on-spec')]);
+      await page.evaluate((initialSpecState) => {
+        (window as any).__handle.update({ state: initialSpecState });
+      }, specState);
+
+      await pill.waitFor();
+      expect((await pill.textContent())?.trim()).toBe('1 side effect · 1/1 on spec');
       expect(await pill.evaluate(el => getComputedStyle(el).transitionDuration)).toBe('0s');
 
       // Clicking a "1 side effect" pill opens Changes even when on-spec components are present
@@ -883,7 +907,14 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
         sideEffectsLen: 0
       });
 
-      // 6. SPA pushState drops an in-flight compare for the old route and keeps baseline quiet with no summary
+      // 6. Query-only and #anchor route changes do NOT reset baseline; pathname pushState DOES drop in-flight compare and reset quietly
+      await page.evaluate(() => {
+        history.pushState({}, '', '/items?sort=desc');
+        history.pushState({}, '', '/items?sort=desc#details');
+      });
+      await page.waitForTimeout(200);
+      expect(await page.evaluate(() => (window as any).__watcher.getState().classification?.status)).toBe('no-change');
+
       await page.evaluate(() => {
         (window as any).__blinkContextDelayMs = 250;
         document.getElementById('app-css')!.textContent = '.card{padding:52px;color:#111;background:#bbc;}';
@@ -902,6 +933,373 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
       expect(afterRoute.lastClassification).toBeNull();
 
       await page.evaluate(() => (window as any).__watcher?.stop?.());
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('handles .tsx HMR during quiet refresh, leaked rules on quiet/CSS-animated elements, Emotion/lazy styles, carousel/hover menus, and reveal TTL', async () => {
+    const page = await openTestPage();
+    try {
+      await page.goto(`${origin}/items`);
+      await page.addScriptTag({ content: bundle });
+
+      await page.evaluate(async () => {
+        const animStyle = document.createElement('style');
+        animStyle.textContent = '@keyframes luciPulse { 0% { opacity: 0.9; } 50% { opacity: 0.4; } 100% { opacity: 0.9; } } .css-anim { animation: luciPulse 0.8s linear infinite; padding-top: 8px; } .quiet-box { padding-top: 8px; } .hero-card { padding-top: 12px; } .menu-panel { display: none; } .menu-panel.open { display: block; } .slide { transform: translateX(0px); }';
+        document.head.appendChild(animStyle);
+
+        const heroCss = document.createElement('style');
+        heroCss.id = 'hero-css';
+        heroCss.setAttribute('data-vite-dev-id', 'E:/proj/src/Hero.css');
+        heroCss.textContent = '.hero-card { padding-top: 12px; }';
+        document.head.appendChild(heroCss);
+
+        document.body.innerHTML = [
+          '<main>',
+          '  <section id="hero" class="hero-card">Hero</section>',
+          '  <div id="quiet-box" class="quiet-box">Quiet 1</div>',
+          '  <div id="css-anim" class="css-anim">Pulsing</div>',
+          '  <div id="clock">00:00</div>',
+          '  <div id="carousel"><div id="slide-1" class="slide">Slide 1</div></div>',
+          '  <div id="menu-wrap"><button id="menu-btn" type="button">Menu</button><div id="hover-menu" class="menu-panel">Item</div></div>',
+          '</main>'
+        ].join('');
+        (document.getElementById('hero') as any)['__reactFiber$test'] = { type: 'section' };
+
+        const L = (window as any).LuciCapture;
+        (window as any).__posts = [];
+        (window as any).__summaries = [];
+        (window as any).__editedFiles = ['src/Hero.css'];
+        (window as any).__slowQuietDetailOnce = false;
+        (window as any).__annotations = { annotatedSelectors: ['#hero'], annotatedName: 'Hero' };
+
+        (window as any).__onSpec = L.mountOnSpec({
+          initial: {
+            state: { version: 1, taskKey: 't', updatedAt: '2026-12-05T00:00:00.000Z', widths: [1280], components: [] },
+            rulesMeta: {},
+            report: '',
+            settings: { blockDone: true, hoverBadge: false },
+            profile: { role: 'Designer', saved: true },
+            blink: { enabled: true, supported: true, editTrackingActive: true, classification: null }
+          },
+          callbacks: {
+            onExcuse: async () => {},
+            onUpdateRule: async () => {},
+            onSendBack: async () => {},
+            onMarkReviewed: async () => {},
+            onAddRule: async () => undefined,
+            onCheckNow: async () => {},
+            onSaveRole: async () => {},
+            onKeepChanges: async () => { await (window as any).__watcher.keepChanges(); }
+          }
+        });
+
+        (window as any).__watcher = L.startBlinkWatcher({
+          projectDir: 'E:/proj',
+          debounceMs: 60,
+          stylesheetFollowupMs: 120,
+          transitionCapMs: 50,
+          rafCapMs: 50,
+          fontsCapMs: 50,
+          imgCapMs: 50,
+          inputGuardMs: 250,
+          getFrameworkDetails: async (el: Element) => {
+            if ((window as any).__slowQuietDetailOnce && el.id === 'clock') {
+              (window as any).__slowQuietDetailOnce = false;
+              await fetch('/src/Hero.tsx?t=' + Date.now());
+              document.getElementById('hero')!.style.paddingTop = '20px';
+              await new Promise(r => setTimeout(r, 80));
+            }
+            const id = el.id;
+            const file = id === 'hero'
+              ? 'E:/proj/src/Hero.tsx'
+              : id === 'quiet-box'
+                ? 'E:/proj/src/QuietBox.tsx'
+                : id === 'css-anim'
+                  ? 'E:/proj/src/CssAnim.tsx'
+                  : 'E:/proj/src/Other.tsx';
+            return {
+              components: [id || 'Item'],
+              source: { file, line: 1 },
+              componentFiles: [file]
+            };
+          },
+          getAnnotations: () => (window as any).__annotations,
+          bridge: {
+            getBlinkContext: async () => ({
+              supported: true,
+              framework: 'react',
+              buildSystem: 'vite',
+              editTracking: { active: true, agents: ['claude'] },
+              serverBaselineAt: 1000
+            }),
+            postBlinkContext: async (body: unknown) => {
+              (window as any).__posts.push(body);
+              return {
+                editedFiles: (window as any).__editedFiles,
+                externalEditedFiles: [],
+                sharedFileEdited: null,
+                singleComponentStylesheets: ['src/Hero.css'],
+                noRecords: false,
+                guardError: false,
+                editTrackingActive: true
+              };
+            },
+            postBlinkSummary: async (body: unknown) => {
+              (window as any).__summaries.push(body);
+              return { ok: true };
+            }
+          },
+          onUpdate: (st: any) => {
+            (window as any).__onSpec.update({
+              blink: {
+                enabled: true,
+                supported: st.supported,
+                disconnected: st.disconnected,
+                editTrackingActive: st.editTrackingActive,
+                classification: st.classification,
+                peekStylesByKey: st.peekStylesByKey
+              }
+            });
+          }
+        });
+
+        await (window as any).__watcher.run();
+        (window as any).__posts.length = 0;
+        (window as any).__summaries.length = 0;
+      });
+
+      // 1. Quiet change on #quiet-box marks it animatedQuiet (0 posts)
+      await page.evaluate(() => {
+        document.getElementById('quiet-box')!.textContent = 'Quiet 2';
+      });
+      await page.waitForTimeout(250);
+      expect(await page.evaluate(() => (window as any).__posts.length)).toBe(0);
+
+      // 2. .tsx-style HMR (resource entry only) landing during a quiet refresh discards quietSnap and runs 1 compare against old baseline
+      await page.evaluate(() => {
+        (window as any).__editedFiles = ['src/Hero.tsx'];
+        (window as any).__slowQuietDetailOnce = true;
+        document.getElementById('clock')!.textContent = '00:01';
+      });
+      await expect.poll(async () => page.evaluate(() => (window as any).__posts.length), { timeout: 5_000 }).toBe(1);
+      await page.waitForTimeout(200);
+      const afterQuietRace = await page.evaluate(() => ({
+        posts: (window as any).__posts.length,
+        summaries: (window as any).__summaries.length,
+        hmrUrls: (window as any).__posts[0]?.hmrUrls ?? [],
+        askedFor: (window as any).__watcher.getState().classification?.askedFor?.map((x: any) => x.selector) ?? []
+      }));
+      expect(afterQuietRace.posts).toBe(1);
+      expect(afterQuietRace.summaries).toBe(1);
+      expect(afterQuietRace.hmrUrls.some((u: string) => /\/src\/Hero\.tsx\?t=\d+/.test(u))).toBe(true);
+      expect(afterQuietRace.askedFor).toContain('#hero');
+
+      // Reset inline style via keepChanges before CSS leak check
+      await page.evaluate(async () => {
+        document.getElementById('hero')!.style.paddingTop = '';
+        await (window as any).__watcher.keepChanges();
+        (window as any).__posts.length = 0;
+        (window as any).__summaries.length = 0;
+        // Trigger another quiet change on #quiet-box so #quiet-box is animatedQuiet in the baseline right before CSS edit
+        document.getElementById('quiet-box')!.textContent = 'Quiet 3';
+      });
+      await page.waitForTimeout(250);
+      expect(await page.evaluate(() => (window as any).__posts.length)).toBe(0);
+
+      // 3. Leaked rule onto #quiet-box (changed quietly earlier) AND #css-anim (running CSS animation) is a Side effect, never "Only the changes you asked for."
+      await page.evaluate(() => {
+        (window as any).__editedFiles = ['src/Hero.css'];
+        document.getElementById('hero-css')!.textContent = '.hero-card { padding-top: 28px; } .quiet-box { padding-top: 28px; } .css-anim { padding-top: 30px; }';
+      });
+      await expect.poll(async () => page.evaluate(() => (window as any).__posts.length), { timeout: 5_000 }).toBe(1);
+      const leakState = await page.evaluate(() => {
+        const c = (window as any).__watcher.getState().classification;
+        return {
+          status: c?.status,
+          summaryLine: c?.summaryLine,
+          sideEffects: c?.sideEffects?.map((s: any) => s.selector) ?? [],
+          askedFor: c?.askedFor?.map((a: any) => a.selector) ?? []
+        };
+      });
+      expect(leakState.status).toBe('side-effects');
+      expect(leakState.summaryLine).not.toBe('Only the changes you asked for.');
+      expect(leakState.askedFor).toContain('#hero');
+      expect(leakState.sideEffects).toContain('#quiet-box');
+      expect(leakState.sideEffects).toContain('#css-anim');
+      const pill = page.locator('[data-part="on-spec-pill"]');
+      expect((await pill.textContent())?.trim()).toContain('2 side effects');
+
+      // 4. Inserted <style data-emotion>, lazily added style[data-vite-dev-id], and first-time .tsx/.css loads post nothing, keep earlier result, and keep input guard
+      await page.evaluate(async () => {
+        (window as any).__posts.length = 0;
+        (window as any).__summaries.length = 0;
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+        const emo = document.createElement('style');
+        emo.setAttribute('data-emotion', 'css');
+        emo.textContent = '.emo-1 { color: red; }';
+        document.head.appendChild(emo);
+
+        const lazyDev = document.createElement('style');
+        lazyDev.setAttribute('data-vite-dev-id', 'E:/proj/src/LazyPanel.css');
+        lazyDev.textContent = '.lazy-panel { padding: 16px; }';
+        document.head.appendChild(lazyDev);
+
+        await fetch('/src/LazyChunk.tsx');
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = '/src/lazy.css';
+        document.head.appendChild(link);
+      });
+      await page.waitForTimeout(400);
+      const afterNonHmrStyles = await page.evaluate(() => ({
+        posts: (window as any).__posts.length,
+        summaries: (window as any).__summaries.length,
+        status: (window as any).__watcher.getState().classification?.status,
+        sideEffectCount: (window as any).__watcher.getState().classification?.sideEffects?.length ?? 0
+      }));
+      expect(afterNonHmrStyles).toEqual({
+        posts: 0,
+        summaries: 0,
+        status: 'side-effects',
+        sideEffectCount: 2
+      });
+      expect((await pill.textContent())?.trim()).toContain('2 side effects');
+
+      // 5. Carousel slide and hover menu keep the earlier result on screen (not only "0 posts")
+      await page.evaluate(() => {
+        document.getElementById('slide-1')!.style.transform = 'translateX(-120px)';
+        document.getElementById('menu-btn')!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+        document.getElementById('hover-menu')!.classList.add('open');
+        const item = document.createElement('div');
+        item.textContent = 'Menu Item 2';
+        document.getElementById('hover-menu')!.appendChild(item);
+      });
+      await page.waitForTimeout(400);
+      const afterCarouselAndMenu = await page.evaluate(() => ({
+        posts: (window as any).__posts.length,
+        summaries: (window as any).__summaries.length,
+        status: (window as any).__watcher.getState().classification?.status,
+        sideEffects: (window as any).__watcher.getState().classification?.sideEffects?.map((s: any) => s.selector) ?? []
+      }));
+      expect(afterCarouselAndMenu.posts).toBe(0);
+      expect(afterCarouselAndMenu.summaries).toBe(0);
+      expect(afterCarouselAndMenu.status).toBe('side-effects');
+      expect(afterCarouselAndMenu.sideEffects).toEqual(['#quiet-box', '#css-anim']);
+      expect((await pill.textContent())?.trim()).toContain('2 side effects');
+
+      await page.evaluate(() => (window as any).__watcher?.stop?.());
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('expires pending View on spec reveal after 5 seconds so a later re-check cannot open a popover', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    try {
+      await page.clock.install();
+      await page.goto(`${origin}/`);
+      await page.addScriptTag({ content: bundle });
+      await page.evaluate(() => {
+        const el = document.createElement('div');
+        el.id = 'late-card';
+        el.textContent = 'Late Card';
+        document.body.appendChild(el);
+
+        const L = (window as any).LuciCapture;
+        const noop = async () => {};
+        (window as any).__onSpecHandle = L.mountOnSpec({
+          initial: {
+            state: { version: 1, taskKey: 't', updatedAt: '2026-12-05T00:00:00.000Z', widths: [1280], components: [] },
+            rulesMeta: {},
+            report: '',
+            settings: { blockDone: true, hoverBadge: false },
+            profile: { role: 'Designer', saved: true }
+          },
+          callbacks: {
+            onExcuse: noop,
+            onUpdateRule: noop,
+            onSendBack: noop,
+            onMarkReviewed: noop,
+            onAddRule: async () => undefined,
+            onCheckNow: noop,
+            onSaveRole: noop
+          }
+        });
+      });
+      await page.clock.runFor(50);
+
+      // Request reveal before #late-card is in components, then advance past 5000ms TTL
+      await page.evaluate(() => {
+        (window as any).__onSpecHandle.revealPins({ selector: '#late-card', openPopover: true });
+      });
+      await page.clock.runFor(5200);
+
+      await page.evaluate(() => {
+        (window as any).__onSpecHandle.update({
+          state: {
+            version: 1,
+            taskKey: 't',
+            updatedAt: '2026-12-05T00:01:00.000Z',
+            widths: [1280],
+            components: [{
+              id: 'late-1',
+              name: 'LateCard',
+              selector: '#late-card',
+              page: '/',
+              state: 'on-spec',
+              ruleFile: '.luci/design/late.design.md',
+              checkedAt: '2026-12-05T00:01:00.000Z',
+              widthsChecked: [1280],
+              matches: 1,
+              differences: [],
+              fixRounds: 0,
+              needsHuman: false
+            }]
+          }
+        });
+      });
+      await page.clock.runFor(50);
+      expect(await page.locator('[data-part="on-spec-popover"]').count()).toBe(0);
+
+      // Within 5000ms TTL, a subsequent revealPins resolves and opens the popover
+      await page.evaluate(() => {
+        (window as any).__onSpecHandle.update({
+          state: { version: 1, taskKey: 't', updatedAt: '2026-12-05T00:02:00.000Z', widths: [1280], components: [] }
+        });
+      });
+      await page.clock.runFor(50);
+      await page.evaluate(() => {
+        (window as any).__onSpecHandle.revealPins({ selector: '#late-card', openPopover: true });
+      });
+      await page.clock.runFor(1000);
+      await page.evaluate(() => {
+        (window as any).__onSpecHandle.update({
+          state: {
+            version: 1,
+            taskKey: 't',
+            updatedAt: '2026-12-05T00:02:10.000Z',
+            widths: [1280],
+            components: [{
+              id: 'late-1',
+              name: 'LateCard',
+              selector: '#late-card',
+              page: '/',
+              state: 'on-spec',
+              ruleFile: '.luci/design/late.design.md',
+              checkedAt: '2026-12-05T00:02:10.000Z',
+              widthsChecked: [1280],
+              matches: 1,
+              differences: [],
+              fixRounds: 0,
+              needsHuman: false
+            }]
+          }
+        });
+      });
+      await page.clock.runFor(50);
+      await page.locator('[data-part="on-spec-popover"]').waitFor();
     } finally {
       await page.close();
     }

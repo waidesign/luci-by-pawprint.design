@@ -58,6 +58,7 @@ import { ON_SPEC_CSS } from './styles.js';
 import { readUiPrefs, UI_PREFS_EVENT } from './theme.js';
 
 export const ON_SPEC_TAG = 'luci-on-spec';
+export const PENDING_REVEAL_TTL_MS = 5000;
 
 export interface OnSpecRemovedRuleUndo {
   fileName: string;
@@ -252,9 +253,19 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
 
   // Track newly earned On spec IDs & drift transitions
   const prevStatesRef = useRef<Map<string, SpecStateKind>>(new Map());
-  const pendingRevealSelectorRef = useRef<string | null>(null);
+  const pendingRevealRef = useRef<{ selector: string; expiresAt: number } | null>(null);
+  const pendingRevealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearPendingReveal = () => {
+    if (pendingRevealTimerRef.current) {
+      clearTimeout(pendingRevealTimerRef.current);
+      pendingRevealTimerRef.current = null;
+    }
+    pendingRevealRef.current = null;
+  };
   const [earnedIds, setEarnedIds] = useState<Set<string>>(new Set());
   const [pillEarned, setPillEarned] = useState(false);
+
+  useEffect(() => () => clearPendingReveal(), []);
 
   // Optional hover badge state (off by default)
   const [hoverInfo, setHoverInfo] = useState<{ state: SpecStateKind; reason?: SpecVerdictReason; name: string; x: number; y: number } | null>(null);
@@ -312,23 +323,37 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
       }
       if (revealReq.openPopover) {
         if (targetComp) {
-          pendingRevealSelectorRef.current = null;
+          clearPendingReveal();
           setOpen(false);
           setSelectedPinId(targetComp.id);
         } else {
           // On Spec check may still be finishing when Show on page is clicked (e.g. right after Save to project)
-          pendingRevealSelectorRef.current = revealReq.selector;
+          clearPendingReveal();
+          pendingRevealRef.current = {
+            selector: revealReq.selector,
+            expiresAt: Date.now() + PENDING_REVEAL_TTL_MS
+          };
+          pendingRevealTimerRef.current = setTimeout(() => {
+            pendingRevealTimerRef.current = null;
+            pendingRevealRef.current = null;
+          }, PENDING_REVEAL_TTL_MS);
         }
+      } else {
+        clearPendingReveal();
       }
     }
   }, [revealReq?.seq]);
 
   useEffect(() => {
-    const sel = pendingRevealSelectorRef.current;
-    if (!sel) return;
-    const targetComp = components.find(c => c.selector === sel) ?? null;
+    const pending = pendingRevealRef.current;
+    if (!pending) return;
+    if (Date.now() > pending.expiresAt) {
+      clearPendingReveal();
+      return;
+    }
+    const targetComp = components.find(c => c.selector === pending.selector) ?? null;
     if (!targetComp) return;
-    pendingRevealSelectorRef.current = null;
+    clearPendingReveal();
     setOpen(false);
     setSelectedPinId(targetComp.id);
   }, [components]);
@@ -1591,7 +1616,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
     || open
     || figmaReviewCount > 0
     || hasFigmaContent
-    || (blinkEnabled && (sideEffectCount > 0 || Boolean(blinkResult?.changesNotChecked) || Boolean(blinkResult?.partlyChecked) || Boolean(blink?.disconnected) || Boolean(blink && !blink.supported)));
+    || (blinkEnabled && (sideEffectCount > 0 || Boolean(blinkResult?.changesNotChecked) || Boolean(blinkResult?.partlyChecked) || Boolean(blink?.disconnected)));
 
   useEffect(() => {
     if (!blinkEnabled && panelTab === 'changes') {
@@ -1718,23 +1743,25 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
               const pillShowsSideEffects = blinkEnabled && (
                 sideEffectCount > 0 || urgentPill.parts.some(p => /side effects?$/.test(p))
               );
-              const pillShowsChangesNotChecked = blinkEnabled && (
-                urgentPill.parts.includes('Changes not checked')
-                || Boolean(blink?.disconnected)
-                || Boolean(blink && !blink.supported)
+              const pillShowsBlinkPart = blinkEnabled && urgentPill.parts.some(
+                p => /side effects?$/.test(p) || p === 'Changes not checked' || p === 'Partly checked'
               );
               if (pillShowsSideEffects) {
                 setPanelTab('changes');
               } else if (pendingFigmaQuestionsCount > 0) {
                 setPanelTab('figma');
-              } else if (pillShowsChangesNotChecked) {
+              } else if (pillShowsBlinkPart) {
                 setPanelTab('changes');
               } else if (components.length === 0) {
                 if (hasFigmaContent) {
                   setPanelTab('figma');
-                } else if (blinkEnabled) {
+                } else if (blinkEnabled && Boolean(blinkResult || blink?.disconnected)) {
                   setPanelTab('changes');
+                } else {
+                  setPanelTab('on-spec');
                 }
+              } else {
+                setPanelTab('on-spec');
               }
             }
             setOpen(nextOpen);

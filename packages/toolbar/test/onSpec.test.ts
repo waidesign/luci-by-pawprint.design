@@ -174,9 +174,6 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       // Click the calm after-edit pill to open the On spec overview panel
       await page.click('[data-part="on-spec-pill"]');
       await page.locator('[data-part="on-spec-panel"]').waitFor();
-      if (await page.locator('[data-tab="on-spec"]').count() > 0) {
-        await page.locator('[data-tab="on-spec"]').click();
-      }
       expect(await page.locator('[data-part="on-spec-panel"]').innerText()).toContain('Drift');
 
       // Header buttons stay crisp & single-line (icon-only Re-check + icon-only Copy report with tooltip & accessible name)
@@ -546,9 +543,6 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       await page.goto(`${app.origin}/`, { waitUntil: 'load' });
       await page.locator('[data-part="on-spec-pill"]').waitFor();
       await page.locator('[data-part="on-spec-pill"]').click();
-      if (await page.locator('[data-tab="on-spec"]').count() > 0) {
-        await page.locator('[data-tab="on-spec"]').click();
-      }
 
       // 1. "Remove rule" uses red danger text trigger and nested confirm card with red "Remove" button
       const existingRow = page.locator('[data-part="on-spec-row"]', { hasText: 'Cta' }).first();
@@ -950,9 +944,6 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       const pill = page.locator('[data-part="on-spec-pill"]');
       await pill.waitFor();
       await pill.click();
-      if (await page.locator('[data-tab="on-spec"]').count() > 0) {
-        await page.locator('[data-tab="on-spec"]').click();
-      }
 
       const row = page.locator('[data-part="on-spec-row"]', { hasText: 'dynamic-card' }).first();
       await row.waitFor();
@@ -1094,9 +1085,6 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       await page.goto(`${app.origin}/`, { waitUntil: 'load' });
       await page.locator('[data-part="on-spec-pill"]').waitFor();
       await page.locator('[data-part="on-spec-pill"]').click();
-      if (await page.locator('[data-tab="on-spec"]').count() > 0) {
-        await page.locator('[data-tab="on-spec"]').click();
-      }
 
       const ctaRow = page.locator('[data-part="on-spec-row"]', { hasText: 'Cta' }).first();
       const headingRow = page.locator('[data-part="on-spec-row"]').filter({ hasNotText: 'Cta' }).first();
@@ -1146,9 +1134,6 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       });
 
       await page.locator('[data-part="on-spec-pill"]').click();
-      if (await page.locator('[data-tab="on-spec"]').count() > 0) {
-        await page.locator('[data-tab="on-spec"]').click();
-      }
       const reopenedHeadingRow = page.locator(`[data-part="on-spec-row"][data-component-id="${headingCompId}"]`);
       await reopenedHeadingRow.locator('[data-action="remove-rule-open"]').click();
       await reopenedHeadingRow.locator('[data-action="remove-rule-confirm"]').click();
@@ -1181,9 +1166,6 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       await page.clock.runFor(500);
       await page.locator('[data-part="on-spec-pill"]').waitFor();
       await page.locator('[data-part="on-spec-pill"]').click();
-      if (await page.locator('[data-tab="on-spec"]').count() > 0) {
-        await page.locator('[data-tab="on-spec"]').click();
-      }
 
       const row = page.locator('[data-part="on-spec-row"]').first();
       await row.waitFor();

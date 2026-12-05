@@ -1341,4 +1341,85 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     });
     expect(noChange.summaryLine).toBe('No visible change on this page.');
   });
+
+  it('animatedQuiet hides untraced changes but still catches a Kind (a) Side effect from an edited stylesheet', () => {
+    const askedBefore = el({
+      name: 'Hero',
+      selector: '#hero',
+      structuralKey: 'root|Hero||src/Hero.tsx|0',
+      sourceFile: 'src/Hero.tsx',
+      ownerFiles: ['src/Hero.tsx'],
+      componentStylesheets: ['src/Hero.css'],
+      domOrder: 0,
+      declared: { 'padding-top': { value: '12px', rule: { sheetFile: 'src/Hero.css', ruleText: '.hero { padding-top: 12px; }' } } }
+    });
+    const quietAnimatedBefore = el({
+      name: 'Spinner',
+      selector: '#spinner',
+      structuralKey: 'root|Spinner||src/Spinner.tsx|0',
+      sourceFile: 'src/Spinner.tsx',
+      ownerFiles: ['src/Spinner.tsx'],
+      domOrder: 1,
+      animatedQuiet: true,
+      declared: { 'padding-top': { value: '8px', rule: { sheetFile: 'src/Spinner.css', ruleText: '.spinner { padding-top: 8px; }' } } },
+      styles: { color: 'rgb(0, 0, 0)' }
+    });
+    const untracedAnimatedBefore = el({
+      name: 'Ticker',
+      selector: '#ticker',
+      structuralKey: 'root|Ticker||src/Ticker.tsx|0',
+      sourceFile: 'src/Ticker.tsx',
+      ownerFiles: ['src/Ticker.tsx'],
+      domOrder: 2,
+      animatedQuiet: true,
+      ownText: '00:01',
+      styles: { transform: 'translateX(0px)' }
+    });
+
+    const res = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/Hero.css'],
+      singleComponentStylesheets: ['src/Hero.css'],
+      annotatedSelectors: ['#hero'],
+      annotatedName: 'Hero',
+      stylesheetRules: {
+        before: {
+          'src/Hero.css': ['.hero { padding-top: 12px; }'],
+          'src/Spinner.css': ['.spinner { padding-top: 8px; }']
+        },
+        after: {
+          'src/Hero.css': ['.hero { padding-top: 24px; }', '.spinner { padding-top: 32px; }'],
+          'src/Spinner.css': ['.spinner { padding-top: 8px; }']
+        }
+      },
+      before: [askedBefore, quietAnimatedBefore, untracedAnimatedBefore],
+      after: [
+        {
+          ...askedBefore,
+          declared: { 'padding-top': { value: '24px', rule: { sheetFile: 'src/Hero.css', ruleText: '.hero { padding-top: 24px; }' } } }
+        },
+        {
+          ...quietAnimatedBefore,
+          // Both an edited stylesheet rule leak AND an untraced animation shift
+          declared: { 'padding-top': { value: '32px', rule: { sheetFile: 'src/Hero.css', ruleText: '.spinner { padding-top: 32px; }' } } },
+          rect: { left: 4, top: 0, width: 100, height: 40 }
+        },
+        {
+          ...untracedAnimatedBefore,
+          // Untraced changes on animatedQuiet stay quiet
+          ownText: '00:02',
+          styles: { transform: 'translateX(12px)' }
+        }
+      ]
+    });
+
+    expect(res.status).toBe('side-effects');
+    expect(res.summaryLine).not.toBe('Only the changes you asked for.');
+    expect(res.askedFor.map(a => a.selector)).toEqual(['#hero']);
+    expect(res.sideEffects.map(s => s.selector)).toEqual(['#spinner']);
+    expect(res.sideEffects[0]?.reason).toBe("This is in src/Spinner.tsx, which your agent didn't edit.");
+    expect(res.unattributedNotChecked).toEqual([]);
+    expect(res.movedAlong).toEqual([]);
+  });
 });

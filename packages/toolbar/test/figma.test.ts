@@ -673,7 +673,6 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
     const { ctx: ctx2, page: page2 } = await openWithBridge(bridge.url, bridge.figmaToken);
     try {
       await page2.locator('[data-part="on-spec-pill"]').click();
-      await page2.locator('[data-tab="on-spec"]').click();
       const row = page2.locator('[data-part="on-spec-row"]').first();
       await row.waitFor();
       expect(await row.locator('[data-action="add-rule"]').count()).toBe(0);
@@ -710,7 +709,6 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
     const { ctx: ctx3, page: page3 } = await openWithBridge(bridge.url, bridge.figmaToken);
     try {
       await page3.locator('[data-part="on-spec-pill"]').click();
-      await page3.locator('[data-tab="on-spec"]').click();
       const row = page3.locator('[data-part="on-spec-row"]').first();
       await row.waitFor();
       await row.locator('[data-action="change-figma-match"]').click();

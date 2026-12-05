@@ -62,7 +62,6 @@ export const BLINK_RAF_CAP_MS = 1800;
 export const BLINK_INPUT_GUARD_MS = 600;
 export const BLINK_TAB_HEARTBEAT_MS = 10_000;
 export const BLINK_TAB_STALE_MS = 5 * 60 * 1000;
-export const BLINK_RESOURCE_BUFFER_SIZE = 2000;
 
 export const BLINK_DECLARED_PROPS = [
   'width',
@@ -374,18 +373,23 @@ function isLuciOrPeekMutation(m: MutationRecord): boolean {
   return false;
 }
 
-function isStylesheetMutationRecord(m: MutationRecord): boolean {
-  const isSheetNode = (n: Node): boolean => {
-    if (!(n instanceof Element)) return false;
-    const tag = n.tagName.toUpperCase();
-    if (tag === 'STYLE') return true;
-    if (tag === 'LINK' && (n.getAttribute('rel') ?? '').toLowerCase().includes('stylesheet')) return true;
-    return false;
-  };
-  if (isSheetNode(m.target)) return true;
+function isViteDevStyleElement(el: Element): boolean {
+  return el.tagName.toUpperCase() === 'STYLE' && el.hasAttribute('data-vite-dev-id');
+}
+
+function isAnyStylesheetNode(n: Node): boolean {
+  if (!(n instanceof Element)) return false;
+  const tag = n.tagName.toUpperCase();
+  if (tag === 'STYLE') return true;
+  if (tag === 'LINK' && (n.getAttribute('rel') ?? '').toLowerCase().includes('stylesheet')) return true;
+  return false;
+}
+
+function isAnyStylesheetMutation(m: MutationRecord): boolean {
+  if (isAnyStylesheetNode(m.target)) return true;
   if (m.target instanceof Element && m.target.closest('style')) return true;
-  for (const n of m.addedNodes) if (isSheetNode(n)) return true;
-  for (const n of m.removedNodes) if (isSheetNode(n)) return true;
+  for (const n of m.addedNodes) if (isAnyStylesheetNode(n)) return true;
+  for (const n of m.removedNodes) if (isAnyStylesheetNode(n)) return true;
   return false;
 }
 
@@ -477,6 +481,44 @@ export function normalizeBlinkSheetFile(
   return normalizeProjectPath(s);
 }
 
+/**
+ * Vite client HMR timestamp marker (`?t=<timestamp>` or `&t=<timestamp>`):
+ * https://github.com/vitejs/vite/blob/main/packages/vite/src/client/client.ts
+ */
+const VITE_HMR_TIMESTAMP_RE = /[?&]t=\d+(?:[&#]|$)/;
+const VITE_INTERNAL_URL_RE = /\/(?:@vite|@react-refresh|node_modules\/\.vite\/deps)\//;
+const UNSUPPORTED_HOT_RELOAD_URL_RE =
+  /(?:\.hot-update\.(?:json|js|mjs)(?:[?#]|$)|[?&](?:t|ts|hmr|reload)=\d+(?:[&#]|$)|\.css\?(?:[^#]*&)?(?:v|t|ts|hmr|hash|reload)=|\/__(?:webpack_hmr|parcel_hmr)\b)/i;
+
+function isSameOriginOrRelative(url: string, origin?: string): boolean {
+  if (!origin || !/^https?:\/\//i.test(url)) return true;
+  try {
+    return new URL(url).origin === origin;
+  } catch {
+    return false;
+  }
+}
+
+export function hasViteHmrTimestamp(url: string): boolean {
+  return VITE_HMR_TIMESTAMP_RE.test(url.trim());
+}
+
+export function isViteHmrResourceUrl(url: string, origin?: string): boolean {
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (VITE_INTERNAL_URL_RE.test(trimmed)) return false;
+  if (!isSameOriginOrRelative(trimmed, origin)) return false;
+  return VITE_HMR_TIMESTAMP_RE.test(trimmed);
+}
+
+export function isUnsupportedHotReloadResourceUrl(url: string, origin?: string): boolean {
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (VITE_INTERNAL_URL_RE.test(trimmed)) return false;
+  if (!isSameOriginOrRelative(trimmed, origin)) return false;
+  return UNSUPPORTED_HOT_RELOAD_URL_RE.test(trimmed);
+}
+
 /** Collect loaded stylesheets and HMR URLs as the page sees them for `POST /blink/context`. */
 export function collectViteUrls(
   doc: Document,
@@ -484,6 +526,7 @@ export function collectViteUrls(
     sinceTime?: number;
     observedHmrUrls?: Iterable<string>;
     performanceEntries?: readonly { name: string; startTime?: number; initiatorType?: string }[];
+    origin?: string;
   } = {}
 ): { loadedStylesheets: string[]; hmrUrls: string[] } {
   const loadedSet = new Set<string>();
@@ -507,18 +550,13 @@ export function collectViteUrls(
     }
   }
 
-  const since = options.sinceTime ?? 0;
-  const perfEntries = options.performanceEntries
-    ?? (typeof performance !== 'undefined' && typeof performance.getEntriesByType === 'function'
-      ? (performance.getEntriesByType('resource') as { name: string; startTime?: number; initiatorType?: string }[])
-      : []);
-
-  const VITE_RESOURCE_RE = /(?:\?t=|[?&]import\b|\/@fs\/|\.(?:css|scss|sass|less|tsx|jsx|ts|js|mjs|mts)(?:[?#]|$))/i;
-  for (const entry of perfEntries) {
-    if (typeof entry.startTime === 'number' && entry.startTime < since) continue;
-    if (!entry.name || !VITE_RESOURCE_RE.test(entry.name)) continue;
-    if (/\/(?:@vite|@react-refresh|node_modules\/\.vite\/deps)\//.test(entry.name)) continue;
-    hmrSet.add(entry.name);
+  if (options.performanceEntries) {
+    const since = options.sinceTime ?? 0;
+    for (const entry of options.performanceEntries) {
+      if (typeof entry.startTime === 'number' && entry.startTime < since) continue;
+      if (!entry.name || !isViteHmrResourceUrl(entry.name, options.origin)) continue;
+      hmrSet.add(entry.name);
+    }
   }
 
   return {
@@ -1229,16 +1267,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   })();
   const getRoute = (): string => {
     try {
-      const p = win.location.pathname || '/';
-      const h = win.location.hash || '';
-      return h.startsWith('#/') ? `${p}${h}` : p;
-    } catch {
-      return '/';
-    }
-  };
-  const getNavKey = (): string => {
-    try {
-      return `${win.location.pathname || '/'}${win.location.search || ''}${win.location.hash || ''}`;
+      return win.location.pathname || '/';
     } catch {
       return '/';
     }
@@ -1251,16 +1280,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     }
   };
 
-  try {
-    if (typeof performance !== 'undefined' && typeof performance.setResourceTimingBufferSize === 'function') {
-      performance.setResourceTimingBufferSize(BLINK_RESOURCE_BUFFER_SIZE);
-    }
-  } catch {
-    // ignore unsupported resource buffer resize
-  }
-
   let currentRoute = getRoute();
-  let lastNavKey = getNavKey();
+  let lastPathname = currentRoute;
 
   const fallbackTypeCache = new WeakMap<object, { name: string; file?: string }>();
   const getDetails = options.getFrameworkDetails
@@ -1283,10 +1304,12 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     : `tab-${Math.random().toString(36).slice(2)}-${Date.now()}`;
 
   let currentBaseline: BlinkStoredBaseline | null = null;
-  let baselineCapturedPerfTime = 0;
+  let baselineMinPerfTime: number | null = null;
   let serverBaselineAt: number | null = null;
   let editTrackingActive = false;
   let serverSupported = true;
+  let unsupportedInitialized = false;
+  let unsupportedEditSeen = false;
   let currentAnnotation: BlinkAnnotationContext | null = null;
   let stopped = false;
   let running = false;
@@ -1307,7 +1330,10 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   let quietAnimatedKeys = new Set<string>();
   let seenInBeforeEls = new WeakSet<Element>();
   let beforeLockedKeyByEl = new WeakMap<Element, string>();
+  let baselineViteStyleEls = new WeakSet<Element>();
+  const baselineViteStyleIds = new Set<string>();
   const observedHmrUrls = new Set<string>();
+  const pendingHmrUrls = new Map<string, number | undefined>();
   const peerBaselines = new Map<string, { baselineAt: number; lastSeenAt: number }>();
   const byeTabIds = new Set<string>();
 
@@ -1898,6 +1924,106 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     return {};
   };
 
+  const recordBaselineStyles = () => {
+    baselineViteStyleEls = new WeakSet<Element>();
+    baselineViteStyleIds.clear();
+    for (const el of Array.from(doc.querySelectorAll('style[data-vite-dev-id]'))) {
+      if (isLuciElement(el)) continue;
+      baselineViteStyleEls.add(el);
+      const id = el.getAttribute('data-vite-dev-id')?.trim();
+      if (id) baselineViteStyleIds.add(id);
+    }
+  };
+
+  const prunePendingHmrBefore = (minTime: number) => {
+    for (const [url, startTime] of pendingHmrUrls.entries()) {
+      if (typeof startTime === 'number' && startTime < minTime) {
+        pendingHmrUrls.delete(url);
+      }
+    }
+  };
+
+  const emitUnsupportedState = (editSeen: boolean): BlinkWatcherState => {
+    const classification = editSeen
+      ? classifyBlinkCollateral({
+          supportedDevServer: false,
+          hooksInstalled: editTrackingActive,
+          editedFiles: [],
+          before: [],
+          after: []
+        })
+      : null;
+    const next: BlinkWatcherState = {
+      classification,
+      summary: null,
+      peekStylesByKey: {},
+      eligibleCount: 0,
+      cap,
+      storageBytes: 0,
+      serverBaselineAt,
+      editTrackingActive,
+      supported: false,
+      disconnected: false
+    };
+    emitState(next);
+    return next;
+  };
+
+  const markUnsupportedHotReload = () => {
+    if (stopped || serverSupported || !unsupportedInitialized || unsupportedEditSeen) return;
+    unsupportedEditSeen = true;
+    emitUnsupportedState(true);
+  };
+
+  const consumeResourceEntries = (entries: readonly { name?: string; startTime?: number }[]) => {
+    if (stopped) return;
+    let sawViteHmr = false;
+    let sawUnsupportedHotReload = false;
+    for (const entry of entries) {
+      const name = entry?.name?.trim();
+      if (!name) continue;
+      if (baselineMinPerfTime !== null && typeof entry.startTime === 'number' && entry.startTime < baselineMinPerfTime) {
+        continue;
+      }
+      if (!serverSupported) {
+        if (unsupportedInitialized && isUnsupportedHotReloadResourceUrl(name, origin)) {
+          sawUnsupportedHotReload = true;
+        }
+        continue;
+      }
+      if (isViteHmrResourceUrl(name, origin)) {
+        pendingHmrUrls.set(name, entry.startTime);
+        sawViteHmr = true;
+      }
+    }
+    if (!serverSupported) {
+      if (sawUnsupportedHotReload) markUnsupportedHotReload();
+      return;
+    }
+    if (sawViteHmr && currentBaseline) {
+      scheduleEvaluation();
+    }
+  };
+
+  let resourceObserver: PerformanceObserver | null = null;
+  const PO = (win as unknown as { PerformanceObserver?: typeof PerformanceObserver }).PerformanceObserver
+    ?? (typeof PerformanceObserver !== 'undefined' ? PerformanceObserver : undefined);
+  if (PO) {
+    try {
+      resourceObserver = new PO(list => {
+        consumeResourceEntries(list.getEntries() as { name?: string; startTime?: number }[]);
+      });
+      resourceObserver.observe({ type: 'resource', buffered: true });
+    } catch {
+      resourceObserver = null;
+    }
+  }
+
+  const flushResourceObserver = () => {
+    if (!resourceObserver || typeof resourceObserver.takeRecords !== 'function') return;
+    consumeResourceEntries(resourceObserver.takeRecords() as { name?: string; startTime?: number }[]);
+  };
+
   let lastSettleAnimatedEls = new WeakSet<Element>();
   const syncCaptureTracking = (
     snap: Awaited<ReturnType<typeof captureSnapshot>>,
@@ -1905,6 +2031,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   ) => {
     seenInBeforeEls = snap.capturedEls;
     beforeLockedKeyByEl = snap.lockedKeyByEl;
+    recordBaselineStyles();
     const nextAnimated = new WeakSet<Element>();
     for (const elState of snap.baseline.elements) {
       if (elState.animatedQuiet) {
@@ -1924,6 +2051,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
 
   const evaluateCycle = async (opts: { force?: boolean } = {}): Promise<BlinkWatcherState> => {
     if (stopped) return state;
+    if (!serverSupported && unsupportedInitialized) return state;
     if (running) {
       rerunPending = true;
       return state;
@@ -1943,9 +2071,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         sawStylesheetInBatch = false;
         styleMutatedDuringSettle = false;
         observedHmrUrls.clear();
-        const snapStart = nowPerf();
-        const snap = await captureSnapshot();
-        if (isStaleRun()) return state;
+        pendingHmrUrls.clear();
 
         let ctx: BlinkContextGetResponse;
         try {
@@ -1967,8 +2093,21 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         serverBaselineAt = ctx.serverBaselineAt;
         editTrackingActive = ctx.editTracking.active;
         serverSupported = ctx.supported && detectPageReactViteMarkers(doc).supported;
+        if (!serverSupported) {
+          unsupportedInitialized = true;
+          unsupportedEditSeen = false;
+          currentBaseline = null;
+          return emitUnsupportedState(false);
+        }
+        unsupportedInitialized = false;
+        unsupportedEditSeen = false;
+
+        const snapStart = nowPerf();
+        baselineMinPerfTime = snapStart;
+        const snap = await captureSnapshot();
+        if (isStaleRun()) return state;
+
         currentBaseline = { ...snap.baseline, serverBaselineAt };
-        baselineCapturedPerfTime = snapStart;
         const bytes = saveBaselineToStorage(currentBaseline);
         writeStorageTab(false);
         broadcastTab('heartbeat');
@@ -1983,7 +2122,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           storageBytes: bytes,
           serverBaselineAt,
           editTrackingActive,
-          supported: serverSupported,
+          supported: true,
           disconnected: false,
           metrics: snap.metrics
         };
@@ -1995,19 +2134,6 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
 
       // Initial baseline check if we have not established one yet
       if (!currentBaseline) {
-        let storedRaw: string | null = null;
-        let storageError = false;
-        try {
-          storedRaw = win.sessionStorage?.getItem(storageKey) ?? null;
-        } catch {
-          storageError = true;
-        }
-        const unpacked = storedRaw ? unpackRollingBaseline(storedRaw, currentRoute) : null;
-        const navEntry = typeof performance !== 'undefined' && typeof performance.getEntriesByType === 'function'
-          ? (performance.getEntriesByType('navigation')[0] as { type?: string } | undefined)
-          : undefined;
-        const isReload = navEntry?.type === 'reload';
-
         let ctx: BlinkContextGetResponse;
         try {
           ctx = await options.bridge.getBlinkContext();
@@ -2028,40 +2154,41 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         editTrackingActive = ctx.editTracking.active;
         const pageMarkers = detectPageReactViteMarkers(doc);
         serverSupported = ctx.supported && pageMarkers.supported;
+
+        if (!serverSupported) {
+          unsupportedInitialized = true;
+          unsupportedEditSeen = false;
+          sawStylesheetInBatch = false;
+          styleMutatedDuringSettle = false;
+          observedHmrUrls.clear();
+          pendingHmrUrls.clear();
+          return emitUnsupportedState(false);
+        }
+        unsupportedInitialized = false;
+        unsupportedEditSeen = false;
         writeStorageTab(false);
         broadcastTab('heartbeat');
 
-        if (!serverSupported) {
-          const result = classifyBlinkCollateral({
-            supportedDevServer: false,
-            hooksInstalled: editTrackingActive,
-            editedFiles: [],
-            before: [],
-            after: []
-          });
-          const summary = buildBlinkSummaryPayload(result, getPageUrl());
-          try { await options.bridge.postBlinkSummary(summary); } catch { /* best-effort */ }
-          if (isStaleRun()) return state;
-          const next: BlinkWatcherState = {
-            ...state,
-            classification: result,
-            summary,
-            peekStylesByKey: {},
-            serverBaselineAt,
-            editTrackingActive,
-            supported: false,
-            disconnected: false
-          };
-          emitState(next);
-          return next;
+        let storedRaw: string | null = null;
+        let storageError = false;
+        try {
+          storedRaw = win.sessionStorage?.getItem(storageKey) ?? null;
+        } catch {
+          storageError = true;
         }
+        const unpacked = storedRaw ? unpackRollingBaseline(storedRaw, currentRoute) : null;
+        const navEntry = typeof performance !== 'undefined' && typeof performance.getEntriesByType === 'function'
+          ? (performance.getEntriesByType('navigation')[0] as { type?: string } | undefined)
+          : undefined;
+        const isReload = navEntry?.type === 'reload';
 
         if ((unpacked && 'lost' in unpacked && unpacked.lost) || (storageError && isReload)) {
           const snapStart = nowPerf();
+          baselineMinPerfTime = snapStart;
+          prunePendingHmrBefore(snapStart);
           const snap = await captureSnapshot();
           if (isStaleRun()) return state;
           currentBaseline = { ...snap.baseline, serverBaselineAt: ctx.serverBaselineAt };
-          baselineCapturedPerfTime = snapStart;
           const bytes = saveBaselineToStorage(currentBaseline);
           syncCaptureTracking(snap, true);
 
@@ -2099,15 +2226,17 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           currentBaseline = unpacked;
           serverBaselineAt = unpacked.serverBaselineAt;
           reloadedWithBaseline = true;
+          recordBaselineStyles();
           writeStorageTab(false);
           broadcastTab('heartbeat');
         } else {
           // Fresh baseline settle
           const snapStart = nowPerf();
+          baselineMinPerfTime = snapStart;
+          prunePendingHmrBefore(snapStart);
           const snap = await captureSnapshot();
           if (isStaleRun()) return state;
           currentBaseline = { ...snap.baseline, serverBaselineAt: ctx.serverBaselineAt };
-          baselineCapturedPerfTime = snapStart;
           const bytes = saveBaselineToStorage(currentBaseline);
           syncCaptureTracking(snap, true);
 
@@ -2143,11 +2272,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         return state;
       }
 
-      const urlsPre = collectViteUrls(doc, {
-        sinceTime: baselineCapturedPerfTime,
-        observedHmrUrls
-      });
-      const hasHmrUrlsPre = urlsPre.hmrUrls.length > 0;
+      flushResourceObserver();
+      const hasHmrUrlsPre = pendingHmrUrls.size > 0 || observedHmrUrls.size > 0;
       const isEditCycle = sawStylesheetInBatch || hasHmrUrlsPre || reloadedWithBaseline || Boolean(opts.force);
 
       // Check viewport resize & stay-quiet filters
@@ -2183,8 +2309,14 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           emitState({ ...state, disconnected: true });
           return state;
         }
+        if (!serverSupported) {
+          unsupportedInitialized = true;
+          unsupportedEditSeen = false;
+          currentBaseline = null;
+          return emitUnsupportedState(false);
+        }
         currentBaseline = { ...snap.baseline, serverBaselineAt: serverBaselineAt ?? nowClock() };
-        baselineCapturedPerfTime = snapStart;
+        baselineMinPerfTime = snapStart;
         const bytes = saveBaselineToStorage(currentBaseline);
         writeStorageTab(false);
         broadcastTab('heartbeat');
@@ -2195,7 +2327,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           storageBytes: bytes,
           serverBaselineAt,
           editTrackingActive,
-          supported: serverSupported,
+          supported: true,
           disconnected: false,
           metrics: snap.metrics
         };
@@ -2208,60 +2340,74 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         : undefined;
 
       // Non-edit mutations stay quiet: keep result and blink.json, post nothing, refresh baseline quietly
+      let upgradedToEditCycle = false;
       if (!isEditCycle) {
         if (filterDecision.reason === 'user-input-guard') {
           const remainingMs = Math.max(20, inputGuardMs - (nowMs - lastUserInputAt) + 10);
           scheduleEvaluation(remainingMs);
           return state;
         }
-        const snapStart = nowPerf();
         const quietSnap = await captureSnapshot(lockedKeys, currentBaseline.coverage);
         if (isStaleRun()) return state;
 
-        // Mark elements that changed between quiet baselines without an edit signal as animated (quiet)
-        const quietMatch = matchBaselineElements(currentBaseline.elements, quietSnap.baseline.elements);
-        const markedEls = new Set<string>();
-        for (const { before: b, after: a } of quietMatch.matched) {
-          if (b.animatedQuiet || a.animatedQuiet || hasQuietElementChange(b, a)) {
-            markedEls.add(a.structuralKey);
+        flushResourceObserver();
+        if (sawStylesheetInBatch || pendingHmrUrls.size > 0 || observedHmrUrls.size > 0) {
+          // Discard quiet snapshot: do not move baseline or mark anything animated
+          if (!options.skipSettleWait) {
+            rerunPending = true;
+            return state;
           }
-        }
-        for (const addedEl of quietMatch.added) {
-          markedEls.add(addedEl.structuralKey);
-        }
-        for (const elState of quietSnap.baseline.elements) {
-          if (markedEls.has(elState.structuralKey)) {
-            elState.animatedQuiet = true;
-            quietAnimatedKeys.add(elState.structuralKey);
-            const domEl = quietSnap.elByKey.get(elState.structuralKey);
-            if (domEl) quietAnimatedEls.add(domEl);
-          }
+          sawStylesheetInBatch = false;
+          upgradedToEditCycle = true;
         }
 
-        currentBaseline = { ...quietSnap.baseline, serverBaselineAt: currentBaseline.serverBaselineAt };
-        baselineCapturedPerfTime = snapStart;
-        const bytes = saveBaselineToStorage(currentBaseline);
-        syncCaptureTracking(quietSnap, false);
-        const next: BlinkWatcherState = {
-          ...state,
-          eligibleCount: quietSnap.eligibleCount,
-          storageBytes: bytes,
-          disconnected: false,
-          metrics: quietSnap.metrics
-        };
-        emitState(next);
-        return next;
+        if (!upgradedToEditCycle) {
+          // Mark elements that changed between quiet baselines without an edit signal as animated (quiet)
+          const quietMatch = matchBaselineElements(currentBaseline.elements, quietSnap.baseline.elements);
+          const markedEls = new Set<string>();
+          for (const { before: b, after: a } of quietMatch.matched) {
+            if (b.animatedQuiet || a.animatedQuiet || hasQuietElementChange(b, a)) {
+              markedEls.add(a.structuralKey);
+            }
+          }
+          for (const addedEl of quietMatch.added) {
+            markedEls.add(addedEl.structuralKey);
+          }
+          for (const elState of quietSnap.baseline.elements) {
+            if (markedEls.has(elState.structuralKey)) {
+              elState.animatedQuiet = true;
+              quietAnimatedKeys.add(elState.structuralKey);
+              const domEl = quietSnap.elByKey.get(elState.structuralKey);
+              if (domEl) quietAnimatedEls.add(domEl);
+            }
+          }
+
+          currentBaseline = { ...quietSnap.baseline, serverBaselineAt: currentBaseline.serverBaselineAt };
+          const bytes = saveBaselineToStorage(currentBaseline);
+          syncCaptureTracking(quietSnap, false);
+          const next: BlinkWatcherState = {
+            ...state,
+            eligibleCount: quietSnap.eligibleCount,
+            storageBytes: bytes,
+            disconnected: false,
+            metrics: quietSnap.metrics
+          };
+          emitState(next);
+          return next;
+        }
       }
 
       const snapStart = nowPerf();
       const afterSnap = await captureSnapshot(lockedKeys, currentBaseline.coverage);
       if (isStaleRun()) return state;
 
+      flushResourceObserver();
       const urls = collectViteUrls(doc, {
-        sinceTime: baselineCapturedPerfTime,
-        observedHmrUrls
+        observedHmrUrls: [...observedHmrUrls, ...pendingHmrUrls.keys()],
+        origin
       });
       observedHmrUrls.clear();
+      pendingHmrUrls.clear();
 
       const ownerFiles = new Set<string>();
       for (const el of [...currentBaseline.elements, ...afterSnap.baseline.elements]) {
@@ -2357,7 +2503,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         ...afterSnap.baseline,
         serverBaselineAt
       };
-      baselineCapturedPerfTime = snapStart;
+      baselineMinPerfTime = snapStart;
       const bytes = saveBaselineToStorage(currentBaseline);
       writeStorageTab(false);
       broadcastTab('heartbeat');
@@ -2389,7 +2535,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
 
   function scheduleEvaluation(overrideDelayMs?: number): void {
     if (stopped) return;
-    if (!serverSupported && currentBaseline === null && state.classification !== null) return;
+    if (!serverSupported && unsupportedInitialized) return;
     if (debounceTimer) clearTimeout(debounceTimer);
     const now = nowPerf();
     const waitMs = overrideDelayMs !== undefined
@@ -2432,28 +2578,42 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   win.addEventListener('resize', onResize);
 
   const onSheetLoad = (e: Event) => {
+    if (stopped) return;
     const t = e.target;
     if (t instanceof HTMLLinkElement && (t.rel ?? '').toLowerCase().includes('stylesheet')) {
-      const href = t.getAttribute('href')?.trim();
-      if (href) observedHmrUrls.add(href);
-      sawStylesheetInBatch = true;
-      scheduleEvaluation();
+      if (!serverSupported) {
+        if (unsupportedInitialized) markUnsupportedHotReload();
+        return;
+      }
+      const href = t.getAttribute('href')?.trim() ?? '';
+      if (href && hasViteHmrTimestamp(href)) {
+        observedHmrUrls.add(href);
+        sawStylesheetInBatch = true;
+        scheduleEvaluation();
+      } else if (currentBaseline) {
+        // First-time stylesheet load stays quiet and keeps the input guard
+        scheduleEvaluation();
+      }
     }
   };
   doc.addEventListener('load', onSheetLoad, true);
 
   const onRouteChange = () => {
     if (stopped) return;
-    const nextNavKey = getNavKey();
-    if (nextNavKey === lastNavKey) return;
-    lastNavKey = nextNavKey;
-    currentRoute = getRoute();
+    const nextPathname = getRoute();
+    if (nextPathname === lastPathname) return;
+    lastPathname = nextPathname;
+    currentRoute = nextPathname;
     resetSeq += 1;
     routeResetPending = true;
     rerunPending = false;
+    unsupportedEditSeen = false;
     sawStylesheetInBatch = false;
     styleMutatedDuringSettle = false;
     observedHmrUrls.clear();
+    pendingHmrUrls.clear();
+    baselineViteStyleEls = new WeakSet<Element>();
+    baselineViteStyleIds.clear();
     if (debounceTimer) {
       clearTimeout(debounceTimer);
       debounceTimer = null;
@@ -2517,7 +2677,6 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     broadcastTab('heartbeat');
   };
   win.addEventListener('pagehide', onPageHide);
-  win.addEventListener('beforeunload', onPageHide);
   win.addEventListener('pageshow', onPageShow);
 
   const styleObserver = typeof MutationObserver !== 'undefined'
@@ -2533,12 +2692,56 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     });
   }
 
+  const isViteHmrStylesheetMutation = (m: MutationRecord): string | null => {
+    const targetEl = m.target instanceof Element ? m.target : m.target.parentElement;
+    const targetStyle = targetEl?.closest('style[data-vite-dev-id]') ?? null;
+    if (targetStyle && !isLuciElement(targetStyle)) {
+      const devId = targetStyle.getAttribute('data-vite-dev-id')?.trim() ?? '';
+      if (baselineViteStyleEls.has(targetStyle) || (devId.length > 0 && baselineViteStyleIds.has(devId))) {
+        return devId || 'style[data-vite-dev-id]';
+      }
+    }
+    if (m.type === 'attributes' && m.attributeName === 'href' && m.target instanceof Element) {
+      const tag = m.target.tagName.toUpperCase();
+      const rel = (m.target.getAttribute('rel') ?? '').toLowerCase();
+      if (tag === 'LINK' && rel.includes('stylesheet') && !isLuciElement(m.target)) {
+        const href = m.target.getAttribute('href')?.trim() ?? '';
+        const oldHref = (m.oldValue ?? '').trim();
+        if (hasViteHmrTimestamp(href) && href !== oldHref) {
+          return href;
+        }
+      }
+    }
+    if (m.type === 'childList') {
+      for (const n of m.addedNodes) {
+        if (!(n instanceof Element) || isLuciElement(n)) continue;
+        if (isViteDevStyleElement(n)) {
+          const devId = n.getAttribute('data-vite-dev-id')?.trim() ?? '';
+          if (baselineViteStyleEls.has(n) || (devId.length > 0 && baselineViteStyleIds.has(devId))) {
+            return devId || 'style[data-vite-dev-id]';
+          }
+        }
+        if (n.tagName.toUpperCase() === 'LINK' && (n.getAttribute('rel') ?? '').toLowerCase().includes('stylesheet')) {
+          const href = n.getAttribute('href')?.trim() ?? '';
+          if (hasViteHmrTimestamp(href)) return href;
+        }
+      }
+    }
+    return null;
+  };
+
   const observer = typeof MutationObserver !== 'undefined'
     ? new MutationObserver(records => {
         if (stopped) return;
         let sawNonLuci = false;
         for (const m of records) {
           if (isLuciOrPeekMutation(m)) continue;
+          if (!serverSupported) {
+            if (unsupportedInitialized && isAnyStylesheetMutation(m)) {
+              markUnsupportedHotReload();
+            }
+            continue;
+          }
           if (
             m.type === 'attributes'
             && m.attributeName === 'style'
@@ -2548,20 +2751,15 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
             continue;
           }
           sawNonLuci = true;
-          if (isStylesheetMutationRecord(m)) {
+          const hmrSignal = isViteHmrStylesheetMutation(m);
+          if (hmrSignal) {
             sawStylesheetInBatch = true;
-            const targetEl = m.target instanceof Element ? m.target : m.target.parentElement;
-            const devId = targetEl?.closest('style[data-vite-dev-id]')?.getAttribute('data-vite-dev-id')?.trim();
-            if (devId) observedHmrUrls.add(devId);
-            for (const n of m.addedNodes) {
-              if (n instanceof Element) {
-                const nId = n.getAttribute('data-vite-dev-id')?.trim() || n.getAttribute('href')?.trim();
-                if (nId) observedHmrUrls.add(nId);
-              }
+            if (hmrSignal !== 'style[data-vite-dev-id]') {
+              observedHmrUrls.add(hmrSignal);
             }
           }
         }
-        if (sawNonLuci) scheduleEvaluation();
+        if (serverSupported && sawNonLuci) scheduleEvaluation();
       })
     : null;
 
@@ -2571,6 +2769,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         subtree: true,
         childList: true,
         attributes: true,
+        attributeOldValue: true,
         characterData: true
       });
     }
@@ -2579,6 +2778,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         subtree: true,
         childList: true,
         attributes: true,
+        attributeOldValue: true,
         characterData: true
       });
     }
@@ -2595,15 +2795,12 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       sawStylesheetInBatch = false;
       styleMutatedDuringSettle = false;
       observedHmrUrls.clear();
+      pendingHmrUrls.clear();
       if (debounceTimer) {
         clearTimeout(debounceTimer);
         debounceTimer = null;
       }
       debounceStartAt = null;
-
-      const snapStart = nowPerf();
-      const snap = await captureSnapshot();
-      if (stopped || myResetSeq !== resetSeq) return state;
 
       let ctx: BlinkContextGetResponse | null = null;
       try {
@@ -2619,36 +2816,41 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       serverBaselineAt = ctx.serverBaselineAt;
       editTrackingActive = ctx.editTracking.active;
       serverSupported = ctx.supported && detectPageReactViteMarkers(doc).supported;
+      if (!serverSupported) {
+        unsupportedInitialized = true;
+        unsupportedEditSeen = false;
+        currentBaseline = null;
+        return emitUnsupportedState(false);
+      }
+      unsupportedInitialized = false;
+      unsupportedEditSeen = false;
+
+      const snapStart = nowPerf();
+      baselineMinPerfTime = snapStart;
+      const snap = await captureSnapshot();
+      if (stopped || myResetSeq !== resetSeq) return state;
+
       currentBaseline = { ...snap.baseline, serverBaselineAt };
-      baselineCapturedPerfTime = snapStart;
       const bytes = saveBaselineToStorage(currentBaseline);
       writeStorageTab(false);
       broadcastTab('heartbeat');
       syncCaptureTracking(snap, true);
 
-      const emptyResult: BlinkClassificationResult = serverSupported
-        ? {
-            status: 'no-change',
-            summaryLine: BLINK_TEXT.noVisibleChange,
-            changesNotChecked: false,
-            partlyChecked: Boolean(snap.baseline.coverage),
-            canShowCleanLine: false,
-            sideEffects: [],
-            askedFor: [],
-            movedAlong: [],
-            externalNotChecked: [],
-            unattributedNotChecked: [],
-            ...(snap.baseline.coverage
-              ? { coverageLine: BLINK_TEXT.coverageLine(snap.baseline.coverage.checked, snap.baseline.coverage.total, snap.baseline.coverage.reason) }
-              : {})
-          }
-        : classifyBlinkCollateral({
-            supportedDevServer: false,
-            hooksInstalled: editTrackingActive,
-            editedFiles: [],
-            before: [],
-            after: []
-          });
+      const emptyResult: BlinkClassificationResult = {
+        status: 'no-change',
+        summaryLine: BLINK_TEXT.noVisibleChange,
+        changesNotChecked: false,
+        partlyChecked: Boolean(snap.baseline.coverage),
+        canShowCleanLine: false,
+        sideEffects: [],
+        askedFor: [],
+        movedAlong: [],
+        externalNotChecked: [],
+        unattributedNotChecked: [],
+        ...(snap.baseline.coverage
+          ? { coverageLine: BLINK_TEXT.coverageLine(snap.baseline.coverage.checked, snap.baseline.coverage.total, snap.baseline.coverage.reason) }
+          : {})
+      };
 
       const emptySummary = buildBlinkSummaryPayload(emptyResult, getPageUrl());
       try {
@@ -2667,7 +2869,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         storageBytes: bytes,
         serverBaselineAt,
         editTrackingActive,
-        supported: serverSupported,
+        supported: true,
         disconnected: false,
         metrics: snap.metrics
       };
@@ -2685,6 +2887,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       clearInterval(heartbeatInterval);
       observer?.disconnect();
       styleObserver?.disconnect();
+      resourceObserver?.disconnect();
       win.removeEventListener('focus', onFocus);
       doc.removeEventListener('pointerdown', onInput, true);
       doc.removeEventListener('keydown', onInput, true);
@@ -2704,7 +2907,6 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         // ignore locked history
       }
       win.removeEventListener('pagehide', onPageHide);
-      win.removeEventListener('beforeunload', onPageHide);
       win.removeEventListener('pageshow', onPageShow);
       writeStorageTab(true);
       broadcastTab('bye');

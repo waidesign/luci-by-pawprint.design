@@ -7,7 +7,7 @@
  */
 import {
   LUCI_UI_ATTRIBUTE, TOOLBAR_REPLACE_EVENT, UI_PREFS_EVENT,
-  captureElementRuleMarkdown, mountOnSpec, mountToolbar, mountUpdateBanner, readBlinkSettings, readUiPrefs, startBlinkWatcher, startSpecWatcher, writeUiPrefs,
+  captureElementRuleMarkdown, detectPageReactViteMarkers, mountOnSpec, mountToolbar, mountUpdateBanner, readBlinkSettings, readUiPrefs, startBlinkWatcher, startSpecWatcher, writeUiPrefs,
   type BarPlace, type BasketStore, type BlinkChangesViewData, type BlinkClientSettings, type BlinkWatcherHandle, type BlinkWatcherState, type CheckNote, type FigmaPanelData, type FigmaPickRequest, type OnSpecHandle, type OnSpecSettingsBridge,
   type SpecRuleFile, type SpecWatcherHandle, type ToolbarHandle, type UpdateBannerHandle, type UpdatesBridge
 } from '@luci-dev/capture';
@@ -226,6 +226,12 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
     blinkEditTrackingActive = next;
     for (const listener of blinkEditTrackingListeners) listener(next);
   };
+  let blinkSupported: boolean | undefined;
+  const blinkSupportedListeners = new Set<(supported: boolean | undefined) => void>();
+  const setBlinkSupported = (next: boolean | undefined) => {
+    blinkSupported = next;
+    for (const listener of blinkSupportedListeners) listener(next);
+  };
   let onSpecUi: OnSpecHandle | null = null;
   let currentCapture: ToolbarHandle | null = null;
   let pendingFigmaPick: FigmaPickRequest | null = null;
@@ -305,6 +311,12 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
     }
     if (!readBlinkSettings(storage).sideEffectCheck) {
       stopBlinkWatcher();
+      if (blinkSupported === undefined) {
+        void backend.getBlinkContext().then(ctx => {
+          setBlinkEditTrackingActive(ctx.editTracking.active);
+          setBlinkSupported(ctx.supported && detectPageReactViteMarkers(doc).supported);
+        }).catch(() => undefined);
+      }
       return;
     }
     blinkWatcher?.stop();
@@ -331,6 +343,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
       },
       onUpdate: (st) => {
         setBlinkEditTrackingActive(st.editTrackingActive);
+        setBlinkSupported(st.supported);
         if (!readBlinkSettings(storage).sideEffectCheck) return;
         blinkView = toBlinkView(st);
         onSpecUi?.update({ blink: blinkView });
@@ -927,6 +940,12 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
       subscribe: (fn: (active: boolean | undefined) => void) => {
         blinkEditTrackingListeners.add(fn);
         return () => { blinkEditTrackingListeners.delete(fn); };
+      },
+      ...(blinkSupported !== undefined ? { supported: blinkSupported } : {}),
+      getSupported: () => blinkSupported,
+      subscribeSupported: (fn: (supported: boolean | undefined) => void) => {
+        blinkSupportedListeners.add(fn);
+        return () => { blinkSupportedListeners.delete(fn); };
       },
       onChange: (next: BlinkClientSettings) => {
         if (!next.sideEffectCheck) stopBlinkWatcher();
