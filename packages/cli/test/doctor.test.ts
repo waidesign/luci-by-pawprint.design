@@ -525,10 +525,10 @@ describe('every problem has a fix', () => {
     expect(remNoYes.text()).toContain('Run again with --yes to remove them.');
     expect(installedAgentHooks(dir, { kinds: ['blink'] })).toEqual(['claude']);
 
-    // TTY prompt lists Claude Code Stop, Claude Code PostToolUse, Cursor stop
+    // TTY prompt names each agent and event once, though the gate and edit tracking both use Stop
     const remTtyYes = fakeContext(dir, { isTTY: true, answers: ['y'] });
     expect(await run(['doctor', '--remove-hooks'], remTtyYes.ctx)).toBe(0);
-    expect(remTtyYes.asked[0]).toBe("This removes Luci's hooks from: .claude/settings.json, .cursor/hooks.json (Claude Code Stop, Claude Code PostToolUse, Cursor stop). Other hooks stay. Remove? [y/N] ");
+    expect(remTtyYes.asked[0]).toBe("This removes Luci's hooks from: .claude/settings.json, .cursor/hooks.json (Claude Code Stop, Claude Code PreToolUse, Claude Code PostToolUse, Cursor stop). Other hooks stay. Remove? [y/N] ");
     expect(installedAgentHooks(dir)).toEqual([]);
     expect(readOnSpecConfig(dir).blockDone).toBe(false);
     expect(readBlinkConfig(dir).editTracking).toBe(false);

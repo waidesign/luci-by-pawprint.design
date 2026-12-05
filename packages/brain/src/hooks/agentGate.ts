@@ -18,6 +18,7 @@ import {
   type AgentId
 } from '@luci-dev/format';
 import {
+  BLINK_PRE_HOOK_TIMEOUT_S,
   MAX_AUTO_FIX_ROUNDS,
   blinkConfigSchema,
   formatAgentSummaryLine,
@@ -50,6 +51,11 @@ export const GATE_SHIM_REL = `${PRODUCT.projectDir}/${MEMORY_FILES.hooks}/${GATE
 export const BLINK_SHIM_FILE = 'blink-hook.mjs';
 export const BLINK_SHIM_REL = `${PRODUCT.projectDir}/${MEMORY_FILES.hooks}/${BLINK_SHIM_FILE}`;
 export const BLINK_POST_TOOL_MATCHER = 'Edit|Write|NotebookEdit';
+export const BLINK_PRE_TOOL_MATCHER = 'Edit|Write|NotebookEdit';
+/** Edit tracking needs all three: a record before each edit, one after it, and one when the turn ends. */
+export const BLINK_HOOK_PHASES = ['pre', 'post', 'stop'] as const;
+export type BlinkHookPhase = (typeof BLINK_HOOK_PHASES)[number];
+export const BLINK_HOOK_EVENTS = { pre: 'PreToolUse', post: 'PostToolUse', stop: 'Stop' } as const;
 export const EDITED_FILES_REL = `${PRODUCT.projectDir}/${MEMORY_FILES.local}/edited-files.jsonl`;
 
 export const DEFAULT_ON_SPEC_CONFIG: Required<OnSpecConfig> = {
@@ -91,16 +97,23 @@ export function gateHookCommand(agent: GateAgent): string {
   return `node ${GATE_SHIM_REL} --agent ${agent}`;
 }
 
-/** Command installed for Blink edit-tracking PostToolUse hooks. */
-export function blinkHookCommand(agent: BlinkAgent = 'claude'): string {
+/** Command installed for Blink edit-tracking hooks. `post` has no `--phase`, so installed settings don't churn. */
+export function blinkHookCommand(agent: BlinkAgent = 'claude', phase: BlinkHookPhase = 'post'): string {
+  const suffix = phase === 'post' ? '' : ` --phase ${phase}`;
   if (agent === 'claude') {
-    return `node "\${CLAUDE_PROJECT_DIR}/${BLINK_SHIM_REL}" --agent claude`;
+    return `node "\${CLAUDE_PROJECT_DIR}/${BLINK_SHIM_REL}" --agent claude${suffix}`;
   }
-  return `node ${BLINK_SHIM_REL} --agent ${agent}`;
+  return `node ${BLINK_SHIM_REL} --agent ${agent}${suffix}`;
 }
 
 export function isLuciBlinkCommand(cmd: unknown): boolean {
   return typeof cmd === 'string' && cmd.includes(BLINK_SHIM_FILE);
+}
+
+/** The phase a blink hook command records (no `--phase` means after the edit). */
+export function blinkHookPhase(cmd: string): BlinkHookPhase {
+  const match = /--phase\s+(pre|stop)\b/.exec(cmd);
+  return match ? (match[1] as BlinkHookPhase) : 'post';
 }
 
 export function isLuciGateCommand(cmd: unknown, options?: { kinds?: readonly HookKind[] }): boolean {
@@ -308,6 +321,11 @@ async function main() {
   const args = process.argv.slice(2);
   const agentIdx = args.indexOf('--agent');
   const agent = agentIdx >= 0 && args[agentIdx + 1] ? args[agentIdx + 1] : 'claude';
+  const phaseIdx = args.indexOf('--phase');
+  const phase = phaseIdx >= 0 ? args[phaseIdx + 1] : 'post';
+  if (phase !== 'pre' && phase !== 'post' && phase !== 'stop') {
+    process.exit(0);
+  }
 
   const shimDir = dirname(fileURLToPath(import.meta.url));
   const projectRoot = resolve(shimDir, '..', '..');
@@ -327,7 +345,22 @@ async function main() {
   } catch {
     process.exit(0);
   }
-  if (!payload || typeof payload !== 'object' || !TRACKED_TOOLS.has(payload.tool_name)) {
+  if (!payload || typeof payload !== 'object') {
+    process.exit(0);
+  }
+
+  const append = record => appendFileSync(join(localDir, 'edited-files.jsonl'), JSON.stringify(record) + '\\n', 'utf8');
+  const session = typeof payload.session_id === 'string' && payload.session_id ? { session: payload.session_id } : {};
+
+  // The end of the agent's turn: no file, only that this session stopped
+  if (phase === 'stop') {
+    if (payload.hook_event_name === 'Stop') {
+      append({ phase, serverAt: Date.now(), agent, ...session, stopHookActive: payload.stop_hook_active === true });
+    }
+    return;
+  }
+
+  if (!TRACKED_TOOLS.has(payload.tool_name)) {
     process.exit(0);
   }
 
@@ -348,13 +381,16 @@ async function main() {
     process.exit(0);
   }
 
-  const line = JSON.stringify({
+  const toolUseId = typeof payload.tool_use_id === 'string' && payload.tool_use_id ? { toolUseId: payload.tool_use_id } : {};
+  append({
+    phase,
     file: relFile,
     serverAt: Date.now(),
     agent,
-    tool: payload.tool_name
+    tool: payload.tool_name,
+    ...toolUseId,
+    ...session
   });
-  appendFileSync(join(localDir, 'edited-files.jsonl'), line + '\\n', 'utf8');
 }
 
 main().catch(() => {
@@ -494,16 +530,27 @@ export function stripJsonComments(raw: string): string {
   return out;
 }
 
-export function hasManualGateHook(raw: string, options?: { kinds?: readonly HookKind[] }): boolean {
-  const stripped = stripJsonComments(raw);
-  const kinds = options?.kinds ?? HOOK_KINDS;
+/** The `"command"` string values in a settings file Luci can't parse. */
+function manualHookCommands(raw: string): string[] {
   const commandPattern = /"command"\s*:\s*"((?:[^"\\]|\\.)*)"/g;
-  for (const match of stripped.matchAll(commandPattern)) {
-    const value = match[1] ?? '';
-    if (kinds.includes('gate') && value.includes(GATE_SHIM_FILE)) return true;
-    if (kinds.includes('blink') && value.includes(BLINK_SHIM_FILE)) return true;
-  }
-  return false;
+  return [...stripJsonComments(raw).matchAll(commandPattern)].map(match => match[1] ?? '');
+}
+
+/** True when any Luci hook of these kinds is in the file, even an incomplete set (used by the remove messages). */
+export function hasManualGateHook(raw: string, options?: { kinds?: readonly HookKind[] }): boolean {
+  const kinds = options?.kinds ?? HOOK_KINDS;
+  return manualHookCommands(raw).some(value =>
+    (kinds.includes('gate') && value.includes(GATE_SHIM_FILE))
+    || (kinds.includes('blink') && value.includes(BLINK_SHIM_FILE))
+  );
+}
+
+/** True when the hand-added hooks work: any gate command, or all three edit-tracking commands. */
+function hasWorkingManualHook(raw: string, kinds: readonly HookKind[]): boolean {
+  if (kinds.includes('gate') && hasManualGateHook(raw, { kinds: ['gate'] })) return true;
+  if (!kinds.includes('blink')) return false;
+  const phases = new Set(manualHookCommands(raw).filter(isLuciBlinkCommand).map(blinkHookPhase));
+  return BLINK_HOOK_PHASES.every(phase => phases.has(phase));
 }
 
 export function hasLegacyManualGateHook(raw: string): boolean {
@@ -536,7 +583,7 @@ export function partitionTargetHookFiles(
     const full = path.join(projectDir, rel);
     const read = readJsonObject(full);
     if (read.exists && !read.ok) {
-      if (!hasManualGateHook(read.raw, { kinds })) {
+      if (!hasWorkingManualHook(read.raw, kinds)) {
         unparseable.push({ agent, file: rel, error: hookParseErrorMessage(rel) });
       }
     } else {
@@ -563,6 +610,29 @@ export function readJsonObject(file: string): JsonObjectRead {
   }
 }
 
+/** Put Luci's edit-tracking entry in one event's list, moving other hooks out of any entry it shared. */
+function upsertBlinkEntry(list: readonly unknown[], desired: Record<string, unknown>): unknown[] {
+  const next: unknown[] = [];
+  let placed = false;
+  for (const item of list) {
+    if (!isRecord(item) || !Array.isArray(item['hooks'])) {
+      next.push(item);
+      continue;
+    }
+    const otherHooks = (item['hooks'] as unknown[]).filter(h => !(isRecord(h) && isLuciBlinkCommand(h['command'])));
+    if (otherHooks.length === item['hooks'].length) {
+      next.push(item);
+    } else if (otherHooks.length > 0) {
+      next.push({ ...item, hooks: otherHooks });
+    } else if (!placed) {
+      next.push(desired);
+      placed = true;
+    }
+  }
+  if (!placed) next.push(desired);
+  return next;
+}
+
 function upsertClaudeOrCodexHook(
   file: string,
   rel: string,
@@ -571,7 +641,7 @@ function upsertClaudeOrCodexHook(
 ): { action: 'created' | 'updated' | 'unchanged' | 'error'; manual?: boolean; error?: string } {
   const read = readJsonObject(file);
   if (read.exists && !read.ok) {
-    return hasManualGateHook(read.raw, { kinds })
+    return hasWorkingManualHook(read.raw, kinds)
       ? { action: 'unchanged', manual: true }
       : { action: 'error', error: hookParseErrorMessage(rel) };
   }
@@ -615,43 +685,20 @@ function upsertClaudeOrCodexHook(
   }
 
   if (kinds.includes('blink') && agent === 'claude') {
-    const existingPost = Array.isArray(hooks['PostToolUse']) ? [...hooks['PostToolUse']] : [];
-    const desiredBlinkHook = {
-      type: 'command',
-      command: blinkHookCommand('claude'),
-      timeout: 15
-    };
-    const desiredBlinkEntry = {
-      matcher: BLINK_POST_TOOL_MATCHER,
-      hooks: [desiredBlinkHook]
-    };
-
-    const nextPost: unknown[] = [];
-    let replacedStandalone = false;
-    for (const item of existingPost) {
-      if (!isRecord(item) || !Array.isArray(item['hooks'])) {
-        nextPost.push(item);
-        continue;
-      }
-      const hasBlink = item['hooks'].some(h => isRecord(h) && isLuciBlinkCommand(h['command']));
-      if (!hasBlink) {
-        nextPost.push(item);
-        continue;
-      }
-      const otherHooks = (item['hooks'] as unknown[]).filter(
-        h => !(isRecord(h) && isLuciBlinkCommand(h['command']))
+    // Each in its own entry: the Stop one never shares the On spec gate's entry
+    for (const phase of BLINK_HOOK_PHASES) {
+      const event = BLINK_HOOK_EVENTS[phase];
+      const hook = {
+        type: 'command',
+        command: blinkHookCommand('claude', phase),
+        timeout: phase === 'pre' ? BLINK_PRE_HOOK_TIMEOUT_S : 15
+      };
+      const matcher = phase === 'pre' ? BLINK_PRE_TOOL_MATCHER : phase === 'post' ? BLINK_POST_TOOL_MATCHER : null;
+      hooks[event] = upsertBlinkEntry(
+        Array.isArray(hooks[event]) ? hooks[event] : [],
+        matcher ? { matcher, hooks: [hook] } : { hooks: [hook] }
       );
-      if (otherHooks.length > 0) {
-        nextPost.push({ ...item, hooks: otherHooks });
-      } else if (!replacedStandalone) {
-        nextPost.push(desiredBlinkEntry);
-        replacedStandalone = true;
-      }
     }
-    if (!replacedStandalone) {
-      nextPost.push(desiredBlinkEntry);
-    }
-    hooks['PostToolUse'] = nextPost;
   }
 
   const next = { ...data, hooks };
@@ -817,12 +864,14 @@ export function removeAgentHooks(
         }
       }
       if (kinds.includes('blink')) {
-        const list = Array.isArray(hooks['PostToolUse']) ? hooks['PostToolUse'] : [];
-        const res = stripHooksArray(list, ['blink']);
-        if (res.changed) {
-          changed = true;
-          if (res.next.length > 0) hooks['PostToolUse'] = res.next;
-          else delete hooks['PostToolUse'];
+        for (const event of Object.values(BLINK_HOOK_EVENTS)) {
+          const list = Array.isArray(hooks[event]) ? hooks[event] : [];
+          const res = stripHooksArray(list, ['blink']);
+          if (res.changed) {
+            changed = true;
+            if (res.next.length > 0) hooks[event] = res.next;
+            else delete hooks[event];
+          }
         }
       }
     }
@@ -854,7 +903,7 @@ export function inspectAgentHooks(
     const read = readJsonObject(full);
     if (!read.exists) continue;
     if (!read.ok) {
-      if (hasManualGateHook(read.raw, { kinds })) {
+      if (hasWorkingManualHook(read.raw, kinds)) {
         installed.push(agent);
         manual.push(agent);
         if (kinds.includes('gate') && hasLegacyManualGateHook(read.raw)) {
@@ -886,7 +935,10 @@ export function inspectAgentHooks(
         );
       };
       const hasGate = kinds.includes('gate') && hasCommandIn('Stop', cmd => isLuciGateCommand(cmd, { kinds: ['gate'] }));
-      const hasBlink = kinds.includes('blink') && hasCommandIn('PostToolUse', isLuciBlinkCommand);
+      // A missing edit-tracking hook counts as not installed; installing adds what is missing
+      const hasBlink = kinds.includes('blink') && BLINK_HOOK_PHASES.every(phase =>
+        hasCommandIn(BLINK_HOOK_EVENTS[phase], cmd => isLuciBlinkCommand(cmd) && blinkHookPhase(String(cmd)) === phase)
+      );
       if (hasGate || hasBlink) installed.push(agent);
       if (kinds.includes('gate') && hasCommandIn('Stop', isLegacyLuciGateCommand)) {
         legacy.push({ agent, file: rel, writable: true });
@@ -986,7 +1038,7 @@ export function installedAgentHooks(
 export interface RemovableHookEntry {
   agent: GateAgent;
   file: string;
-  event: 'Stop' | 'stop' | 'PostToolUse';
+  event: 'Stop' | 'stop' | 'PreToolUse' | 'PostToolUse';
   command: string;
 }
 
@@ -1027,12 +1079,14 @@ export function listRemovableAgentHooks(
         }
       }
       if (kinds.includes('blink')) {
-        const list = Array.isArray(data['hooks']['PostToolUse']) ? data['hooks']['PostToolUse'] : [];
-        for (const item of list) {
-          if (!isRecord(item) || !Array.isArray(item['hooks'])) continue;
-          for (const h of item['hooks']) {
-            if (isRecord(h) && isLuciBlinkCommand(h['command'])) {
-              entries.push({ agent, file: rel, event: 'PostToolUse', command: String(h['command']) });
+        for (const event of Object.values(BLINK_HOOK_EVENTS)) {
+          const list = Array.isArray(data['hooks'][event]) ? data['hooks'][event] : [];
+          for (const item of list) {
+            if (!isRecord(item) || !Array.isArray(item['hooks'])) continue;
+            for (const h of item['hooks']) {
+              if (isRecord(h) && isLuciBlinkCommand(h['command'])) {
+                entries.push({ agent, file: rel, event, command: String(h['command']) });
+              }
             }
           }
         }
@@ -1067,6 +1121,35 @@ function parseStdinJson(stdinText: string | undefined): Record<string, unknown> 
     return isRecord(parsed) ? parsed : {};
   } catch {
     return {};
+  }
+}
+
+/**
+ * Add the gate's decision on a Claude Code Stop to Blink's edit records, so Blink knows whether the
+ * turn is over or the gate sent the agent back. Written only with edit tracking installed. Never throws:
+ * the gate's own result must not depend on it.
+ */
+export function recordBlinkGateDecision(
+  projectDir: string,
+  options: { stdinText?: string; blocked: boolean; now?: () => number }
+): boolean {
+  const payload = parseStdinJson(options.stdinText);
+  if (payload['hook_event_name'] !== 'Stop') return false;
+  const session = payload['session_id'];
+  try {
+    if (!fs.existsSync(path.join(memoryDir(projectDir), MEMORY_FILES.local))) return false;
+    if (!inspectAgentHooks(projectDir, { kinds: ['blink'] }).installed.includes('claude')) return false;
+    const record = {
+      phase: 'gate',
+      blocked: options.blocked,
+      serverAt: (options.now ?? Date.now)(),
+      agent: 'claude',
+      ...(typeof session === 'string' && session ? { session } : {})
+    };
+    fs.appendFileSync(path.join(projectDir, EDITED_FILES_REL), `${JSON.stringify(record)}\n`, 'utf8');
+    return true;
+  } catch {
+    return false;
   }
 }
 

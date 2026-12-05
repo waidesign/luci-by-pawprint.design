@@ -894,14 +894,14 @@ describe('Vite human-edit guard, path matching, and /blink/* bridge endpoints (v
         framework: 'react-vite',
         buildSystem: 'vite',
         supported: true,
-        editTracking: { active: false, agents: [] }
+        editTracking: { active: false, agents: [], turnEnd: false, gateStop: false }
       });
 
       // Install Claude Code edit-tracking hook -> active becomes true
       installAgentHooks(dir, ['claude'], { kinds: ['blink'] });
       const getAfter = await fetch(`${bridge.url}/blink/context`);
       const getAfterJson = blinkContextGetResponseSchema.parse(await getAfter.json());
-      expect(getAfterJson.editTracking).toEqual({ active: true, agents: ['claude'] });
+      expect(getAfterJson.editTracking).toEqual({ active: true, agents: ['claude'], turnEnd: true, gateStop: false });
 
       // Record an edit to src/Card.tsx and query POST /blink/context
       writeJsonl(path.join(dir, '.luci', 'local', EDITED_FILES_FILE), [

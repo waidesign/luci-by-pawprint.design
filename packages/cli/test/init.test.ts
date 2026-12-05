@@ -86,7 +86,7 @@ describe('luci init', () => {
   });
 
   it('recognises hand-added gate + blink hooks together in commented .claude/settings.json on init --yes --hooks', async () => {
-    const claudeHandBoth = '{\n  // hand-added\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/hooks/on-spec-gate.mjs --agent claude" }] }], "PostToolUse": [{ "matcher": "Edit|Write|NotebookEdit", "hooks": [{ "type": "command", "command": "node .luci/hooks/blink-hook.mjs --agent claude" }] }] }\n}\n';
+    const claudeHandBoth = '{\n  // hand-added\n  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node .luci/hooks/on-spec-gate.mjs --agent claude" }] }, { "hooks": [{ "type": "command", "command": "node .luci/hooks/blink-hook.mjs --agent claude --phase stop" }] }], "PreToolUse": [{ "matcher": "Edit|Write|NotebookEdit", "hooks": [{ "type": "command", "command": "node .luci/hooks/blink-hook.mjs --agent claude --phase pre" }] }], "PostToolUse": [{ "matcher": "Edit|Write|NotebookEdit", "hooks": [{ "type": "command", "command": "node .luci/hooks/blink-hook.mjs --agent claude" }] }] }\n}\n';
     const cursorHand = '{\n  // hand-added\n  "version": 1,\n  "hooks": { "stop": [{ "command": "node .luci/hooks/on-spec-gate.mjs --agent cursor" }] }\n}\n';
     const dir = tempProject({
       '.claude/settings.json': claudeHandBoth,

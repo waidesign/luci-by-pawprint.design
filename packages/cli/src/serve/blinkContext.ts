@@ -226,6 +226,8 @@ function parseJsonlRecords(content: string, projectDir: string): BlinkEditRecord
       const parsed = JSON.parse(line) as Record<string, unknown>;
       if (!parsed || typeof parsed !== 'object') continue;
       if (typeof parsed['file'] !== 'string' || typeof parsed['serverAt'] !== 'number') continue;
+      // Only a record made after the edit names an edited file; one made before it may have been declined
+      if (parsed['phase'] !== undefined && parsed['phase'] !== 'post') continue;
       const file = toProjectRelativeBlinkPath(projectDir, parsed['file']);
       if (!file) continue;
       out.push({
@@ -509,7 +511,10 @@ export function getBlinkContext(projectDir: string, now: () => number = Date.now
     supported: isBlinkSupportedStack(info),
     editTracking: {
       active: agents.length > 0,
-      agents
+      agents,
+      // An installed agent has all three edit-tracking hooks, including Stop
+      turnEnd: agents.length > 0,
+      gateStop: inspectAgentHooks(projectDir, { kinds: ['gate'] }).installed.includes('claude')
     }
   };
 }

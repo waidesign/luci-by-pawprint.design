@@ -98,9 +98,14 @@ describe('luci spec', () => {
 
     // Gate blocks Claude Code with exit code 2 and stderr drift list
     const gate = fakeContext(dir);
-    gate.ctx.stdinText = JSON.stringify({ stop_hook_active: false });
+    gate.ctx.stdinText = JSON.stringify({ hook_event_name: 'Stop', session_id: 's-1', stop_hook_active: false });
     expect(await run(['spec', 'gate', '--agent', 'claude'], gate.ctx)).toBe(2);
     expect(gate.errors()).toContain('Pricing Card');
+    // With edit tracking installed, Blink learns the agent was sent back to keep working
+    const editedFiles = path.join(dir, '.luci', 'local', 'edited-files.jsonl');
+    expect(JSON.parse(fs.readFileSync(editedFiles, 'utf8').trim())).toMatchObject({
+      phase: 'gate', blocked: true, agent: 'claude', session: 's-1'
+    });
 
     // Turning gate off makes it exit 0 (supports both `spec off` shorthand and `spec gate --off`)
     expect(await run(['spec', 'off'], fakeContext(dir).ctx)).toBe(0);

@@ -18,6 +18,7 @@ import {
   listRemovableAgentHooks,
   readBlinkConfig,
   readJsonObject,
+  recordBlinkGateDecision,
   removeAgentHooks,
   resolveBlinkHookFile,
   stripJsonComments,
@@ -78,9 +79,37 @@ function loadPayload(file: string, root: string): Record<string, unknown> {
   return replaceProjectRoot(parsed, root) as Record<string, unknown>;
 }
 
-function runBlinkHook(dir: string, payload: unknown) {
+function readRecords(dir: string): Record<string, unknown>[] {
+  const file = path.join(dir, EDITED_FILES_REL);
+  if (!fs.existsSync(file)) return [];
+  return fs.readFileSync(file, 'utf8').trim().split('\n').map(l => JSON.parse(l) as Record<string, unknown>);
+}
+
+const BLINK_COMMAND = 'node "${CLAUDE_PROJECT_DIR}/.luci/hooks/blink-hook.mjs" --agent claude';
+const ALL_BLINK_ENTRIES = {
+  PreToolUse: {
+    matcher: 'Edit|Write|NotebookEdit',
+    hooks: [{ type: 'command', command: `${BLINK_COMMAND} --phase pre`, timeout: 5 }]
+  },
+  PostToolUse: {
+    matcher: 'Edit|Write|NotebookEdit',
+    hooks: [{ type: 'command', command: BLINK_COMMAND, timeout: 15 }]
+  },
+  Stop: { hooks: [{ type: 'command', command: `${BLINK_COMMAND} --phase stop`, timeout: 15 }] }
+};
+
+/** A hand-edited (commented) settings file holding the given edit-tracking commands. */
+function commentedSettings(phases: readonly ('pre' | 'post' | 'stop')[]): string {
+  const entry = (phase: 'pre' | 'post' | 'stop') => {
+    const command = `node "\${CLAUDE_PROJECT_DIR}/.luci/hooks/blink-hook.mjs" --agent claude${phase === 'post' ? '' : ` --phase ${phase}`}`;
+    return `    "${phase === 'pre' ? 'PreToolUse' : phase === 'post' ? 'PostToolUse' : 'Stop'}": [{ "hooks": [{ "type": "command", "command": ${JSON.stringify(command)} }] }]`;
+  };
+  return `{\n  // hand-added edit tracking\n  "hooks": {\n${phases.map(entry).join(',\n')}\n  }\n}\n`;
+}
+
+function runBlinkHook(dir: string, payload: unknown, phaseArgs: string[] = []) {
   const shim = path.join(dir, BLINK_SHIM_REL);
-  return spawnSync(process.execPath, [shim, '--agent', 'claude'], {
+  return spawnSync(process.execPath, [shim, '--agent', 'claude', ...phaseArgs], {
     cwd: dir,
     input: typeof payload === 'string' ? payload : JSON.stringify(payload),
     encoding: 'utf8',
@@ -178,8 +207,90 @@ describe('blink-hook.mjs with real Claude Code payloads (v0.9 §3.4)', () => {
   });
 });
 
+describe('blink-hook.mjs phases: before an edit, after it, and at the end of the turn', () => {
+  it('records the tool call and session before and after an edit, and the stop without a file; prints nothing', () => {
+    const dir = makeProject();
+    writeBlinkShim(dir);
+
+    const runs = [
+      runBlinkHook(dir, loadPayload('pre-tool-use-edit.json', dir), ['--phase', 'pre']),
+      runBlinkHook(dir, loadPayload('post-tool-use-edit.json', dir)),
+      runBlinkHook(dir, loadPayload('pre-tool-use-notebook-edit.json', dir), ['--phase', 'pre']),
+      runBlinkHook(dir, loadPayload('stop.json', dir), ['--phase', 'stop']),
+      runBlinkHook(dir, loadPayload('stop-hook-active.json', dir), ['--phase', 'stop']),
+      // Not recorded: a stop payload on an edit phase, an edit payload on the stop phase, an unknown phase
+      runBlinkHook(dir, loadPayload('stop.json', dir), ['--phase', 'pre']),
+      runBlinkHook(dir, loadPayload('pre-tool-use-edit.json', dir), ['--phase', 'stop']),
+      runBlinkHook(dir, loadPayload('pre-tool-use-edit.json', dir), ['--phase', 'other']),
+      runBlinkHook(dir, '{not-json', ['--phase', 'stop'])
+    ];
+    for (const res of runs) {
+      // Exit 2 on a Stop hook would send the agent back to work
+      expect(res.status).toBe(0);
+      expect(res.stdout).toBe('');
+      expect(res.stderr).toBe('');
+    }
+
+    const records = readRecords(dir);
+    expect(records).toHaveLength(5);
+    const pre = loadPayload('pre-tool-use-edit.json', dir);
+    expect(records[0]).toMatchObject({
+      phase: 'pre', file: 'src/Button.tsx', tool: 'Edit', toolUseId: pre['tool_use_id'], session: pre['session_id']
+    });
+    const post = loadPayload('post-tool-use-edit.json', dir);
+    expect(records[1]).toMatchObject({
+      phase: 'post', file: 'src/Button.tsx', toolUseId: post['tool_use_id'], session: post['session_id']
+    });
+    expect(records[2]).toMatchObject({ phase: 'pre', file: 'notes.ipynb', tool: 'NotebookEdit' });
+    expect(records[3]).toEqual({
+      phase: 'stop', serverAt: expect.any(Number), agent: 'claude', session: pre['session_id'], stopHookActive: false
+    });
+    expect(records[4]).toMatchObject({ phase: 'stop', stopHookActive: true });
+  });
+
+  it('records the On spec gate\'s decision on a Stop only while edit tracking is installed', () => {
+    const dir = makeProject();
+    const stdinText = JSON.stringify(loadPayload('stop.json', dir));
+    expect(recordBlinkGateDecision(dir, { stdinText, blocked: true })).toBe(false);
+
+    installAgentHooks(dir, ['claude'], { kinds: ['blink'] });
+    expect(recordBlinkGateDecision(dir, { stdinText: '', blocked: false })).toBe(false);
+    expect(recordBlinkGateDecision(dir, { stdinText, blocked: true, now: () => 42 })).toBe(true);
+    expect(readRecords(dir)).toEqual([
+      { phase: 'gate', blocked: true, serverAt: 42, agent: 'claude', session: loadPayload('stop.json', dir)['session_id'] }
+    ]);
+  });
+});
+
 describe('unified installAgentHooks / removeAgentHooks / inspectAgentHooks / diagnose for Blink + gate (v0.9 §3.4)', () => {
-  it('installs PostToolUse alongside Stop in .claude/settings.json, preserves hand-added PostToolUse hooks, and removes cleanly', () => {
+  it('treats edit tracking with a missing hook as off, and installing adds it without touching the rest', async () => {
+    const dir = makeProject();
+    fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
+    const settings = path.join(dir, '.claude', 'settings.json');
+    const postOnly = { hooks: { PostToolUse: [ALL_BLINK_ENTRIES.PostToolUse] } };
+    fs.writeFileSync(settings, `${JSON.stringify(postOnly, null, 2)}\n`);
+
+    expect(installedAgentHooks(dir, { kinds: ['blink'] })).toEqual([]);
+    expect(listRemovableAgentHooks(dir).map(h => h.event)).toEqual(['PostToolUse']);
+
+    expect(installAgentHooks(dir, ['claude'], { kinds: ['blink'] }).results[0]?.action).toBe('updated');
+    expect(JSON.parse(fs.readFileSync(settings, 'utf8')).hooks).toEqual({
+      PostToolUse: [ALL_BLINK_ENTRIES.PostToolUse],
+      PreToolUse: [ALL_BLINK_ENTRIES.PreToolUse],
+      Stop: [ALL_BLINK_ENTRIES.Stop]
+    });
+    expect(installedAgentHooks(dir, { kinds: ['blink'] })).toEqual(['claude']);
+
+    // The gate keeps its own Stop entry, and removing it leaves edit tracking's
+    installAgentHooks(dir, ['claude'], { kinds: ['gate'] });
+    const both = JSON.parse(fs.readFileSync(settings, 'utf8'));
+    expect(both.hooks.Stop).toHaveLength(2);
+    expect(both.hooks.Stop[0]).toEqual(ALL_BLINK_ENTRIES.Stop);
+    removeAgentHooks(dir, ['claude'], { kinds: ['gate'] });
+    expect(JSON.parse(fs.readFileSync(settings, 'utf8')).hooks.Stop).toEqual([ALL_BLINK_ENTRIES.Stop]);
+  });
+
+  it('installs the edit-tracking hooks alongside the gate in .claude/settings.json, preserves hand-added hooks, and removes cleanly', () => {
     const dir = makeProject();
     fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
     fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), JSON.stringify({
@@ -197,7 +308,9 @@ describe('unified installAgentHooks / removeAgentHooks / inspectAgentHooks / dia
     expect(fs.existsSync(path.join(dir, '.luci', 'hooks', 'on-spec-gate.mjs'))).toBe(true);
 
     const claudeCfg = JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8'));
-    expect(claudeCfg.hooks.Stop).toHaveLength(1);
+    expect(claudeCfg.hooks.Stop).toHaveLength(2);
+    expect(claudeCfg.hooks.Stop[1]).toEqual(ALL_BLINK_ENTRIES.Stop);
+    expect(claudeCfg.hooks.PreToolUse).toEqual([ALL_BLINK_ENTRIES.PreToolUse]);
     expect(claudeCfg.hooks.PostToolUse).toHaveLength(2);
     expect(claudeCfg.hooks.PostToolUse[0]).toEqual({
       matcher: 'Bash',
@@ -212,7 +325,7 @@ describe('unified installAgentHooks / removeAgentHooks / inspectAgentHooks / dia
     const again = installAgentHooks(dir, ['claude'], { kinds: ['blink'] });
     expect(again.results[0]?.action).toBe('unchanged');
 
-    // listRemovableAgentHooks lists both Stop and PostToolUse
+    // listRemovableAgentHooks lists the gate's Stop and all three edit-tracking hooks
     expect(listRemovableAgentHooks(dir)).toEqual([
       {
         agent: 'claude',
@@ -220,12 +333,9 @@ describe('unified installAgentHooks / removeAgentHooks / inspectAgentHooks / dia
         event: 'Stop',
         command: 'node "${CLAUDE_PROJECT_DIR}/.luci/hooks/on-spec-gate.mjs" --agent claude'
       },
-      {
-        agent: 'claude',
-        file: '.claude/settings.json',
-        event: 'PostToolUse',
-        command: 'node "${CLAUDE_PROJECT_DIR}/.luci/hooks/blink-hook.mjs" --agent claude'
-      },
+      { agent: 'claude', file: '.claude/settings.json', event: 'PreToolUse', command: `${BLINK_COMMAND} --phase pre` },
+      { agent: 'claude', file: '.claude/settings.json', event: 'PostToolUse', command: BLINK_COMMAND },
+      { agent: 'claude', file: '.claude/settings.json', event: 'Stop', command: `${BLINK_COMMAND} --phase stop` },
       {
         agent: 'cursor',
         file: '.cursor/hooks.json',
@@ -239,6 +349,7 @@ describe('unified installAgentHooks / removeAgentHooks / inspectAgentHooks / dia
     expect(remBlink).toEqual([{ agent: 'claude', file: '.claude/settings.json', action: 'removed' }]);
     const afterBlinkRemove = JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8'));
     expect(afterBlinkRemove.hooks.Stop).toHaveLength(1);
+    expect(afterBlinkRemove.hooks.PreToolUse).toBeUndefined();
     expect(afterBlinkRemove.hooks.PostToolUse).toEqual([
       { matcher: 'Bash', hooks: [{ type: 'command', command: 'echo user-post' }] }
     ]);
@@ -291,18 +402,7 @@ describe('unified installAgentHooks / removeAgentHooks / inspectAgentHooks / dia
   });
 
   it('recognises blink-hook.mjs in commented settings files via inspectAgentHooks, hasManualGateHook, and isLuciGateCommand', () => {
-    const commented = `{
-  // hand-added edit tracking
-  "hooks": {
-    "PostToolUse": [
-      {
-        "matcher": "Edit|Write|NotebookEdit",
-        "hooks": [{ "type": "command", "command": "node \\"\${CLAUDE_PROJECT_DIR}/.luci/hooks/blink-hook.mjs\\" --agent claude" }]
-      }
-    ]
-  }
-}
-`;
+    const commented = commentedSettings(['pre', 'post', 'stop']);
     expect(stripJsonComments(commented)).not.toContain('hand-added');
     expect(hasManualGateHook(commented)).toBe(true);
     expect(hasManualGateHook(commented, { kinds: ['blink'] })).toBe(true);
@@ -339,6 +439,16 @@ describe('unified installAgentHooks / removeAgentHooks / inspectAgentHooks / dia
     const res = installAgentHooks(dir, ['claude'], { kinds: ['blink'] });
     expect(res.results[0]).toMatchObject({ agent: 'claude', action: 'unchanged', manual: true });
     expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe(commented);
+
+    // Hand-added with only some of the hooks: not installed, and Luci says it couldn't add the rest
+    const partial = commentedSettings(['post']);
+    fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), partial, 'utf8');
+    expect(installedAgentHooks(dir, { kinds: ['blink'] })).toEqual([]);
+    expect(inspectAgentHooks(dir, { kinds: ['blink'] }).unparseable).toEqual([]);
+    expect(hasManualGateHook(partial, { kinds: ['blink'] })).toBe(true);
+    const partialRes = installAgentHooks(dir, ['claude'], { kinds: ['blink'] });
+    expect(partialRes.results[0]).toMatchObject({ action: 'error', error: expect.stringContaining("Couldn't read .claude/settings.json") });
+    expect(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toBe(partial);
   });
 
   it('reads/writes blink.editTracking in brain.json and reports approved doctor lines + git check-ignore warning', async () => {
@@ -370,11 +480,7 @@ describe('unified installAgentHooks / removeAgentHooks / inspectAgentHooks / dia
     ]));
 
     // Hand-added in commented settings -> added by hand
-    fs.writeFileSync(
-      path.join(dir, '.claude', 'settings.json'),
-      '{\n  // hand-added\n  "hooks": { "PostToolUse": [{ "matcher": "Edit|Write|NotebookEdit", "hooks": [{ "type": "command", "command": "node .luci/hooks/blink-hook.mjs --agent claude" }] }] }\n}\n',
-      'utf8'
-    );
+    fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), commentedSettings(['pre', 'post', 'stop']), 'utf8');
     const handDiag = await diagnose(dir);
     expect(handDiag.checks).toEqual(expect.arrayContaining([
       { area: 'project', status: 'ok', label: 'Edit tracking', detail: 'Claude Code (added by hand)' }

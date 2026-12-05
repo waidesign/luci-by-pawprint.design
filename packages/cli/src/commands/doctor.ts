@@ -57,7 +57,8 @@ export const doctorCommand: Command = async (args, ctx) => {
         return 1;
       }
       const files = [...new Set(removable.map(r => r.file))];
-      const hookList = removable.map(r => `${gateAgentLabel(r.agent)} ${r.event}`).join(', ');
+      // The gate and edit tracking both have a Stop hook: name each agent and event once
+      const hookList = [...new Set(removable.map(r => `${gateAgentLabel(r.agent)} ${r.event}`))].join(', ');
       const asker = ctx.ask ? null : createLineAsker();
       let answer: string | null | undefined;
       try {

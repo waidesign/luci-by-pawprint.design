@@ -1245,7 +1245,11 @@ export const blinkContextGetResponseSchema = z.object({
   supported: z.boolean(),
   editTracking: z.object({
     active: z.boolean(),
-    agents: z.array(z.string())
+    agents: z.array(z.string()),
+    /** Every active agent has a Stop hook, so only its Stop record ends a turn. */
+    turnEnd: z.boolean().optional(),
+    /** The On spec gate runs on Claude Code's Stop and may send it back to keep working. */
+    gateStop: z.boolean().optional()
   })
 });
 export type BlinkContextGetResponse = z.infer<typeof blinkContextGetResponseSchema>;

@@ -11,6 +11,7 @@ import {
   GATE_AGENTS,
   SpecStore,
   evaluateAgentGate,
+  recordBlinkGateDecision,
   findProjectRoot,
   installAgentHooks,
   installedAgentHooks,
@@ -229,6 +230,8 @@ export const specCommand: Command = async (args, ctx) => {
 
     const stdinText = (agent || ctx.stdinText !== undefined) ? await readStdin(ctx.stdinText) : '';
     const outcome = evaluateAgentGate(root, { agent: agent ?? 'claude', stdinText });
+    // Blink waits for this decision: a blocked stop means the agent's turn isn't over
+    if (agent === 'claude') recordBlinkGateDecision(root, { stdinText, blocked: outcome.blocked });
     if (agent) {
       // Machine hook protocol: keep stdout/stderr exact for Claude Code, Cursor, and Codex hooks
       if (outcome.stdout) ctx.out(outcome.stdout.trimEnd());
