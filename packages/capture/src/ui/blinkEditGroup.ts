@@ -14,8 +14,6 @@ export interface BlinkTurnInput {
   records: readonly BlinkEditRecord[];
   serverNow: number;
   baselineAt: number;
-  /** Records up to this time belong to turns already compared. */
-  handledThrough: number;
   /** Every active agent has a Stop hook. */
   turnEnd: boolean;
   /** The On spec gate runs on Stop and may send the agent back. */
@@ -47,9 +45,8 @@ function unfinished(pre: BlinkEditRecord, edits: readonly BlinkEditRecord[]): bo
 }
 
 export function readBlinkTurn(input: BlinkTurnInput): BlinkTurn {
-  const records = input.records.filter(r =>
-    r.serverAt >= input.baselineAt - BLINK_GUARD_MARGIN_MS && r.serverAt > input.handledThrough
-  );
+  // After a compare the baseline time is moved past the turn's records, so they drop out here
+  const records = input.records.filter(r => r.serverAt >= input.baselineAt - BLINK_GUARD_MARGIN_MS);
   const edits = records.filter(r => r.phase === 'pre' || r.phase === 'post');
   if (edits.length === 0) return { status: 'none' };
 

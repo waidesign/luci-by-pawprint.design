@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BLINK_TEXT, type BlinkContextGetResponse, type BlinkContextPostRequest, type BlinkContextPostResponse, type BlinkElementState, type BlinkSummary } from '@luci-dev/format/capture';
+import { BLINK_TEXT, type BlinkContextGetResponse, type BlinkContextPostRequest, type BlinkContextPostResponse, type BlinkEditRecord, type BlinkElementState, type BlinkSummary } from '@luci-dev/format/capture';
 import {
   BLINK_ELEMENT_CAP,
   BLINK_MAX_CHUNK_MS,
@@ -8,14 +8,13 @@ import {
   BLINK_TAB_STALE_MS,
   buildBlinkSummaryPayload,
   buildPeekStylesMap,
-  collectViteUrls,
+  blinkLoadedModulePath,
+  collectLoadedStylesheets,
   computeOldestTabBaselineAt,
   detectPageReactViteMarkers,
   evaluateSettleFilter,
-  hasViteHmrTimestamp,
   isEligibleBlinkElement,
   isUnsupportedHotReloadResourceUrl,
-  isViteHmrResourceUrl,
   normalizeBlinkSheetFile,
   packRollingBaseline,
   selectCappedElements,
@@ -109,8 +108,7 @@ describe('blinkWatcher pure helpers', () => {
 
   describe('evaluateSettleFilter (settle and quiet filters)', () => {
     const base = {
-      hasStylesheetMutation: false,
-      hasHmrUrls: false,
+      inEditTurn: false,
       lastUserInputAt: 0,
       now: 10_000,
       styleMutatedDuringSettle: false,
@@ -133,17 +131,17 @@ describe('blinkWatcher pure helpers', () => {
       });
     });
 
-    it('stays quiet when script mutates style attribute during settle window without CSS/HMR signal', () => {
+    it('stays quiet when script mutates style attribute during settle window outside an agent turn', () => {
       expect(evaluateSettleFilter({ ...base, styleMutatedDuringSettle: true })).toEqual({
         action: 'stay-quiet',
         reason: 'style-attribute-animated'
       });
-      expect(evaluateSettleFilter({ ...base, styleMutatedDuringSettle: true, hasHmrUrls: true })).toEqual({
+      expect(evaluateSettleFilter({ ...base, styleMutatedDuringSettle: true, inEditTurn: true })).toEqual({
         action: 'proceed'
       });
     });
 
-    it('stays quiet when active non-Luci CSS animations or recent user input exist without stylesheet/HMR signals', () => {
+    it('stays quiet when active non-Luci CSS animations or recent user input exist outside an agent turn', () => {
       expect(evaluateSettleFilter({ ...base, hasActiveCssAnimation: true })).toEqual({
         action: 'stay-quiet',
         reason: 'css-animation-active'
@@ -155,7 +153,7 @@ describe('blinkWatcher pure helpers', () => {
       expect(evaluateSettleFilter({ ...base, lastUserInputAt: 9300, now: 10_000 })).toEqual({
         action: 'proceed'
       });
-      expect(evaluateSettleFilter({ ...base, lastUserInputAt: 9900, now: 10_000, hasStylesheetMutation: true })).toEqual({
+      expect(evaluateSettleFilter({ ...base, lastUserInputAt: 9900, now: 10_000, inEditTurn: true })).toEqual({
         action: 'proceed'
       });
     });
@@ -318,7 +316,7 @@ describe('blinkWatcher pure helpers', () => {
       }
     });
 
-    it('collects loaded stylesheets and HMR URLs only for Vite timestamp queries while skipping first-time loads and Vite internals', () => {
+    it('collects loaded stylesheets and project module paths, and knows hot-reload requests of other stacks', () => {
       const makeFakeNode = (attrs: Record<string, string>) => ({
         tagName: 'STYLE',
         getAttribute: (k: string) => attrs[k] ?? null,
@@ -340,34 +338,16 @@ describe('blinkWatcher pure helpers', () => {
         }
       } as unknown as Document;
 
-      const urls = collectViteUrls(fakeDoc, {
-        sinceTime: 100,
-        origin: 'http://localhost:5173',
-        observedHmrUrls: ['/src/Button.css?t=500'],
-        performanceEntries: [
-          { name: 'http://localhost:5173/src/Old.css?t=50', startTime: 50 },
-          { name: 'http://localhost:5173/@vite/client?t=200', startTime: 200 },
-          { name: 'http://localhost:5173/node_modules/.vite/deps/react.js?v=1', startTime: 220 },
-          { name: 'http://localhost:5173/src/LazyChunk.tsx', startTime: 250 },
-          { name: 'http://localhost:5173/src/Card.css?import', startTime: 270 },
-          { name: 'http://localhost:5173/src/Button.tsx?t=300', startTime: 300 },
-          { name: 'http://localhost:5173/src/Card.css?import&t=400', startTime: 350 }
-        ]
-      });
+      expect(collectLoadedStylesheets(fakeDoc)).toEqual(['E:/app/src/Card.css', '/src/theme.css', '/src/global.css?t=12']);
 
-      expect(urls.loadedStylesheets).toEqual(['E:/app/src/Card.css', '/src/theme.css', '/src/global.css?t=12']);
-      expect(urls.hmrUrls).toEqual([
-        '/src/Button.css?t=500',
-        'http://localhost:5173/src/Button.tsx?t=300',
-        'http://localhost:5173/src/Card.css?import&t=400'
-      ]);
-
-      expect(hasViteHmrTimestamp('/src/Card.tsx?t=1733350000')).toBe(true);
-      expect(hasViteHmrTimestamp('/src/Card.css?import&t=1733350000')).toBe(true);
-      expect(hasViteHmrTimestamp('/src/Card.css?import')).toBe(false);
-      expect(hasViteHmrTimestamp('/src/Lazy.tsx')).toBe(false);
-      expect(isViteHmrResourceUrl('http://localhost:5173/src/Card.tsx?t=123', 'http://localhost:5173')).toBe(true);
-      expect(isViteHmrResourceUrl('https://cdn.example.com/img.png?t=123', 'http://localhost:5173')).toBe(false);
+      const origin = 'http://localhost:5173';
+      expect(blinkLoadedModulePath(`${origin}/src/useThing.ts?t=300`, origin)).toBe('/src/useThing.ts');
+      expect(blinkLoadedModulePath(`${origin}/src/Card.css?import`, origin)).toBe('/src/Card.css');
+      expect(blinkLoadedModulePath(`${origin}/@vite/client`, origin)).toBeNull();
+      expect(blinkLoadedModulePath(`${origin}/node_modules/.vite/deps/react.js?v=1`, origin)).toBeNull();
+      expect(blinkLoadedModulePath(`${origin}/api/items`, origin)).toBeNull();
+      expect(blinkLoadedModulePath(`${origin}/logo.png`, origin)).toBeNull();
+      expect(blinkLoadedModulePath('https://cdn.example.com/lib.js', origin)).toBeNull();
       expect(isUnsupportedHotReloadResourceUrl('http://localhost:3000/_next/static/webpack/123.hot-update.json', 'http://localhost:3000')).toBe(true);
       expect(isUnsupportedHotReloadResourceUrl('http://localhost:3000/_next/static/chunks/main.js', 'http://localhost:3000')).toBe(false);
       expect(isUnsupportedHotReloadResourceUrl('http://localhost:3000/__webpack_hmr', 'http://localhost:3000')).toBe(true);
@@ -753,6 +733,7 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
           editTracking: { active: false, agents: [] },
           serverBaselineAt: 1_000
         }),
+        getBlinkRecords: async () => ({ serverNow: 1_000, records: [] }),
         postBlinkContext: async () => { throw new Error('should not post context'); },
         postBlinkSummary: async s => { summaries.push(s); return { ok: true }; }
       },
@@ -790,6 +771,7 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
       skipSettleWait: true,
       bridge: {
         getBlinkContext: async () => { throw new Error('ECONNREFUSED'); },
+        getBlinkRecords: async () => ({ serverNow: 1_000, records: [] }),
         postBlinkContext: async () => { throw new Error('ECONNREFUSED'); },
         postBlinkSummary: async () => { throw new Error('ECONNREFUSED'); }
       },
@@ -821,6 +803,7 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
 
     const bridge = {
       getBlinkContext: vi.fn(async () => getCtx()),
+      getBlinkRecords: async () => ({ serverNow: 1_000, records: [] }),
       postBlinkContext: vi.fn(async (req: BlinkContextPostRequest): Promise<BlinkContextPostResponse> => {
         postCtxCalls.push(req);
         return {
@@ -924,6 +907,7 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
           editTracking: { active: true, agents: ['claude'] },
           serverBaselineAt: 1_000
         }),
+        getBlinkRecords: async () => ({ serverNow: 1_000, records: [] }),
         postBlinkContext: async () => ({
           editedFiles: [],
           externalEditedFiles: [],
@@ -976,6 +960,7 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
           editTracking: { active: true, agents: ['claude'] },
           serverBaselineAt: 400_000
         }),
+        getBlinkRecords: async () => ({ serverNow: 1_000, records: [] }),
         postBlinkContext: async req => {
           posted.push(req);
           return {
@@ -1014,42 +999,98 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     watcher.stop();
   });
 
-  it('discards quiet snapshot when HMR resource entry lands during quiet capture and compares against previous baseline', async () => {
-    const { doc, win, primaryEl, cardEl } = installDomHarness({ viteSupported: true });
-    let poCallback: ((list: { getEntries: () => { name: string; startTime: number }[] }) => void) | null = null;
-    class MockPerformanceObserver {
-      constructor(cb: (list: { getEntries: () => { name: string; startTime: number }[] }) => void) {
-        poCallback = cb;
-      }
-      observe() {}
-      takeRecords() { return []; }
-      disconnect() {}
-    }
-    (win as Record<string, unknown>).PerformanceObserver = MockPerformanceObserver;
-
-    const posted: BlinkContextPostRequest[] = [];
-    let detailCalls = 0;
-    let injectHmrDuringQuiet = false;
+  it('freezes on an edit record, leaves the baseline alone until the Stop, then compares once', async () => {
+    const { doc, primaryEl, cardEl, storage } = installDomHarness({ viteSupported: true });
+    let records: BlinkEditRecord[] = [];
+    let serverNow = 5_000;
+    const compares: BlinkContextPostRequest[] = [];
     const watcher = startBlinkWatcher({
       doc,
       skipSettleWait: true,
+      hotReloadWaitMs: 0,
+      recordPollMs: 60_000,
       projectDir: 'E:/app',
-      getFrameworkDetails: async (el) => {
-        detailCalls += 1;
-        if (injectHmrDuringQuiet && detailCalls === 1) {
-          injectHmrDuringQuiet = false;
-          // Simulate a .tsx HMR landing mid-way through the quiet refresh capture
-          cardEl.setComputed('background-color', 'rgb(219, 234, 254)');
-          poCallback?.({
-            getEntries: () => [{ name: 'http://localhost:5173/src/Card.tsx?t=99999', startTime: performance.now() + 50 }]
-          });
-        }
-        return {
-          components: [el.id || 'Item'],
-          source: { file: el.id === 'primary-card' ? 'E:/app/src/Primary.tsx' : 'E:/app/src/SideCard.tsx', line: 10 },
-          componentFiles: [el.id === 'primary-card' ? 'E:/app/src/Primary.tsx' : 'E:/app/src/SideCard.tsx']
-        };
+      getFrameworkDetails: async (el) => ({
+        components: [el.id || 'Item'],
+        source: { file: el.id === 'primary-card' ? 'E:/app/src/Primary.tsx' : 'E:/app/src/SideCard.tsx', line: 10 },
+        componentFiles: [el.id === 'primary-card' ? 'E:/app/src/Primary.tsx' : 'E:/app/src/SideCard.tsx']
+      }),
+      bridge: {
+        getBlinkContext: async () => ({
+          supported: true,
+          framework: 'react',
+          buildSystem: 'vite',
+          editTracking: { active: true, agents: ['claude'], turnEnd: true, gateStop: false },
+          serverBaselineAt: serverNow
+        }),
+        getBlinkRecords: async () => ({ serverNow, records }),
+        postBlinkContext: async req => {
+          if (req.mode === 'compare') compares.push(req);
+          return {
+            editedFiles: records.some(r => r.phase === 'post') ? ['src/SideCard.tsx'] : [],
+            externalEditedFiles: [],
+            sharedFileEdited: null,
+            singleComponentStylesheets: [],
+            noRecords: false,
+            guardError: false,
+            editTrackingActive: true,
+            ...(req.mode === 'quiet' ? { serverNow, records } : {})
+          };
+        },
+        postBlinkSummary: async () => ({ ok: true })
       },
+      onUpdate: () => {}
+    });
+    const stored = () => storage.getItem(BLINK_ROLLING_BASELINE_KEY);
+
+    await watcher.run();
+    serverNow = 10_000;
+    await watcher.run(); // quiet: no record, no change on disk
+    const baseline = stored();
+    expect(compares).toHaveLength(0);
+
+    // The before-edit record is on disk by the time the page changes
+    records = [{ phase: 'pre', file: 'src/SideCard.tsx', serverAt: 20_000, session: 's', toolUseId: 'a' }];
+    cardEl.setComputed('background-color', 'rgb(219, 234, 254)');
+    await watcher.run();
+    expect(compares).toHaveLength(0);
+    expect(stored()).toBe(baseline);
+
+    records = [...records, { phase: 'post', file: 'src/SideCard.tsx', serverAt: 20_100, session: 's', toolUseId: 'a' }];
+    primaryEl.setComputed('color', 'rgb(100, 100, 100)');
+    await watcher.run();
+    expect(compares).toHaveLength(0);
+    expect(stored()).toBe(baseline);
+
+    records = [...records, { phase: 'stop', serverAt: 24_000, session: 's' }];
+    serverNow = 24_200;
+    const after = await watcher.run();
+    expect(compares).toHaveLength(1);
+    expect(compares[0]).toMatchObject({ mode: 'compare', until: 24_000 });
+    const seen = [
+      ...after.classification!.askedFor,
+      ...after.classification!.sideEffects,
+      ...after.classification!.unattributedNotChecked
+    ].map(i => i.selector);
+    expect(seen).toContain('#side-card');
+    // The baseline moved past the turn's records, so it isn't compared again
+    await watcher.run();
+    expect(compares).toHaveLength(1);
+
+    watcher.stop();
+  });
+
+  it('waits for a record when a file changed on disk, then compares it as an outside change', async () => {
+    const { doc, primaryEl } = installDomHarness({ viteSupported: true });
+    let changed: string[] = [];
+    const compares: BlinkContextPostRequest[] = [];
+    let clock = 1_000;
+    const watcher = startBlinkWatcher({
+      doc,
+      skipSettleWait: true,
+      recordPollMs: 60_000,
+      diskHoldMs: 3_000,
+      now: () => clock,
       bridge: {
         getBlinkContext: async () => ({
           supported: true,
@@ -1058,16 +1099,18 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
           editTracking: { active: true, agents: ['claude'] },
           serverBaselineAt: 1_000
         }),
-        postBlinkContext: async (req) => {
-          posted.push(req);
+        getBlinkRecords: async () => ({ serverNow: 1_000, records: [] }),
+        postBlinkContext: async req => {
+          if (req.mode === 'compare') compares.push(req);
           return {
-            editedFiles: ['src/SideCard.tsx'],
-            externalEditedFiles: [],
+            editedFiles: [],
+            externalEditedFiles: changed,
             sharedFileEdited: null,
             singleComponentStylesheets: [],
             noRecords: false,
             guardError: false,
-            editTrackingActive: true
+            editTrackingActive: true,
+            ...(req.mode === 'quiet' ? { serverNow: 1_000, records: [] } : {})
           };
         },
         postBlinkSummary: async () => ({ ok: true })
@@ -1076,24 +1119,75 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     });
 
     await watcher.run();
-    expect(posted).toHaveLength(0);
+    changed = ['src/Primary.tsx'];
+    primaryEl.setComputed('background-color', 'rgb(1, 1, 1)');
+    await watcher.run();
+    clock += 2_999;
+    await watcher.run();
+    expect(compares).toHaveLength(0);
+    clock += 1;
+    await watcher.run();
+    expect(compares).toHaveLength(1);
+    expect(compares[0]!.until).toBeUndefined();
 
-    // Mutate primaryEl quietly and trigger quiet refresh, during which .tsx HMR lands on cardEl
-    primaryEl.setComputed('color', 'rgb(100, 100, 100)');
-    detailCalls = 0;
-    injectHmrDuringQuiet = true;
-    const res = await watcher.run();
+    watcher.stop();
+  });
 
-    expect(posted).toHaveLength(1);
-    expect(posted[0]!.hmrUrls).toContain('http://localhost:5173/src/Card.tsx?t=99999');
-    // Both pre-quiet change (primaryEl) and HMR change (cardEl) are seen against the OLD baseline (not discarded/masked as animatedQuiet)
-    const allSelectors = [
-      ...res.classification!.askedFor.map(i => i.selector),
-      ...res.classification!.sideEffects.map(i => i.selector),
-      ...res.classification!.unattributedNotChecked.map(i => i.selector)
-    ];
-    expect(allSelectors).toContain('#side-card');
-    expect(allSelectors).toContain('#primary-card');
+  it("says once that it couldn't check the files, and keeps the baseline, when a page changes with no record", async () => {
+    const { doc, primaryEl, storage } = installDomHarness({ viteSupported: true });
+    let failing = false;
+    const summaries: unknown[] = [];
+    const watcher = startBlinkWatcher({
+      doc,
+      skipSettleWait: true,
+      recordPollMs: 60_000,
+      bridge: {
+        getBlinkContext: async () => ({
+          supported: true,
+          framework: 'react',
+          buildSystem: 'vite',
+          editTracking: { active: true, agents: ['claude'] },
+          serverBaselineAt: 1_000
+        }),
+        getBlinkRecords: async () => ({ serverNow: 1_000, records: [] }),
+        postBlinkContext: async req => {
+          expect(req.mode).toBe('quiet');
+          return {
+            editedFiles: [],
+            externalEditedFiles: [],
+            sharedFileEdited: null,
+            singleComponentStylesheets: [],
+            noRecords: false,
+            guardError: failing,
+            editTrackingActive: true,
+            serverNow: 1_000,
+            records: []
+          };
+        },
+        postBlinkSummary: async body => {
+          summaries.push(body);
+          return { ok: true };
+        }
+      },
+      onUpdate: () => {}
+    });
+
+    await watcher.run();
+    const baseline = storage.getItem(BLINK_ROLLING_BASELINE_KEY);
+    failing = true;
+    // No visible change: nothing to say
+    const unchanged = await watcher.run();
+    expect(unchanged.classification?.summaryLine).not.toBe(BLINK_TEXT.guardError);
+
+    primaryEl.setComputed('background-color', 'rgb(1, 1, 1)');
+    const first = await watcher.run();
+    expect(first.classification?.summaryLine).toBe(BLINK_TEXT.guardError);
+    expect(summaries).toHaveLength(1);
+
+    primaryEl.setComputed('background-color', 'rgb(2, 2, 2)');
+    await watcher.run();
+    expect(summaries).toHaveLength(1);
+    expect(storage.getItem(BLINK_ROLLING_BASELINE_KEY)).toBe(baseline);
 
     watcher.stop();
   });
@@ -1145,6 +1239,7 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
             serverBaselineAt: 1_000
           };
         },
+        getBlinkRecords: async () => ({ serverNow: 1_000, records: [] }),
         postBlinkContext: async () => ({
           editedFiles: [],
           externalEditedFiles: [],
@@ -1205,6 +1300,7 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
           editTracking: { active: true, agents: ['claude'] },
           serverBaselineAt: 1_000
         }),
+        getBlinkRecords: async () => ({ serverNow: 1_000, records: [] }),
         postBlinkContext: async () => ({
           editedFiles: [],
           externalEditedFiles: [],
@@ -1245,7 +1341,16 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
           editTracking: { active: true, agents: ['claude'] },
           serverBaselineAt: 1_000
         }),
-        postBlinkContext: async () => { throw new Error('quiet refreshes only'); },
+        getBlinkRecords: async () => ({ serverNow: 1_000, records: [] }),
+        postBlinkContext: async () => ({
+          editedFiles: [],
+          externalEditedFiles: [],
+          sharedFileEdited: null,
+          singleComponentStylesheets: [],
+          noRecords: false,
+          guardError: false,
+          editTrackingActive: true
+        }),
         postBlinkSummary: async () => ({ ok: true })
       },
       onUpdate: () => {}
@@ -1300,6 +1405,7 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
         editTracking: { active: true, agents: ['claude'] },
         serverBaselineAt: 1_000
       }),
+      getBlinkRecords: async () => ({ serverNow: 1_000, records: [] }),
       postBlinkContext: async () => ({
         editedFiles: ['src/Primary.tsx'],
         externalEditedFiles: [],

@@ -865,11 +865,24 @@ describe('dev toolbar with luci serve (M6 Done when, automated)', { timeout: 90_
     }
   });
 
-  it('Vite page stores pageUrl without query string or hash in blink.json on CSS HMR', async () => {
+  it('Vite page stores pageUrl without query string or hash in blink.json after a CSS file is saved', async () => {
     const viteDir = tempProject({
       'package.json': JSON.stringify({ name: 'vite-shop', dependencies: { react: '19.3.1' }, devDependencies: { vite: '^6.0.0' } }),
       'vite.config.ts': 'export default {};\n'
     });
+    const cssFile = path.join(viteDir, 'src', 'App.css');
+    // The component files this page reports, so the server can check them on disk
+    for (const rel of ['App.jsx', 'components/Layout.jsx', 'components/Nav.jsx', 'components/PlanCard.jsx', 'pages/Pricing.jsx']) {
+      const file = path.join(viteDir, 'src', rel);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, 'export default null;\n');
+      // Saved well before the page loads, so only the later CSS save counts
+      fs.utimesSync(file, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+    }
+    fs.writeFileSync(cssFile, '.plan{padding:16px;}\n');
+    fs.utimesSync(cssFile, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+    // Saved well before the page loads, so only the later save counts
+    fs.utimesSync(cssFile, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
     await initProject(viteDir, { registry });
     const viteBridge = await startBridge({ projectDir: viteDir, port: 0 });
     await waitForLuciServer(viteBridge.url);
@@ -892,7 +905,8 @@ describe('dev toolbar with luci serve (M6 Done when, automated)', { timeout: 90_
       await page.locator('luci-feedback [data-action="settings"]').waitFor();
       await page.waitForTimeout(450);
 
-      // Trigger Vite CSS HMR update on baseline style[data-vite-dev-id]
+      // Save the file and update its style[data-vite-dev-id], as Vite's CSS hot reload does
+      fs.writeFileSync(cssFile, '.plan{padding:24px;}\n');
       await page.evaluate(() => {
         document.getElementById('vite-page-css')!.textContent = '.plan{padding:24px;}';
       });

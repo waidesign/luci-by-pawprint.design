@@ -604,7 +604,8 @@ export async function evaluateBlinkContext(
     guardError: false,
     editTrackingActive,
     ...fields,
-    ...(quiet ? { serverNow, records: cycleRecords } : {})
+    // Unreadable records aren't sent as an empty list: the page keeps the ones it has
+    ...(quiet ? { serverNow, ...(records ? { records: cycleRecords } : {}) } : {})
   });
 
   if (records === null) return respond({ guardError: true });
@@ -639,7 +640,7 @@ export async function evaluateBlinkContext(
   const scan = scanProjectReusingRecent(projectDir, projectReal, maxScanFiles, statFn, quiet);
   if (scan.guardError) return respond({ editedFiles, guardError: true });
 
-  const hmrFiles = toRealFiles(req.hmrUrls);
+  const hmrFiles = toRealFiles(req.hmrUrls ?? []);
   const stylesheetFiles = toRealFiles(req.loadedStylesheets);
   const ownerFiles = toRealFiles(req.ownerFiles);
   const ownerSet = new Set(ownerFiles);

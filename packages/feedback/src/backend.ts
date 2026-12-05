@@ -37,6 +37,7 @@ import type {
 import type {
   BlinkContextGetResponse,
   BlinkContextPostRequest,
+  BlinkRecordsResponse,
   BlinkContextPostResponse,
   BlinkSummary,
   CheckRun,
@@ -228,6 +229,7 @@ export interface FeedbackBackend {
   /** Change the code component or selector matched to a Figma layer rule. */
   changeFigmaMatch?(input: { layerKey: string; component?: string; file?: string; selector?: string; role?: ReviewerRole }): Promise<{ layer: FigmaLayerEntry; status: FigmaStatusInfo; rulesMeta: Record<string, RuleMeta>; report: string }>;
   getBlinkContext?(): Promise<BlinkContextGetResponse>;
+  getBlinkRecords?(): Promise<BlinkRecordsResponse>;
   postBlinkContext?(input: BlinkContextPostRequest): Promise<BlinkContextPostResponse>;
   postBlinkSummary?(summary: BlinkSummary): Promise<{ ok: boolean }>;
 }
@@ -306,6 +308,7 @@ export function bridgeBackend(
     overrideFigmaRule: (input) => call('POST', '/figma/override', input, figmaWriteHeaders()),
     changeFigmaMatch: (input) => call('POST', '/figma/change-match', input, figmaWriteHeaders()),
     getBlinkContext: () => call('GET', '/blink/context'),
+    getBlinkRecords: () => call('GET', '/blink/records'),
     postBlinkContext: (input) => call('POST', '/blink/context', input),
     postBlinkSummary: (summary) => call('POST', '/blink/summary', summary)
   };

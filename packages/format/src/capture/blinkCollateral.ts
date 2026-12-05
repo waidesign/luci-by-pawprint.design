@@ -1281,7 +1281,7 @@ export const blinkContextPostRequestSchema = z.object({
   tabId: z.string().min(1).max(200),
   baselineAt: z.number(),
   oldestTabBaselineAt: z.number(),
-  hmrUrls: z.array(z.string().max(4096)).max(1000).default([]),
+  hmrUrls: z.array(z.string().max(4096)).max(1000).optional(),
   loadedStylesheets: z.array(z.string().max(4096)).max(1000).default([]),
   ownerFiles: z.array(z.string().max(4096)).max(2000).default([]),
   /** Same-origin module URLs the page has loaded, so a change on disk to one of them is noticed. */

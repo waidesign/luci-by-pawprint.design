@@ -305,7 +305,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
   };
 
   const startBlink = async () => {
-    if (!connected || !backend.getBlinkContext || !backend.postBlinkContext || !backend.postBlinkSummary) {
+    if (!connected || !backend.getBlinkContext || !backend.getBlinkRecords || !backend.postBlinkContext || !backend.postBlinkSummary) {
       stopBlinkWatcher();
       return;
     }
@@ -338,6 +338,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
       },
       bridge: {
         getBlinkContext: () => backend.getBlinkContext!(),
+        getBlinkRecords: () => backend.getBlinkRecords!(),
         postBlinkContext: (req) => backend.postBlinkContext!(req),
         postBlinkSummary: (summary) => backend.postBlinkSummary!(summary)
       },

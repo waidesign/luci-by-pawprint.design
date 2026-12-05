@@ -102,6 +102,24 @@ async function openTestPage(reducedMotion: 'reduce' | 'no-preference' = 'no-pref
   return page;
 }
 
+/** `__agentTurn(file)` records one finished agent turn: before the edit, after it, then Stop. */
+async function installAgentTurns(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as any;
+    w.__serverNow = 1000;
+    w.__records = [];
+    w.__agentTurn = (file: string) => {
+      const t = w.__serverNow + 10_000;
+      w.__records.push(
+        { phase: 'pre', file, serverAt: t, session: 's', toolUseId: `t${t}` },
+        { phase: 'post', file, serverAt: t + 100, session: 's', toolUseId: `t${t}` },
+        { phase: 'stop', serverAt: t + 200, session: 's' }
+      );
+      w.__serverNow = t + 300;
+    };
+  });
+}
+
 describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }, () => {
   it('renders urgent-first pill parts, +K more, overrides, Charcoal pill with IconWarning, and aria-live announcements', async () => {
     const page = await openTestPage();
@@ -714,11 +732,12 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
     }
   });
 
-  it('keeps non-edit mutations quiet, runs 1 compare per CSS HMR edit (kept 2s later), handles looping animations, twice-edited styles, keepChanges race, and SPA routes', async () => {
+  it('keeps non-edit mutations quiet, runs 1 compare per agent turn (kept 2s later), handles looping animations, twice-edited styles, keepChanges race, and SPA routes', async () => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     try {
       await page.goto(`${origin}/items?sort=asc#top`);
       await page.addScriptTag({ content: bundle });
+      await installAgentTurns(page);
 
       await page.evaluate(async () => {
         const styleEl = document.createElement('style');
@@ -737,6 +756,7 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
         (window as any).__blinkUpdates = [];
         (window as any).__blinkContextDelayMs = 0;
         (window as any).__blinkEditedFiles = ['src/Hero.css'];
+        const w = window as any;
 
         (window as any).__watcher = L.startBlinkWatcher({
           projectDir: 'E:/proj',
@@ -758,14 +778,17 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
               supported: true,
               framework: 'react',
               buildSystem: 'vite',
-              editTracking: { active: true, agents: ['claude'] },
-              serverBaselineAt: 1000
+              editTracking: { active: true, agents: ['claude'], turnEnd: true, gateStop: false },
+              serverBaselineAt: w.__serverNow
             }),
-            postBlinkContext: async (body: unknown) => {
+            getBlinkRecords: async () => ({ serverNow: w.__serverNow, records: w.__records }),
+            postBlinkContext: async (body: any) => {
+              const compare = body.mode === 'compare';
               const delay = (window as any).__blinkContextDelayMs || 0;
-              if (delay > 0) await new Promise(r => setTimeout(r, delay));
-              (window as any).__blinkPosts.push(body);
+              if (compare && delay > 0) await new Promise(r => setTimeout(r, delay));
+              if (compare) (window as any).__blinkPosts.push(body);
               return {
+                ...(compare ? {} : { serverNow: w.__serverNow, records: w.__records }),
                 editedFiles: (window as any).__blinkEditedFiles,
                 externalEditedFiles: [],
                 sharedFileEdited: null,
@@ -803,8 +826,9 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
         }))
       ).toEqual({ posts: 0, summaries: 0 });
 
-      // 2. CSS HMR edit runs exactly 1 compare, strips query+hash in blink.json pageUrl, and result persists 2s later
+      // 2. An agent turn that edits CSS runs exactly 1 compare, strips query+hash in blink.json pageUrl, and the result persists 2s later
       await page.evaluate(() => {
+        (window as any).__agentTurn('src/Hero.css');
         document.getElementById('app-css')!.textContent = '.card{padding:28px;color:#222;background:#eef;}';
       });
       await page.waitForTimeout(400);
@@ -835,6 +859,16 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
         lastStatus: afterCssEdit.lastStatus
       });
 
+      // Quiet refreshes right after the turn don't compare it again
+      for (const text of ['00:02', '00:03']) {
+        await page.evaluate(value => {
+          document.getElementById('clock')!.textContent = value;
+        }, text);
+        await page.waitForTimeout(250);
+      }
+      expect(await page.evaluate(() => (window as any).__blinkPosts.length)).toBe(1);
+      expect(await page.evaluate(() => (window as any).__blinkSummaries.length)).toBe(1);
+
       // 3. Looping inline-style animation on #anim does not stop another CSS edit from settling
       await page.evaluate(() => {
         let step = 0;
@@ -850,6 +884,7 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
       await page.waitForTimeout(900);
       expect(await page.evaluate(() => (window as any).__blinkSummaries.length)).toBe(1);
       await page.evaluate(() => {
+        (window as any).__agentTurn('src/Hero.css');
         document.getElementById('app-css')!.textContent = '.card{padding:40px;color:#111;background:#dde;}';
       });
       await page.waitForTimeout(400);
@@ -860,6 +895,7 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
 
       // 4. An element whose inline style an edit changed twice is still classified (not skipped)
       await page.evaluate(() => {
+        (window as any).__agentTurn('src/Hero.css');
         const hero = document.getElementById('hero')!;
         hero.style.marginTop = '12px';
         hero.style.marginTop = '24px';
@@ -885,6 +921,7 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
       // 5. Keep changes while a compare is running: in-flight compare must not overwrite the kept result
       await page.evaluate(() => {
         (window as any).__blinkContextDelayMs = 250;
+        (window as any).__agentTurn('src/Hero.css');
         document.getElementById('app-css')!.textContent = '.card{padding:48px;color:#111;background:#ccd;}';
       });
       await page.waitForTimeout(180); // now awaiting postBlinkContext
@@ -917,6 +954,7 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
 
       await page.evaluate(() => {
         (window as any).__blinkContextDelayMs = 250;
+        (window as any).__agentTurn('src/Hero.css');
         document.getElementById('app-css')!.textContent = '.card{padding:52px;color:#111;background:#bbc;}';
       });
       await page.waitForTimeout(180);
@@ -938,11 +976,12 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
     }
   });
 
-  it('handles .tsx HMR during quiet refresh, leaked rules on quiet/CSS-animated elements, Emotion/lazy styles, carousel/hover menus, and reveal TTL', async () => {
+  it('handles an agent turn landing during a quiet refresh, leaked rules on quiet/CSS-animated elements, Emotion/lazy styles, carousel/hover menus, and reveal TTL', async () => {
     const page = await openTestPage();
     try {
       await page.goto(`${origin}/items`);
       await page.addScriptTag({ content: bundle });
+      await installAgentTurns(page);
 
       await page.evaluate(async () => {
         const animStyle = document.createElement('style');
@@ -973,6 +1012,7 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
         (window as any).__editedFiles = ['src/Hero.css'];
         (window as any).__slowQuietDetailOnce = false;
         (window as any).__annotations = { annotatedSelectors: ['#hero'], annotatedName: 'Hero' };
+        const w = window as any;
 
         (window as any).__onSpec = L.mountOnSpec({
           initial: {
@@ -1007,7 +1047,7 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
           getFrameworkDetails: async (el: Element) => {
             if ((window as any).__slowQuietDetailOnce && el.id === 'clock') {
               (window as any).__slowQuietDetailOnce = false;
-              await fetch('/src/Hero.tsx?t=' + Date.now());
+              (window as any).__agentTurn('src/Hero.tsx');
               document.getElementById('hero')!.style.paddingTop = '20px';
               await new Promise(r => setTimeout(r, 80));
             }
@@ -1031,12 +1071,15 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
               supported: true,
               framework: 'react',
               buildSystem: 'vite',
-              editTracking: { active: true, agents: ['claude'] },
-              serverBaselineAt: 1000
+              editTracking: { active: true, agents: ['claude'], turnEnd: true, gateStop: false },
+              serverBaselineAt: w.__serverNow
             }),
-            postBlinkContext: async (body: unknown) => {
-              (window as any).__posts.push(body);
+            getBlinkRecords: async () => ({ serverNow: w.__serverNow, records: w.__records }),
+            postBlinkContext: async (body: any) => {
+              const compare = body.mode === 'compare';
+              if (compare) (window as any).__posts.push(body);
               return {
+                ...(compare ? {} : { serverNow: w.__serverNow, records: w.__records }),
                 editedFiles: (window as any).__editedFiles,
                 externalEditedFiles: [],
                 sharedFileEdited: null,
@@ -1077,7 +1120,7 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
       await page.waitForTimeout(250);
       expect(await page.evaluate(() => (window as any).__posts.length)).toBe(0);
 
-      // 2. .tsx-style HMR (resource entry only) landing during a quiet refresh discards quietSnap and runs 1 compare against old baseline
+      // 2. A turn that ends during a quiet refresh discards that snapshot and runs 1 compare against the old baseline
       await page.evaluate(() => {
         (window as any).__editedFiles = ['src/Hero.tsx'];
         (window as any).__slowQuietDetailOnce = true;
@@ -1088,12 +1131,10 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
       const afterQuietRace = await page.evaluate(() => ({
         posts: (window as any).__posts.length,
         summaries: (window as any).__summaries.length,
-        hmrUrls: (window as any).__posts[0]?.hmrUrls ?? [],
         askedFor: (window as any).__watcher.getState().classification?.askedFor?.map((x: any) => x.selector) ?? []
       }));
       expect(afterQuietRace.posts).toBe(1);
       expect(afterQuietRace.summaries).toBe(1);
-      expect(afterQuietRace.hmrUrls.some((u: string) => /\/src\/Hero\.tsx\?t=\d+/.test(u))).toBe(true);
       expect(afterQuietRace.askedFor).toContain('#hero');
 
       // Reset inline style via keepChanges before CSS leak check
@@ -1111,6 +1152,7 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
       // 3. Leaked rule onto #quiet-box (changed quietly earlier) AND #css-anim (running CSS animation) is a Side effect, never "Only the changes you asked for."
       await page.evaluate(() => {
         (window as any).__editedFiles = ['src/Hero.css'];
+        (window as any).__agentTurn('src/Hero.css');
         document.getElementById('hero-css')!.textContent = '.hero-card { padding-top: 28px; } .quiet-box { padding-top: 28px; } .css-anim { padding-top: 30px; }';
       });
       await expect.poll(async () => page.evaluate(() => (window as any).__posts.length), { timeout: 5_000 }).toBe(1);

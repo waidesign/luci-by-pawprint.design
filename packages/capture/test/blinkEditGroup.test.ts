@@ -10,7 +10,7 @@ const stop = (serverAt: number, session = 's'): BlinkEditRecord => ({ phase: 'st
 const gate = (serverAt: number, blocked: boolean, session = 's'): BlinkEditRecord => ({ phase: 'gate', serverAt, blocked, session });
 
 function turn(records: BlinkEditRecord[], over: Partial<BlinkTurnInput> = {}) {
-  return readBlinkTurn({ records, serverNow: 100_000, baselineAt: 10_000, handledThrough: 0, turnEnd: true, gateStop: false, ...over });
+  return readBlinkTurn({ records, serverNow: 100_000, baselineAt: 10_000, turnEnd: true, gateStop: false, ...over });
 }
 
 describe('readBlinkTurn with a Stop hook', () => {
@@ -27,11 +27,10 @@ describe('readBlinkTurn with a Stop hook', () => {
     expect(turn([post(20_000), stop(21_000), pre(22_000, 'b')])).toEqual({ status: 'open' });
   });
 
-  it('ignores records from before the baseline and from turns already compared', () => {
+  it('ignores records from before the baseline', () => {
     expect(turn([post(8_000), stop(8_500)])).toEqual({ status: 'none' });
     // Within the margin before the baseline still counts
     expect(turn([post(9_500), stop(12_000)])).toMatchObject({ status: 'closed' });
-    expect(turn([post(20_000), stop(21_000)], { handledThrough: 21_000 })).toEqual({ status: 'none' });
   });
 
   it('follows the session that edited last', () => {
