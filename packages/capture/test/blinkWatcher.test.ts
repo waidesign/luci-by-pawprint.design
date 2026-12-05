@@ -3,6 +3,7 @@ import { BLINK_TEXT, type BlinkContextGetResponse, type BlinkContextPostRequest,
 import {
   BLINK_ELEMENT_CAP,
   BLINK_MAX_CHUNK_MS,
+  BLINK_ROLLING_BASELINE_KEY,
   BLINK_STORAGE_MAX_BYTES,
   BLINK_TAB_STALE_MS,
   buildBlinkSummaryPayload,
@@ -1227,6 +1228,52 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     await watcher.run({ force: true }); // a result to keep
     history().pushState({}, '', '/page#section');
     expect(watcher.getState().classification?.status).toBe('no-change');
+
+    watcher.stop();
+  });
+
+  it('marks page activity only after two quiet refreshes in a row, never for being added or changing once', async () => {
+    const { doc, primaryEl, cardEl, body, storage } = installDomHarness({ viteSupported: true });
+    const watcher = startBlinkWatcher({
+      doc,
+      skipSettleWait: true,
+      bridge: {
+        getBlinkContext: async () => ({
+          supported: true,
+          framework: 'react',
+          buildSystem: 'vite',
+          editTracking: { active: true, agents: ['claude'] },
+          serverBaselineAt: 1_000
+        }),
+        postBlinkContext: async () => { throw new Error('quiet refreshes only'); },
+        postBlinkSummary: async () => ({ ok: true })
+      },
+      onUpdate: () => {}
+    });
+    const quietIds = () => {
+      const stored = unpackRollingBaseline(storage.getItem(BLINK_ROLLING_BASELINE_KEY)!);
+      if (!stored || 'lost' in stored) throw new Error('no baseline');
+      return stored.elements.filter(e => e.animatedQuiet).map(e => e.selector).sort();
+    };
+
+    await watcher.run();
+    const added = Object.assign(Object.create(Object.getPrototypeOf(cardEl)), cardEl);
+    added.attributes = { id: 'added-card', class: 'card', 'aria-label': 'Added Card' };
+    added.id = 'added-card';
+    added.children = [];
+    added.childNodes = [];
+    added.setRect(20, 360, 300, 120);
+    body.appendChild(added);
+    primaryEl.setComputed('background-color', 'rgb(1, 1, 1)');
+    await watcher.run();
+    expect(quietIds()).toEqual([]);
+
+    primaryEl.setComputed('background-color', 'rgb(2, 2, 2)');
+    await watcher.run();
+    expect(quietIds()).toEqual(['#primary-card']);
+
+    await watcher.run(); // unchanged: the streak starts again
+    expect(quietIds()).toEqual([]);
 
     watcher.stop();
   });

@@ -1352,8 +1352,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   let styleAnimatedInSettle = new WeakSet<Element>();
   let runtimeStyleEls = new WeakSet<Element>();
   let animatedQuietElements = new WeakSet<Element>();
-  let quietAnimatedEls = new WeakSet<Element>();
-  let quietAnimatedKeys = new Set<string>();
+  /** Per element key: how many quiet refreshes in a row it changed (two in a row mark it as page activity). */
+  let quietStreaks = new Map<string, number>();
   let seenInBeforeEls = new WeakSet<Element>();
   let beforeLockedKeyByEl = new WeakMap<Element, string>();
   let baselineViteStyleEls = new WeakSet<Element>();
@@ -1852,9 +1852,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         }
         const isAnimatedQuiet =
           styleAnimatedInSettle.has(el)
-          || hasActiveCssAnim
-          || quietAnimatedEls.has(el)
-          || quietAnimatedKeys.has(structuralKey);
+          || hasActiveCssAnim;
         const hasRuntimeStyle = runtimeStyleEls.has(el);
 
         const st: BlinkElementState = {
@@ -2056,6 +2054,22 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     consumeResourceEntries(resourceObserver.takeRecords() as { name?: string; startTime?: number }[]);
   };
 
+  /** Count which elements changed in this quiet refresh; one that didn't starts again at zero. */
+  const countQuietChanges = (before: BlinkElementState[], after: BlinkElementState[]) => {
+    const next = new Map<string, number>();
+    for (const { before: b, after: a } of matchBaselineElements(before, after).matched) {
+      if (hasQuietElementChange(b, a)) next.set(a.structuralKey, (quietStreaks.get(a.structuralKey) ?? 0) + 1);
+    }
+    quietStreaks = next;
+  };
+
+  /** Elements that changed twice in a row are page activity (added or changed once isn't). */
+  const markQuietStreaks = (elements: BlinkElementState[]) => {
+    for (const el of elements) {
+      if ((quietStreaks.get(el.structuralKey) ?? 0) >= 2) el.animatedQuiet = true;
+    }
+  };
+
   let lastSettleAnimatedEls = new WeakSet<Element>();
   const syncCaptureTracking = (
     snap: Awaited<ReturnType<typeof captureSnapshot>>,
@@ -2075,10 +2089,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     lastSettleAnimatedEls = styleAnimatedInSettle;
     styleAnimatedInSettle = new WeakSet<Element>();
     runtimeStyleEls = new WeakSet<Element>();
-    if (clearQuietAnimations) {
-      quietAnimatedEls = new WeakSet<Element>();
-      quietAnimatedKeys.clear();
-    }
+    if (clearQuietAnimations) quietStreaks.clear();
   };
 
   const evaluateCycle = async (opts: { force?: boolean } = {}): Promise<BlinkWatcherState> => {
@@ -2394,25 +2405,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         }
 
         if (!upgradedToEditCycle) {
-          // Mark elements that changed between quiet baselines without an edit signal as animated (quiet)
-          const quietMatch = matchBaselineElements(currentBaseline.elements, quietSnap.baseline.elements);
-          const markedEls = new Set<string>();
-          for (const { before: b, after: a } of quietMatch.matched) {
-            if (b.animatedQuiet || a.animatedQuiet || hasQuietElementChange(b, a)) {
-              markedEls.add(a.structuralKey);
-            }
-          }
-          for (const addedEl of quietMatch.added) {
-            markedEls.add(addedEl.structuralKey);
-          }
-          for (const elState of quietSnap.baseline.elements) {
-            if (markedEls.has(elState.structuralKey)) {
-              elState.animatedQuiet = true;
-              quietAnimatedKeys.add(elState.structuralKey);
-              const domEl = quietSnap.elByKey.get(elState.structuralKey);
-              if (domEl) quietAnimatedEls.add(domEl);
-            }
-          }
+          countQuietChanges(currentBaseline.elements, quietSnap.baseline.elements);
+          markQuietStreaks(quietSnap.baseline.elements);
 
           currentBaseline = { ...quietSnap.baseline, serverBaselineAt: currentBaseline.serverBaselineAt };
           const bytes = saveBaselineToStorage(currentBaseline);
@@ -2432,6 +2426,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       const snapStart = nowPerf();
       const afterSnap = await captureSnapshot(lockedKeys, currentBaseline.coverage);
       if (isStaleRun()) return state;
+      markQuietStreaks(afterSnap.baseline.elements);
 
       flushResourceObserver();
       const urls = collectViteUrls(doc, {
@@ -2654,8 +2649,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     lastSettleAnimatedEls = new WeakSet<Element>();
     runtimeStyleEls = new WeakSet<Element>();
     animatedQuietElements = new WeakSet<Element>();
-    quietAnimatedEls = new WeakSet<Element>();
-    quietAnimatedKeys.clear();
+    quietStreaks.clear();
     emitState({
       ...state,
       classification: null,

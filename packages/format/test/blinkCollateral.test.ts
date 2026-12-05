@@ -1422,4 +1422,72 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     expect(res.unattributedNotChecked).toEqual([]);
     expect(res.movedAlong).toEqual([]);
   });
+
+  it('counts Asked for and mirrored markup as usual on animatedQuiet elements', () => {
+    const card = (n: number, extra: Partial<BlinkElementState> = {}) =>
+      el({
+        name: 'Card',
+        selector: `#card-${n}`,
+        liveId: `card-${n}`,
+        structuralKey: `root|Card||src/Card.tsx|${n}`,
+        sourceFile: 'src/Card.tsx',
+        ownerFiles: ['src/Card.tsx'],
+        domOrder: n,
+        animatedQuiet: true,
+        classes: ['card'],
+        ...extra
+      });
+    const annotation = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/Card.tsx'],
+      annotatedSelectors: ['#card-0'],
+      annotatedName: 'Card',
+      before: [card(0), card(1)],
+      after: [card(0, { classes: ['card', 'wide'] }), card(1, { classes: ['card', 'wide'] })]
+    });
+    // The annotated card feeds the mirror, and the other card's same change is a Side effect
+    expect(annotation.askedFor.map(a => a.selector)).toEqual(['#card-0']);
+    expect(annotation.sideEffects.map(s => s.selector)).toEqual(['#card-1']);
+    expect(annotation.sideEffects[0]?.reason).toBe('This changed because Card is used in other places too.');
+
+    const ticker = el({
+      name: 'Ticker',
+      selector: '#ticker',
+      structuralKey: 'root|Ticker||src/Ticker.tsx|0',
+      sourceFile: 'src/Ticker.tsx',
+      ownerFiles: ['src/Ticker.tsx'],
+      animatedQuiet: true,
+      ownText: 'one'
+    });
+    const fresh = el({
+      name: 'Badge',
+      selector: '#badge',
+      structuralKey: 'root|Badge||src/Ticker.tsx|0',
+      sourceFile: 'src/Ticker.tsx',
+      ownerFiles: ['src/Ticker.tsx'],
+      domOrder: 1,
+      animatedQuiet: true
+    });
+    const chat = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/Ticker.tsx'],
+      before: [ticker],
+      after: [{ ...ticker, ownText: 'two' }, fresh]
+    });
+    expect(chat.askedFor.map(a => a.selector).sort()).toEqual(['#badge', '#ticker']);
+
+    // Untraced changes on an animatedQuiet element still stay quiet
+    const untraced = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/Other.tsx'],
+      before: [ticker],
+      after: [{ ...ticker, ownText: 'two' }, fresh]
+    });
+    expect(untraced.askedFor).toEqual([]);
+    expect(untraced.sideEffects).toEqual([]);
+    expect(untraced.unattributedNotChecked).toEqual([]);
+  });
 });

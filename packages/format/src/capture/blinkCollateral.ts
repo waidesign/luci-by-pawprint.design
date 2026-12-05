@@ -821,7 +821,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
 
   if (hasAnnotation) {
     for (const item of analyzed) {
-      if (!item.insideAnnotated || item.animatedQuiet) continue;
+      if (!item.insideAnnotated) continue;
       const src = item.after.sourceFile ? normalizeProjectPath(item.after.sourceFile) : null;
       if (!src || !editedSet.has(src)) continue;
       const sig = ensureMirror(src);
@@ -885,16 +885,15 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
   for (const item of analyzed) {
     if (!item.hasAnyChange) continue;
 
+    // `animatedQuiet` hides only changes Luci can't trace: Asked for and Side effects count as usual.
     if (item.askedFor) {
-      if (!item.animatedQuiet || findKindARule(item)) {
-        askedFor.push({
-          name: item.after.name,
-          selector: item.after.selector,
-          sourceFile: item.after.sourceFile ? normalizeProjectPath(item.after.sourceFile) : null,
-          structuralKey: item.after.structuralKey
-        });
-        askedForPairs.push(item);
-      }
+      askedFor.push({
+        name: item.after.name,
+        selector: item.after.selector,
+        sourceFile: item.after.sourceFile ? normalizeProjectPath(item.after.sourceFile) : null,
+        structuralKey: item.after.structuralKey
+      });
+      askedForPairs.push(item);
       continue;
     }
 
@@ -947,10 +946,6 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
       continue;
     }
 
-    if (item.animatedQuiet) {
-      continue;
-    }
-
     // Check Kind (b): mirrored markup / ownText on un-annotated instance of an edited component (annotation edits only)
     const srcFile = item.after.sourceFile ? normalizeProjectPath(item.after.sourceFile) : null;
     if (hasAnnotation && srcFile && editedSet.has(srcFile)) {
@@ -988,6 +983,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
       }
     }
 
+    if (item.animatedQuiet) continue;
     remaining.push(item);
   }
 
@@ -1132,7 +1128,6 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     }
   }
   for (const el of matchRes.added) {
-    if (el.animatedQuiet) continue;
     if (isAskedForElement(el, false)) {
       askedFor.push({
         name: el.name,
@@ -1142,6 +1137,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
       });
       continue;
     }
+    if (el.animatedQuiet) continue;
     const seAnc = afterAncestors(el).find(a => sideEffectByKey.has(a.structuralKey));
     if (seAnc) {
       const parentSe = sideEffectByKey.get(seAnc.structuralKey)!;
@@ -1159,7 +1155,6 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     }
   }
   for (const el of matchRes.removed) {
-    if (el.animatedQuiet) continue;
     if (isAskedForElement(el, true)) {
       askedFor.push({
         name: el.name,
@@ -1169,6 +1164,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
       });
       continue;
     }
+    if (el.animatedQuiet) continue;
     const seAnc = beforeAncestors(el).find(a => sideEffectByKey.has(a.structuralKey));
     if (seAnc) {
       const parentSe = sideEffectByKey.get(seAnc.structuralKey)!;
