@@ -1254,13 +1254,42 @@ export const blinkContextGetResponseSchema = z.object({
 });
 export type BlinkContextGetResponse = z.infer<typeof blinkContextGetResponseSchema>;
 
+/** One line of .luci/local/edited-files.jsonl, as Luci's hooks write it. */
+export const blinkEditRecordSchema = z.object({
+  /** Before an edit, after it, the agent's Stop, or the On spec gate's decision on that Stop. */
+  phase: z.enum(['pre', 'post', 'stop', 'gate']),
+  serverAt: z.number(),
+  /** Project-relative; only on `pre` and `post`. */
+  file: z.string().optional(),
+  agent: z.string().optional(),
+  tool: z.string().optional(),
+  toolUseId: z.string().optional(),
+  session: z.string().optional(),
+  stopHookActive: z.boolean().optional(),
+  /** `gate` only: the agent was sent back, so its turn isn't over. */
+  blocked: z.boolean().optional()
+});
+export type BlinkEditRecord = z.infer<typeof blinkEditRecordSchema>;
+
+export const blinkRecordsResponseSchema = z.object({
+  serverNow: z.number(),
+  records: z.array(blinkEditRecordSchema)
+});
+export type BlinkRecordsResponse = z.infer<typeof blinkRecordsResponseSchema>;
+
 export const blinkContextPostRequestSchema = z.object({
   tabId: z.string().min(1).max(200),
   baselineAt: z.number(),
   oldestTabBaselineAt: z.number(),
   hmrUrls: z.array(z.string().max(4096)).max(1000).default([]),
   loadedStylesheets: z.array(z.string().max(4096)).max(1000).default([]),
-  ownerFiles: z.array(z.string().max(4096)).max(2000).default([])
+  ownerFiles: z.array(z.string().max(4096)).max(2000).default([]),
+  /** Same-origin module URLs the page has loaded, so a change on disk to one of them is noticed. */
+  loadedModules: z.array(z.string().max(4096)).max(2000).optional(),
+  /** `quiet`: the check made before a quiet baseline refresh. Missing means `compare`. */
+  mode: z.enum(['quiet', 'compare']).optional(),
+  /** The end of the turn being compared: records after it belong to the next one. */
+  until: z.number().optional()
 });
 export type BlinkContextPostRequest = z.infer<typeof blinkContextPostRequestSchema>;
 
@@ -1271,7 +1300,11 @@ export const blinkContextPostResponseSchema = z.object({
   singleComponentStylesheets: z.array(z.string()),
   noRecords: z.boolean(),
   guardError: z.boolean(),
-  editTrackingActive: z.boolean()
+  editTrackingActive: z.boolean(),
+  /** `quiet` only: the server's time before it looked, for the refreshed baseline. */
+  serverNow: z.number().optional(),
+  /** `quiet` only: the records since the baseline, read together with the disk check. */
+  records: z.array(blinkEditRecordSchema).optional()
 });
 export type BlinkContextPostResponse = z.infer<typeof blinkContextPostResponseSchema>;
 

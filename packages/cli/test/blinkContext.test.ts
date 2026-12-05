@@ -8,6 +8,7 @@ import {
   blinkContextGetResponseSchema,
   blinkContextPostResponseSchema,
   blinkContextToClassifyFields,
+  blinkRecordsResponseSchema,
   blinkSummarySchema,
   classifyBlinkCollateral,
   type BlinkElementState
@@ -20,6 +21,7 @@ import {
   PIECE_MAX_AGE_MS,
   evaluateBlinkContext,
   readBlinkEditRecords,
+  readBlinkEditRecordsCached,
   toProjectRelativeBlinkPath
 } from '../src/serve/blinkContext.js';
 
@@ -255,7 +257,7 @@ describe('edit-record reader, piece lifecycle, and Windows rename retries (v0.9 
     });
     expect(keepAllNewRes.ok).toBe(true);
     if (keepAllNewRes.ok) {
-      expect(keepAllNewRes.records.filter(r => r.file.startsWith('src/File'))).toHaveLength(65);
+      expect(keepAllNewRes.records.filter(r => r.file!.startsWith('src/File'))).toHaveLength(65);
     }
 
     // Last-50 rule: 10 records older than oldestTabBaselineAt + 55 newer -> keeps all 55 newer (drops older beyond 50)
@@ -286,7 +288,7 @@ describe('edit-record reader, piece lifecycle, and Windows rename retries (v0.9 
     expect(trimMixed.ok).toBe(true);
     if (trimMixed.ok) {
       expect(trimMixed.records).toHaveLength(55);
-      expect(trimMixed.records.some(r => r.file.startsWith('src/TooOld'))).toBe(false);
+      expect(trimMixed.records.some(r => r.file!.startsWith('src/TooOld'))).toBe(false);
     }
   });
 
@@ -347,7 +349,7 @@ describe('edit-record reader, piece lifecycle, and Windows rename retries (v0.9 
       });
       expect(loopRes.ok).toBe(true);
       if (loopRes.ok) {
-        if (loopRes.records.some(r => r.file.startsWith('src/Race'))) {
+        if (loopRes.records.some(r => r.file!.startsWith('src/Race'))) {
           sawRaceRecord = true;
         }
         if (loopRes.trimmedToPiece) {
@@ -862,7 +864,8 @@ describe('Vite human-edit guard, path matching, and /blink/* bridge endpoints (v
       loadedStylesheets: ['/src/tokens.css'],
       ownerFiles: ['/src/Card.tsx']
     });
-    expect(sharedNoRec.noRecords).toBe(true);
+    // A file did change, so the missing edit list is not what gets reported
+    expect(sharedNoRec.noRecords).toBe(false);
     expect(sharedNoRec.externalEditedFiles).toEqual(['src/tokens.css']);
     expect(sharedNoRec.sharedFileEdited).toBe('src/tokens.css');
 
@@ -874,6 +877,87 @@ describe('Vite human-edit guard, path matching, and /blink/* bridge endpoints (v
       after: [{ ...cardBefore, styles: { color: 'rgb(255, 0, 0)' } }]
     });
     expect(sharedClassified.summaryLine).toBe('Changes not checked: a shared file was edited (src/tokens.css)');
+  });
+
+  it('counts a file with only a before-edit record as changed outside the agent, and leaves the next turn\'s records out', async () => {
+    const dir = await makeViteProject({ 'src/Next.tsx': 'export const a = 1;\n', 'src/useThing.ts': 'export const b = 1;\n' });
+    installAgentHooks(dir, ['claude'], { kinds: ['blink'] });
+    const now = Date.now();
+    const baselineAt = now - 5000;
+    for (const rel of ['package.json', 'vite.config.ts', 'index.html', 'src/main.tsx', 'src/index.css', 'src/Card.tsx', 'src/Card.css', 'src/Next.tsx', 'src/useThing.ts']) {
+      setMtime(path.join(dir, rel), baselineAt - 5000);
+    }
+    setMtime(path.join(dir, 'src/Card.tsx'), now - 3000);
+    writeJsonl(path.join(dir, '.luci', 'local', EDITED_FILES_FILE), [
+      // Declined edits: the first file was changed by someone else, the second was never created
+      { phase: 'pre', file: 'src/Card.tsx', serverAt: now - 4000, session: 's', toolUseId: 'a' },
+      { phase: 'pre', file: 'src/Never.tsx', serverAt: now - 3900, session: 's', toolUseId: 'b' },
+      { phase: 'stop', serverAt: now - 3000, session: 's' },
+      { phase: 'post', file: 'src/Next.tsx', serverAt: now - 100, session: 's', toolUseId: 'c' }
+    ]);
+    setMtime(path.join(dir, 'src/Next.tsx'), now - 100);
+    const req = { tabId: 't', baselineAt, oldestTabBaselineAt: baselineAt, hmrUrls: [], loadedStylesheets: [], ownerFiles: ['/src/Next.tsx'] };
+
+    const closed = await evaluateBlinkContext(dir, { ...req, mode: 'compare', until: now - 2000 });
+    expect(closed).toMatchObject({ editedFiles: [], externalEditedFiles: ['src/Card.tsx'], noRecords: false, guardError: false });
+    expect(closed.records).toBeUndefined();
+
+    // A loaded module that a person edited is noticed; one that is no file of its own is not an error
+    setMtime(path.join(dir, 'src/useThing.ts'), now - 1000);
+    const withModules = await evaluateBlinkContext(dir, {
+      ...req,
+      until: now - 2000,
+      loadedModules: ['http://localhost:5173/src/useThing.ts', 'http://localhost:5173/virtual-thing.js']
+    });
+    expect(withModules.externalEditedFiles.sort()).toEqual(['src/Card.tsx', 'src/useThing.ts']);
+    expect(withModules.guardError).toBe(false);
+
+    // Nothing but a declined edit, and no change on disk: Luci never got an edit list
+    setMtime(path.join(dir, 'src/Card.tsx'), baselineAt - 5000);
+    setMtime(path.join(dir, 'src/useThing.ts'), baselineAt - 5000);
+    const declined = await evaluateBlinkContext(dir, { ...req, until: now - 2000 });
+    expect(declined).toMatchObject({ editedFiles: [], externalEditedFiles: [], noRecords: true });
+  });
+
+  it('answers the poll and the quiet check without renaming files, and re-reads records when they change', async () => {
+    const dir = await makeViteProject();
+    installAgentHooks(dir, ['claude'], { kinds: ['blink'] });
+    const activePath = path.join(dir, '.luci', 'local', EDITED_FILES_FILE);
+    const now = Date.now();
+    expect(readBlinkEditRecordsCached(dir)).toEqual([]);
+
+    // 60 lines is past the trim threshold: only POST /blink/context in compare mode trims
+    const old = Array.from({ length: 60 }, (_, i) => ({ file: 'src/Card.tsx', serverAt: now - 20_000 + i }));
+    writeJsonl(activePath, old);
+    expect(readBlinkEditRecordsCached(dir)).toHaveLength(60);
+    expect(readBlinkEditRecordsCached(dir)![0]!.phase).toBe('post');
+
+    fs.appendFileSync(activePath, `${JSON.stringify({ phase: 'stop', serverAt: now - 10, session: 's', stopHookActive: false })}\n{"phase":"pre","file":"src/Ca`);
+    expect(readBlinkEditRecordsCached(dir)).toHaveLength(61);
+    fs.appendFileSync(activePath, `rd.tsx","serverAt":${now}}\n`);
+    expect(readBlinkEditRecordsCached(dir)!.slice(-2)).toEqual([
+      { phase: 'stop', serverAt: now - 10, session: 's', stopHookActive: false },
+      { phase: 'pre', file: 'src/Card.tsx', serverAt: now }
+    ]);
+
+    const bridge = await startBridge({ projectDir: dir, port: 0, blinkOptions: { now: () => now } });
+    try {
+      const polled = blinkRecordsResponseSchema.parse(await (await fetch(`${bridge.url}/blink/records`)).json());
+      expect(polled.serverNow).toBe(now);
+      expect(polled.records).toHaveLength(62);
+
+      const quiet = blinkContextPostResponseSchema.parse(await (await fetch(`${bridge.url}/blink/context`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', [BRIDGE_HEADER]: '1' },
+        body: JSON.stringify({ tabId: 't', baselineAt: now - 100, oldestTabBaselineAt: now - 100, mode: 'quiet' })
+      })).json());
+      expect(quiet.serverNow).toBe(now);
+      expect(quiet.records!.map(r => r.phase)).toEqual(['stop', 'pre']);
+      expect(fs.existsSync(activePath)).toBe(true);
+      expect(fs.readdirSync(path.dirname(activePath)).filter(f => /^edited-files\.\d/.test(f))).toEqual([]);
+    } finally {
+      await bridge.close();
+    }
   });
 
   it('serves GET /blink/context, POST /blink/context, and POST /blink/summary over localhost bridge and passes editTracking.active + annotatedName to classifier', async () => {

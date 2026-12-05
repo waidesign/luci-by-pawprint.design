@@ -60,6 +60,7 @@ import {
 import {
   evaluateBlinkContext,
   getBlinkContext,
+  getBlinkRecords,
   writeBlinkSummary,
   type BlinkGuardOptions
 } from './blinkContext.js';
@@ -704,6 +705,10 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
       // Blink collateral detection (v0.9): server baseline, human-edit guard, and concise active summary
       if (route === '/blink/context' && req.method === 'GET') {
         send(200, getBlinkContext(options.projectDir, options.blinkOptions?.now));
+        return;
+      }
+      if (route === '/blink/records' && req.method === 'GET') {
+        send(200, getBlinkRecords(options.projectDir, options.blinkOptions?.now));
         return;
       }
       if (route === '/blink/context' && req.method === 'POST') {

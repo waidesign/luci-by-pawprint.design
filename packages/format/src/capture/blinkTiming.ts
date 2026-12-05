@@ -2,6 +2,8 @@
 
 /** How often a visible tab asks `luci serve` for new edit records. */
 export const BLINK_RECORDS_POLL_MS = 400;
+/** How long `luci serve` reuses its project scan for the checks made before quiet refreshes. */
+export const BLINK_SCAN_CACHE_MS = 10_000;
 /** How long a disk change may wait for its edit record before Blink compares anyway. */
 export const BLINK_DISK_HOLD_MS = 3_000;
 /** Agents without a Stop hook only: a turn ends after this long with no new record. */

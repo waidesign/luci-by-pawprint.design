@@ -10,6 +10,8 @@ import {
   writeAtomic
 } from '@luci-dev/brain';
 import {
+  BLINK_SCAN_CACHE_MS,
+  blinkEditRecordSchema,
   blinkSummarySchema,
   isSharedFile,
   matchesSharedResourceConvention,
@@ -17,8 +19,12 @@ import {
   type BlinkContextGetResponse,
   type BlinkContextPostRequest,
   type BlinkContextPostResponse,
+  type BlinkEditRecord,
+  type BlinkRecordsResponse,
   type BlinkSummary
 } from '@luci-dev/format/capture';
+
+export type { BlinkEditRecord } from '@luci-dev/format/capture';
 
 export const MAX_SCAN_FILES = 600;
 export const GUARD_MARGIN_MS = 1000;
@@ -27,6 +33,8 @@ export const DEFAULT_TRIM_LINE_THRESHOLD = 50;
 export const DEFAULT_TRIM_BYTES = 64 * 1024;
 export const BLINK_SUMMARY_FILE = 'blink.json';
 export const EDITED_FILES_FILE = 'edited-files.jsonl';
+/** Most records one poll returns, newest last. */
+export const BLINK_POLL_MAX_RECORDS = 100;
 const PIECE_FILE_RE = /^edited-files\.(\d+)-(\d+)(?:-(\d+))?\.jsonl$/;
 
 export const BLINK_SCAN_IGNORE_DIRS = new Set([
@@ -45,13 +53,6 @@ export const BLINK_SCAN_IGNORE_DIRS = new Set([
 const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
 const SOURCE_IMPORT_SCAN_RE = /\.(?:[cm]?[jt]sx?)$/i;
 const CSS_IMPORT_RE = /(?:import\s+(?:[^'"]*\s+from\s+)?|import\s*\(|require\s*\()\s*['"]([^'"]+\.(?:css|scss|sass|less))(?:\?[^'"]*)?['"]/g;
-
-export interface BlinkEditRecord {
-  file: string;
-  serverAt: number;
-  agent?: string;
-  tool?: string;
-}
 
 export interface BlinkEditReaderOptions {
   now?: () => number;
@@ -225,17 +226,17 @@ function parseJsonlRecords(content: string, projectDir: string): BlinkEditRecord
     try {
       const parsed = JSON.parse(line) as Record<string, unknown>;
       if (!parsed || typeof parsed !== 'object') continue;
-      if (typeof parsed['file'] !== 'string' || typeof parsed['serverAt'] !== 'number') continue;
-      // Only a record made after the edit names an edited file; one made before it may have been declined
-      if (parsed['phase'] !== undefined && parsed['phase'] !== 'post') continue;
-      const file = toProjectRelativeBlinkPath(projectDir, parsed['file']);
+      // Records from before the hooks had phases were all made after an edit
+      const record = blinkEditRecordSchema.safeParse({ ...parsed, phase: parsed['phase'] ?? 'post' });
+      if (!record.success) continue;
+      if (record.data.phase === 'stop' || record.data.phase === 'gate') {
+        delete record.data.file;
+        out.push(record.data);
+        continue;
+      }
+      const file = record.data.file ? toProjectRelativeBlinkPath(projectDir, record.data.file) : null;
       if (!file) continue;
-      out.push({
-        file,
-        serverAt: parsed['serverAt'],
-        ...(typeof parsed['agent'] === 'string' ? { agent: parsed['agent'] } : {}),
-        ...(typeof parsed['tool'] === 'string' ? { tool: parsed['tool'] } : {})
-      });
+      out.push({ ...record.data, file });
     } catch {
       // Ignore malformed or partial concurrent lines
     }
@@ -375,6 +376,39 @@ export async function readBlinkEditRecords(
   return { ok: true, records: kept, trimmedToPiece };
 }
 
+const recordCache = new Map<string, { signature: string; records: BlinkEditRecord[] }>();
+
+/**
+ * The newest edit records, for the page's poll and the check before a quiet refresh: never renames or
+ * deletes a file, and reads them again only when one changed. Null when they couldn't be read just now.
+ */
+export function readBlinkEditRecordsCached(projectDir: string): BlinkEditRecord[] | null {
+  const localDir = path.join(projectDir, '.luci', 'local');
+  try {
+    const names = fs.readdirSync(localDir).filter(n => n === EDITED_FILES_FILE || PIECE_FILE_RE.test(n)).sort();
+    const signature = names.map(n => {
+      const st = fs.statSync(path.join(localDir, n));
+      return `${n}:${st.size}:${st.mtimeMs}`;
+    }).join('|');
+    const cached = recordCache.get(localDir);
+    if (cached?.signature === signature) return cached.records;
+    // A half-written last line doesn't parse; it changes the file's size, so the next read has it
+    const records = names
+      .flatMap(n => parseJsonlRecords(fs.readFileSync(path.join(localDir, n), 'utf8'), projectDir))
+      .sort((a, b) => a.serverAt - b.serverAt)
+      .slice(-BLINK_POLL_MAX_RECORDS);
+    recordCache.set(localDir, { signature, records });
+    return records;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? [] : null;
+  }
+}
+
+/** Build the `GET /blink/records` payload, polled by an open tab. */
+export function getBlinkRecords(projectDir: string, now: () => number = Date.now): BlinkRecordsResponse {
+  return { serverNow: now(), records: readBlinkEditRecordsCached(projectDir) ?? [] };
+}
+
 interface ProjectScanResult {
   guardError: boolean;
   sharedCandidates: Set<string>;
@@ -499,6 +533,25 @@ function scanProjectForBlinkGuard(
   return { guardError: false, sharedCandidates, multiImportedStylesheets, singleComponentStylesheets };
 }
 
+const scanCache = new Map<string, { at: number; result: ProjectScanResult }>();
+
+/** The project scan, reused for a few seconds by the checks before quiet refreshes. */
+function scanProjectReusingRecent(
+  projectDir: string,
+  projectReal: string,
+  maxScanFiles: number,
+  statFn: (fullPath: string) => fs.Stats,
+  reuse: boolean
+): ProjectScanResult {
+  const key = `${projectReal}\0${maxScanFiles}`;
+  const cached = scanCache.get(key);
+  if (reuse && cached && Date.now() - cached.at < BLINK_SCAN_CACHE_MS) return cached.result;
+  const result = scanProjectForBlinkGuard(projectDir, projectReal, maxScanFiles, statFn);
+  if (result.guardError) scanCache.delete(key);
+  else scanCache.set(key, { at: Date.now(), result });
+  return result;
+}
+
 /** Build the `GET /blink/context` payload when a tab baseline settles. */
 export function getBlinkContext(projectDir: string, now: () => number = Date.now): BlinkContextGetResponse {
   const info = detectProject(projectDir);
@@ -525,72 +578,69 @@ export async function evaluateBlinkContext(
   req: BlinkContextPostRequest,
   options: BlinkGuardOptions = {}
 ): Promise<BlinkContextPostResponse> {
+  const quiet = req.mode === 'quiet';
+  // Taken before looking, so an edit made while looking is caught by the next check
+  const serverNow = (options.now ?? Date.now)();
   const blinkHooks = inspectAgentHooks(projectDir, { kinds: ['blink'] });
-  const activeAgents = blinkHooks.installed.filter(a => isBlinkAgent(a));
-  const editTrackingActive = activeAgents.length > 0;
+  const editTrackingActive = blinkHooks.installed.some(a => isBlinkAgent(a));
+  const thresholdMs = req.baselineAt - GUARD_MARGIN_MS;
 
-  const readerRes = await readBlinkEditRecords(projectDir, req.oldestTabBaselineAt, options);
-  if (!readerRes.ok) {
-    return {
-      editedFiles: [],
-      externalEditedFiles: [],
-      sharedFileEdited: null,
-      singleComponentStylesheets: [],
-      noRecords: false,
-      guardError: true,
-      editTrackingActive
-    };
+  let records: BlinkEditRecord[] | null;
+  if (quiet) {
+    records = readBlinkEditRecordsCached(projectDir);
+  } else {
+    const read = await readBlinkEditRecords(projectDir, req.oldestTabBaselineAt, options);
+    records = read.ok ? read.records : null;
   }
+  const cycleRecords = (records ?? []).filter(r => r.serverAt >= thresholdMs);
+
+  const respond = (fields: Partial<BlinkContextPostResponse>): BlinkContextPostResponse => ({
+    editedFiles: [],
+    externalEditedFiles: [],
+    sharedFileEdited: null,
+    singleComponentStylesheets: [],
+    noRecords: false,
+    guardError: false,
+    editTrackingActive,
+    ...fields,
+    ...(quiet ? { serverNow, records: cycleRecords } : {})
+  });
+
+  if (records === null) return respond({ guardError: true });
 
   let projectReal: string;
   try {
     projectReal = fs.realpathSync(projectDir);
   } catch {
-    return {
-      editedFiles: [],
-      externalEditedFiles: [],
-      sharedFileEdited: null,
-      singleComponentStylesheets: [],
-      noRecords: false,
-      guardError: true,
-      editTrackingActive
-    };
+    return respond({ guardError: true });
   }
 
   const filterRealInside = (files: string[]): string[] =>
     files.filter(rel => isInsideProjectReal(projectReal, path.join(projectDir, rel)));
+  const toRealFiles = (urls: readonly string[]): string[] => filterRealInside(
+    [...new Set(urls.map(u => toProjectRelativeBlinkPath(projectDir, u)).filter((f): f is string => Boolean(f)))]
+  );
 
-  const thresholdMs = req.baselineAt - GUARD_MARGIN_MS;
-  const cycleRecords = readerRes.records.filter(r => r.serverAt >= thresholdMs);
+  // Only a record made after the edit names a file the agent edited
+  const until = req.until ?? Number.POSITIVE_INFINITY;
+  const fileRecords = cycleRecords
+    .map(r => ({ phase: r.phase, serverAt: r.serverAt, file: normalizeProjectPath(r.file ?? '') }))
+    .filter(r => r.file);
   const editedFiles = filterRealInside(
-    [...new Set(cycleRecords.map(r => normalizeProjectPath(r.file)).filter(Boolean))]
+    [...new Set(fileRecords.filter(r => r.phase === 'post' && r.serverAt <= until).map(r => r.file))]
   );
   const editedSet = new Set(editedFiles);
+  // The agent's next turn: neither this turn's edit nor a change from outside the agent
+  const laterFiles = new Set(fileRecords.filter(r => r.serverAt > until).map(r => r.file));
 
   const statFn = options.statFn ?? fs.statSync;
   const maxScanFiles = options.maxScanFiles ?? MAX_SCAN_FILES;
-  const scan = scanProjectForBlinkGuard(projectDir, projectReal, maxScanFiles, statFn);
-  if (scan.guardError) {
-    return {
-      editedFiles,
-      externalEditedFiles: [],
-      sharedFileEdited: null,
-      singleComponentStylesheets: [],
-      noRecords: false,
-      guardError: true,
-      editTrackingActive
-    };
-  }
+  const scan = scanProjectReusingRecent(projectDir, projectReal, maxScanFiles, statFn, quiet);
+  if (scan.guardError) return respond({ editedFiles, guardError: true });
 
-  const hmrFiles = filterRealInside(
-    [...new Set(req.hmrUrls.map(u => toProjectRelativeBlinkPath(projectDir, u)).filter((f): f is string => Boolean(f)))]
-  );
-  const stylesheetFiles = filterRealInside(
-    [...new Set(req.loadedStylesheets.map(u => toProjectRelativeBlinkPath(projectDir, u)).filter((f): f is string => Boolean(f)))]
-  );
-  const ownerFiles = filterRealInside(
-    [...new Set(req.ownerFiles.map(u => toProjectRelativeBlinkPath(projectDir, u)).filter((f): f is string => Boolean(f)))]
-  );
+  const hmrFiles = toRealFiles(req.hmrUrls);
+  const stylesheetFiles = toRealFiles(req.loadedStylesheets);
+  const ownerFiles = toRealFiles(req.ownerFiles);
   const ownerSet = new Set(ownerFiles);
 
   const sharedCandidates = new Set<string>(scan.sharedCandidates);
@@ -606,31 +656,29 @@ export async function evaluateBlinkContext(
     ...ownerFiles,
     ...sharedCandidates
   ]);
+  // A loaded module may not be a file of its own, and a declined edit may name a file never created
+  const mayBeMissing = new Set<string>(
+    [...toRealFiles(req.loadedModules ?? []), ...fileRecords.filter(r => r.phase === 'pre').map(r => r.file)]
+      .filter(rel => !filesToStat.has(rel) && isInsideProjectReal(projectReal, path.join(projectDir, rel)))
+  );
 
   const diskChanged = new Set<string>();
-  for (const rel of filesToStat) {
+  for (const rel of [...filesToStat, ...mayBeMissing]) {
     const full = path.join(projectDir, rel);
     if (!isInsideProjectReal(projectReal, full)) continue;
     let st: fs.Stats;
     try {
       st = statFn(full);
-    } catch {
-      return {
-        editedFiles,
-        externalEditedFiles: [],
-        sharedFileEdited: null,
-        singleComponentStylesheets: [],
-        noRecords: false,
-        guardError: true,
-        editTrackingActive
-      };
+    } catch (err) {
+      if (mayBeMissing.has(rel) && (err as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      return respond({ editedFiles, guardError: true });
     }
     if (st.mtimeMs > thresholdMs) {
       diskChanged.add(rel);
     }
   }
 
-  const externalEditedFiles = [...diskChanged].filter(f => !editedSet.has(f));
+  const externalEditedFiles = [...diskChanged].filter(f => !editedSet.has(f) && !laterFiles.has(f));
   const sharedCtx = {
     trackedOwnerFiles: ownerSet,
     singleComponentStylesheets: scan.singleComponentStylesheets
@@ -644,19 +692,15 @@ export async function evaluateBlinkContext(
     }
   }
 
-  const noRecords = editTrackingActive && editedFiles.length === 0;
-
-  return {
+  return respond({
     editedFiles,
     externalEditedFiles,
     sharedFileEdited,
     singleComponentStylesheets: [...scan.singleComponentStylesheets].sort(),
-    noRecords,
-    guardError: false,
-    editTrackingActive
-  };
+    // A file changed with no record is reported as changed outside the agent instead
+    noRecords: editTrackingActive && editedFiles.length === 0 && externalEditedFiles.length === 0
+  });
 }
-
 /** Write the short Blink summary (at most 20 findings, no raw baselines) atomically to `.luci/local/blink.json`. */
 export function writeBlinkSummary(projectDir: string, summary: BlinkSummary): string {
   const parsed = blinkSummarySchema.parse(summary);
