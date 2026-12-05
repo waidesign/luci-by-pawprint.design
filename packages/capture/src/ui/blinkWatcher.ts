@@ -33,6 +33,7 @@ import {
   type BlinkSummary,
   type BlinkSummaryFinding
 } from '@luci-dev/format/capture';
+import { routeOf } from '@luci-dev/format/feedback';
 import {
   declaredCustomProperties,
   matchRulesChunked,
@@ -1265,9 +1266,10 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   const origin = (() => {
     try { return win.location.origin; } catch { return ''; }
   })();
+  // The route key notes use too: pathname, plus the hash when it starts with "#/" (HashRouter).
   const getRoute = (): string => {
     try {
-      return win.location.pathname || '/';
+      return routeOf(win.location.href) || '/';
     } catch {
       return '/';
     }
@@ -1281,7 +1283,6 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   };
 
   let currentRoute = getRoute();
-  let lastPathname = currentRoute;
 
   const fallbackTypeCache = new WeakMap<object, { name: string; file?: string }>();
   const getDetails = options.getFrameworkDetails
@@ -2600,10 +2601,9 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
 
   const onRouteChange = () => {
     if (stopped) return;
-    const nextPathname = getRoute();
-    if (nextPathname === lastPathname) return;
-    lastPathname = nextPathname;
-    currentRoute = nextPathname;
+    const nextRoute = getRoute();
+    if (nextRoute === currentRoute) return;
+    currentRoute = nextRoute;
     resetSeq += 1;
     routeResetPending = true;
     rerunPending = false;

@@ -1171,6 +1171,61 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     watcher.stop();
   });
 
+  it('resets on a "#/" hash route change (HashRouter), not on a plain #anchor', async () => {
+    const { doc, win } = installDomHarness({ viteSupported: true });
+    const loc = win.location as { pathname: string; search: string; hash: string; href: string };
+    const go = (url: string) => {
+      const u = new URL(url, 'http://localhost:5173');
+      loc.pathname = u.pathname;
+      loc.search = u.search;
+      loc.hash = u.hash;
+      loc.href = u.toString();
+    };
+    go('/#/a');
+    (win as Record<string, unknown>).history = {
+      pushState: (_s: unknown, _t: string, url: string) => go(url),
+      replaceState: (_s: unknown, _t: string, url: string) => go(url)
+    };
+    const history = () => win.history as { pushState(s: unknown, t: string, url: string): void };
+
+    const watcher = startBlinkWatcher({
+      doc,
+      skipSettleWait: true,
+      bridge: {
+        getBlinkContext: async () => ({
+          supported: true,
+          framework: 'react',
+          buildSystem: 'vite',
+          editTracking: { active: true, agents: ['claude'] },
+          serverBaselineAt: 1_000
+        }),
+        postBlinkContext: async () => ({
+          editedFiles: [],
+          externalEditedFiles: [],
+          sharedFileEdited: null,
+          singleComponentStylesheets: [],
+          noRecords: false,
+          guardError: false,
+          editTrackingActive: true
+        }),
+        postBlinkSummary: async () => ({ ok: true })
+      },
+      onUpdate: () => {}
+    });
+
+    await watcher.run();
+    history().pushState({}, '', '/#/b');
+    expect(watcher.getState().classification).toBeNull();
+    await watcher.run();
+    history().pushState({}, '', '/page');
+    await watcher.run(); // the quiet new baseline
+    await watcher.run({ force: true }); // a result to keep
+    history().pushState({}, '', '/page#section');
+    expect(watcher.getState().classification?.status).toBe('no-change');
+
+    watcher.stop();
+  });
+
   it('capped page does after-pass work only for locked keys and keeps the same element set before and after', async () => {
     const { doc, primaryEl, cardEl, body } = installDomHarness({ viteSupported: true });
     // Add a 3rd eligible element by cloning structure from cardEl
