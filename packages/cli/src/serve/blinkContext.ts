@@ -10,6 +10,7 @@ import {
   writeAtomic
 } from '@luci-dev/brain';
 import {
+  BLINK_GUARD_MARGIN_MS,
   BLINK_SCAN_CACHE_MS,
   blinkEditRecordSchema,
   blinkSummarySchema,
@@ -27,7 +28,7 @@ import {
 export type { BlinkEditRecord } from '@luci-dev/format/capture';
 
 export const MAX_SCAN_FILES = 600;
-export const GUARD_MARGIN_MS = 1000;
+export const GUARD_MARGIN_MS = BLINK_GUARD_MARGIN_MS;
 export const PIECE_MAX_AGE_MS = 11 * 60 * 1000;
 export const DEFAULT_TRIM_LINE_THRESHOLD = 50;
 export const DEFAULT_TRIM_BYTES = 64 * 1024;

@@ -1,0 +1,73 @@
+import { describe, expect, it } from 'vitest';
+import type { BlinkEditRecord } from '@luci-dev/format/capture';
+import { readBlinkTurn, type BlinkTurnInput } from '../src/ui/blinkEditGroup.js';
+
+const pre = (serverAt: number, toolUseId = 'a', session = 's'): BlinkEditRecord =>
+  ({ phase: 'pre', file: 'src/A.tsx', serverAt, toolUseId, session });
+const post = (serverAt: number, toolUseId = 'a', session = 's'): BlinkEditRecord =>
+  ({ phase: 'post', file: 'src/A.tsx', serverAt, toolUseId, session });
+const stop = (serverAt: number, session = 's'): BlinkEditRecord => ({ phase: 'stop', serverAt, session });
+const gate = (serverAt: number, blocked: boolean, session = 's'): BlinkEditRecord => ({ phase: 'gate', serverAt, blocked, session });
+
+function turn(records: BlinkEditRecord[], over: Partial<BlinkTurnInput> = {}) {
+  return readBlinkTurn({ records, serverNow: 100_000, baselineAt: 10_000, handledThrough: 0, turnEnd: true, gateStop: false, ...over });
+}
+
+describe('readBlinkTurn with a Stop hook', () => {
+  it('opens at the before-edit record and closes only at the Stop, however long that takes', () => {
+    expect(turn([])).toEqual({ status: 'none' });
+    expect(turn([stop(20_000)])).toEqual({ status: 'none' });
+    expect(turn([pre(20_000)])).toEqual({ status: 'open' });
+    expect(turn([pre(20_000), post(20_100)], { serverNow: 20_000 + 3_600_000 })).toEqual({ status: 'open' });
+    expect(turn([pre(20_000), post(20_100), pre(30_000, 'b'), post(30_100, 'b'), stop(31_000)]))
+      .toEqual({ status: 'closed', through: 31_000, edited: true });
+    // A declined edit: closed, with nothing edited
+    expect(turn([pre(20_000), stop(21_000)])).toEqual({ status: 'closed', through: 21_000, edited: false });
+    // An edit after a Stop belongs to a turn that is still open
+    expect(turn([post(20_000), stop(21_000), pre(22_000, 'b')])).toEqual({ status: 'open' });
+  });
+
+  it('ignores records from before the baseline and from turns already compared', () => {
+    expect(turn([post(8_000), stop(8_500)])).toEqual({ status: 'none' });
+    // Within the margin before the baseline still counts
+    expect(turn([post(9_500), stop(12_000)])).toMatchObject({ status: 'closed' });
+    expect(turn([post(20_000), stop(21_000)], { handledThrough: 21_000 })).toEqual({ status: 'none' });
+  });
+
+  it('follows the session that edited last', () => {
+    // Another session's Stop doesn't end this one
+    expect(turn([post(20_000, 'a', 'one'), stop(21_000, 'two')])).toEqual({ status: 'open' });
+    // A session that was interrupted doesn't hold a later one open
+    expect(turn([pre(20_000, 'a', 'gone'), post(30_000, 'b', 'two'), stop(31_000, 'two')])).toMatchObject({ status: 'closed' });
+    // Records without a session are ended by any Stop
+    expect(turn([{ phase: 'post', file: 'src/A.tsx', serverAt: 20_000 }, stop(21_000, 'two')])).toMatchObject({ status: 'closed' });
+  });
+
+  it('with the On spec gate, waits for its decision and stays open while it sends the agent back', () => {
+    const gateOn = { gateStop: true, serverNow: 22_000 };
+    const edit = [pre(20_000), post(20_100)];
+    expect(turn([...edit, stop(21_000)], gateOn)).toEqual({ status: 'open' });
+    expect(turn([...edit, stop(21_000), gate(21_500, false)], gateOn)).toMatchObject({ status: 'closed' });
+    expect(turn([...edit, gate(20_900, false), stop(21_000)], gateOn)).toMatchObject({ status: 'closed' });
+    expect(turn([...edit, stop(21_000), gate(21_500, true)], { ...gateOn, serverNow: 200_000 })).toEqual({ status: 'open' });
+    // Sent back, no further edit, then allowed at the second Stop
+    expect(turn([...edit, stop(21_000), gate(21_500, true), stop(30_000)], { ...gateOn, serverNow: 31_000 })).toEqual({ status: 'open' });
+    expect(turn([...edit, stop(21_000), gate(21_500, true), stop(30_000), gate(30_400, false)], gateOn)).toMatchObject({ status: 'closed' });
+    // No decision at all: closed after the gate hook's own timeout
+    expect(turn([...edit, stop(21_000)], { gateStop: true, serverNow: 35_999 })).toEqual({ status: 'open' });
+    expect(turn([...edit, stop(21_000)], { gateStop: true, serverNow: 36_000 })).toMatchObject({ status: 'closed' });
+  });
+});
+
+describe('readBlinkTurn without a Stop hook', () => {
+  const noStop = (records: BlinkEditRecord[], serverNow: number) => turn(records, { turnEnd: false, serverNow });
+
+  it('closes after a quiet gap, waiting longer for an edit that has not finished', () => {
+    expect(noStop([pre(20_000), post(20_100)], 30_099)).toEqual({ status: 'open' });
+    expect(noStop([pre(20_000), post(20_100)], 30_100)).toMatchObject({ status: 'closed', edited: true });
+    expect(noStop([pre(20_000)], 139_999)).toEqual({ status: 'open' });
+    expect(noStop([pre(20_000)], 140_000)).toEqual({ status: 'closed', through: 20_000, edited: false });
+    // Post-only records, as from an agent with no before-edit hook
+    expect(noStop([{ phase: 'post', file: 'src/A.tsx', serverAt: 20_000 }], 30_000)).toMatchObject({ status: 'closed' });
+  });
+});

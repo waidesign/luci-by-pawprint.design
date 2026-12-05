@@ -1,5 +1,7 @@
 /** Blink edit-trigger timings, in one place: the page, `luci serve` and Luci's hooks share them. */
 
+/** A record or a file change this long before the baseline still counts as after it. */
+export const BLINK_GUARD_MARGIN_MS = 1_000;
 /** How often a visible tab asks `luci serve` for new edit records. */
 export const BLINK_RECORDS_POLL_MS = 400;
 /** How long `luci serve` reuses its project scan for the checks made before quiet refreshes. */
