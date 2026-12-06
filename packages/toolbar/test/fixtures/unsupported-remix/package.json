@@ -1,0 +1,13 @@
+{
+  "name": "unsupported-remix-fixture",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@remix-run/react": "2.15.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "vite": "8.3.8"
+  }
+}

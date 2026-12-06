@@ -1,0 +1,1092 @@
+/// <reference lib="dom" />
+/**
+ * Blink 0.9 Milestone 1 browser tests (plan §3.7 + edit-trigger browser scenarios).
+ * Runs against real Vite dev servers, real `luci serve` bridges, and `.luci/hooks/blink-hook.mjs`
+ * with captured Claude Code payloads.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { Browser, Page } from 'playwright';
+import { BLINK_TEXT } from '@luci-dev/format/capture';
+import { launch } from '../../capture/test/browser.js';
+import {
+  buildToolbarBundle,
+  DEFAULT_BLINK_SESSION,
+  findingsText,
+  openFixtureApp,
+  runBlinkHook,
+  styleOf,
+  textOf
+} from './blinkHelpers.js';
+
+let browser: Browser;
+let bundle: string;
+beforeAll(async () => {
+  [browser, bundle] = await Promise.all([launch(), buildToolbarBundle()]);
+}, 60_000);
+afterAll(async () => {
+  await browser?.close();
+});
+
+const cleanups: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+async function runAgentTurn(
+  app: Awaited<ReturnType<typeof openFixtureApp>>,
+  edits: Array<{ file: string; apply: () => void | Promise<void> }>
+) {
+  const prevCount = app.compares.length;
+  for (let i = 0; i < edits.length; i++) {
+    app.before(edits[i]!.file, `toolu_${prevCount}_${i}`);
+  }
+  for (const edit of edits) {
+    await edit.apply();
+  }
+  for (let i = 0; i < edits.length; i++) {
+    app.after(edits[i]!.file, `toolu_${prevCount}_${i}`);
+  }
+  app.stop();
+  await expect.poll(() => app.compares.length, { timeout: 20_000 }).toBe(prevCount + 1);
+  await expect.poll(() => app.summary()?.status ?? null, { timeout: 10_000 }).not.toBeNull();
+}
+
+async function pillText(page: Page): Promise<string> {
+  return (await page.locator('[data-part="on-spec-pill"]').innerText()).trim();
+}
+
+describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120_000 }, () => {
+  describe('1. Trace rule and normal-flow (14 cases)', () => {
+    it('1. flags Layout as a Side effect with nested Button descendants when Sidebar.css sets --accent', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await runAgentTurn(app, [{
+        file: 'src/components/Sidebar.css',
+        apply: async () => {
+          app.save(
+            'src/components/Sidebar.css',
+            '.sidebar-box {\n  padding: 10px;\n  background-color: #eef1f4;\n}',
+            '.sidebar-box {\n  padding: 10px;\n  background-color: #eef1f4;\n}\n.layout {\n  --accent: red;\n}'
+          );
+          await expect.poll(() => styleOf(app.page, '#layout-btn-1', 'background-color')).toBe('rgb(255, 0, 0)');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(1);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+
+      const panel = await app.openChangesTab();
+      const panelText = await panel.innerText();
+      expect(panelText).not.toContain(BLINK_TEXT.cleanSummary);
+      expect(panelText).toContain(BLINK_TEXT.headingSideEffects(1));
+      expect(panelText).toContain('2 elements inside changed too.');
+      expect(await panel.locator('[data-bucket="side-effect"]').count()).toBe(1);
+    });
+
+    it('2. classifies currentColor child border change from an Asked for wrapper as Moved along, never Side effect', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await runAgentTurn(app, [{
+        file: 'src/components/CurrentColorBox.jsx',
+        apply: async () => {
+          app.save('src/components/CurrentColorBox.jsx', "color: '#1f4e5f'", "color: '#b91c1c'");
+          await expect.poll(() => styleOf(app.page, '#current-color-child', 'border-top-color')).toBe('rgb(185, 28, 28)');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.movedAlong).toBeGreaterThan(0);
+      expect(findingsText(summary)).toMatch(/Changed because .* changed\./);
+    });
+
+    it('3. keeps container-query Card out of Side effects when adjacent sidebar is Asked for', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await app.annotate('#cq-sidebar', 'Widen sidebar');
+      await runAgentTurn(app, [{
+        file: 'src/App.css',
+        apply: async () => {
+          app.save('src/App.css', 'width: 180px;', 'width: 900px;');
+          await expect.poll(() => styleOf(app.page, '#cq-card', 'padding-top')).toBe('8px');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+    });
+
+    it('4. keeps ResizeObserver class switch out of Side effects', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await app.annotate('#ro-box', 'Narrow monitor container');
+      await runAgentTurn(app, [{
+        file: 'src/components/ClassSwitchBox.jsx',
+        apply: async () => {
+          app.save('src/components/ClassSwitchBox.jsx', '<div>\n      <div id="ro-box"', '<div style={{ width: "320px" }}>\n      <div id="ro-box"');
+          await expect.poll(() => app.page.locator('#ro-box').getAttribute('class')).toContain('is-compact');
+        }
+      }]);
+
+      expect(app.summary()!.counts.sideEffects).toBe(0);
+    });
+
+    it('5. flags second shared Card markup change as a Side effect during an annotation edit', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await app.annotate('#card-1', 'Add highlight data attribute');
+      await runAgentTurn(app, [{
+        file: 'src/components/Card.jsx',
+        apply: async () => {
+          app.save('src/components/Card.jsx', 'className="card-box">', 'className="card-box" data-tone="warm">');
+          await expect.poll(() => app.page.locator('#card-2').getAttribute('data-tone')).toBe('warm');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBeGreaterThan(0);
+      expect(findingsText(summary)).toContain(BLINK_TEXT.sharedComponentM1('Card'));
+    });
+
+    it('6. flags second Card fixed-width button own-text change as a Side effect during an annotation edit', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await app.annotate('#card-1 .card-fixed-btn', 'Update button label');
+      await runAgentTurn(app, [{
+        file: 'src/components/Card.jsx',
+        apply: async () => {
+          app.save('src/components/Card.jsx', "actionLabel = 'Reserve'", "actionLabel = 'Book'");
+          await expect.poll(() => textOf(app.page, '#card-2 .card-fixed-btn')).toBe('Book');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBeGreaterThan(0);
+      expect(findingsText(summary)).toContain(BLINK_TEXT.sharedComponentM1('Card'));
+    });
+
+    it('7. routes user-opened accordion remounted by hook edit in Card.jsx to not checked, never Side effect', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await app.page.click('#load-more-btn');
+      await app.page.locator('#card-extra-0 .card-acc-btn').click();
+      await expect.poll(() => app.page.locator('#card-extra-0 .card-acc-body').count()).toBe(1);
+      await app.settled();
+      await app.annotate('#card-1', 'Tweak Card padding');
+      await runAgentTurn(app, [{
+        file: 'src/components/Card.jsx',
+        apply: async () => {
+          app.save(
+            'src/components/Card.jsx',
+            "import { useState } from 'react';",
+            "import { useId, useState } from 'react';"
+          );
+          app.save(
+            'src/components/Card.jsx',
+            'const [open, setOpen] = useState(defaultOpen);',
+            'const _accId = useId();\n  const [open, setOpen] = useState(defaultOpen);'
+          );
+          await expect.poll(() => app.page.locator('#card-extra-0 .card-acc-body').count()).toBe(0);
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBeGreaterThan(0);
+      expect(findingsText(summary)).toContain("Luci couldn't tell which file");
+    });
+
+    it('8. flags Card.css rule change during annotation edit with shared-component reason, never unedited-file reason', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await app.annotate('#card-1', 'Add Card padding');
+      await runAgentTurn(app, [{
+        file: 'src/components/Card.css',
+        apply: async () => {
+          app.save('src/components/Card.css', 'padding: 12px;', 'padding: 26px;');
+          await expect.poll(() => styleOf(app.page, '#card-2', 'padding-top')).toBe('26px');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBeGreaterThan(0);
+      const text = findingsText(summary);
+      expect(text).toContain(BLINK_TEXT.sharedComponentM1('Card'));
+      expect(text).not.toContain('which your agent didn\'t edit.');
+    });
+
+    it('9a. flags a leaked rule in Leaker.css that wins for an actually-changed property on Card', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await runAgentTurn(app, [{
+        file: 'src/components/Leaker.css',
+        apply: async () => {
+          app.save(
+            'src/components/Leaker.css',
+            '.leaker-panel {\n  padding: 10px;\n  background-color: #ffffff;\n}',
+            '.leaker-panel {\n  padding: 10px;\n  background-color: #ffffff;\n}\n.card-box {\n  padding: 28px;\n}'
+          );
+          await expect.poll(() => styleOf(app.page, '#card-1', 'padding-top')).toBe('28px');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBeGreaterThan(0);
+      expect(findingsText(summary)).toContain("This is in src/components/Card.jsx, which your agent didn't edit.");
+    });
+
+    it('9b. stays at 0 side effects when an edited stylesheet adds an overridden rule that does not win', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await runAgentTurn(app, [{
+        file: 'src/components/Leaker.css',
+        apply: async () => {
+          // .card-box in Card.css comes after or same specificity? Give Leaker.css a lower specificity rule `section.card-box` vs `:where(.card-box)`!
+          // :where(.card-box) has specificity (0,0,0), so .card-box (0,1,0) in Card.css always wins!
+          app.save(
+            'src/components/Leaker.css',
+            '.leaker-panel {\n  padding: 10px;\n  background-color: #ffffff;\n}',
+            '.leaker-panel {\n  padding: 16px;\n  background-color: #ffffff;\n}\n:where(.card-box) {\n  padding: 4px;\n}'
+          );
+          await expect.poll(() => styleOf(app.page, '#leaker-panel', 'padding-top')).toBe('16px');
+        }
+      }]);
+
+      expect(app.summary()!.counts.sideEffects).toBe(0);
+    });
+
+    it('10. handles a mixed cycle: other edited file elements are Asked for, un-annotated Card is Side effect', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await app.annotate('#card-1', 'Mark Card');
+      await runAgentTurn(app, [
+        {
+          file: 'src/components/Card.jsx',
+          apply: async () => {
+            app.save('src/components/Card.jsx', 'className="card-box">', 'className="card-box" data-mixed="yes">');
+            await expect.poll(() => app.page.locator('#card-2').getAttribute('data-mixed')).toBe('yes');
+          }
+        },
+        {
+          file: 'src/components/BadgeFlex.jsx',
+          apply: async () => {
+            app.save('src/components/BadgeFlex.jsx', '>Go<', '>Proceed<');
+            await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Proceed');
+          }
+        }
+      ]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.askedFor).toBeGreaterThan(0);
+      expect(summary.counts.sideEffects).toBeGreaterThan(0);
+      expect(findingsText(summary)).toContain(BLINK_TEXT.sharedComponentM1('Card'));
+    });
+
+    it('11. classifies an annotated button colour edit as Asked for with 0 side effects and clean summary', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await app.annotate('#badge-btn', 'Change button colour');
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          app.save(
+            'src/components/BadgeFlex.jsx',
+            '<button id="badge-btn" type="button" className="primary-btn">',
+            '<button id="badge-btn" type="button" className="primary-btn" style={{ backgroundColor: "rgb(15, 118, 110)" }}>'
+          );
+          await expect.poll(() => styleOf(app.page, '#badge-btn', 'background-color')).toBe('rgb(15, 118, 110)');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.askedFor).toBe(1);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+    });
+
+    it('12. classifies normal-flow downward shift from a longer heading as Moved along with clean summary', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await runAgentTurn(app, [{
+        file: 'src/components/NormalFlow.jsx',
+        apply: async () => {
+          app.save(
+            'src/components/NormalFlow.jsx',
+            'Studio Schedule',
+            'Extended Autumn Workshop Studio Schedule Across All Three Community Wings'
+          );
+          await expect.poll(() => textOf(app.page, '#flow-heading')).toContain('Extended Autumn');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.movedAlong).toBeGreaterThan(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+      expect(findingsText(summary)).toMatch(/Moved because .* changed \(\d+px down\)\./);
+    });
+
+    it('13. keeps centred badge around an Asked for button out of Side effects', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await app.annotate('#badge-btn', 'Widen button');
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          app.save(
+            'src/components/BadgeFlex.jsx',
+            '<button id="badge-btn" type="button" className="primary-btn">',
+            '<button id="badge-btn" type="button" className="primary-btn" style={{ width: "220px" }}>'
+          );
+          await expect.poll(() => styleOf(app.page, '#badge-btn', 'width')).toBe('220px');
+        }
+      }]);
+
+      expect(app.summary()!.counts.sideEffects).toBe(0);
+    });
+
+    it('14. reports flex: 1 sibling shrinking next to an Asked for button as Resized because <Name> changed.', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await app.annotate('#flex-btn', 'Widen save button');
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          app.save(
+            'src/components/BadgeFlex.jsx',
+            '<button id="flex-btn" type="button" className="primary-btn">',
+            '<button id="flex-btn" type="button" className="primary-btn" style={{ width: "220px" }}>'
+          );
+          await expect.poll(() => styleOf(app.page, '#flex-btn', 'width')).toBe('220px');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.movedAlong).toBeGreaterThan(0);
+      expect(findingsText(summary)).toMatch(/Resized because .* changed\./);
+    });
+  });
+
+  describe('2. Class-free identity (7 cases)', () => {
+    it('1. distinguishes two same-text cards under different parents', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await runAgentTurn(app, [{
+        file: 'src/components/SameTextGroup.jsx',
+        apply: async () => {
+          app.save(
+            'src/components/SameTextGroup.jsx',
+            '<div id="same-card-north" className="same-card">Desk Pass</div>',
+            '<div id="same-card-north" className="same-card" style={{ color: "rgb(185, 28, 28)" }}>Desk Pass</div>'
+          );
+          await expect.poll(() => styleOf(app.page, '#same-card-north', 'color')).toBe('rgb(185, 28, 28)');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+    });
+
+    it('2. preserves identity when lines are added above an element in the edited file', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          app.save(
+            'src/components/BadgeFlex.jsx',
+            'export function BadgeFlex() {',
+            'export function BadgeFlex() {\n  // extra line 1\n  // extra line 2\n  // extra line 3'
+          );
+          app.save('src/components/BadgeFlex.jsx', '>Go<', '>Start<');
+          await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Start');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+    });
+
+    it('3. preserves child identity when parent heading text changes (parentKey excludes textFingerprint)', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await runAgentTurn(app, [{
+        file: 'src/components/SameTextGroup.jsx',
+        apply: async () => {
+          app.save('src/components/SameTextGroup.jsx', 'North Wing', 'Harbor North Wing');
+          await expect.poll(() => textOf(app.page, '#parent-north-heading')).toBe('Harbor North Wing');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+    });
+
+    it('4. preserves keyed list item identity when inserting a card at the top of a list', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await runAgentTurn(app, [{
+        file: 'src/components/ListSection.jsx',
+        apply: async () => {
+          app.save(
+            'src/components/ListSection.jsx',
+            "    { key: 'alpha', label: 'Alpha Bench' },",
+            "    { key: 'top', label: 'Top Bench' },\n    { key: 'alpha', label: 'Alpha Bench' },"
+          );
+          await expect.poll(() => app.page.locator('#list-item-top').count()).toBe(1);
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+    });
+
+    it('5. treats a remount with a new React key as a fresh keyed item without false side effects', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await runAgentTurn(app, [{
+        file: 'src/components/ListSection.jsx',
+        apply: async () => {
+          app.save(
+            'src/components/ListSection.jsx',
+            "{ key: 'beta', label: 'Beta Bench' }",
+            "{ key: 'gamma', label: 'Gamma Bench' }"
+          );
+          await expect.poll(() => app.page.locator('#list-item-gamma').count()).toBe(1);
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+    });
+
+    it('6. keeps edited element Asked for after a page reload following a class-only edit', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await app.annotate('#badge-btn', 'Update class on button');
+      const prev = app.compares.length;
+      app.before('src/components/BadgeFlex.jsx');
+      app.save('src/components/BadgeFlex.jsx', 'className="primary-btn"', 'className="primary-btn is-updated"');
+      await expect.poll(() => app.page.locator('#badge-btn').getAttribute('class')).toContain('is-updated');
+      await app.page.reload();
+      await app.page.locator('#badge-btn').waitFor({ timeout: 30_000 });
+      app.after('src/components/BadgeFlex.jsx');
+      app.stop();
+      await expect.poll(() => app.compares.length, { timeout: 20_000 }).toBe(prev + 1);
+      await expect.poll(() => app.summary()?.counts.askedFor ?? 0, { timeout: 10_000 }).toBeGreaterThan(0);
+      expect(app.summary()!.counts.sideEffects).toBe(0);
+    });
+
+    it('7. routes ambiguous matches to not checked without guessing or comparing', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      // Seed two identical colliding structuralKeys in the stored packed baseline before reload + turn
+      await app.page.evaluate(() => {
+        const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+        if (!raw) throw new Error('missing baseline');
+        const parsed = JSON.parse(raw);
+        const target = parsed.elements.find((e: unknown[]) => e[4] === '#badge-btn');
+        if (!target) throw new Error('missing #badge-btn');
+        const dup = [...target];
+        dup[4] = '#badge-btn-dup';
+        parsed.elements.push(dup);
+        sessionStorage.setItem('luci.blink.rollingBaseline', JSON.stringify(parsed));
+      });
+      await app.page.reload();
+      await app.page.locator('#badge-btn').waitFor({ timeout: 30_000 });
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          app.save('src/components/BadgeFlex.jsx', '>Go<', '>Next<');
+          await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Next');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBeGreaterThan(0);
+      expect(findingsText(summary)).toContain("Luci couldn't tell which file");
+    });
+  });
+
+  describe('3. Human-edit and dev-server checks (6 cases)', () => {
+    it('1. flags a person editing a shared stylesheet imported by main.jsx without showing clean summary', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      app.save('src/tokens.css', '--accent: #24577a;', '--accent: #9a3412;');
+      await expect.poll(() => styleOf(app.page, '#layout-btn-1', 'background-color')).toBe('rgb(154, 52, 18)');
+      await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+      await expect.poll(() => app.summary()?.status ?? null, { timeout: 10_000 }).toBe('not-checked');
+
+      const summary = app.summary()!;
+      expect(summary.summaryLine).toBe(BLINK_TEXT.sharedFileEdited('src/tokens.css'));
+      expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+    });
+
+    it('2. catches a person saving a file just before baseline settles (quiet -> hold -> not checked)', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      // Write without hooks so it lands in externalEditedFiles
+      app.save('src/App.css', 'background-color: var(--surface);', 'background-color: rgb(254, 243, 199);');
+      await expect.poll(() => styleOf(app.page, 'body', 'background-color')).toBe('rgb(254, 243, 199)');
+      await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+      await expect.poll(() => app.summary()?.status ?? null, { timeout: 10_000 }).toBe('not-checked');
+      expect(app.summary()!.summaryLine).toContain('src/App.css');
+    });
+
+    it('3a. shows unsupported dev server message on Next.js-like fixture', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, fixture: 'unsupported-nextjs', withSpecRule: true });
+      const panel = await app.openChangesTab();
+      await expect.poll(() => panel.innerText(), { timeout: 15_000 }).toContain(BLINK_TEXT.unsupportedDevServer);
+      expect(await pillText(app.page)).not.toContain('Changes not checked');
+    });
+
+    it('3b. shows unsupported dev server message on Remix-like fixture', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, fixture: 'unsupported-remix', withSpecRule: true });
+      const panel = await app.openChangesTab();
+      await expect.poll(() => panel.innerText(), { timeout: 15_000 }).toContain(BLINK_TEXT.unsupportedDevServer);
+    });
+
+    it('3c. shows unsupported dev server message when server is react-vite but page lacks Vite markers', async () => {
+      const app = await openFixtureApp({
+        browser,
+        bundle,
+        cleanups,
+        withSpecRule: true,
+        mismatchHtml: '<!doctype html><html><body><h1 id="plain">No Vite</h1></body></html>'
+      });
+      const panel = await app.openChangesTab();
+      await expect.poll(() => panel.innerText(), { timeout: 15_000 }).toContain(BLINK_TEXT.unsupportedDevServer);
+    });
+
+    it('4. reports missing edit list when hooks are installed, a turn has pre+stop with page change, and no post or disk change', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      app.before('src/components/BadgeFlex.jsx');
+      // Mutate DOM without writing disk or firing post hook
+      await app.page.evaluate(() => {
+        const btn = document.querySelector('#badge-btn') as HTMLElement | null;
+        if (btn) btn.style.backgroundColor = 'rgb(180, 83, 9)';
+      });
+      app.stop();
+      await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+      await expect.poll(() => app.summary()?.summaryLine ?? null, { timeout: 10_000 }).toBe(BLINK_TEXT.missingEditList);
+    });
+
+    it('5. reports guard error when project exceeds the 600-file scan limit', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, extraFiles: 610 });
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          app.save('src/components/BadgeFlex.jsx', '>Go<', '>Continue<');
+          await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Continue');
+        }
+      }]);
+
+      await expect.poll(() => app.summary()?.summaryLine ?? null, { timeout: 10_000 }).toBe(BLINK_TEXT.guardError);
+    });
+
+    it('6. shows "Luci isn\'t running" in Changes tab when luci serve is disconnected', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, withSpecRule: true });
+      await app.stopServe();
+      // Trigger a DOM change so the watcher attempts checkQuiet and detects the disconnected bridge
+      app.save('src/components/BadgeFlex.jsx', '>Go<', '>Offline<');
+      await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Offline');
+      await app.openChangesTab();
+      await expect.poll(() => app.page.locator('[data-part="changes-disconnected"]').innerText().catch(() => ''), {
+        timeout: 15_000
+      }).toContain("Luci isn't running");
+    });
+  });
+
+  describe('4. Quiet and edge checks', () => {
+    it('keeps Framer Motion style JS transform animation quiet during settle and turns', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, query: '?motion=1' });
+      await app.page.waitForTimeout(400);
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          app.save('src/components/BadgeFlex.jsx', '>Go<', '>Done<');
+          await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Done');
+        }
+      }]);
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(findingsText(summary)).not.toContain('motion-block');
+    });
+
+    it('routes unresolved plain HTML changes outside React to not checked', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await app.page.evaluate(() => {
+        const div = document.createElement('div');
+        div.id = 'plain-html-box';
+        div.textContent = 'Plain';
+        div.style.padding = '8px';
+        document.body.appendChild(div);
+      });
+      await app.settled();
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          app.save('src/components/BadgeFlex.jsx', '>Go<', '>OK<');
+          await app.page.evaluate(() => {
+            const el = document.getElementById('plain-html-box');
+            if (el) el.style.padding = '20px';
+          });
+          await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('OK');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBeGreaterThan(0);
+      expect(findingsText(summary)).toContain('plain-html-box');
+    });
+
+    it('routes untraced size change under a non-Asked-for parent to not checked, never Side effect', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await app.annotate('#badge-btn', 'Edit button');
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          app.save('src/components/BadgeFlex.jsx', '>Go<', '>Run<');
+          await app.page.evaluate(() => {
+            const el = document.querySelector('#leaker-panel') as HTMLElement | null;
+            if (el) el.style.width = '340px';
+          });
+          await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Run');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBeGreaterThan(0);
+    });
+
+    it('resets baseline quietly on viewport width or height change >= 2px', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await app.page.setViewportSize({ width: 1100, height: 900 });
+      await app.page.waitForTimeout(800);
+      await app.page.setViewportSize({ width: 1100, height: 760 });
+      await app.page.waitForTimeout(800);
+      expect(app.compares).toHaveLength(0);
+      expect(app.summary()).toBeNull();
+    });
+
+    it('classifies child change driven by props from an edited parent as Asked for', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await runAgentTurn(app, [{
+        file: 'src/components/ParentChild.jsx',
+        apply: async () => {
+          app.save('src/components/ParentChild.jsx', 'label="Morning shift"', 'label="Afternoon shift"');
+          await expect.poll(() => textOf(app.page, '#child-tag')).toBe('Afternoon shift');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.askedFor).toBeGreaterThan(0);
+    });
+
+    it('attributes a child wrapped by a node_modules component back to the user component', async () => {
+      const app = await openFixtureApp({
+        browser,
+        bundle,
+        cleanups,
+        localNodePackages: {
+          'ui-wrapper': {
+            'package.json': JSON.stringify({ name: 'ui-wrapper', version: '1.0.0', type: 'module', main: './index.js' }),
+            'index.js': "import { jsx } from 'react/jsx-runtime'; export function LibBox({ children }) { return jsx('div', { id: 'lib-box', children }); }\n"
+          }
+        }
+      });
+      // Wire LibBox into ParentChild.jsx
+      app.save(
+        'src/components/ParentChild.jsx',
+        'function ChildTag({ label }) {',
+        "import { LibBox } from 'ui-wrapper';\nfunction ChildTag({ label }) {"
+      );
+      app.save(
+        'src/components/ParentChild.jsx',
+        '<ChildTag label="Morning shift" />',
+        '<LibBox><ChildTag label="Morning shift" /></LibBox>'
+      );
+      await expect.poll(() => app.page.locator('#lib-box').count()).toBe(1);
+      await app.page.reload();
+      await app.settled();
+
+      await runAgentTurn(app, [{
+        file: 'src/components/ParentChild.jsx',
+        apply: async () => {
+          app.save('src/components/ParentChild.jsx', 'Morning shift', 'Evening shift');
+          await expect.poll(() => textOf(app.page, '#child-tag')).toBe('Evening shift');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.askedFor).toBeGreaterThan(0);
+    });
+
+    it('reports "Changes not checked: the page reloaded." when sessionStorage baseline was lost on reload', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await app.page.evaluate(() => {
+        sessionStorage.setItem(
+          'luci.blink.rollingBaseline',
+          JSON.stringify({ v: 1, lost: true, route: '/', serverBaselineAt: 1000 })
+        );
+      });
+      await app.page.reload();
+      await app.page.locator('[data-part="on-spec-pill"]').waitFor({ timeout: 30_000 });
+      await expect.poll(() => app.summary()?.summaryLine ?? null, { timeout: 15_000 }).toBe(BLINK_TEXT.pageReloaded);
+    });
+
+    it('preserves every record under rapid sequential/concurrent hook writes without losing records', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      const edits = ['src/components/Card.jsx', 'src/components/Card.css', 'src/components/BadgeFlex.jsx', 'src/components/NormalFlow.jsx'];
+      for (const rel of edits) {
+        runBlinkHook(app.dir, 'pre-tool-use-edit.json', ['--phase', 'pre'], DEFAULT_BLINK_SESSION, p => {
+          p['tool_use_id'] = `race_${rel}`;
+          (p['tool_input'] as Record<string, unknown>)['file_path'] = path.join(app.dir, rel);
+        });
+      }
+      app.save('src/components/BadgeFlex.jsx', '>Go<', '>Batch<');
+      await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Batch');
+      for (const rel of edits) {
+        runBlinkHook(app.dir, 'post-tool-use-edit.json', [], DEFAULT_BLINK_SESSION, p => {
+          p['tool_use_id'] = `race_${rel}`;
+          (p['tool_input'] as Record<string, unknown>)['file_path'] = path.join(app.dir, rel);
+        });
+      }
+      app.stop();
+      await expect.poll(() => app.compares.length, { timeout: 20_000 }).toBe(1);
+      expect([...app.compares[0]!.editedFiles].sort()).toEqual([...edits].sort());
+    });
+
+    it('groups parallel tool calls in one turn into a single compare', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await runAgentTurn(app, [
+        {
+          file: 'src/components/BadgeFlex.jsx',
+          apply: async () => {
+            app.save('src/components/BadgeFlex.jsx', '>Go<', '>Parallel 1<');
+            await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Parallel 1');
+          }
+        },
+        {
+          file: 'src/components/NormalFlow.jsx',
+          apply: async () => {
+            app.save('src/components/NormalFlow.jsx', 'Room A', 'Room B');
+            await expect.poll(() => textOf(app.page, '#flow-after-child')).toBe('Room B');
+          }
+        }
+      ]);
+      expect(app.compares).toHaveLength(1);
+      expect(app.compares[0]!.editedFiles.sort()).toEqual([
+        'src/components/BadgeFlex.jsx',
+        'src/components/NormalFlow.jsx'
+      ]);
+    });
+
+    it('isolates baselines across two open tabs in the same browser context', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      const page2 = await app.ctx.newPage();
+      await page2.goto(app.appUrl);
+      await app.settled(page2);
+
+      const tabsMap = await app.page.evaluate(() => JSON.parse(localStorage.getItem('luci.blink.tabBaselines') || '{}'));
+      expect(Object.keys(tabsMap).length).toBeGreaterThanOrEqual(2);
+
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          app.save('src/components/BadgeFlex.jsx', '>Go<', '>Shared<');
+          await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Shared');
+          await expect.poll(() => textOf(page2, '#badge-btn')).toBe('Shared');
+        }
+      }]);
+
+      await page2.close();
+    });
+
+    it('classifies inherited font-size/color change on child from Asked for parent as Moved along', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await runAgentTurn(app, [{
+        file: 'src/components/CurrentColorBox.jsx',
+        apply: async () => {
+          app.save('src/components/CurrentColorBox.jsx', "color: '#1f4e5f'", "color: '#0f766e'");
+          await expect.poll(() => styleOf(app.page, '#current-color-child', 'color')).toBe('rgb(15, 118, 110)');
+        }
+      }]);
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.movedAlong).toBeGreaterThan(0);
+    });
+
+    it('stays quiet on below-the-fold lazy image and late fonts', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, query: '?lazyimg=1' });
+      await app.page.locator('#lazy-img').scrollIntoViewIfNeeded();
+      await expect.poll(() => app.page.evaluate(() => (document.getElementById('lazy-img') as HTMLImageElement)?.complete)).toBe(true);
+      await app.page.waitForTimeout(800);
+      expect(app.compares).toHaveLength(0);
+    });
+
+    it('routes unexpected added/removed elements outside Asked for to not checked, never Side effect', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await app.annotate('#badge-btn', 'Update button');
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          app.save('src/components/BadgeFlex.jsx', '>Go<', '>Added<');
+          await app.page.evaluate(() => {
+            const p = document.createElement('p');
+            p.id = 'unexpected-added';
+            p.textContent = 'Unexpected';
+            document.getElementById('leaker-panel')?.appendChild(p);
+          });
+          await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Added');
+        }
+      }]);
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBeGreaterThan(0);
+    });
+
+    it('stays quiet on running CSS animations', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, query: '?anim=1' });
+      await app.page.waitForTimeout(600);
+      expect(app.compares).toHaveLength(0);
+    });
+
+    it('stays quiet on short CSS transitions', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, query: '?transition=1' });
+      await app.page.click('#trans-btn');
+      await app.page.waitForTimeout(700);
+      expect(app.compares).toHaveLength(0);
+    });
+
+    it('stays quiet on ticking timers', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, query: '?timer=1' });
+      await app.page.waitForTimeout(900);
+      expect(app.compares).toHaveLength(0);
+    });
+
+    it('stays quiet on auto-advancing carousels', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, query: '?carousel=1' });
+      await app.page.waitForTimeout(1_000);
+      expect(app.compares).toHaveLength(0);
+    });
+
+    it('stays quiet when a 700ms skeleton loader resolves', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, query: '?skeleton=1' });
+      await app.page.locator('#skeleton-loaded').waitFor({ timeout: 5_000 });
+      await app.page.waitForTimeout(600);
+      expect(app.compares).toHaveLength(0);
+    });
+
+    it('stays quiet on hover and focus states', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, query: '?hover=1' });
+      await app.page.hover('#hover-btn');
+      await app.page.focus('#hover-btn');
+      await app.page.waitForTimeout(800);
+      expect(app.compares).toHaveLength(0);
+    });
+
+    it('stays quiet on page scroll', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, query: '?lazyimg=1' });
+      await app.page.evaluate(() => window.scrollTo(0, 600));
+      await app.page.waitForTimeout(600);
+      expect(app.compares).toHaveLength(0);
+    });
+  });
+
+  describe('5. Cap check', () => {
+    it('shows "Partly checked" in pill and "Checked <N> of <M> elements (...)." in panel on a page over 5,000 elements', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, query: '?cap=5050', settleTimeoutMs: 90_000 });
+      await expect.poll(() => pillText(app.page), { timeout: 20_000 }).toContain('Partly checked');
+      const panel = await app.openChangesTab();
+      await expect.poll(() => panel.locator('[data-part="changes-coverage"]').innerText(), { timeout: 10_000 })
+        .toMatch(/^Checked 5000 of \d+ elements \((?:the rest are below the fold|the page is too large)\)\.$/);
+
+      const beforeCount = await app.page.evaluate(() => {
+        const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+        return raw ? JSON.parse(raw).elements.length : 0;
+      });
+      expect(beforeCount).toBe(5000);
+
+      await runAgentTurn(app, [{
+        file: 'src/App.jsx',
+        apply: async () => {
+          app.save('src/App.jsx', 'Cap Directory', 'Full Cap Directory');
+          await expect.poll(() => textOf(app.page, '#cap-title')).toBe('Full Cap Directory');
+        }
+      }]);
+
+      const afterCount = await app.page.evaluate(() => {
+        const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+        return raw ? JSON.parse(raw).elements.length : 0;
+      });
+      expect(afterCount).toBe(5000);
+      await expect.poll(() => panel.locator('[data-part="changes-coverage"]').innerText(), { timeout: 10_000 })
+        .toMatch(/^Checked 5000 of \d+ elements \((?:the rest are below the fold|the page is too large)\)\.$/);
+    });
+  });
+
+  describe('6. Accessibility checks', () => {
+    it('supports keyboard navigation across pill, Changes tab, Show on page, Blink before/after, Keep changes, and aria-live', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, withSpecRule: true });
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          app.save(
+            'src/components/BadgeFlex.jsx',
+            '<button id="badge-btn" type="button" className="primary-btn">',
+            '<button id="badge-btn" type="button" className="primary-btn" style={{ backgroundColor: "rgb(180, 83, 9)" }}>'
+          );
+          await expect.poll(() => styleOf(app.page, '#badge-btn', 'background-color')).toBe('rgb(180, 83, 9)');
+        }
+      }]);
+
+      const pill = app.page.locator('[data-part="on-spec-pill"]');
+      const pillLive = app.page.locator('[data-part="pill-live"]');
+      expect(await pillLive.getAttribute('aria-live')).toBe('polite');
+      await expect.poll(async () => (await pillLive.innerText()).trim()).toBe(await pillText(app.page));
+      await pill.focus();
+      await app.page.keyboard.press('Enter');
+      await app.page.locator('[data-part="on-spec-panel"]').waitFor();
+
+      const changesTab = app.page.locator('[data-tab="changes"]');
+      await changesTab.focus();
+      await app.page.keyboard.press('Enter');
+      await app.page.locator('[data-part="changes-panel"]').waitFor();
+
+      const showBtn = app.page.locator('[data-action="blink-show-on-page"]').first();
+      expect(await showBtn.getAttribute('aria-label')).toMatch(/^Show .+ on page$/);
+      await showBtn.focus();
+      await app.page.keyboard.press('Enter');
+
+      const peekBtn = app.page.locator('[data-action="blink-peek"]').first();
+      expect(await peekBtn.getAttribute('aria-label')).toMatch(/^Peek before and after for /);
+      await peekBtn.focus();
+      await app.page.keyboard.press('Enter');
+      await expect.poll(() => peekBtn.innerText()).toBe('Showing before · After');
+
+      const keepBtn = app.page.locator('[data-action="keep-changes"]');
+      await keepBtn.focus();
+      await app.page.keyboard.press('Enter');
+      await expect.poll(() => app.summary()?.status ?? null).toBe('no-change');
+      expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+    });
+
+    it('respects prefers-reduced-motion: reduce without peek animations', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, reducedMotion: 'reduce', withSpecRule: true });
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          app.save(
+            'src/components/BadgeFlex.jsx',
+            '<button id="badge-btn" type="button" className="primary-btn">',
+            '<button id="badge-btn" type="button" className="primary-btn" style={{ backgroundColor: "rgb(21, 128, 61)" }}>'
+          );
+          await expect.poll(() => styleOf(app.page, '#badge-btn', 'background-color')).toBe('rgb(21, 128, 61)');
+        }
+      }]);
+
+      await app.openChangesTab();
+      const peekBtn = app.page.locator('[data-action="blink-peek"]').first();
+      await peekBtn.click();
+      await expect.poll(() => peekBtn.innerText()).toBe('Showing before · After');
+      const animNames = await app.page.evaluate(() => {
+        const host = document.querySelector('luci-on-spec');
+        return (host?.shadowRoot?.getAnimations() ?? []).map(a => (a as CSSAnimation).animationName ?? '');
+      });
+      expect(animNames).toEqual([]);
+    });
+  });
+
+  describe('7. Edit-trigger browser scenarios', () => {
+    it('marks edits inside a panel opened by the person beforehand as Asked for', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await app.page.click('#open-panel-btn');
+      await app.page.locator('#opened-panel').waitFor();
+      await app.settled();
+
+      await runAgentTurn(app, [{
+        file: 'src/components/ClickPanel.jsx',
+        apply: async () => {
+          app.save('src/components/ClickPanel.jsx', 'Autumn schedule', 'Winter workshop schedule');
+          await expect.poll(() => textOf(app.page, '#opened-panel-text')).toBe('Winter workshop schedule');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.askedFor).toBeGreaterThan(0);
+    });
+
+    it('flags newly loaded "Load more" Cards as Side effects when annotated Card.jsx is edited', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await app.annotate('#card-1', 'Adjust Card heading');
+      await app.page.click('#load-more-btn');
+      await app.page.locator('#card-extra-0').waitFor();
+      await expect.poll(
+        () => app.page.evaluate(() => sessionStorage.getItem('luci.blink.rollingBaseline')?.includes('#card-extra-0') ?? false),
+        { timeout: 10_000 }
+      ).toBe(true);
+
+      await runAgentTurn(app, [{
+        file: 'src/components/Card.jsx',
+        apply: async () => {
+          app.save('src/components/Card.jsx', 'className="card-box">', 'className="card-box" data-loaded-edit="1">');
+          await expect.poll(() => app.page.locator('#card-extra-0').getAttribute('data-loaded-edit')).toBe('1');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBeGreaterThanOrEqual(2);
+      expect(findingsText(summary)).toContain('card-extra-0');
+    });
+
+    it('keeps non-Vite pill as in 0.8.2 when an Emotion-style menu opens, then adds Changes not checked on hot reload', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, fixture: 'unsupported-nextjs', withSpecRule: true });
+      const beforePill = await pillText(app.page);
+      expect(beforePill).not.toContain('Changes not checked');
+
+      await app.page.click('#emotion-menu-btn');
+      await app.page.locator('#emotion-menu-list').waitFor();
+      await app.page.waitForTimeout(800);
+      expect(await pillText(app.page)).not.toContain('Changes not checked');
+
+      // Trigger an unsupported hot-reload signal (stylesheet link replaced with new ?v= query)
+      await app.page.evaluate(() => {
+        const oldLink = document.getElementById('app-sheet');
+        const nextLink = document.createElement('link');
+        nextLink.id = 'app-sheet';
+        nextLink.rel = 'stylesheet';
+        nextLink.href = '/app.css?v=2';
+        oldLink?.replaceWith(nextLink);
+      });
+      await expect.poll(() => pillText(app.page), { timeout: 10_000 }).toContain('Changes not checked');
+    });
+
+    it('resets quietly on HashRouter "#/" route changes, while keeping "#section" anchor and "?q=1" on same baseline', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, query: '?hash=1' });
+      const anchorLogs = app.logs.length;
+      await app.page.click('#hash-anchor');
+      await app.page.waitForTimeout(400);
+      expect(app.logs.slice(anchorLogs).some(l => l.includes('the page moved from'))).toBe(false);
+
+      const logsStart = app.logs.length;
+      await app.page.click('#hash-link-b');
+      await expect.poll(() => textOf(app.page, '#hash-view')).toBe('Route B');
+      await expect.poll(() => app.logs.slice(logsStart).some(l => l.includes('the page moved from')), { timeout: 10_000 }).toBe(true);
+      expect(app.compares).toHaveLength(0);
+    });
+
+    it('keeps an auto-advancing carousel running during an agent turn out of Side effects and not checked', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, query: '?carousel=1' });
+      // Let two quiet cycles or settle pass so carousel is established
+      await app.page.waitForTimeout(1_400);
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          app.save('src/components/BadgeFlex.jsx', '>Go<', '>Carousel OK<');
+          await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Carousel OK');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(findingsText(summary)).not.toContain('carousel-track');
+    });
+  });
+});

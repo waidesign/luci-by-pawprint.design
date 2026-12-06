@@ -1,0 +1,169 @@
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  background-color: var(--surface);
+  color: var(--ink);
+}
+
+.fixture-main {
+  padding: 20px 20px 160px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.flow-heading {
+  margin: 0;
+  max-width: 240px;
+  font-size: 20px;
+  line-height: 1.3;
+}
+
+.flow-after {
+  padding: 12px;
+  border: 1px solid var(--border);
+  background: #ffffff;
+}
+
+.current-color-wrap {
+  color: #1f4e5f;
+  padding: 10px;
+}
+
+.current-color-child {
+  border: 2px solid currentColor;
+  padding: 8px;
+}
+
+.cq-layout {
+  display: flex;
+  gap: 12px;
+}
+
+.cq-sidebar {
+  width: 180px;
+  flex-shrink: 0;
+  padding: 10px;
+  background: #eef1f4;
+}
+
+.cq-slot {
+  flex: 1;
+  min-width: 0;
+  container-type: inline-size;
+  container-name: card-slot;
+}
+
+.cq-card {
+  padding: 16px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+}
+
+@container card-slot (max-width: 480px) {
+  .cq-card {
+    padding: 8px;
+  }
+}
+
+.ro-box {
+  padding: 12px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+}
+
+.ro-box.is-compact {
+  background: #eef1f4;
+}
+
+.badge-wrap {
+  position: relative;
+  display: inline-block;
+  padding-top: 18px;
+}
+
+.centred-badge {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: 11px;
+  background: #1e2428;
+  color: #ffffff;
+  padding: 2px 6px;
+}
+
+.flex-row {
+  display: flex;
+  gap: 12px;
+  width: 520px;
+}
+
+.flex-sibling {
+  flex: 1;
+  padding: 8px;
+  border: 1px solid var(--border);
+}
+
+.primary-btn {
+  padding: 8px 14px;
+  background-color: #24577a;
+  color: #ffffff;
+  border: none;
+}
+
+.hover-btn {
+  padding: 8px 14px;
+  background-color: #ffffff;
+  color: #1e2428;
+  border: 1px solid var(--border);
+}
+
+.hover-btn:hover,
+.hover-btn:focus {
+  background-color: #dbeafe;
+}
+
+.css-anim-box {
+  width: 80px;
+  height: 24px;
+  background: #24577a;
+  animation: pulse-slide 0.8s linear infinite;
+}
+
+@keyframes pulse-slide {
+  from { transform: translateX(0px); }
+  to { transform: translateX(20px); }
+}
+
+.transition-box {
+  width: 120px;
+  padding: 8px;
+  background: #ffffff;
+  transition: background-color 150ms ease;
+}
+
+.carousel-viewport {
+  overflow: hidden;
+  width: 300px;
+}
+
+.carousel-track {
+  display: flex;
+}
+
+.carousel-slide {
+  flex: 0 0 100%;
+  padding: 8px;
+}
+
+.skeleton-box {
+  height: 36px;
+  background: #e4e7ea;
+}
+
+.cap-item {
+  padding: 2px 4px;
+  font-size: 12px;
+}

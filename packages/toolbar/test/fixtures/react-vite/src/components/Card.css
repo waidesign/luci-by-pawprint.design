@@ -1,0 +1,18 @@
+.card-box {
+  padding: 12px;
+  background-color: #ffffff;
+  border: 1px solid var(--border);
+}
+
+.card-title {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+
+.card-fixed-btn {
+  width: 140px;
+  padding: 6px 10px;
+  background-color: #24577a;
+  color: #ffffff;
+  border: none;
+}

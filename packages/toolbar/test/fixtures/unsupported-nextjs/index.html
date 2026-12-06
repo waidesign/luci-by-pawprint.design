@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Next.js Fixture</title>
+    <link id="app-sheet" rel="stylesheet" href="/app.css?v=1" />
+  </head>
+  <body>
+    <div id="__next">
+      <main>
+        <h1 id="next-title">Next App</h1>
+        <button id="emotion-menu-btn" type="button">Menu</button>
+        <div id="emotion-menu-slot"></div>
+      </main>
+    </div>
+    <script>
+      document.getElementById('emotion-menu-btn').addEventListener('click', function () {
+        var st = document.createElement('style');
+        st.setAttribute('data-emotion', 'css 1abc');
+        st.textContent = '.em-menu { padding: 8px; }';
+        document.head.appendChild(st);
+        var m = document.createElement('ul');
+        m.id = 'emotion-menu-list';
+        m.className = 'em-menu';
+        m.innerHTML = '<li>Profile</li>';
+        document.getElementById('emotion-menu-slot').appendChild(m);
+      });
+    </script>
+  </body>
+</html>

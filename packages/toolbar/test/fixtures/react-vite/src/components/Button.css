@@ -1,0 +1,6 @@
+.accent-btn {
+  padding: 8px 12px;
+  background-color: var(--accent);
+  color: var(--accent-contrast);
+  border: none;
+}
