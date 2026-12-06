@@ -20,7 +20,7 @@ function discoverTestSuites(): { browserSuites: string[]; processSuites: string[
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         walk(full);
-      } else if (entry.isFile() && entry.name.endsWith('.test.ts')) {
+      } else if (entry.isFile() && entry.name.endsWith('.test.ts') && !entry.name.endsWith('.perf.test.ts')) {
         const rel = path.relative(ROOT_DIR, full).replace(/\\/g, '/');
         const content = fs.readFileSync(full, 'utf8');
         if (entry.name.endsWith('.browser.test.ts') || BROWSER_HELPER_LAUNCH_RE.test(content)) {
@@ -86,7 +86,7 @@ export default defineConfig({
         test: {
           name: 'unit',
           include: ['packages/*/test/**/*.test.ts'],
-          exclude: [...BROWSER_SUITES, ...PROCESS_SUITES],
+          exclude: ['packages/*/test/**/*.perf.test.ts', ...BROWSER_SUITES, ...PROCESS_SUITES],
           globalSetup: ['./test-global-setup.ts'],
           sequence: { groupOrder: 0 }
         }
