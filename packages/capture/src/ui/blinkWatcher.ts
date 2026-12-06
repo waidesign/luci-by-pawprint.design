@@ -61,6 +61,10 @@ export const BLINK_ROLLING_BASELINE_KEY = 'luci.blink.rollingBaseline';
 export const BLINK_TAB_BASELINES_KEY = 'luci.blink.tabBaselines';
 export const BLINK_TAB_CHANNEL_NAME = 'luci.blink.tabs';
 export const BLINK_STORAGE_MAX_BYTES = 512 * 1024;
+/** The last saved result lives under the baseline's key plus this suffix. */
+export const BLINK_LAST_RESULT_KEY_SUFFIX = '.lastResult';
+/** Size limit (characters) for the saved last result; over it the style peeks go first, then the result. */
+export const BLINK_LAST_RESULT_MAX_CHARS = 128 * 1024;
 export const BLINK_MAX_CHUNK_MS = 40;
 export const BLINK_DEFAULT_CHUNK_MS = 35;
 export const BLINK_VIEWPORT_RESET_PX = 2;
@@ -269,6 +273,16 @@ export interface BlinkWatcherState {
   metrics?: BlinkPerfMetrics;
 }
 
+/** What `sessionStorage` keeps of the result that was showing, for a reload or a toolbar restart. */
+interface SavedBlinkResult {
+  v: 1;
+  route: string;
+  pageUrl: string;
+  classification: BlinkClassificationResult;
+  summary: BlinkSummary;
+  peekStylesByKey: Record<string, Record<string, StyleChange>>;
+}
+
 export interface BlinkWatcherOptions {
   doc?: Document;
   bridge: BlinkBridgeClient;
@@ -295,6 +309,10 @@ export interface BlinkWatcherOptions {
   /** How long a finished turn waits for the page to change before it is compared. */
   hotReloadWaitMs?: number;
   storageKey?: string;
+  /** Debug log: gets one line, with the reason, whenever the panel resets or a saved result is used. */
+  log?: (message: string) => void;
+  /** Size limit for the saved last result; the default is `BLINK_LAST_RESULT_MAX_CHARS`. */
+  lastResultMaxChars?: number;
   now?: () => number;
   /** Override settle wait in unit tests if needed. */
   skipSettleWait?: boolean;
@@ -1354,6 +1372,9 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   let rerunPending = false;
   let resetSeq = 0;
   let routeResetPending = false;
+  /** The baseline came back from `sessionStorage` and nothing has been shown for it yet. */
+  let restoredPending = false;
+  let restoredSaved: SavedBlinkResult | null = null;
   let lastUserInputAt = 0;
   let lastFocusAt = 0;
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1499,7 +1520,85 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     return packed.bytes;
   };
 
-  const processStyleRecords = (records: readonly MutationRecord[]) => {
+  // ---- the last saved result and the reset log ----------------------------------------------
+  const resultKey = `${storageKey}${BLINK_LAST_RESULT_KEY_SUFFIX}`;
+  const lastResultMaxChars = options.lastResultMaxChars ?? BLINK_LAST_RESULT_MAX_CHARS;
+  const log =(message: string) => {
+    try { options.log?.(`Luci Blink: ${message}`); } catch { /* a broken log must not stop the watcher */ }
+  };
+  /** The panel went back to its starting state, and why. */
+  const logReset = (reason: string) => log(`panel reset on ${currentRoute}: ${reason}`);
+  const clearSavedResult = () => {
+    try { win.sessionStorage?.removeItem(resultKey); } catch { /* sessionStorage unavailable */ }
+  };
+  /** Keep the result that is showing so a reload or a toolbar restart can show it again. */
+  const rememberResult = (shown: BlinkWatcherState) => {
+    const { classification, summary } = shown;
+    // "No visible change" is what a fresh load shows anyway
+    if (!classification || !summary || classification.status === 'no-change') {
+      clearSavedResult();
+      return;
+    }
+    const build = (withPeeks: boolean): string => JSON.stringify({
+      v: 1,
+      route: currentRoute,
+      pageUrl: getPageUrl(),
+      classification,
+      summary,
+      peekStylesByKey: withPeeks ? shown.peekStylesByKey : {}
+    } satisfies SavedBlinkResult);
+    let json = build(true);
+    let peeksLeftOut = false;
+    if (json.length > lastResultMaxChars) {
+      json = build(false);
+      peeksLeftOut = true;
+    }
+    try {
+      if (json.length > lastResultMaxChars) {
+        clearSavedResult();
+        log(`the saved result is over ${lastResultMaxChars} characters even without its style peeks, so it was not saved`);
+      } else {
+        win.sessionStorage?.setItem(resultKey, json);
+        if (peeksLeftOut) log(`the saved result is over ${lastResultMaxChars} characters, so its style peeks were left out`);
+      }
+    } catch {
+      clearSavedResult();
+      log('sessionStorage refused the saved result, so it was not saved');
+    }
+  };
+  /** The saved result, only if it is for this page. */
+  const readSavedResult = (): SavedBlinkResult | null => {
+    let raw: string | null = null;
+    try { raw = win.sessionStorage?.getItem(resultKey) ?? null; } catch { return null; }
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as Partial<SavedBlinkResult> | null;
+      if (
+        !parsed || parsed.v !== 1
+        || parsed.route !== currentRoute
+        || parsed.pageUrl !== getPageUrl()
+        || !parsed.classification || typeof parsed.classification.status !== 'string'
+        || !parsed.summary
+      ) return null;
+      return {
+        v: 1,
+        route: parsed.route,
+        pageUrl: parsed.pageUrl,
+        classification: parsed.classification,
+        summary: parsed.summary,
+        peekStylesByKey: parsed.peekStylesByKey ?? {}
+      };
+    } catch {
+      return null;
+    }
+  };
+  /** The result an edit-free compare keeps: the one showing, or the one saved before a reload. */
+  const earlierResult = (): Pick<BlinkWatcherState, 'classification' | 'summary' | 'peekStylesByKey'> =>
+    !state.classification && restoredPending && restoredSaved
+      ? { classification: restoredSaved.classification, summary: restoredSaved.summary, peekStylesByKey: restoredSaved.peekStylesByKey }
+      : { classification: state.classification, summary: state.summary, peekStylesByKey: state.peekStylesByKey };
+
+  const processStyleRecords =(records: readonly MutationRecord[]) => {
     if (!inSettleWindow || stopped) return;
     for (const m of records) {
       if (isLuciOrPeekMutation(m)) continue;
@@ -1959,7 +2058,14 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
 
   const emitUnsupportedState = (editSeen: boolean): BlinkWatcherState => {
     // The resource observer is buffered, so requests from before this page state don't count.
-    if (!editSeen) unsupportedSincePerf = nowPerf();
+    if (!editSeen) {
+      unsupportedSincePerf = nowPerf();
+      if (state.classification || restoredPending) {
+        logReset('the dev server or the page is not one Blink can check, so the page shows its usual state');
+      }
+    }
+    restoredPending = false;
+    restoredSaved = null;
     const classification = editSeen
       ? classifyBlinkCollateral({
           supportedDevServer: false,
@@ -2216,7 +2322,10 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       editTrackingActive,
       disconnected: false
     };
+    restoredPending = false;
+    restoredSaved = null;
     emitState(next);
+    rememberResult(next);
     return next;
   };
 
@@ -2273,12 +2382,13 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     });
 
     // A turn with only declined edits, or a saved file that shows nothing, leaves the result alone
-    const hasEarlierResult = Boolean(state.classification && state.classification.status !== 'no-change');
+    const earlier = earlierResult();
+    const hasEarlierResult = Boolean(earlier.classification && earlier.classification.status !== 'no-change');
     const hasNewEditRecord = postCtx.editedFiles.length > 0;
     const declined = turn.status === 'closed' && !turn.edited;
     const keepEarlierResult = result.status === 'no-change' && !hasNewEditRecord && (hasEarlierResult || declined);
 
-    const summary = keepEarlierResult ? state.summary : buildBlinkSummaryPayload(result, getPageUrl());
+    const summary = keepEarlierResult ? earlier.summary : buildBlinkSummaryPayload(result, getPageUrl());
     if (!keepEarlierResult && summary) {
       try {
         await options.bridge.postBlinkSummary(summary);
@@ -2289,7 +2399,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     }
 
     const peekStylesByKey = keepEarlierResult
-      ? state.peekStylesByKey
+      ? earlier.peekStylesByKey
       : buildPeekStylesMap(
           result,
           beforeWithSheets,
@@ -2315,7 +2425,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     syncCaptureTracking(afterSnap, true);
 
     const next: BlinkWatcherState = {
-      classification: keepEarlierResult ? state.classification : result,
+      classification: keepEarlierResult ? earlier.classification : result,
       summary,
       peekStylesByKey,
       eligibleCount: afterSnap.eligibleCount,
@@ -2327,7 +2437,13 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       disconnected: false,
       metrics: afterSnap.metrics
     };
+    const restoredShown = keepEarlierResult && !state.classification && restoredPending;
+    restoredPending = false;
+    restoredSaved = null;
     emitState(next);
+    // A kept result is already saved; a restored one stays as it was
+    if (!keepEarlierResult) rememberResult(next);
+    else if (restoredShown) log(`showing the result saved before the reload again on ${currentRoute}`);
     return next;
   };
 
@@ -2376,6 +2492,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           ctx = await options.bridge.getBlinkContext();
         } catch {
           if (isStaleRun()) return state;
+          logReset('luci serve could not be reached after the page moved to a new route');
           const next: BlinkWatcherState = {
             ...state,
             disconnected: true,
@@ -2427,8 +2544,6 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         return next;
       }
 
-      let restored = false;
-
       // Initial baseline check if we have not established one yet
       if (!currentBaseline) {
         let ctx: BlinkContextGetResponse;
@@ -2436,6 +2551,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           ctx = await options.bridge.getBlinkContext();
         } catch {
           if (isStaleRun()) return state;
+          logReset('luci serve could not be reached when the watcher started');
           const next: BlinkWatcherState = {
             ...state,
             disconnected: true,
@@ -2480,6 +2596,12 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         if ((unpacked && 'lost' in unpacked && unpacked.lost) || (storageError && isReload)) {
           const snap = await captureSnapshot();
           if (isStaleRun()) return state;
+          clearSavedResult();
+          logReset(
+            storageError
+              ? 'the page reloaded and sessionStorage could not be read, so there is no baseline to compare with'
+              : 'the page reloaded and the saved baseline was too large or could not be saved, so there is no baseline to compare with'
+          );
           currentBaseline = { ...snap.baseline, serverBaselineAt: ctx.serverBaselineAt };
           resetTurnState();
           const bytes = saveBaselineToStorage(currentBaseline);
@@ -2518,7 +2640,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           // Reloaded: keep the stored baseline; the records and the disk say what to do with it
           currentBaseline = unpacked;
           serverBaselineAt = unpacked.serverBaselineAt;
-          restored = true;
+          restoredPending = true;
+          restoredSaved = readSavedResult();
           // The reload already shows any edit, so nothing more to wait for
           changedSinceBaseline = true;
           writeStorageTab(false);
@@ -2527,6 +2650,12 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           // Fresh baseline settle
           const snap = await captureSnapshot();
           if (isStaleRun()) return state;
+          clearSavedResult();
+          logReset(
+            !storedRaw
+              ? 'no saved baseline in this tab (a new tab, or the first load), so it starts fresh'
+              : 'the saved baseline was for another page or could not be read, so it starts fresh'
+          );
           currentBaseline = { ...snap.baseline, serverBaselineAt: ctx.serverBaselineAt };
           resetTurnState();
           const bytes = saveBaselineToStorage(currentBaseline);
@@ -2677,22 +2806,36 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       const bytes = saveBaselineToStorage(currentBaseline);
       writeStorageTab(false);
       syncCaptureTracking(quietSnap, false);
+      // After a reload with no record and no file change since: the result saved before it, if there
+      // is one for this page; otherwise what a fresh load shows
+      const afterReload = restoredPending && !state.classification;
+      let reloadFields: Partial<BlinkWatcherState> = {};
+      if (afterReload && restoredSaved) {
+        reloadFields = {
+          classification: restoredSaved.classification,
+          summary: restoredSaved.summary,
+          peekStylesByKey: restoredSaved.peekStylesByKey
+        };
+        log(`showing the result saved before the reload again on ${currentRoute}`);
+      } else if (afterReload) {
+        reloadFields = {
+          classification: classifyBlinkCollateral({
+            supportedDevServer: true,
+            hooksInstalled: editTrackingActive,
+            editedFiles: [],
+            before: currentBaseline.elements,
+            after: currentBaseline.elements,
+            stylesheetRules: { before: currentBaseline.sheetRules, after: currentBaseline.sheetRules },
+            ...(currentBaseline.coverage ? { coverage: currentBaseline.coverage } : {})
+          })
+        };
+        logReset('the page reloaded or the toolbar restarted and no result was saved for this page, so it shows what a fresh load shows');
+      }
+      restoredPending = false;
+      restoredSaved = null;
       const next: BlinkWatcherState = {
         ...state,
-        // After a reload with nothing to compare, show what a fresh load shows
-        ...(restored && !state.classification
-          ? {
-              classification: classifyBlinkCollateral({
-                supportedDevServer: true,
-                hooksInstalled: editTrackingActive,
-                editedFiles: [],
-                before: currentBaseline.elements,
-                after: currentBaseline.elements,
-                stylesheetRules: { before: currentBaseline.sheetRules, after: currentBaseline.sheetRules },
-                ...(currentBaseline.coverage ? { coverage: currentBaseline.coverage } : {})
-              })
-            }
-          : {}),
+        ...reloadFields,
         eligibleCount: quietSnap.eligibleCount,
         storageBytes: bytes,
         serverBaselineAt,
@@ -2808,7 +2951,13 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     if (stopped) return;
     const nextRoute = getRoute();
     if (nextRoute === currentRoute) return;
+    const previousRoute = currentRoute;
     currentRoute = nextRoute;
+    // The saved result belongs to the page that was left
+    clearSavedResult();
+    restoredPending = false;
+    restoredSaved = null;
+    logReset(`the page moved from ${previousRoute} to ${nextRoute}, so it starts a new baseline there`);
     resetSeq += 1;
     routeResetPending = true;
     rerunPending = false;
@@ -2954,6 +3103,10 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       if (stopped) return state;
       resetSeq += 1;
       const myResetSeq = resetSeq;
+      clearSavedResult();
+      restoredPending = false;
+      restoredSaved = null;
+      logReset('the changes were kept (Keep changes), so the baseline is the page as it is now');
       rerunPending = false;
       routeResetPending = false;
       sawStylesheetInBatch = false;

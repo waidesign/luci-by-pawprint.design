@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BLINK_TEXT, type BlinkContextGetResponse, type BlinkContextPostRequest, type BlinkContextPostResponse, type BlinkEditRecord, type BlinkElementState, type BlinkSummary } from '@luci-dev/format/capture';
 import {
   BLINK_ELEMENT_CAP,
+  BLINK_LAST_RESULT_KEY_SUFFIX,
+  BLINK_LAST_RESULT_MAX_CHARS,
   BLINK_MAX_CHUNK_MS,
   BLINK_ROLLING_BASELINE_KEY,
   BLINK_STORAGE_MAX_BYTES,
@@ -1187,6 +1189,231 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     expect(compares).toHaveLength(1);
 
     watcher.stop();
+  });
+
+  describe('the last saved result and the reset log', () => {
+    const RESULT_KEY = `${BLINK_ROLLING_BASELINE_KEY}${BLINK_LAST_RESULT_KEY_SUFFIX}`;
+
+    /** A page, a fake `luci serve`, and a way to start a watcher on it again, as a reload or a toolbar restart does. */
+    const setup = () => {
+      const env = installDomHarness({ viteSupported: true });
+      const serve = { failing: false, records: [] as BlinkEditRecord[], serverNow: 1_000, compares: [] as BlinkContextPostRequest[] };
+      const logs: string[] = [];
+      const start = (extra: { lastResultMaxChars?: number } = {}) => startBlinkWatcher({
+        doc: env.doc,
+        skipSettleWait: true,
+        hotReloadWaitMs: 0,
+        recordPollMs: 60_000,
+        projectDir: 'E:/app',
+        // Both cards share SharedCard; the agent was asked about the primary one
+        getFrameworkDetails: async el => ({
+          components: ['SharedCard'],
+          source: { file: 'E:/app/src/SharedCard.tsx', line: 10 },
+          componentFiles: ['E:/app/src/SharedCard.tsx', 'E:/app/src/App.tsx'],
+          reactKey: el.id || null
+        }),
+        getAnnotations: () => ({ annotatedSelectors: ['#primary-card'], annotatedName: 'Primary Card' }),
+        log: message => logs.push(message),
+        ...extra,
+        bridge: {
+          getBlinkContext: async () => ({
+            supported: true,
+            framework: 'react',
+            buildSystem: 'vite',
+            editTracking: { active: true, agents: ['claude'], turnEnd: true, gateStop: false },
+            serverBaselineAt: serve.serverNow
+          }),
+          getBlinkRecords: async () => ({ serverNow: serve.serverNow, records: serve.records }),
+          postBlinkContext: async req => {
+            if (req.mode === 'compare') serve.compares.push(req);
+            return {
+              editedFiles: serve.records.some(r => r.phase === 'post') ? ['src/SharedCard.tsx'] : [],
+              externalEditedFiles: [],
+              sharedFileEdited: null,
+              singleComponentStylesheets: [],
+              noRecords: false,
+              guardError: serve.failing,
+              editTrackingActive: true,
+              ...(req.mode === 'quiet' ? { serverNow: serve.serverNow, records: serve.records } : {})
+            };
+          },
+          postBlinkSummary: async () => ({ ok: true })
+        },
+        onUpdate: () => {}
+      });
+      /** A result that isn't "No visible change": the page changed and the files couldn't be checked. */
+      const showAResult = async (watcher: ReturnType<typeof start>) => {
+        await watcher.run();
+        env.primaryEl.setComputed('background-color', 'rgb(1, 1, 1)');
+        serve.failing = true;
+        const shown = await watcher.run();
+        serve.failing = false;
+        expect(shown.classification?.summaryLine).toBe(BLINK_TEXT.guardError);
+        return shown;
+      };
+      return { ...env, serve, logs, start, showAResult };
+    };
+
+    it('shows the result again after a toolbar restart when no edit record came in since', async () => {
+      const t = setup();
+      const first = t.start();
+      const shown = await t.showAResult(first);
+      expect(t.storage.getItem(RESULT_KEY)).not.toBeNull();
+      first.stop();
+
+      t.logs.length = 0;
+      const second = t.start();
+      const again = await second.run();
+      expect(again.classification?.summaryLine).toBe(BLINK_TEXT.guardError);
+      expect(again.classification).toEqual(shown.classification);
+      expect(again.summary).toEqual(shown.summary);
+      expect(t.logs.some(line => line.includes('showing the result saved before the reload again'))).toBe(true);
+      expect(t.logs.some(line => line.includes('panel reset'))).toBe(false);
+      second.stop();
+    });
+
+    it('shows the new result, not the saved one, when an edit record came in since', async () => {
+      const t = setup();
+      const first = t.start();
+      const shown = await t.showAResult(first);
+      first.stop();
+
+      // The agent finished an edit while the toolbar was away; the page shows it
+      t.serve.serverNow = 30_000;
+      t.serve.records = [
+        { phase: 'pre', file: 'src/SideCard.tsx', serverAt: 20_000, session: 's', toolUseId: 'a' },
+        { phase: 'post', file: 'src/SideCard.tsx', serverAt: 20_100, session: 's', toolUseId: 'a' },
+        { phase: 'stop', serverAt: 24_000, session: 's' }
+      ];
+      t.cardEl.setComputed('background-color', 'rgb(219, 234, 254)');
+      t.logs.length = 0;
+      const second = t.start();
+      const again = await second.run();
+      expect(t.serve.compares).toHaveLength(1);
+      expect(again.summary).not.toEqual(shown.summary);
+      expect(t.logs.some(line => line.includes('showing the result saved before the reload again'))).toBe(false);
+      expect(JSON.parse(t.storage.getItem(RESULT_KEY)!).summary).toEqual(again.summary);
+      second.stop();
+    });
+
+    it("doesn't show it for another page, and says why", async () => {
+      const t = setup();
+      const first = t.start();
+      await t.showAResult(first);
+      first.stop();
+
+      const location = t.win.location as { href: string };
+      location.href = 'http://localhost:5173/other';
+      t.logs.length = 0;
+      const second = t.start();
+      const fresh = await second.run();
+      expect(fresh.classification?.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+      expect(t.storage.getItem(RESULT_KEY)).toBeNull();
+      expect(t.logs.some(line => line.includes('panel reset on /other') && line.includes('another page'))).toBe(true);
+      second.stop();
+    });
+
+    it('forgets it on Keep changes, and says why', async () => {
+      const t = setup();
+      const first = t.start();
+      await t.showAResult(first);
+      t.logs.length = 0;
+      const kept = await first.keepChanges();
+      expect(kept.classification?.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+      expect(t.storage.getItem(RESULT_KEY)).toBeNull();
+      expect(t.logs.some(line => line.includes('panel reset') && line.includes('Keep changes'))).toBe(true);
+      first.stop();
+    });
+
+    it('says why the panel is fresh after a restart when no result was saved, and on a first load', async () => {
+      const t = setup();
+      const first = t.start();
+      await first.run();
+      expect(t.logs.some(line => line.includes('panel reset') && line.includes('no saved baseline in this tab'))).toBe(true);
+      first.stop();
+
+      t.logs.length = 0;
+      const second = t.start();
+      const fresh = await second.run();
+      expect(fresh.classification?.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+      expect(t.logs.some(line => line.includes('panel reset') && line.includes('no result was saved for this page'))).toBe(true);
+      second.stop();
+    });
+
+    it('says why when the page reloaded and the saved baseline was lost', async () => {
+      const t = setup();
+      const first = t.start();
+      await t.showAResult(first);
+      first.stop();
+
+      t.storage.setItem(BLINK_ROLLING_BASELINE_KEY, JSON.stringify({ v: 1, lost: true, route: '/', serverBaselineAt: 1_000 }));
+      t.logs.length = 0;
+      const second = t.start();
+      const reloaded = await second.run();
+      expect(reloaded.classification?.summaryLine).toBe(BLINK_TEXT.pageReloaded);
+      expect(t.storage.getItem(RESULT_KEY)).toBeNull();
+      expect(t.logs.some(line => line.includes('panel reset') && line.includes('no baseline to compare with'))).toBe(true);
+      second.stop();
+    });
+
+    /** An agent turn that changed one card: a compare result with style peeks. */
+    const compareATurn = async (t: ReturnType<typeof setup>, watcher: ReturnType<ReturnType<typeof setup>['start']>) => {
+      await watcher.run();
+      t.serve.serverNow = 30_000;
+      t.serve.records = [
+        { phase: 'pre', file: 'src/SideCard.tsx', serverAt: 20_000, session: 's', toolUseId: 'a' },
+        { phase: 'post', file: 'src/SideCard.tsx', serverAt: 20_100, session: 's', toolUseId: 'a' },
+        { phase: 'stop', serverAt: 24_000, session: 's' }
+      ];
+      for (const el of [t.primaryEl, t.cardEl]) {
+        el.attributes.class = 'card featured';
+        el.className = 'card featured';
+        el.setComputed('background-color', 'rgb(219, 234, 254)');
+      }
+      const shown = await watcher.run();
+      expect(shown.classification?.status).toBe('side-effects');
+      return shown;
+    };
+
+    it('leaves the style peeks out of the saved result when it is over the size limit, and says so', async () => {
+      const first = setup();
+      const whole = await compareATurn(first, first.start());
+      const full = first.storage.getItem(RESULT_KEY)!;
+      expect(full).not.toBeNull();
+      expect(Object.keys(whole.peekStylesByKey).length).toBeGreaterThan(0);
+      expect(Object.keys(JSON.parse(full).peekStylesByKey).length).toBeGreaterThan(0);
+
+      const second = setup();
+      const limited = second.start({ lastResultMaxChars: full.length - 1 });
+      await compareATurn(second, limited);
+      const saved = JSON.parse(second.storage.getItem(RESULT_KEY)!);
+      expect(saved.peekStylesByKey).toEqual({});
+      expect(saved.classification.status).not.toBe('no-change');
+      expect(second.logs.some(line => line.includes('style peeks were left out'))).toBe(true);
+    });
+
+    it('is not saved when it is over the size limit even without the style peeks, and says so', async () => {
+      const t = setup();
+      const watcher = t.start({ lastResultMaxChars: 100 });
+      await compareATurn(t, watcher);
+      expect(t.storage.getItem(RESULT_KEY)).toBeNull();
+      expect(t.logs.some(line => line.includes('so it was not saved'))).toBe(true);
+      watcher.stop();
+    });
+
+    it('keeps working, and says so, when sessionStorage refuses the saved result', async () => {
+      const t = setup();
+      const setItem = t.storage.setItem.bind(t.storage);
+      t.storage.setItem = (key: string, value: string) => {
+        if (key === RESULT_KEY) throw new Error('quota');
+        setItem(key, value);
+      };
+      const first = t.start();
+      const shown = await t.showAResult(first);
+      expect(shown.classification?.summaryLine).toBe(BLINK_TEXT.guardError);
+      expect(t.logs.some(line => line.includes('refused'))).toBe(true);
+      first.stop();
+    });
   });
 
   it("says once that it couldn't check the files, and keeps the baseline, when a page changes with no record", async () => {

@@ -348,4 +348,31 @@ describe('Blink compares at the end of the agent turn (real Vite and React)', { 
     await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
     await expect.poll(() => app.summary()?.counts.askedFor ?? 0).toBeGreaterThan(0);
   });
+
+  it('shows the last result again after a reload, and says why in the console when the panel resets', async () => {
+    const app = await openApp();
+    const logs: string[] = [];
+    app.page.on('console', msg => { if (msg.text().startsWith('Luci Blink:')) logs.push(msg.text()); });
+    app.before('src/Card.css');
+    app.save('src/Card.css', 'padding: 12px', 'padding: 36px');
+    await expect.poll(() => style(app.page, '#card', 'padding-top')).toBe('36px');
+    app.after('src/Card.css');
+    app.stop();
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+    await expect.poll(() => app.summary()?.counts.askedFor ?? 0).toBeGreaterThan(0);
+    const kept = app.summary()!;
+    const savedResult = () => app.page.evaluate(() => sessionStorage.getItem('luci.blink.rollingBaseline.lastResult'));
+    expect(JSON.parse((await savedResult())!).summary).toEqual(kept);
+
+    logs.length = 0;
+    await app.page.reload();
+    await app.page.locator('#card').waitFor({ timeout: 30_000 });
+    await app.settled();
+    await expect.poll(() => logs.some(line => line.includes('showing the result saved before the reload again')), { timeout: 15_000 }).toBe(true);
+    expect(logs.some(line => line.includes('panel reset'))).toBe(false);
+    expect(JSON.parse((await savedResult())!).summary).toEqual(kept);
+    // Nothing was posted again: the result in blink.json is the one from the turn
+    expect(app.summary()).toEqual(kept);
+    expect(app.compares).toHaveLength(1);
+  });
 });

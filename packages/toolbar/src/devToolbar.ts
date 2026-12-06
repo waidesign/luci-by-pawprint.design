@@ -342,6 +342,8 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         postBlinkContext: (req) => backend.postBlinkContext!(req),
         postBlinkSummary: (summary) => backend.postBlinkSummary!(summary)
       },
+      // Why the Changes tab reset or came back, in the browser console
+      log: (message) => console.info(message),
       onUpdate: (st) => {
         setBlinkEditTrackingActive(st.editTrackingActive);
         setBlinkSupported(st.supported);
