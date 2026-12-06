@@ -248,6 +248,28 @@ describe('blink-hook.mjs phases: before an edit, after it, and at the end of the
     expect(records[4]).toMatchObject({ phase: 'stop', stopHookActive: true });
   });
 
+  it('replays real sessions: a denial and an Esc leave a before-edit record and no stop; a send-back ends in a stop that was sent back', () => {
+    const replay = (events: Record<string, unknown>[]) => {
+      const dir = makeProject();
+      writeBlinkShim(dir);
+      for (const raw of events) {
+        const payload = replaceProjectRoot(raw, dir) as Record<string, unknown>;
+        const event = payload['hook_event_name'];
+        const phase = event === 'PreToolUse' ? ['--phase', 'pre'] : event === 'Stop' ? ['--phase', 'stop'] : [];
+        const res = runBlinkHook(dir, payload, phase);
+        expect(res.status).toBe(0);
+        expect(res.stdout).toBe('');
+      }
+      return readRecords(dir).map(r => `${String(r['phase'])}${r['stopHookActive'] === true ? ' (sent back)' : ''}`);
+    };
+    const session = (name: string) => fs.readFileSync(path.join(FIXTURES_DIR, name), 'utf8')
+      .trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>);
+
+    expect(replay([JSON.parse(fs.readFileSync(path.join(FIXTURES_DIR, 'pre-tool-use-edit-denied-interactive.json'), 'utf8'))])).toEqual(['pre']);
+    expect(replay(session('all-events-esc-then-continue.jsonl'))).toEqual(['pre', 'post', 'pre', 'post', 'pre', 'post', 'stop']);
+    expect(replay(session('all-events-gate-send-back.jsonl'))).toEqual(['pre', 'post', 'stop', 'pre', 'post', 'stop (sent back)']);
+  });
+
   it('records the On spec gate\'s decision on a Stop only while edit tracking is installed', () => {
     const dir = makeProject();
     const stdinText = JSON.stringify(loadPayload('stop.json', dir));

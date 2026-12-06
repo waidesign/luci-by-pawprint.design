@@ -43,6 +43,35 @@ describe('Claude Code payload fixtures', () => {
     }
   });
 
+  it('real sessions: a denial at a prompt, an Esc and a send-back by a Stop hook', () => {
+    const session = (name: string) => fs.readFileSync(path.join(FIXTURES_DIR, name), 'utf8')
+      .trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>);
+    const shape = (events: Record<string, unknown>[]) => events.map(e => {
+      const name = String(e['hook_event_name']);
+      return e['stop_hook_active'] === true ? `${name} (sent back)` : name;
+    });
+
+    // Rejecting an edit at a permission prompt: the before-edit hook ran, and nothing after it
+    const denied = fixture('pre-tool-use-edit-denied-interactive.json');
+    expect(denied['hook_event_name']).toBe('PreToolUse');
+    expect(denied['permission_mode']).toBe('default');
+    expect(denied).not.toHaveProperty('tool_response');
+
+    // Esc after the first edit: no event of its own, and no Stop until the next prompt ends
+    const esc = session('all-events-esc-then-continue.jsonl');
+    expect(shape(esc)).toEqual([
+      'PreToolUse', 'PostToolUse', 'PreToolUse', 'PostToolUse', 'PreToolUse', 'PostToolUse', 'Stop'
+    ]);
+    expect(new Set(esc.map(e => e['session_id'])).size).toBe(1);
+
+    // A Stop hook sent the agent back: more edits, then a second Stop marked as sent back
+    const sentBack = session('all-events-gate-send-back.jsonl');
+    expect(shape(sentBack)).toEqual([
+      'PreToolUse', 'PostToolUse', 'Stop', 'PreToolUse', 'PostToolUse', 'Stop (sent back)'
+    ]);
+    expect(new Set(sentBack.map(e => e['session_id'])).size).toBe(1);
+  });
+
   it('Stop tells a first stop apart from one a hook sent back', () => {
     expect(fixture('stop.json')['stop_hook_active']).toBe(false);
     expect(fixture('stop-hook-active.json')['stop_hook_active']).toBe(true);

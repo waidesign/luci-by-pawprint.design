@@ -1,0 +1,20 @@
+{
+  "session_id": "<SESSION_ID>",
+  "transcript_path": "<TRANSCRIPT_PATH>",
+  "cwd": "<PROJECT_ROOT>",
+  "scratchpad_dir": "<SCRATCHPAD_DIR>",
+  "prompt_id": "2c355e41-e8e8-4664-9c18-a6a0e3eff564",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Edit",
+  "tool_input": {
+    "file_path": "<PROJECT_ROOT>\\src\\Footer.css",
+    "old_string": ".footer { color: #0f766e; padding: 16px 0; }",
+    "new_string": ".footer { color: #1d4ed8; padding: 16px 0; }",
+    "replace_all": false
+  },
+  "tool_use_id": "toolu_01S5Z9vP1Z2kAsXe4PtSYWTx"
+}
