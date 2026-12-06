@@ -10,7 +10,7 @@ export const BLINK_SCAN_CACHE_MS = 10_000;
 export const BLINK_DISK_HOLD_MS = 3_000;
 /** Agents without a Stop hook only: a turn ends after this long with no new record. */
 export const BLINK_TURN_GAP_FALLBACK_MS = 10_000;
-/** Agents without a Stop hook only: how long to wait for the end of an edit that started (a permission prompt may be open). */
+/** How long to wait for the end of an edit that started (a permission prompt may be open). */
 export const BLINK_PRE_EDIT_WAIT_MS = 120_000;
 /** How long to wait for the page to reload the edited files after the turn ends. */
 export const BLINK_HOT_RELOAD_WAIT_MS = 2_000;

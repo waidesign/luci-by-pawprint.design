@@ -2744,6 +2744,12 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         writeStorageTab(false);
         broadcastTab('heartbeat');
         syncCaptureTracking(snap, false);
+        if (restoredPending) {
+          restoredPending = false;
+          restoredSaved = null;
+          clearSavedResult();
+          logReset('the window size changed after the reload, so the saved result is not shown again');
+        }
         const next: BlinkWatcherState = {
           ...state,
           eligibleCount: snap.eligibleCount,

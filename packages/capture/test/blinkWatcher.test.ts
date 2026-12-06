@@ -1296,6 +1296,38 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
       second.stop();
     });
 
+    it('drops the saved result and logs when the window size changed after reload with an edit record since', async () => {
+      const t = setup();
+      const first = t.start();
+      await t.showAResult(first);
+      expect(t.storage.getItem(RESULT_KEY)).not.toBeNull();
+      first.stop();
+
+      t.win.innerWidth = 1024;
+      t.serve.serverNow = 30_000;
+      t.serve.records = [
+        { phase: 'pre', file: 'src/SideCard.tsx', serverAt: 20_000, session: 's', toolUseId: 'a' },
+        { phase: 'post', file: 'src/SideCard.tsx', serverAt: 20_100, session: 's', toolUseId: 'a' },
+        { phase: 'stop', serverAt: 24_000, session: 's' }
+      ];
+      t.logs.length = 0;
+      const second = t.start();
+      const afterResize = await second.run();
+      expect(afterResize.classification).toBeNull();
+      expect(t.storage.getItem(RESULT_KEY)).toBeNull();
+      expect(
+        t.logs.some(line =>
+          line.includes('panel reset')
+          && line.includes('the window size changed after the reload, so the saved result is not shown again')
+        )
+      ).toBe(true);
+
+      const nextQuiet = await second.run();
+      expect(nextQuiet.classification).toBeNull();
+      expect(t.logs.some(line => line.includes('showing the result saved before the reload again'))).toBe(false);
+      second.stop();
+    });
+
     it("doesn't show it for another page, and says why", async () => {
       const t = setup();
       const first = t.start();
