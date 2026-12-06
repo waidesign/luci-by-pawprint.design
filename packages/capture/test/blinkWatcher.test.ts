@@ -1133,6 +1133,62 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     watcher.stop();
   });
 
+  it('compares a before-edit record that never got an after-edit record once the pre-edit wait has passed', async () => {
+    const { doc, cardEl } = installDomHarness({ viteSupported: true });
+    let records: BlinkEditRecord[] = [];
+    let serverNow = 5_000;
+    const compares: BlinkContextPostRequest[] = [];
+    const watcher = startBlinkWatcher({
+      doc,
+      skipSettleWait: true,
+      hotReloadWaitMs: 0,
+      recordPollMs: 60_000,
+      bridge: {
+        getBlinkContext: async () => ({
+          supported: true,
+          framework: 'react',
+          buildSystem: 'vite',
+          editTracking: { active: true, agents: ['claude'], turnEnd: true, gateStop: false },
+          serverBaselineAt: serverNow
+        }),
+        getBlinkRecords: async () => ({ serverNow, records }),
+        postBlinkContext: async req => {
+          if (req.mode === 'compare') compares.push(req);
+          return {
+            editedFiles: [],
+            externalEditedFiles: [],
+            sharedFileEdited: null,
+            singleComponentStylesheets: [],
+            noRecords: false,
+            guardError: false,
+            editTrackingActive: true,
+            ...(req.mode === 'quiet' ? { serverNow, records } : {})
+          };
+        },
+        postBlinkSummary: async () => ({ ok: true })
+      },
+      onUpdate: () => {}
+    });
+
+    await watcher.run();
+    // The edit was declined at a prompt: a before-edit record, and the page didn't change
+    records = [{ phase: 'pre', file: 'src/SideCard.tsx', serverAt: 20_000, session: 's', toolUseId: 'a' }];
+    cardEl.setComputed('background-color', 'rgb(219, 234, 254)');
+    serverNow = 100_000;
+    await watcher.run();
+    expect(compares).toHaveLength(0);
+
+    serverNow = 140_000;
+    await watcher.run();
+    expect(compares).toHaveLength(1);
+    expect(compares[0]).toMatchObject({ mode: 'compare', until: 20_000 });
+    // That turn is over, so it isn't compared again
+    await watcher.run();
+    expect(compares).toHaveLength(1);
+
+    watcher.stop();
+  });
+
   it("says once that it couldn't check the files, and keeps the baseline, when a page changes with no record", async () => {
     const { doc, primaryEl, storage } = installDomHarness({ viteSupported: true });
     let failing = false;

@@ -61,7 +61,12 @@ export function readBlinkTurn(input: BlinkTurnInput): BlinkTurn {
   };
 
   if (input.turnEnd) {
-    if (stops.length === 0) return { status: 'open' };
+    if (stops.length === 0) {
+      // A started edit that never finished, with no edit activity since, was declined or cut short:
+      // Claude Code runs no Stop hook then. An edit that did finish never ends the turn by itself.
+      const stuck = edits.some(r => r.phase === 'pre' && sameSession(last, r) && unfinished(r, edits));
+      return stuck && input.serverNow - last.serverAt >= BLINK_PRE_EDIT_WAIT_MS ? closed : { status: 'open' };
+    }
     const decisions = afterLast.filter(r => r.phase === 'gate');
     if (!input.gateStop && decisions.length === 0) return closed;
     // One decision per Stop; the hooks run side by side, so either record can arrive first
