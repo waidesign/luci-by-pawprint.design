@@ -1730,5 +1730,160 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(summary.counts.askedFor).toBeGreaterThan(0);
       expect(summary.findings.some(f => f.selector.length > 1000)).toBe(true);
     });
+
+    it.each([
+      {
+        label: 'text-transform',
+        leakedRule: '.card-box {\n  text-transform: uppercase;\n}',
+        prop: 'text-transform',
+        expectedVal: 'uppercase'
+      },
+      {
+        label: 'text-decoration-line',
+        leakedRule: '.card-box {\n  text-decoration-line: underline;\n}',
+        prop: 'text-decoration-line',
+        expectedVal: 'underline'
+      },
+      {
+        label: 'background-image (>200 chars stored as hash)',
+        leakedRule: '.card-box {\n  background-image: linear-gradient(90deg, rgb(254, 240, 138) 0%, rgb(253, 224, 71) 15%, rgb(250, 204, 21) 30%, rgb(234, 179, 8) 45%, rgb(202, 138, 4) 60%, rgb(161, 98, 7) 75%, rgb(133, 77, 14) 90%, rgb(113, 63, 18) 100%);\n}',
+        prop: 'background-image',
+        expectedVal: 'linear-gradient'
+      }
+    ])('6a. flags $label leak onto Card as a Side effect (never the clean line)', async ({ label, leakedRule, prop, expectedVal }) => {
+      const files: Record<string, string> = {
+        'package.json': JSON.stringify({
+          name: 'visual-props-app',
+          type: 'module',
+          dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+          devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+        }),
+        'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+        'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Visual Props</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+        'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.jsx';\ncreateRoot(document.getElementById('root')).render(<App />);\n",
+        'src/Other.css': '.other-box {\n  padding: 8px;\n}\n',
+        'src/Other.jsx': [
+          "import './Other.css';",
+          'export function Other() {',
+          '  return <div id="other-box" className="other-box">Other</div>;',
+          '}',
+          ''
+        ].join('\n'),
+        'src/Card.jsx': [
+          'export function Card() {',
+          '  return <article id="card-1" className="card-box">Card body</article>;',
+          '}',
+          ''
+        ].join('\n'),
+        'src/App.jsx': [
+          "import { Other } from './Other.jsx';",
+          "import { Card } from './Card.jsx';",
+          'export default function App() {',
+          '  return <main id="app-main"><Other /><Card /></main>;',
+          '}',
+          ''
+        ].join('\n')
+      };
+
+      const app = await openFixtureApp({ browser, bundle, cleanups, files });
+      await runAgentTurn(app, [{
+        file: 'src/Other.css',
+        apply: async () => {
+          app.save(
+            'src/Other.css',
+            '.other-box {\n  padding: 8px;\n}',
+            `.other-box {\n  padding: 20px;\n}\n${leakedRule}`
+          );
+          await expect.poll(() => styleOf(app.page, '#card-1', prop)).toContain(expectedVal);
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+      expect(summary.counts.sideEffects).toBe(1);
+      expect(findingsText(summary)).toContain('src/Card.jsx');
+
+      if (label.includes('background-image')) {
+        const stored = await app.page.evaluate(() => sessionStorage.getItem('luci.blink.rollingBaseline'));
+        expect(stored).not.toBeNull();
+        const parsed = JSON.parse(stored!) as { stylePool?: Array<Record<string, string>> };
+        const bgValues = (parsed.stylePool ?? []).map(s => s['background-image']).filter(Boolean);
+        expect(bgValues.length).toBeGreaterThan(0);
+        for (const val of bgValues) {
+          expect(val!.length).toBeLessThanOrEqual(200);
+          expect(val!).toMatch(/^hash:[0-9a-f]{16}$/);
+        }
+      }
+    });
+
+    it.each([
+      {
+        label: 'html',
+        leakedRule: 'html {\n  background-color: rgb(254, 243, 199);\n}',
+        pollEl: 'html',
+        expectedBg: 'rgb(254, 243, 199)'
+      },
+      {
+        label: 'body',
+        leakedRule: 'body {\n  background-color: rgb(254, 243, 199);\n}',
+        pollEl: 'body',
+        expectedBg: 'rgb(254, 243, 199)'
+      },
+      {
+        label: ':root',
+        leakedRule: ':root {\n  --page-tint: rgb(254, 243, 199);\n}',
+        pollEl: ':root',
+        expectedBg: 'rgb(254, 243, 199)'
+      }
+    ])('6b. adds one not-checked item for body when a $label rule is added in an edited stylesheet', async ({ leakedRule, pollEl, expectedBg }) => {
+      const files: Record<string, string> = {
+        'package.json': JSON.stringify({
+          name: 'root-rule-app',
+          type: 'module',
+          dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+          devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+        }),
+        'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+        'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Root Rule</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+        'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.jsx';\ncreateRoot(document.getElementById('root')).render(<App />);\n",
+        'src/Other.css': '.other-box {\n  padding: 8px;\n}\n',
+        'src/Other.jsx': [
+          "import './Other.css';",
+          'export function Other() {',
+          '  return <div id="other-box" className="other-box">Other</div>;',
+          '}',
+          ''
+        ].join('\n'),
+        'src/App.jsx': [
+          "import { Other } from './Other.jsx';",
+          'export default function App() {',
+          '  return <main id="app-main"><Other /></main>;',
+          '}',
+          ''
+        ].join('\n')
+      };
+
+      const app = await openFixtureApp({ browser, bundle, cleanups, files });
+      await runAgentTurn(app, [{
+        file: 'src/Other.css',
+        apply: async () => {
+          app.save(
+            'src/Other.css',
+            '.other-box {\n  padding: 8px;\n}',
+            `.other-box {\n  padding: 20px;\n}\n${leakedRule}`
+          );
+          await expect.poll(() =>
+            pollEl === ':root'
+              ? app.page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--page-tint').trim())
+              : styleOf(app.page, pollEl, 'background-color')
+          ).toBe(expectedBg);
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+      expect(summary.counts.notChecked).toBe(1);
+      expect(findingsText(summary)).toContain('"name":"body"');
+    });
   });
 });

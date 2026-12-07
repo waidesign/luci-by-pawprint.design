@@ -45,6 +45,7 @@ export const BLINK_DECLARED_PROPS = [
 export const BLINK_VISUAL_PROPS = [
   'color',
   'background-color',
+  'background-image',
   'opacity',
   'box-shadow',
   'border-top-color',
@@ -70,6 +71,8 @@ export const BLINK_VISUAL_PROPS = [
   'line-height',
   'letter-spacing',
   'text-align',
+  'text-transform',
+  'text-decoration-line',
   'gap',
   'row-gap',
   'column-gap',
@@ -80,6 +83,16 @@ export const BLINK_VISUAL_PROPS = [
   'justify-content',
   'visibility'
 ] as const;
+
+export const BLINK_BG_IMAGE_MAX_LEN = 200;
+
+/** Compact a traced style value, hashing long `background-image` strings (> 200 chars) to bound baseline size. */
+export function compactBlinkStyleValue(prop: string, value: string): string {
+  if (prop === 'background-image' && value.length > BLINK_BG_IMAGE_MAX_LEN) {
+    return `hash:${hash64Hex(value)}`;
+  }
+  return value;
+}
 
 const BLINK_VISUAL_PROP_SET: ReadonlySet<string> = new Set(BLINK_VISUAL_PROPS);
 
@@ -676,6 +689,109 @@ function isRuleRemovedOrChanged(
   const afterList = afterSheetRules.get(sheet);
   if (!beforeList || !afterList) return 'unreadable';
   return !afterList.includes(rule.ruleText) ? 'changed' : 'unchanged';
+}
+
+function splitTopLevelSelectors(selectorList: string): string[] {
+  const out: string[] = [];
+  let paren = 0;
+  let bracket = 0;
+  let quote: string | null = null;
+  let cur = '';
+  for (let i = 0; i < selectorList.length; i++) {
+    const ch = selectorList[i]!;
+    if (quote) {
+      cur += ch;
+      if (ch === quote && selectorList[i - 1] !== '\\') quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === '(') paren++;
+    else if (ch === ')') paren = Math.max(0, paren - 1);
+    else if (ch === '[') bracket++;
+    else if (ch === ']') bracket = Math.max(0, bracket - 1);
+    if (ch === ',' && paren === 0 && bracket === 0) {
+      if (cur.trim()) out.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
+function subjectCompoundSelector(complexSelector: string): string {
+  let paren = 0;
+  let bracket = 0;
+  let quote: string | null = null;
+  let lastCombinatorEnd = 0;
+  for (let i = 0; i < complexSelector.length; i++) {
+    const ch = complexSelector[i]!;
+    if (quote) {
+      if (ch === quote && complexSelector[i - 1] !== '\\') quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === '(') paren++;
+    else if (ch === ')') paren = Math.max(0, paren - 1);
+    else if (ch === '[') bracket++;
+    else if (ch === ']') bracket = Math.max(0, bracket - 1);
+    else if (paren === 0 && bracket === 0 && (ch === ' ' || ch === '\t' || ch === '>' || ch === '+' || ch === '~')) {
+      lastCombinatorEnd = i + 1;
+    }
+  }
+  return complexSelector.slice(lastCombinatorEnd).trim();
+}
+
+function isRootOrBodyCompound(compound: string): boolean {
+  if (/^(?:html|body)(?=$|[.#:\[])/i.test(compound)) return true;
+  const withoutBrackets = compound.replace(/\[[^\]]*\]/g, '');
+  if (/(?:^|[^a-zA-Z0-9_-]):root(?=$|[.#:\s>+~])/i.test(withoutBrackets)) return true;
+  const fnMatch = /^:(?:is|where)\((.+)\)$/i.exec(compound);
+  if (fnMatch) {
+    return splitTopLevelSelectors(fnMatch[1]!).some(part => isRootOrBodyCompound(subjectCompoundSelector(part)));
+  }
+  return false;
+}
+
+/** True when a normalized CSS rule text targets `html`, `body`, or `:root` as its subject. */
+function isRootOrBodyRuleText(ruleText: string): boolean {
+  const braceIdx = ruleText.indexOf('{');
+  if (braceIdx <= 0) return false;
+  let header = ruleText.slice(0, braceIdx).trim();
+  if (header.startsWith('@layer ') || header.startsWith('@container ')) {
+    const pipeIdx = header.indexOf(' | ');
+    if (pipeIdx !== -1) header = header.slice(pipeIdx + 3).trim();
+  }
+  if (!header || header.startsWith('@')) return false;
+  return splitTopLevelSelectors(header).some(part => isRootOrBodyCompound(subjectCompoundSelector(part)));
+}
+
+function hasEditedRootOrBodyRuleChange(
+  editedSet: ReadonlySet<string>,
+  beforeSheetRules: ReadonlyMap<string, readonly string[]>,
+  afterSheetRules: ReadonlyMap<string, readonly string[]>
+): boolean {
+  for (const sheet of editedSet) {
+    const beforeList = beforeSheetRules.get(sheet) ?? [];
+    const afterList = afterSheetRules.get(sheet) ?? [];
+    const beforeSet = new Set(beforeList);
+    const afterSet = new Set(afterList);
+    for (const ruleText of afterList) {
+      if (!beforeSet.has(ruleText) && isRootOrBodyRuleText(ruleText)) return true;
+    }
+    for (const ruleText of beforeList) {
+      if (!afterSet.has(ruleText) && isRootOrBodyRuleText(ruleText)) return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -1430,6 +1546,14 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     } else {
       unattributedNotChecked.push({ name: el.name, selector: el.selector, structuralKey: el.structuralKey });
     }
+  }
+
+  // Rules targeting html, body, or :root aren't captured on elements (SKIP_ELEMENT_TAGS); add one body not-checked item
+  if (
+    hasEditedRootOrBodyRuleChange(editedSet, beforeSheetRules, afterSheetRules)
+    && !unattributedNotChecked.some(u => u.selector === 'body')
+  ) {
+    unattributedNotChecked.push({ name: 'body', selector: 'body', structuralKey: 'body' });
   }
 
   const externalNotChecked: BlinkExternalNotCheckedGroup[] = [...externalBuckets.entries()]

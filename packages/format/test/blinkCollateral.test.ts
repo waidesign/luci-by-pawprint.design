@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   BLINK_TEXT,
+  BLINK_VISUAL_PROPS,
   buildElementIdentityKey,
   buildStructuralKey,
   classifyBlinkCollateral,
+  compactBlinkStyleValue,
   compareStyleMaps,
   formatUrgentPill,
   formatUrgentPillText,
@@ -1982,5 +1984,76 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     });
     expect(res.status).toBe('clean');
     expect(res.movedAlong).toHaveLength(200);
+  });
+
+  it('includes text-transform, text-decoration-line, and background-image in BLINK_VISUAL_PROPS and hashes long background-image values', () => {
+    expect(BLINK_VISUAL_PROPS).toContain('text-transform');
+    expect(BLINK_VISUAL_PROPS).toContain('text-decoration-line');
+    expect(BLINK_VISUAL_PROPS).toContain('background-image');
+
+    const shortBg = 'linear-gradient(rgb(0, 0, 0), rgb(255, 255, 255))';
+    expect(compactBlinkStyleValue('background-image', shortBg)).toBe(shortBg);
+
+    const longBg = `url("data:image/svg+xml,${'a'.repeat(210)}")`;
+    const hashed = compactBlinkStyleValue('background-image', longBg);
+    expect(hashed).toMatch(/^hash:[0-9a-f]{16}$/);
+    expect(hashed).toBe(compactBlinkStyleValue('background-image', longBg));
+    expect(hashed).not.toBe(compactBlinkStyleValue('background-image', `${longBg}x`));
+    expect(compactBlinkStyleValue('color', 'x'.repeat(250))).toBe('x'.repeat(250));
+  });
+
+  it('adds one not-checked item for body when an html, body, or :root rule is added, changed, or removed in an edited stylesheet', () => {
+    const other = el({
+      name: 'Other',
+      selector: '#other',
+      structuralKey: 'k-other',
+      sourceFile: 'src/Other.tsx',
+      ownerFiles: ['src/Other.tsx'],
+      componentStylesheets: ['src/Other.css'],
+      domOrder: 0,
+      styles: { 'padding-top': '8px' }
+    });
+    const afterOther = { ...other, styles: { 'padding-top': '20px' } };
+
+    for (const [beforeRules, afterRules] of [
+      [[], ['html { font-size: 18px; }']],
+      [['body { color: black; }'], ['body { color: red; }']],
+      [['@layer base | :root { --accent: blue; }'], []],
+      [['html, .card { margin: 0; }'], ['.card { margin: 0; }']]
+    ] as const) {
+      const res = classifyBlinkCollateral({
+        supportedDevServer: true,
+        hooksInstalled: true,
+        editedFiles: ['src/Other.css'],
+        singleComponentStylesheets: ['src/Other.css'],
+        singleComponentSheetImporters: { 'src/Other.css': 'src/Other.tsx' },
+        stylesheetRules: {
+          before: { 'src/Other.css': beforeRules },
+          after: { 'src/Other.css': afterRules }
+        },
+        before: [other],
+        after: [afterOther]
+      });
+      expect(res.status).toBe('not-checked');
+      expect(res.canShowCleanLine).toBe(false);
+      expect(res.unattributedNotChecked).toEqual([{ name: 'body', selector: 'body', structuralKey: 'body' }]);
+    }
+
+    // Descendant selectors like `body .card` or class `.body-copy`, or unchanged `body` rules, do not trigger it
+    const nonTrigger = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/Other.css'],
+      singleComponentStylesheets: ['src/Other.css'],
+      singleComponentSheetImporters: { 'src/Other.css': 'src/Other.tsx' },
+      stylesheetRules: {
+        before: { 'src/Other.css': ['body { margin: 0; }', 'body .other { padding: 8px; }', '.body-copy { color: black; }'] },
+        after: { 'src/Other.css': ['body { margin: 0; }', 'body .other { padding: 20px; }', '.body-copy { color: gray; }'] }
+      },
+      before: [other],
+      after: [afterOther]
+    });
+    expect(nonTrigger.status).toBe('clean');
+    expect(nonTrigger.unattributedNotChecked).toEqual([]);
   });
 });

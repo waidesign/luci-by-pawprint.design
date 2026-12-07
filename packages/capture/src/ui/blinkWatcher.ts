@@ -24,6 +24,7 @@ import {
   blinkContextToClassifyFields,
   buildElementIdentityKey,
   classifyBlinkCollateral,
+  compactBlinkStyleValue,
   compareStyleMaps,
   isFlowAlignmentProperty,
   isNothingStyleValue,
@@ -1362,7 +1363,7 @@ function readElementComputedProps(cs: CSSStyleDeclaration): {
     let val = cs.getPropertyValue(prop).trim();
     if (!val) continue;
     if (isFlowAlignmentProperty(prop)) val = normalizeFlowAlignment(prop, val);
-    if (!isNothingStyleValue(prop, val)) styles[prop] = val;
+    if (!isNothingStyleValue(prop, val)) styles[prop] = compactBlinkStyleValue(prop, val);
   }
   const peekExtra: Record<string, string> = {};
   for (const prop of PEEK_EXTRA_PROPS) {
@@ -2113,7 +2114,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
               declared[prop] = { value: '', unreadable: true };
             } else if (res.status === 'declared') {
               declared[prop] = {
-                value: res.value,
+                value: compactBlinkStyleValue(prop, res.value),
                 ...(res.inline ? { inline: true } : {}),
                 ...(res.match
                   ? {
