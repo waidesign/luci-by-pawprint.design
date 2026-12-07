@@ -102,9 +102,33 @@ export interface ElementIdentityKey {
   sourceLine: number | null;
 }
 
-const escapeKeyPart = (v: string): string => v.replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
+function hash64Hex(input: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i++) {
+    const c = input.charCodeAt(i);
+    h1 ^= c;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= c + (i & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b);
+    h2 = (h2 << 13) | (h2 >>> 19);
+  }
+  h1 ^= h1 >>> 16;
+  h1 = Math.imul(h1, 0x85ebca6b);
+  h1 ^= h1 >>> 13;
+  h1 = Math.imul(h1, 0xc2b2ae35);
+  h1 ^= h1 >>> 16;
 
-/** Build the class-free structural identity key used as this element's identity and its children's `parentKey`. */
+  h2 ^= h2 >>> 16;
+  h2 = Math.imul(h2, 0xc2b2ae35);
+  h2 ^= h2 >>> 13;
+  h2 = Math.imul(h2, 0x27d4eb2f);
+  h2 ^= h2 >>> 16;
+
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+/** Build a fixed-size (>= 53-bit) class-free structural identity key used as this element's identity and its children's `parentKey`. */
 export function buildStructuralKey(parts: Pick<ElementIdentityParts, 'parentKey' | 'component' | 'reactKey' | 'sourceFile' | 'siblingIndex'>): string {
   const fields = [
     parts.parentKey,
@@ -113,7 +137,8 @@ export function buildStructuralKey(parts: Pick<ElementIdentityParts, 'parentKey'
     parts.sourceFile ? normalizeProjectPath(parts.sourceFile) : '',
     String(parts.siblingIndex)
   ];
-  return fields.map(escapeKeyPart).join('|');
+  const encoded = fields.map(f => `${f.length}:${f}`).join('|');
+  return hash64Hex(encoded);
 }
 
 /** Build the full class-free identity key (`structuralKey` excludes `textFingerprint` and `sourceLine`). */

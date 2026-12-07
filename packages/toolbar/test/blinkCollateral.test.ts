@@ -1117,5 +1117,56 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(summary.counts.sideEffects).toBe(0);
       expect(findingsText(summary)).not.toContain('carousel-track');
     });
+
+    it('keeps baseline and completes a check on a page with 25 nested divs (fixed-size structural keys)', async () => {
+      const nestedFiles: Record<string, string> = {
+        'package.json': JSON.stringify({
+          name: 'nested-app',
+          type: 'module',
+          dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+          devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+        }),
+        'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+        'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Nested App</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+        'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.jsx';\ncreateRoot(document.getElementById('root')).render(<App />);\n",
+        'src/App.jsx': [
+          'function Nest({ depth }) {',
+          '  if (depth <= 0) return <span id="deep-leaf">Leaf text</span>;',
+          '  return <div style={{ padding: "1px" }}><Nest depth={depth - 1} /></div>;',
+          '}',
+          'export default function App() {',
+          '  return <main id="nested-main"><Nest depth={25} /></main>;',
+          '}',
+          ''
+        ].join('\n')
+      };
+
+      const app = await openFixtureApp({ browser, bundle, cleanups, files: nestedFiles });
+      const beforeStored = await app.page.evaluate(() => {
+        const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+        return raw ? JSON.parse(raw) : null;
+      });
+      expect(beforeStored).not.toBeNull();
+      expect(beforeStored.lost).toBeUndefined();
+      expect(beforeStored.elements.length).toBeGreaterThanOrEqual(25);
+
+      await runAgentTurn(app, [{
+        file: 'src/App.jsx',
+        apply: async () => {
+          app.save('src/App.jsx', 'Leaf text', 'Updated leaf text');
+          await expect.poll(() => textOf(app.page, '#deep-leaf')).toBe('Updated leaf text');
+        }
+      }]);
+
+      const afterStored = await app.page.evaluate(() => {
+        const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+        return raw ? JSON.parse(raw) : null;
+      });
+      expect(afterStored?.lost).toBeUndefined();
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.askedFor).toBeGreaterThan(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+    });
   });
 });

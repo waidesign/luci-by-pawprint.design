@@ -162,6 +162,26 @@ describe('class-free element identity (v0.9 §3.1 B)', () => {
     expect(ambigRes.unattributedNotChecked).toHaveLength(2);
     expect(ambigRes.unattributedMessage).toBe('2 changes not checked. Luci couldn\'t tell which file they came from.');
     expect(ambigRes.canShowCleanLine).toBe(false);
+
+    // Fixed-size structuralKey: identical length at depth 2 and depth 40 (64-bit / 16 hex chars)
+    const keyAtDepth = (depth: number) => {
+      let parentKey = 'body';
+      for (let i = 0; i < depth; i++) {
+        parentKey = buildStructuralKey({
+          parentKey,
+          component: i === 0 ? 'App' : 'div',
+          sourceFile: 'src/App.tsx',
+          siblingIndex: 0
+        });
+      }
+      return parentKey;
+    };
+    const keyDepth2 = keyAtDepth(2);
+    const keyDepth40 = keyAtDepth(40);
+    expect(keyDepth2).toHaveLength(16);
+    expect(keyDepth40).toHaveLength(16);
+    expect(keyDepth2.length).toBe(keyDepth40.length);
+    expect(keyDepth2).not.toBe(keyDepth40);
   });
 });
 
