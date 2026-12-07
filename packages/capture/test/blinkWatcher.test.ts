@@ -2102,4 +2102,81 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     void cardEl;
     watcher.stop();
   });
+
+  it('emits state and saves lastResult before resolveNotesForBaseline finishes in compareAgainstBaseline', async () => {
+    const { doc, primaryEl, storage } = installDomHarness({ viteSupported: true });
+    let annCall = 0;
+    let releasePostCompareNotes: (() => void) | null = null;
+    const events: string[] = [];
+
+    const watcher = startBlinkWatcher({
+      doc,
+      skipSettleWait: true,
+      projectDir: 'E:/app',
+      getFrameworkDetails: async () => ({
+        components: ['Card'],
+        source: { file: 'E:/app/src/Card.tsx', line: 5 },
+        componentFiles: ['E:/app/src/Card.tsx']
+      }),
+      getAnnotations: async () => {
+        annCall += 1;
+        // 1st call: initial baseline; 2nd call: buildAnnotationInput; 3rd call: post-compare resolveNotesForBaseline
+        if (annCall === 3) {
+          events.push('resolveNotes:start');
+          await new Promise<void>(resolve => {
+            releasePostCompareNotes = () => {
+              events.push('resolveNotes:end');
+              resolve();
+            };
+          });
+        }
+        return {
+          annotatedSelectors: ['#primary-card'],
+          annotatedName: 'Primary Card'
+        };
+      },
+      bridge: {
+        getBlinkContext: async () => ({
+          supported: true,
+          framework: 'react',
+          buildSystem: 'vite',
+          editTracking: { active: true, agents: ['claude'] },
+          serverBaselineAt: 1_000
+        }),
+        getBlinkRecords: async () => ({ serverNow: 1_000, records: [] }),
+        postBlinkContext: async () => ({
+          editedFiles: ['src/Card.tsx'],
+          externalEditedFiles: [],
+          sharedFileEdited: null,
+          singleComponentStylesheets: [],
+          noRecords: false,
+          guardError: false,
+          editTrackingActive: true
+        }),
+        postBlinkSummary: async () => ({ ok: true })
+      },
+      onUpdate: (next) => {
+        if (next.classification?.status === 'clean') {
+          events.push('emitState:clean');
+          expect(storage.getItem(`${BLINK_ROLLING_BASELINE_KEY}${BLINK_LAST_RESULT_KEY_SUFFIX}`)).toBeNull();
+        }
+      }
+    });
+
+    await watcher.run();
+    primaryEl.setComputed('background-color', 'rgb(219, 234, 254)');
+    const runPromise = watcher.run({ force: true });
+
+    await vi.waitFor(() => {
+      expect(releasePostCompareNotes).not.toBeNull();
+    });
+    expect(events).toContain('emitState:clean');
+    expect(storage.getItem(`${BLINK_ROLLING_BASELINE_KEY}${BLINK_LAST_RESULT_KEY_SUFFIX}`)).not.toBeNull();
+    expect(events.indexOf('emitState:clean')).toBeLessThan(events.indexOf('resolveNotes:start'));
+
+    releasePostCompareNotes!();
+    await runPromise;
+    expect(events).toEqual(['emitState:clean', 'resolveNotes:start', 'resolveNotes:end']);
+    watcher.stop();
+  });
 });

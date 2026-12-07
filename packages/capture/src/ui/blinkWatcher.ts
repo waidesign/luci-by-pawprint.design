@@ -2742,8 +2742,6 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     writeStorageTab(false);
     broadcastTab('heartbeat');
     syncCaptureTracking(afterSnap, true);
-    await resolveNotesForBaseline(afterSnap.lockedKeyByEl, true);
-    if (isStaleRun()) return state;
 
     const next: BlinkWatcherState = {
       classification: keepEarlierResult ? earlier.classification : result,
@@ -2765,6 +2763,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     // A kept result is already saved; a restored one stays as it was
     if (!keepEarlierResult) rememberResult(next);
     else if (restoredShown) log(`showing the result saved before the reload again on ${currentRoute}`);
+    await resolveNotesForBaseline(afterSnap.lockedKeyByEl, true);
+    if (isStaleRun()) return state;
     return next;
   };
 
