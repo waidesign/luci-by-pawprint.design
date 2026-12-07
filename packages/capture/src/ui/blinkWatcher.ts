@@ -1393,9 +1393,12 @@ function climbToCapturedElement(
   let cur: Element | null = el;
   while (cur) {
     if (isCaptured(cur)) return cur;
-    const rect = cur.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
     if (win.getComputedStyle(cur).display === 'none') return null;
+    const isSvgPart = cur.namespaceURI === 'http://www.w3.org/2000/svg' && cur.tagName.toLowerCase() !== 'svg';
+    if (!isSvgPart) {
+      const rect = cur.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+    }
     if (!isBlinkSkippedKind(cur)) return null;
     if (cur.parentElement) {
       cur = cur.parentElement;

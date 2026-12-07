@@ -1352,6 +1352,114 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(summary.counts.sideEffects).toBe(1);
       expect(findingsText(summary)).toContain(BLINK_TEXT.sharedComponentM1('NoIdCard'));
     });
+
+    const makeSvgIconFiles = () => ({
+      'package.json': JSON.stringify({
+        name: 'svg-note-app',
+        type: 'module',
+        dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+        devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+      }),
+      'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+      'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>SVG Notes</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+      'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.jsx';\ncreateRoot(document.getElementById('root')).render(<App />);\n",
+      'src/Other.css': '.other-box {\n  padding: 8px;\n}\n',
+      'src/Other.jsx': [
+        "import './Other.css';",
+        'export function Other() {',
+        '  return <div id="other-box" className="other-box">Other</div>;',
+        '}',
+        ''
+      ].join('\n'),
+      'src/Card.jsx': [
+        'export function Card({ title, hideMenu = false }) {',
+        '  return (',
+        '    <article className="card-box" style={{ padding: "12px", backgroundColor: "rgb(255, 255, 255)", marginBottom: "8px" }}>',
+        '      <h3>{title}</h3>',
+        '      <button type="button" className="icon-btn" style={{ display: hideMenu ? "none" : "inline-flex", padding: "4px" }}>',
+        '        <svg className="menu-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">',
+        '          <line x1="4" y1="6" x2="20" y2="6" />',
+        '          <line x1="4" y1="12" x2="20" y2="12" />',
+        '          <line x1="4" y1="18" x2="20" y2="18" />',
+        '        </svg>',
+        '      </button>',
+        '    </article>',
+        '  );',
+        '}',
+        ''
+      ].join('\n'),
+      'src/App.jsx': [
+        "import { useState } from 'react';",
+        "import { Card } from './Card.jsx';",
+        "import { Other } from './Other.jsx';",
+        'export default function App() {',
+        '  const [hidden, setHidden] = useState(false);',
+        '  return (',
+        '    <main className="svg-main">',
+        '      <button id="toggle-menu-btn" type="button" onClick={() => setHidden(v => !v)}>Toggle</button>',
+        '      <Card title="Card 1" hideMenu={hidden} />',
+        '      <Card title="Card 2" hideMenu={hidden} />',
+        '      <Other />',
+        '    </main>',
+        '  );',
+        '}',
+        ''
+      ].join('\n')
+    });
+
+    it('keeps a note on a flat SVG line inside Card 1 icon as Asked for and flags Card 2 icon as Side effect', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, files: makeSvgIconFiles() });
+      await app.annotate('.svg-main article:nth-of-type(1) svg line:nth-of-type(2)', 'Update menu icon');
+      await runAgentTurn(app, [{
+        file: 'src/Card.jsx',
+        apply: async () => {
+          app.save('src/Card.jsx', 'className="menu-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"', 'className="menu-icon is-thick" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"');
+          await expect.poll(() => app.page.locator('.svg-main article:nth-of-type(2) svg').getAttribute('stroke-width')).toBe('3');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.askedFor).toBe(1);
+      expect(summary.counts.sideEffects).toBe(1);
+      expect(summary.counts.notChecked).toBe(0);
+      const askedFinding = summary.findings.find(f => f.bucket === 'asked-for')!;
+      const sideFinding = summary.findings.find(f => f.bucket === 'side-effect')!;
+      expect(askedFinding.selector).toContain('article:nth-of-type(1)');
+      expect(askedFinding.selector).toContain('svg');
+      expect(sideFinding.selector).toContain('article:nth-of-type(2)');
+      expect(sideFinding.selector).toContain('svg');
+      expect(findingsText(summary)).toContain(BLINK_TEXT.sharedComponentM1('Card'));
+    });
+
+    it('never climbs from a flat SVG line inside a display: none button to Card 1 when Other.css leaks onto Card', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, files: makeSvgIconFiles() });
+      await app.annotate('.svg-main article:nth-of-type(1) svg line:nth-of-type(2)', 'Update menu icon');
+
+      await app.page.click('#toggle-menu-btn');
+      await expect.poll(() => styleOf(app.page, '.svg-main article:nth-of-type(1) .icon-btn', 'display')).toBe('none');
+      await expect.poll(
+        () => app.page.evaluate(() => sessionStorage.getItem('luci.blink.rollingBaseline')?.includes('icon-btn') ?? true),
+        { timeout: 10_000 }
+      ).toBe(false);
+
+      await runAgentTurn(app, [{
+        file: 'src/Other.css',
+        apply: async () => {
+          app.save(
+            'src/Other.css',
+            '.other-box {\n  padding: 8px;\n}',
+            '.other-box {\n  padding: 8px;\n}\n.card-box {\n  color: rgb(185, 28, 28);\n}'
+          );
+          await expect.poll(() => styleOf(app.page, '.svg-main article:nth-of-type(1)', 'color')).toBe('rgb(185, 28, 28)');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.askedFor).toBe(0);
+      expect(summary.counts.sideEffects).toBe(2);
+      expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+      expect(findingsText(summary)).toContain('src/Card.jsx');
+    });
   });
 
   describe('9. Cheap unique selectors, Show on page, and shadow roots', () => {
