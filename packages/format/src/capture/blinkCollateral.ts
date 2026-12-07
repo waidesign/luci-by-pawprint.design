@@ -1167,6 +1167,8 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     for (const prop of propsToCheck) {
       const aDecl = item.after.declared[prop];
       const bDecl = item.before.declared[prop];
+      // Same declaration on both sides: an edit elsewhere in this rule didn't change this property
+      if (aDecl && bDecl && !aDecl.unreadable && !bDecl.unreadable && aDecl.value === bDecl.value) continue;
       // Added or changed winning rule in after
       if (aDecl?.rule) {
         const sheet = normalizeProjectPath(aDecl.rule.sheetFile);

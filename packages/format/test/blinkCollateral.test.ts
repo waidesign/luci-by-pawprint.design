@@ -2056,4 +2056,120 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     expect(nonTrigger.status).toBe('clean');
     expect(nonTrigger.unattributedNotChecked).toEqual([]);
   });
+
+  it('skips findKindARule when a winning rule text changed elsewhere but the property declaration is identical', () => {
+    const card1Before = el({
+      name: 'Card',
+      selector: '#card-1',
+      structuralKey: 'root|Card||src/Card.tsx|0',
+      sourceFile: 'src/Card.tsx',
+      ownerFiles: ['src/Card.tsx'],
+      componentStylesheets: ['src/Card.css'],
+      domOrder: 0,
+      declared: {
+        'background-color': {
+          value: 'var(--bg)',
+          rule: { sheetFile: 'src/Card.css', ruleText: '.card { background-color: var(--bg); }' }
+        }
+      },
+      styles: { 'background-color': 'rgb(255, 255, 255)' }
+    });
+    const card2Before = el({
+      name: 'Card',
+      selector: '#card-2',
+      structuralKey: 'root|Card||src/Card.tsx|1',
+      sourceFile: 'src/Card.tsx',
+      ownerFiles: ['src/Card.tsx'],
+      componentStylesheets: ['src/Card.css'],
+      domOrder: 1,
+      declared: {
+        'background-color': {
+          value: 'var(--bg)',
+          rule: { sheetFile: 'src/Card.css', ruleText: '.card { background-color: var(--bg); }' }
+        }
+      },
+      styles: { 'background-color': 'rgb(255, 255, 255)' }
+    });
+
+    const sameDeclRes = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      annotatedSelectors: ['#card-1'],
+      annotatedName: 'Card',
+      editedFiles: ['src/Card.css'],
+      singleComponentStylesheets: ['src/Card.css'],
+      singleComponentSheetImporters: { 'src/Card.css': 'src/Card.tsx' },
+      stylesheetRules: {
+        before: { 'src/Card.css': ['.card { background-color: var(--bg); }'] },
+        after: { 'src/Card.css': ['.card { background-color: var(--bg); cursor: pointer; }'] }
+      },
+      before: [card1Before, card2Before],
+      after: [
+        {
+          ...card1Before,
+          declared: {
+            'background-color': {
+              value: 'var(--bg)',
+              rule: { sheetFile: 'src/Card.css', ruleText: '.card { background-color: var(--bg); cursor: pointer; }' }
+            }
+          }
+        },
+        {
+          ...card2Before,
+          declared: {
+            'background-color': {
+              value: 'var(--bg)',
+              rule: { sheetFile: 'src/Card.css', ruleText: '.card { background-color: var(--bg); cursor: pointer; }' }
+            }
+          },
+          styles: { 'background-color': 'rgb(0, 0, 255)' }
+        }
+      ]
+    });
+
+    expect(sameDeclRes.sideEffects).toHaveLength(0);
+    expect(sameDeclRes.unattributedNotChecked).toHaveLength(1);
+    expect(sameDeclRes.unattributedNotChecked[0]?.selector).toBe('#card-2');
+
+    const diffDeclRes = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      annotatedSelectors: ['#card-1'],
+      annotatedName: 'Card',
+      editedFiles: ['src/Card.css'],
+      singleComponentStylesheets: ['src/Card.css'],
+      singleComponentSheetImporters: { 'src/Card.css': 'src/Card.tsx' },
+      stylesheetRules: {
+        before: { 'src/Card.css': ['.card { background-color: var(--bg); }'] },
+        after: { 'src/Card.css': ['.card { background-color: rgb(219, 234, 254); cursor: pointer; }'] }
+      },
+      before: [card1Before, card2Before],
+      after: [
+        {
+          ...card1Before,
+          declared: {
+            'background-color': {
+              value: 'rgb(219, 234, 254)',
+              rule: { sheetFile: 'src/Card.css', ruleText: '.card { background-color: rgb(219, 234, 254); cursor: pointer; }' }
+            }
+          },
+          styles: { 'background-color': 'rgb(219, 234, 254)' }
+        },
+        {
+          ...card2Before,
+          declared: {
+            'background-color': {
+              value: 'rgb(219, 234, 254)',
+              rule: { sheetFile: 'src/Card.css', ruleText: '.card { background-color: rgb(219, 234, 254); cursor: pointer; }' }
+            }
+          },
+          styles: { 'background-color': 'rgb(219, 234, 254)' }
+        }
+      ]
+    });
+
+    expect(diffDeclRes.sideEffects).toHaveLength(1);
+    expect(diffDeclRes.sideEffects[0]?.selector).toBe('#card-2');
+    expect(diffDeclRes.unattributedNotChecked).toHaveLength(0);
+  });
 });
