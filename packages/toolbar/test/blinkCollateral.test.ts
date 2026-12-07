@@ -1201,12 +1201,23 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(findingsText(summary)).not.toContain('skeleton');
     });
 
-    it('stays quiet on hover and focus states', async () => {
+    it('stays quiet on hover and focus states during an agent turn on #hover-btn', async () => {
       const app = await openFixtureApp({ browser, bundle, cleanups, query: '?hover=1' });
-      await app.page.hover('#hover-btn');
-      await app.page.focus('#hover-btn');
-      await app.page.waitForTimeout(800);
-      expect(app.compares).toHaveLength(0);
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          await app.page.hover('#hover-btn');
+          await app.page.focus('#hover-btn');
+          await expect.poll(() => styleOf(app.page, '#hover-btn', 'background-color')).toBe('rgb(219, 234, 254)');
+          app.save('src/components/BadgeFlex.jsx', '>Go<', '>Hover OK<');
+          await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Hover OK');
+        }
+      }]);
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.counts.askedFor).toBeGreaterThan(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
     });
 
     it('stays quiet on page scroll', async () => {
@@ -2393,6 +2404,381 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
       expect(summary.counts.notChecked).toBe(1);
       expect(findingsText(summary)).toContain('"name":"body"');
+    });
+  });
+
+  describe('11. Hover, focus, and active stay quiet', () => {
+    const makeHoverCardFiles = (cardCss: string) => ({
+      'package.json': JSON.stringify({
+        name: 'hover-card-app',
+        type: 'module',
+        dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+        devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+      }),
+      'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+      'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Hover Cards</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+      'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.jsx';\ncreateRoot(document.getElementById('root')).render(<App />);\n",
+      'src/Other.css': '.other-box {\n  padding: 8px;\n}\n',
+      'src/Other.jsx': [
+        "import './Other.css';",
+        'export function Other() {',
+        '  return <div id="other-box" className="other-box">Other</div>;',
+        '}',
+        ''
+      ].join('\n'),
+      'src/Card.css': cardCss,
+      'src/Card.jsx': [
+        "import './Card.css';",
+        'export function Card({ id, title }) {',
+        '  return (',
+        '    <article id={id} className="card">',
+        '      <h3 className="title">{title}</h3>',
+        '      <p className="card-body">Studio hours</p>',
+        '    </article>',
+        '  );',
+        '}',
+        ''
+      ].join('\n'),
+      'src/App.jsx': [
+        "import { Card } from './Card.jsx';",
+        "import { Other } from './Other.jsx';",
+        'export default function App() {',
+        '  return (',
+        '    <main id="app-main">',
+        '      <Other />',
+        '      <Card id="card-1" title="Card 1" />',
+        '      <Card id="card-2" title="Card 2" />',
+        '      <button id="focus-btn" type="button" className="focus-btn">Action</button>',
+        '    </main>',
+        '  );',
+        '}',
+        ''
+      ].join('\n')
+    });
+
+    const refreshQuietBaselineWithHover = async (app: Awaited<ReturnType<typeof openFixtureApp>>) => {
+      const prevBaselineAt = await app.page.evaluate(() => {
+        const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+        return raw ? (JSON.parse(raw) as { serverBaselineAt?: number }).serverBaselineAt ?? 0 : 0;
+      });
+      await app.page.hover('#card-2');
+      await app.page.evaluate(() => document.body.setAttribute('data-hover-baseline', '1'));
+      await expect.poll(
+        () => app.page.evaluate((prev) => {
+          const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+          const cur = raw ? (JSON.parse(raw) as { serverBaselineAt?: number }).serverBaselineAt ?? 0 : 0;
+          return cur > prev;
+        }, prevBaselineAt),
+        { timeout: 10_000 }
+      ).toBe(true);
+    };
+
+    it.each([
+      {
+        label: 'background on .card:hover',
+        cardCss: [
+          '.card { padding: 12px; background-color: rgb(255, 255, 255); margin-bottom: 8px; }',
+          '.card:hover { background-color: rgb(219, 234, 254); }',
+          ''
+        ].join('\n'),
+        waitHover: (page: Page) => expect.poll(() => styleOf(page, '#card-2', 'background-color')).toBe('rgb(219, 234, 254)')
+      },
+      {
+        label: '.card:hover .title colour',
+        cardCss: [
+          '.card { padding: 12px; background-color: rgb(255, 255, 255); margin-bottom: 8px; }',
+          '.title { margin: 0 0 6px; color: rgb(17, 24, 39); }',
+          '.card:hover .title { color: rgb(29, 78, 216); }',
+          ''
+        ].join('\n'),
+        waitHover: (page: Page) => expect.poll(() => styleOf(page, '#card-2 .title', 'color')).toBe('rgb(29, 78, 216)')
+      },
+      {
+        label: 'inherited colour',
+        cardCss: [
+          '.card { padding: 12px; background-color: rgb(255, 255, 255); color: rgb(17, 24, 39); margin-bottom: 8px; }',
+          '.title { margin: 0 0 6px; border: 1px solid currentColor; }',
+          '.card:hover { color: rgb(185, 28, 28); }',
+          ''
+        ].join('\n'),
+        waitHover: (page: Page) => expect.poll(() => styleOf(page, '#card-2 .title', 'color')).toBe('rgb(185, 28, 28)')
+      },
+      {
+        label: 'transform plus box-shadow',
+        cardCss: [
+          '.card { padding: 12px; background-color: rgb(255, 255, 255); margin-bottom: 8px; }',
+          '.card:hover { transform: translateY(-4px); box-shadow: 0 8px 16px rgba(0, 0, 0, 0.2); }',
+          ''
+        ].join('\n'),
+        waitHover: (page: Page) => expect.poll(() => styleOf(page, '#card-2', 'box-shadow')).not.toBe('none')
+      },
+      {
+        label: 'nested "&:hover { @media (hover: hover) { ... } }"',
+        cardCss: [
+          '.card {',
+          '  padding: 12px;',
+          '  background-color: rgb(255, 255, 255);',
+          '  margin-bottom: 8px;',
+          '  &:hover {',
+          '    @media (hover: hover) {',
+          '      background-color: rgb(219, 234, 254);',
+          '    }',
+          '  }',
+          '}',
+          ''
+        ].join('\n'),
+        waitHover: (page: Page) => expect.poll(() => styleOf(page, '#card-2', 'background-color')).toBe('rgb(219, 234, 254)')
+      }
+    ])('1. unrelated edit with pointer moved onto Card 2 gives clean summary ($label)', async ({ cardCss, waitHover }) => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, files: makeHoverCardFiles(cardCss) });
+      await runAgentTurn(app, [{
+        file: 'src/Other.jsx',
+        apply: async () => {
+          await app.page.hover('#card-2');
+          await waitHover(app.page);
+          app.save('src/Other.jsx', '>Other<', '>Other updated<');
+          await expect.poll(() => textOf(app.page, '#other-box')).toBe('Other updated');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.counts.askedFor).toBeGreaterThan(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+    });
+
+    it('1b. unrelated edit with focused button gives clean summary', async () => {
+      const cardCss = [
+        '.card { padding: 12px; background-color: rgb(255, 255, 255); margin-bottom: 8px; }',
+        '.focus-btn { padding: 8px 12px; background-color: rgb(255, 255, 255); color: rgb(17, 24, 39); }',
+        '.focus-btn:focus, .focus-btn:focus-visible { background-color: rgb(219, 234, 254); color: rgb(29, 78, 216); }',
+        ''
+      ].join('\n');
+      const app = await openFixtureApp({ browser, bundle, cleanups, files: makeHoverCardFiles(cardCss) });
+      await runAgentTurn(app, [{
+        file: 'src/Other.jsx',
+        apply: async () => {
+          await app.page.focus('#focus-btn');
+          await expect.poll(() => styleOf(app.page, '#focus-btn', 'background-color')).toBe('rgb(219, 234, 254)');
+          app.save('src/Other.jsx', '>Other<', '>Other focused<');
+          await expect.poll(() => textOf(app.page, '#other-box')).toBe('Other focused');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.counts.askedFor).toBeGreaterThan(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+    });
+
+    it('2a. note on Card 1, cursor: pointer added to .card, pointer on Card 2 gives 0 side effects', async () => {
+      const cardCss = [
+        '.card {',
+        '  padding: 12px;',
+        '  background-color: rgb(255, 255, 255);',
+        '  margin-bottom: 8px;',
+        '}',
+        '.card:hover {',
+        '  background-color: rgb(219, 234, 254);',
+        '}',
+        ''
+      ].join('\n');
+      const app = await openFixtureApp({ browser, bundle, cleanups, files: makeHoverCardFiles(cardCss) });
+      await app.annotate('#card-1', 'Add pointer cursor');
+      await runAgentTurn(app, [{
+        file: 'src/Card.css',
+        apply: async () => {
+          await app.page.hover('#card-2');
+          await expect.poll(() => styleOf(app.page, '#card-2', 'background-color')).toBe('rgb(219, 234, 254)');
+          app.save(
+            'src/Card.css',
+            '  margin-bottom: 8px;\n}',
+            '  margin-bottom: 8px;\n  cursor: pointer;\n}'
+          );
+          await expect.poll(() => styleOf(app.page, '#card-1', 'cursor')).toBe('pointer');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+    });
+
+    it("2b. note on Card 1's .title, cursor: pointer added to .title, pointer on Card 2 with .card:hover .title gives 0 side effects", async () => {
+      const cardCss = [
+        '.card {',
+        '  padding: 12px;',
+        '  background-color: rgb(255, 255, 255);',
+        '  margin-bottom: 8px;',
+        '}',
+        '.title {',
+        '  margin: 0 0 6px;',
+        '  color: rgb(17, 24, 39);',
+        '}',
+        '.card:hover .title {',
+        '  color: rgb(29, 78, 216);',
+        '}',
+        ''
+      ].join('\n');
+      const app = await openFixtureApp({ browser, bundle, cleanups, files: makeHoverCardFiles(cardCss) });
+      await app.annotate('#card-1 .title', 'Add pointer cursor');
+      await runAgentTurn(app, [{
+        file: 'src/Card.css',
+        apply: async () => {
+          await app.page.hover('#card-2');
+          await expect.poll(() => styleOf(app.page, '#card-2 .title', 'color')).toBe('rgb(29, 78, 216)');
+          app.save(
+            'src/Card.css',
+            '  color: rgb(17, 24, 39);\n}',
+            '  color: rgb(17, 24, 39);\n  cursor: pointer;\n}'
+          );
+          await expect.poll(() => styleOf(app.page, '#card-1 .title', 'cursor')).toBe('pointer');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+    });
+
+    it('3. clean result stays after a denied edit (pre and Stop, no post) with pointer moved onto Card 2', async () => {
+      const cardCss = [
+        '.card { padding: 12px; background-color: rgb(255, 255, 255); margin-bottom: 8px; }',
+        '.card:hover { background-color: rgb(219, 234, 254); }',
+        ''
+      ].join('\n');
+      const app = await openFixtureApp({ browser, bundle, cleanups, files: makeHoverCardFiles(cardCss) });
+      await runAgentTurn(app, [{
+        file: 'src/Other.jsx',
+        apply: async () => {
+          app.save('src/Other.jsx', '>Other<', '>Other clean<');
+          await expect.poll(() => textOf(app.page, '#other-box')).toBe('Other clean');
+        }
+      }]);
+      expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+
+      const prevCompares = app.compares.length;
+      app.before('src/Other.jsx', 'denied_hover_1');
+      await app.page.hover('#card-2');
+      await expect.poll(() => styleOf(app.page, '#card-2', 'background-color')).toBe('rgb(219, 234, 254)');
+      app.stop();
+      await expect.poll(() => app.compares.length, { timeout: 20_000 }).toBe(prevCompares + 1);
+
+      const summary = app.summary()!;
+      expect(summary.status).toBe('clean');
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+    });
+
+    it('4. pointer on Card 2 in the baseline, leaves it, and the page reloads mid-turn gives clean summary', async () => {
+      const cardCss = [
+        '.card { padding: 12px; background-color: rgb(255, 255, 255); margin-bottom: 8px; }',
+        '.card:hover { background-color: rgb(219, 234, 254); }',
+        ''
+      ].join('\n');
+      const app = await openFixtureApp({ browser, bundle, cleanups, files: makeHoverCardFiles(cardCss) });
+      await refreshQuietBaselineWithHover(app);
+      await expect.poll(() => styleOf(app.page, '#card-2', 'background-color')).toBe('rgb(219, 234, 254)');
+
+      const prevCompares = app.compares.length;
+      const prevSummaries = app.summaries.length;
+      app.before('src/Other.jsx', 'reload_hover_1');
+      app.save('src/Other.jsx', '>Other<', '>Other reloaded<');
+      await expect.poll(() => textOf(app.page, '#other-box')).toBe('Other reloaded');
+      await app.page.mouse.move(0, 0);
+      await app.page.reload();
+      await app.page.locator('#other-box').waitFor({ timeout: 30_000 });
+      app.after('src/Other.jsx', 'reload_hover_1');
+      app.stop();
+      await expect.poll(() => app.compares.length, { timeout: 20_000 }).toBe(prevCompares + 1);
+      await expect.poll(() => app.summaries.length, { timeout: 10_000 }).toBe(prevSummaries + 1);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.counts.askedFor).toBeGreaterThan(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+    });
+
+    it('5a. still reports 2 side effects when Other.css leaks a background onto .card while Card 2 is hovered', async () => {
+      const cardCss = [
+        '.card { padding: 12px; background-color: rgb(255, 255, 255); margin-bottom: 8px; }',
+        '.card:hover { background-color: rgb(219, 234, 254); }',
+        ''
+      ].join('\n');
+      const app = await openFixtureApp({ browser, bundle, cleanups, files: makeHoverCardFiles(cardCss) });
+      await runAgentTurn(app, [{
+        file: 'src/Other.css',
+        apply: async () => {
+          await app.page.hover('#card-2');
+          await expect.poll(() => styleOf(app.page, '#card-2', 'background-color')).toBe('rgb(219, 234, 254)');
+          app.save(
+            'src/Other.css',
+            '.other-box {\n  padding: 8px;\n}',
+            '.other-box {\n  padding: 8px;\n}\n.card {\n  background-color: rgb(254, 243, 199);\n}'
+          );
+          await expect.poll(() => styleOf(app.page, '#card-1', 'background-color')).toBe('rgb(254, 243, 199)');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(2);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+    });
+
+    it('5b. still reports 2 not checked for nested "#root { & .card { opacity: 0.5 } }" in Other.css with pointer on Card 2', async () => {
+      const cardCss = '.card { padding: 12px; background-color: rgb(255, 255, 255); margin-bottom: 8px; }\n';
+      const app = await openFixtureApp({ browser, bundle, cleanups, files: makeHoverCardFiles(cardCss) });
+      await runAgentTurn(app, [{
+        file: 'src/Other.css',
+        apply: async () => {
+          await app.page.hover('#card-2');
+          app.save(
+            'src/Other.css',
+            '.other-box {\n  padding: 8px;\n}',
+            '.other-box {\n  padding: 8px;\n}\n#root { & .card { opacity: 0.5; } }'
+          );
+          await expect.poll(() => styleOf(app.page, '#card-1', 'opacity')).toBe('0.5');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(2);
+      expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+    });
+
+    it('5c. still reports 2 not checked for nested "#root { & .card { background-color } }" when Card 2 is hovered in both snapshots', async () => {
+      const cardCss = [
+        '.card { padding: 12px; background-color: rgb(255, 255, 255); margin-bottom: 8px; }',
+        '.card:hover { background-color: rgb(219, 234, 254); }',
+        ''
+      ].join('\n');
+      const app = await openFixtureApp({ browser, bundle, cleanups, files: makeHoverCardFiles(cardCss) });
+      await refreshQuietBaselineWithHover(app);
+      await expect.poll(() => styleOf(app.page, '#card-2', 'background-color')).toBe('rgb(219, 234, 254)');
+
+      await runAgentTurn(app, [{
+        file: 'src/Other.css',
+        apply: async () => {
+          app.save(
+            'src/Other.css',
+            '.other-box {\n  padding: 8px;\n}',
+            '.other-box {\n  padding: 8px;\n}\n#root { & .card { background-color: rgb(254, 243, 199); } }'
+          );
+          await expect.poll(() => styleOf(app.page, '#card-1', 'background-color')).toBe('rgb(254, 243, 199)');
+          await expect.poll(() => styleOf(app.page, '#card-2', 'background-color')).toBe('rgb(254, 243, 199)');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(2);
+      expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
     });
   });
 });

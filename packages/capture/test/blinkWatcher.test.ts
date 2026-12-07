@@ -57,7 +57,8 @@ function makeElementState(overrides: Partial<BlinkElementState> = {}): BlinkElem
     ownText: overrides.ownText ?? 'Save',
     textFingerprint: overrides.textFingerprint ?? 'Save',
     matchedRules: overrides.matchedRules ?? [{ sheetFile: 'src/PrimaryButton.css', ruleText: '.btn { color: white; }' }],
-    animatedQuiet: overrides.animatedQuiet ?? false
+    animatedQuiet: overrides.animatedQuiet ?? false,
+    ...(overrides.interactionProps ? { interactionProps: overrides.interactionProps } : {})
   };
 }
 
@@ -367,7 +368,11 @@ describe('blinkWatcher pure helpers', () => {
 
   describe('sessionStorage packing, 512 KB limit, and reload fallback', () => {
     it('packs rule lists once per sheet and round-trips baseline cleanly', () => {
-      const el1 = makeElementState({ structuralKey: 'k1', domOrder: 0 });
+      const el1 = makeElementState({
+        structuralKey: 'k1',
+        domOrder: 0,
+        interactionProps: ['background-color', 'color', 'rect']
+      });
       const el2 = makeElementState({ structuralKey: 'k2', name: 'Secondary', domOrder: 1 });
       const baseline: BlinkStoredBaseline = {
         version: 1,
@@ -384,6 +389,9 @@ describe('blinkWatcher pure helpers', () => {
       const packed = packRollingBaseline(baseline);
       expect(packed.withinLimit).toBe(true);
       expect(packed.bytes).toBeLessThan(BLINK_STORAGE_MAX_BYTES);
+      const rawPacked = JSON.parse(packed.json) as { elements: unknown[][] };
+      expect(rawPacked.elements[0]).toHaveLength(25);
+      expect(rawPacked.elements[1]).toHaveLength(24);
 
       const unpacked = unpackRollingBaseline(packed.json, '/dashboard');
       expect(unpacked).not.toBeNull();
@@ -395,6 +403,8 @@ describe('blinkWatcher pure helpers', () => {
         expect(unpacked.sheetRules).toEqual(baseline.sheetRules);
         expect(unpacked.elements).toHaveLength(2);
         expect(unpacked.elements[0]!.declared.width?.rule?.ruleText).toBe('.btn { width: 120px; }');
+        expect(unpacked.elements[0]!.interactionProps).toEqual(['background-color', 'color', 'rect']);
+        expect(unpacked.elements[1]!.interactionProps).toBeUndefined();
         expect(unpacked.peekExtra?.k1).toEqual({ width: '120px', 'border-radius': '6px' });
       }
 

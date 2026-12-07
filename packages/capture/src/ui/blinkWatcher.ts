@@ -53,6 +53,14 @@ import {
   type CascadeMatch,
   type CascadeState
 } from '../cascade.js';
+import {
+  hasRules,
+  isMediaRule,
+  isShadowRoot,
+  isStyleRule,
+  isSupportsRule,
+  mediaMatches
+} from '../realm.js';
 import { LUCI_UI_ATTRIBUTE, querySelectorDeep } from '../dom.js';
 import { LUCI_FRAME_NAME } from '../responsive.js';
 import { readBlinkTurn, type BlinkTurn } from './blinkEditGroup.js';
@@ -918,6 +926,7 @@ export function packRollingBaseline(
     for (const [k, v] of Object.entries(el.attributes)) attrs[k] = sIdx(v);
     const peekMap = baseline.peekExtra?.[el.structuralKey];
     const peekId = peekMap ? internStyleObj(peekPool, peekPoolMap, peekMap) : -1;
+    const packedInteraction = el.interactionProps?.length ? el.interactionProps.map(sIdx) : undefined;
 
     return [
       el.structuralKey,
@@ -943,7 +952,8 @@ export function packRollingBaseline(
       el.textFingerprint ?? '',
       (el.matchedRules ?? []).map(r => [sIdx(r.sheetFile), sIdx(r.ruleText)]),
       el.animatedQuiet ? 1 : 0,
-      peekId
+      peekId,
+      ...(packedInteraction ? [packedInteraction] : [])
     ];
   });
 
@@ -1050,7 +1060,7 @@ export function unpackRollingBaseline(
         [number, number, number, number], string, number, number,
         number,
         number, number[], Record<string, number>, string, number, string, string,
-        [number, number][], number, number
+        [number, number][], number, number, number[]?
       ];
       const declIdx = t[13];
       const declared = declIdx >= 0 && declIdx < unpackedDeclPool.length
@@ -1071,6 +1081,7 @@ export function unpackRollingBaseline(
         sheetFile: strAt(sf),
         ruleText: strAt(rt)
       }));
+      const interactionProps = (t[24] ?? []).map(strAt).filter(Boolean);
 
       return {
         structuralKey: t[0],
@@ -1095,7 +1106,8 @@ export function unpackRollingBaseline(
         ownText: t[19],
         ...(t[20] ? { textFingerprint: t[20] } : {}),
         ...(matchedRules.length ? { matchedRules } : {}),
-        ...(t[22] === 1 ? { animatedQuiet: true } : {})
+        ...(t[22] === 1 ? { animatedQuiet: true } : {}),
+        ...(interactionProps.length ? { interactionProps } : {})
       };
     });
 
@@ -1431,6 +1443,416 @@ function hasQuietElementChange(before: BlinkElementState, after: BlinkElementSta
     || compareStyleMaps(before.styles, after.styles).length > 0
     || Object.keys(before.declared).length !== Object.keys(after.declared).length
     || Object.keys(before.declared).some(k => before.declared[k]?.value !== after.declared[k]?.value);
+}
+
+const INTERACTION_PSEUDO_RE = /(?:^|[^:]):(?:hover|focus|focus-visible|focus-within|active)(?![\w-])/;
+
+const isNestedDeclarationsRule = (
+  rule: CSSRule
+): rule is CSSRule & { readonly style: CSSStyleDeclaration } =>
+  rule.constructor?.name === 'CSSNestedDeclarations';
+
+const isKeyframesRule = (rule: CSSRule): boolean =>
+  rule.constructor?.name === 'CSSKeyframesRule';
+
+const RECT_AFFECTING_PROPS = new Set([
+  'transform',
+  'translate',
+  'scale',
+  'rotate',
+  'zoom',
+  'width',
+  'height',
+  'min-width',
+  'max-width',
+  'min-height',
+  'max-height',
+  'inline-size',
+  'block-size',
+  'min-inline-size',
+  'max-inline-size',
+  'min-block-size',
+  'max-block-size',
+  'box-sizing',
+  'aspect-ratio',
+  'margin',
+  'margin-top',
+  'margin-right',
+  'margin-bottom',
+  'margin-left',
+  'margin-block',
+  'margin-inline',
+  'margin-block-start',
+  'margin-block-end',
+  'margin-inline-start',
+  'margin-inline-end',
+  'padding',
+  'padding-top',
+  'padding-right',
+  'padding-bottom',
+  'padding-left',
+  'padding-block',
+  'padding-inline',
+  'padding-block-start',
+  'padding-block-end',
+  'padding-inline-start',
+  'padding-inline-end',
+  'gap',
+  'row-gap',
+  'column-gap',
+  'border',
+  'border-width',
+  'border-top-width',
+  'border-right-width',
+  'border-bottom-width',
+  'border-left-width',
+  'border-block-width',
+  'border-inline-width',
+  'border-block-start-width',
+  'border-block-end-width',
+  'border-inline-start-width',
+  'border-inline-end-width',
+  'border-style',
+  'border-top-style',
+  'border-right-style',
+  'border-bottom-style',
+  'border-left-style',
+  'border-block-style',
+  'border-inline-style',
+  'border-block-start-style',
+  'border-block-end-style',
+  'border-inline-start-style',
+  'border-inline-end-style',
+  'font',
+  'font-family',
+  'font-size',
+  'font-weight',
+  'font-style',
+  'font-stretch',
+  'line-height',
+  'letter-spacing',
+  'word-spacing',
+  'text-transform',
+  'white-space',
+  'position',
+  'top',
+  'right',
+  'bottom',
+  'left',
+  'inset',
+  'inset-block',
+  'inset-inline',
+  'inset-block-start',
+  'inset-block-end',
+  'inset-inline-start',
+  'inset-inline-end',
+  'display',
+  'flex',
+  'flex-grow',
+  'flex-shrink',
+  'flex-basis',
+  'flex-direction',
+  'flex-wrap',
+  'grid',
+  'grid-template',
+  'grid-template-columns',
+  'grid-template-rows',
+  'grid-template-areas',
+  'grid-auto-flow',
+  'grid-auto-rows',
+  'grid-auto-columns',
+  'grid-column',
+  'grid-row',
+  'align-items',
+  'align-self',
+  'align-content',
+  'justify-items',
+  'justify-self',
+  'justify-content',
+  'place-items',
+  'place-self',
+  'place-content',
+  'order',
+  'float',
+  'clear',
+  'vertical-align',
+  'overflow',
+  'overflow-x',
+  'overflow-y',
+  'writing-mode',
+  'direction',
+  'content'
+]);
+
+const INTERACTION_PROP_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  color: ['border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color'],
+  'font-size': ['line-height'],
+  gap: ['row-gap', 'column-gap'],
+  'row-gap': ['gap'],
+  'column-gap': ['gap'],
+  padding: ['padding-top', 'padding-right', 'padding-bottom', 'padding-left'],
+  'padding-block-start': ['padding-top'],
+  'padding-block-end': ['padding-bottom'],
+  'padding-inline-start': ['padding-left'],
+  'padding-inline-end': ['padding-right'],
+  margin: ['margin-top', 'margin-right', 'margin-bottom', 'margin-left'],
+  'margin-block-start': ['margin-top'],
+  'margin-block-end': ['margin-bottom'],
+  'margin-inline-start': ['margin-left'],
+  'margin-inline-end': ['margin-right'],
+  inset: ['top', 'right', 'bottom', 'left'],
+  'inset-block-start': ['top'],
+  'inset-block-end': ['bottom'],
+  'inset-inline-start': ['left'],
+  'inset-inline-end': ['right'],
+  background: ['background-color', 'background-image'],
+  border: [
+    'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width',
+    'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style',
+    'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color'
+  ],
+  'border-color': ['border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color'],
+  'border-width': ['border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width'],
+  'border-style': ['border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style'],
+  'border-radius': [
+    'border-top-left-radius', 'border-top-right-radius',
+    'border-bottom-right-radius', 'border-bottom-left-radius'
+  ],
+  'border-block-start-color': ['border-top-color'],
+  'border-block-end-color': ['border-bottom-color'],
+  'border-inline-start-color': ['border-left-color'],
+  'border-inline-end-color': ['border-right-color'],
+  'border-block-start-width': ['border-top-width'],
+  'border-block-end-width': ['border-bottom-width'],
+  'border-inline-start-width': ['border-left-width'],
+  'border-inline-end-width': ['border-right-width'],
+  'border-block-start-style': ['border-top-style'],
+  'border-block-end-style': ['border-bottom-style'],
+  'border-inline-start-style': ['border-left-style'],
+  'border-inline-end-style': ['border-right-style'],
+  'inline-size': ['width'],
+  'block-size': ['height'],
+  'min-inline-size': ['min-width'],
+  'max-inline-size': ['max-width'],
+  'min-block-size': ['min-height'],
+  'max-block-size': ['max-height']
+};
+
+const INHERITED_INTERACTION_PROPS = new Set([
+  'color',
+  'border-top-color',
+  'border-right-color',
+  'border-bottom-color',
+  'border-left-color',
+  'line-height',
+  'letter-spacing',
+  'text-align',
+  'text-transform',
+  'visibility',
+  'rect'
+]);
+
+const isInheritedInteractionProp = (prop: string): boolean =>
+  INHERITED_INTERACTION_PROPS.has(prop) || prop === 'font' || prop.startsWith('font-');
+
+function splitTopLevelSelectors(selectorText: string): string[] {
+  const parts: string[] = [];
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let quote: string | null = null;
+  let start = 0;
+  for (let i = 0; i < selectorText.length; i++) {
+    const ch = selectorText[i]!;
+    if (quote) {
+      if (ch === quote && selectorText[i - 1] !== '\\') quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === '(') parenDepth += 1;
+    else if (ch === ')') parenDepth = Math.max(0, parenDepth - 1);
+    else if (ch === '[') bracketDepth += 1;
+    else if (ch === ']') bracketDepth = Math.max(0, bracketDepth - 1);
+    else if (ch === ',' && parenDepth === 0 && bracketDepth === 0) {
+      const part = selectorText.slice(start, i).trim();
+      if (part) parts.push(part);
+      start = i + 1;
+    }
+  }
+  const tail = selectorText.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
+function expandNestedSelectors(parentSelector: string | null, childSelectorText: string): string[] {
+  const childParts = splitTopLevelSelectors(childSelectorText);
+  if (!parentSelector) return childParts;
+  const parentWrapped = `:is(${parentSelector})`;
+  return childParts.map(part => {
+    if (!part) return parentSelector;
+    if (part.includes('&')) return part.replace(/&/g, parentWrapped);
+    return `${parentWrapped} ${part}`;
+  });
+}
+
+function extractInteractionRuleProps(style: CSSStyleDeclaration): string[] {
+  const out = new Set<string>();
+  let needsRect = false;
+  for (let i = 0; i < style.length; i++) {
+    const prop = style[i]!;
+    if (!prop) continue;
+    out.add(prop);
+    if (RECT_AFFECTING_PROPS.has(prop)) needsRect = true;
+    const aliases = INTERACTION_PROP_ALIASES[prop];
+    if (aliases) {
+      for (const alias of aliases) {
+        out.add(alias);
+        if (RECT_AFFECTING_PROPS.has(alias)) needsRect = true;
+      }
+    }
+  }
+  if (needsRect) out.add('rect');
+  return [...out];
+}
+
+function matchInteractionSelectorInTree(root: Document | ShadowRoot, sel: string): Element[] {
+  const host = isShadowRoot(root) ? root.host : null;
+  if (host && /^:host\b/.test(sel)) {
+    const m = /^:host(?:\(([^)]*)\))?((?::[\w-]+(?:\([^)]*\))?)*)(?:\s*(.*))?$/.exec(sel);
+    if (m) {
+      const inner = (m[1] ?? '').trim();
+      const pseudo = (m[2] ?? '').trim();
+      const rest = (m[3] ?? '').trim();
+      const hostSel = inner && pseudo ? `:is(${inner})${pseudo}` : (inner || pseudo);
+      try {
+        if (hostSel && !host.matches(hostSel)) return [];
+      } catch {
+        return [];
+      }
+      if (!rest) return [host];
+      try {
+        return Array.from(root.querySelectorAll(rest));
+      } catch {
+        return [];
+      }
+    }
+  }
+  try {
+    return Array.from(root.querySelectorAll(sel));
+  } catch {
+    return [];
+  }
+}
+
+function recordInteractionElements(
+  root: Document | ShadowRoot,
+  selectors: readonly string[],
+  props: readonly string[],
+  out: Map<Element, Set<string>>
+): void {
+  for (const sel of selectors) {
+    for (const el of matchInteractionSelectorInTree(root, sel)) {
+      let set = out.get(el);
+      if (!set) {
+        set = new Set<string>();
+        out.set(el, set);
+      }
+      for (const p of props) set.add(p);
+    }
+  }
+}
+
+function hasSameDeclaredValue(
+  prop: string,
+  bDecl: BlinkDeclaredProperty | undefined,
+  aDecl: BlinkDeclaredProperty | undefined
+): boolean {
+  if (bDecl?.unreadable || aDecl?.unreadable) return false;
+  if (!bDecl && !aDecl) return true;
+  if (!bDecl || !aDecl) return false;
+  if (bDecl.value === aDecl.value) return true;
+  return compareStyleMaps({ [prop]: bDecl.value }, { [prop]: aDecl.value }).length === 0;
+}
+
+/**
+ * Return a copy of `afterEls` (and `afterPeekExtra`) with interaction-only `:hover`/`:focus`/`:active`
+ * changes replaced by their `before` computed values and rects when the resting declaration is identical.
+ */
+function maskInteractionChanges(
+  beforeEls: readonly BlinkElementState[],
+  afterEls: readonly BlinkElementState[],
+  beforePeekExtra?: Readonly<Record<string, Record<string, string>>>,
+  afterPeekExtra?: Readonly<Record<string, Record<string, string>>>
+): {
+  afterEls: BlinkElementState[];
+  afterPeekExtra?: Record<string, Record<string, string>>;
+} {
+  const matchRes = matchBaselineElements(beforeEls, afterEls);
+  const replacementByAfter = new Map<BlinkElementState, BlinkElementState>();
+  const copiedPeekExtra: Record<string, Record<string, string>> | undefined = afterPeekExtra
+    ? { ...afterPeekExtra }
+    : undefined;
+
+  for (const { before: b, after: a } of matchRes.matched) {
+    const bList = b.interactionProps;
+    const aList = a.interactionProps;
+    if ((!bList || bList.length === 0) && (!aList || aList.length === 0)) continue;
+
+    const bSet = new Set(bList ?? []);
+    const aSet = new Set(aList ?? []);
+    const xorProps: string[] = [];
+    for (const p of aSet) {
+      if (!bSet.has(p)) xorProps.push(p);
+    }
+    for (const p of bSet) {
+      if (!aSet.has(p)) xorProps.push(p);
+    }
+    if (xorProps.length === 0) continue;
+
+    let nextStyles: Record<string, string> | null = null;
+    let nextRect: BlinkElementState['rect'] | null = null;
+    let nextExtra: Record<string, string> | null = null;
+
+    for (const prop of xorProps) {
+      if (prop === 'rect') {
+        nextRect = { ...b.rect };
+        continue;
+      }
+      if (!hasSameDeclaredValue(prop, b.declared[prop], a.declared[prop])) continue;
+
+      if (prop in a.styles || prop in b.styles) {
+        nextStyles ??= { ...a.styles };
+        if (b.styles[prop] !== undefined) nextStyles[prop] = b.styles[prop]!;
+        else delete nextStyles[prop];
+      }
+
+      const bExtraMap = beforePeekExtra?.[b.structuralKey];
+      const aExtraMap = afterPeekExtra?.[a.structuralKey];
+      if ((bExtraMap && prop in bExtraMap) || (aExtraMap && prop in aExtraMap)) {
+        nextExtra ??= { ...(aExtraMap ?? {}) };
+        if (bExtraMap && bExtraMap[prop] !== undefined) nextExtra[prop] = bExtraMap[prop]!;
+        else delete nextExtra[prop];
+      }
+    }
+
+    if (nextStyles || nextRect) {
+      replacementByAfter.set(a, {
+        ...a,
+        ...(nextStyles ? { styles: nextStyles } : {}),
+        ...(nextRect ? { rect: nextRect } : {})
+      });
+    }
+    if (nextExtra && copiedPeekExtra) {
+      copiedPeekExtra[a.structuralKey] = nextExtra;
+    }
+  }
+
+  return {
+    afterEls: afterEls.map(el => replacementByAfter.get(el) ?? el),
+    ...(copiedPeekExtra ? { afterPeekExtra: copiedPeekExtra } : {})
+  };
 }
 
 /** Start the Blink rolling baseline watcher (v0.9, Milestone 1). */
@@ -2013,10 +2435,92 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         normalizedSheetRules[norm] = existing;
       }
 
+      // Collect currently matching :hover/:focus/:focus-visible/:focus-within/:active rules
+      const interactionPropsByEl = new Map<Element, Set<string>>();
+      const collectInteractionPropsForTree = async (root: Document | ShadowRoot) => {
+        const sheets: CSSStyleSheet[] = [
+          ...Array.from(root.styleSheets ?? []),
+          ...((root as Document & { adoptedStyleSheets?: CSSStyleSheet[] }).adoptedStyleSheets ?? [])
+        ];
+        const walkRuleList = async (
+          rules: CSSRuleList,
+          parentSelector: string | null,
+          parentParts: readonly string[] | null
+        ) => {
+          for (const rule of Array.from(rules)) {
+            await yieldChunk(chunkRef);
+            if (isStyleRule(rule)) {
+              const fullParts = expandNestedSelectors(parentSelector, rule.selectorText ?? '');
+              if (rule.style && rule.style.length > 0) {
+                const matchingParts = fullParts.filter(p => INTERACTION_PSEUDO_RE.test(p));
+                if (matchingParts.length > 0) {
+                  const props = extractInteractionRuleProps(rule.style);
+                  if (props.length > 0) {
+                    recordInteractionElements(root, matchingParts, props, interactionPropsByEl);
+                  }
+                }
+              }
+              if (hasRules(rule)) {
+                await walkRuleList(rule.cssRules, fullParts.join(', '), fullParts);
+              }
+            } else if (isNestedDeclarationsRule(rule)) {
+              if (parentParts && rule.style && rule.style.length > 0) {
+                const matchingParts = parentParts.filter(p => INTERACTION_PSEUDO_RE.test(p));
+                if (matchingParts.length > 0) {
+                  const props = extractInteractionRuleProps(rule.style);
+                  if (props.length > 0) {
+                    recordInteractionElements(root, matchingParts, props, interactionPropsByEl);
+                  }
+                }
+              }
+            } else if (isMediaRule(rule)) {
+              let matches = false;
+              try {
+                matches = mediaMatches(win, rule.conditionText);
+              } catch {
+                matches = false;
+              }
+              if (matches) {
+                await walkRuleList(rule.cssRules, parentSelector, parentParts);
+              }
+            } else if (isSupportsRule(rule)) {
+              let supported = true;
+              if (typeof CSS !== 'undefined' && typeof CSS.supports === 'function') {
+                try {
+                  supported = CSS.supports(rule.conditionText);
+                } catch {
+                  supported = false;
+                }
+              }
+              if (supported) {
+                await walkRuleList(rule.cssRules, parentSelector, parentParts);
+              }
+            } else if (hasRules(rule) && !isKeyframesRule(rule)) {
+              await walkRuleList(rule.cssRules, parentSelector, parentParts);
+            }
+          }
+        };
+        for (const sheet of sheets) {
+          if (sheet.disabled) continue;
+          let cssRules: CSSRuleList;
+          try {
+            cssRules = sheet.cssRules;
+          } catch {
+            continue;
+          }
+          await walkRuleList(cssRules, null, null);
+        }
+      };
+      await collectInteractionPropsForTree(doc);
+      for (const sr of shadowRoots) {
+        await collectInteractionPropsForTree(sr);
+      }
+
       // Pass 5: Build BlinkElementState ONLY for selected/locked keys
       const keyByElement = new Map<Element, string>();
       const lockedKeyByEl = new WeakMap<Element, string>();
       const elByKey = new Map<string, Element>();
+      const interactionPropsByKey = new Map<string, readonly string[]>();
       const shadowHostDetails = new Map<Element, BlinkFrameworkDetails>();
       const siblingCounts = new Map<string, number>();
       const cheapSelectorFor = createCheapSelectorBuilder(doc);
@@ -2186,6 +2690,16 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           || hasActiveCssAnim;
         const hasRuntimeStyle = runtimeStyleEls.has(el);
 
+        const interactionSet = new Set<string>(interactionPropsByEl.get(el) ?? []);
+        const parentInteraction = parentEl ? interactionPropsByKey.get(parentKey) : undefined;
+        if (parentInteraction) {
+          for (const p of parentInteraction) {
+            if (isInheritedInteractionProp(p)) interactionSet.add(p);
+          }
+        }
+        const interactionProps = interactionSet.size > 0 ? [...interactionSet].sort() : undefined;
+        if (interactionProps) interactionPropsByKey.set(structuralKey, interactionProps);
+
         const st: BlinkElementState = {
           liveId: liveIdFor(el),
           structuralKey,
@@ -2213,7 +2727,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           ownText: readOwnText(el),
           textFingerprint,
           matchedRules,
-          ...(isAnimatedQuiet ? { animatedQuiet: true } : {})
+          ...(isAnimatedQuiet ? { animatedQuiet: true } : {}),
+          ...(interactionProps ? { interactionProps } : {})
         };
         elements.push(st);
         if (Object.keys(peekExtra).length > 0) {
@@ -2682,8 +3197,15 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     const annInput = await buildAnnotationInput(afterSnap.lockedKeyByEl);
     if (isStaleRun()) return state;
 
+    const { afterEls: maskedAfterEls, afterPeekExtra: maskedAfterPeekExtra } = maskInteractionChanges(
+      beforeWithSheets,
+      afterWithSheets,
+      currentBaseline.peekExtra,
+      afterSnap.baseline.peekExtra
+    );
+
     // Only report "Luci didn't get your agent's edit list" when an actual page change occurred
-    const hasPageDiff = pageDiffers(beforeWithSheets, afterWithSheets);
+    const hasPageDiff = pageDiffers(beforeWithSheets, maskedAfterEls);
     const classifyFields = blinkContextToClassifyFields(postCtx);
     await delayMs(0);
     if (isStaleRun()) return state;
@@ -2694,7 +3216,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       missingAgentEditList: Boolean(classifyFields.missingAgentEditList && hasPageDiff),
       ...annInput,
       before: beforeWithSheets,
-      after: afterWithSheets,
+      after: maskedAfterEls,
       stylesheetRules: {
         before: currentBaseline.sheetRules,
         after: afterSnap.baseline.sheetRules
@@ -2724,9 +3246,9 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       : buildPeekStylesMap(
           result,
           beforeWithSheets,
-          afterWithSheets,
+          maskedAfterEls,
           currentBaseline.peekExtra,
-          afterSnap.baseline.peekExtra
+          maskedAfterPeekExtra
         );
 
     // Advance the rolling baseline to the settled post-edit state

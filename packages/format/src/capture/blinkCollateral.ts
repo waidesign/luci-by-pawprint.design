@@ -277,6 +277,7 @@ export interface BlinkElementState {
   textFingerprint?: string;
   matchedRules?: readonly BlinkRuleMatch[];
   animatedQuiet?: boolean;
+  interactionProps?: readonly string[];
 }
 
 export interface MatchedElementPair<T extends Pick<BlinkElementState, 'liveId' | 'structuralKey' | 'textFingerprint' | 'sourceLine'>> {
