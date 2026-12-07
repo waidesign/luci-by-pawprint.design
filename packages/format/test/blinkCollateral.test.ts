@@ -4,6 +4,7 @@ import {
   buildElementIdentityKey,
   buildStructuralKey,
   classifyBlinkCollateral,
+  compareStyleMaps,
   formatUrgentPill,
   formatUrgentPillText,
   isIgnoredStateAttribute,
@@ -1847,5 +1848,48 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
       expect.objectContaining({ selector: '#flex-sibling', reason: 'Resized because Button changed.' }),
       expect.objectContaining({ selector: '#flow-row', reason: 'Moved because Flexible column changed (20px down).' })
     ]);
+  });
+
+  it('returns early in compareStyleMaps when maps are equal and handles ancestor/flow lookups in classifyBlinkCollateral', () => {
+    const mapA = { color: 'rgb(17, 17, 17)', 'background-color': 'rgb(255, 255, 255)' };
+    const mapB = { ...mapA };
+    expect(compareStyleMaps(mapA, mapA)).toEqual([]);
+    expect(compareStyleMaps(mapA, mapB)).toEqual([]);
+
+    const root = el({
+      name: 'App',
+      selector: '#app',
+      structuralKey: 'k-app',
+      sourceFile: 'src/App.tsx',
+      ownerFiles: ['src/App.tsx'],
+      domOrder: 0,
+      rect: { left: 0, top: 0, width: 800, height: 600 },
+      styles: mapA
+    });
+    const rows = Array.from({ length: 200 }, (_, i) => el({
+      name: `Row ${i}`,
+      selector: `#row-${i}`,
+      parentKey: 'k-app',
+      structuralKey: `k-row-${i}`,
+      sourceFile: 'src/Row.tsx',
+      ownerFiles: ['src/Row.tsx'],
+      domOrder: i + 1,
+      rect: { left: 0, top: 20 + i * 30, width: 800, height: 24 },
+      styles: mapA
+    }));
+    const afterRows = rows.map((r, i) => ({
+      ...r,
+      rect: { left: 0, top: 40 + i * 30, width: 800, height: 24 }
+    }));
+
+    const res = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/App.tsx'],
+      before: [root, ...rows],
+      after: [{ ...root, rect: { left: 0, top: 0, width: 800, height: 620 } }, ...afterRows]
+    });
+    expect(res.status).toBe('clean');
+    expect(res.movedAlong).toHaveLength(200);
   });
 });

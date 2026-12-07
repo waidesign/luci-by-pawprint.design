@@ -2600,6 +2600,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       state.classification?.summaryLine === BLINK_TEXT.guardError
       || !pageDiffers(currentBaseline.elements, after.baseline.elements)
     ) return state;
+    await delayMs(0);
+    if (isStaleRun()) return state;
     const result = classifyBlinkCollateral({
       supportedDevServer: true,
       guardError: true,
@@ -2676,6 +2678,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     // Only report "Luci didn't get your agent's edit list" when an actual page change occurred
     const hasPageDiff = pageDiffers(beforeWithSheets, afterWithSheets);
     const classifyFields = blinkContextToClassifyFields(postCtx);
+    await delayMs(0);
+    if (isStaleRun()) return state;
 
     const result = classifyBlinkCollateral({
       supportedDevServer: true,
@@ -2726,6 +2730,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       const later = records.find(r => (r.phase === 'pre' || r.phase === 'post') && r.serverAt > turn.through);
       if (later) at = Math.min(at, later.serverAt + BLINK_GUARD_MARGIN_MS);
     }
+    await delayMs(0);
+    if (isStaleRun()) return state;
     serverBaselineAt = at;
     currentBaseline = { ...afterSnap.baseline, serverBaselineAt: at };
     resetTurnState();
@@ -2831,6 +2837,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
 
         const snap = await captureSnapshot();
         if (isStaleRun()) return state;
+        await delayMs(0);
+        if (isStaleRun()) return state;
 
         currentBaseline = { ...snap.baseline, serverBaselineAt };
         resetTurnState();
@@ -2910,6 +2918,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         if ((unpacked && 'lost' in unpacked && unpacked.lost) || (storageError && isReload)) {
           const snap = await captureSnapshot();
           if (isStaleRun()) return state;
+          await delayMs(0);
+          if (isStaleRun()) return state;
           clearSavedResult();
           logReset(
             storageError
@@ -2921,6 +2931,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           const bytes = saveBaselineToStorage(currentBaseline);
           syncCaptureTracking(snap, true);
           await resolveNotesForBaseline(snap.lockedKeyByEl, true);
+          if (isStaleRun()) return state;
+          await delayMs(0);
           if (isStaleRun()) return state;
 
           const result = classifyBlinkCollateral({
@@ -2969,6 +2981,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           // Fresh baseline settle
           const snap = await captureSnapshot();
           if (isStaleRun()) return state;
+          await delayMs(0);
+          if (isStaleRun()) return state;
           clearSavedResult();
           logReset(
             !storedRaw
@@ -2980,6 +2994,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           const bytes = saveBaselineToStorage(currentBaseline);
           syncCaptureTracking(snap, true);
           await resolveNotesForBaseline(snap.lockedKeyByEl, true);
+          if (isStaleRun()) return state;
+          await delayMs(0);
           if (isStaleRun()) return state;
 
           const result = classifyBlinkCollateral({
@@ -3059,6 +3075,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           currentBaseline = null;
           return emitUnsupportedState(false);
         }
+        await delayMs(0);
+        if (isStaleRun()) return state;
         currentBaseline = { ...snap.baseline, serverBaselineAt: serverBaselineAt ?? nowClock() };
         resetTurnState();
         const bytes = saveBaselineToStorage(currentBaseline);
@@ -3129,6 +3147,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       countQuietChanges(currentBaseline.elements, quietSnap.baseline.elements);
       markQuietStreaks(quietSnap.baseline.elements);
 
+      await delayMs(0);
+      if (isStaleRun()) return state;
       serverBaselineAt = baselineTimeFrom(check.serverNow ?? 0);
       currentBaseline = { ...quietSnap.baseline, serverBaselineAt };
       resetTurnState();
@@ -3475,6 +3495,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       unsupportedEditSeen = false;
 
       const snap = await captureSnapshot();
+      if (stopped || myResetSeq !== resetSeq) return state;
+      await delayMs(0);
       if (stopped || myResetSeq !== resetSeq) return state;
 
       currentBaseline = { ...snap.baseline, serverBaselineAt };

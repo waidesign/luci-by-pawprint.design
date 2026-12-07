@@ -610,7 +610,10 @@ function normalizeElementPaths(el: BlinkElementState): {
 function buildAncestorLookup(elements: readonly BlinkElementState[]): (el: BlinkElementState) => BlinkElementState[] {
   const byKey = new Map<string, BlinkElementState>();
   for (const el of elements) byKey.set(el.structuralKey, el);
+  const cache = new WeakMap<BlinkElementState, BlinkElementState[]>();
   return (el: BlinkElementState): BlinkElementState[] => {
+    const cached = cache.get(el);
+    if (cached) return cached;
     const out: BlinkElementState[] = [];
     const seen = new Set<string>([el.structuralKey]);
     let curKey = el.parentKey;
@@ -621,6 +624,7 @@ function buildAncestorLookup(elements: readonly BlinkElementState[]): (el: Blink
       out.push(parent);
       curKey = parent.parentKey;
     }
+    cache.set(el, out);
     return out;
   };
 }
@@ -1184,7 +1188,32 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
 
   // 4. Classify remaining changed elements: descendant of Side effect -> Moved along -> external/unattributed not checked
   const movedAlong: BlinkMovedAlongItem[] = [];
-  const movedPairByKey = new Map<string, AnalyzedPair>();
+  const causePairByKey = new Map<string, AnalyzedPair>();
+  const causeByAncestorKey = new Map<string, AnalyzedPair>();
+  const flexCauseByContainer = new Map<string, AnalyzedPair[]>();
+  const flowCandidates: AnalyzedPair[] = [];
+  const registerCause = (cand: AnalyzedPair) => {
+    const key = cand.after.structuralKey;
+    if (!causePairByKey.has(key)) causePairByKey.set(key, cand);
+    for (const anc of afterAncestors(cand.after)) {
+      if (!causeByAncestorKey.has(anc.structuralKey)) {
+        causeByAncestorKey.set(anc.structuralKey, cand);
+      }
+    }
+    if (cand.after.containerId && cand.after.inFlexOrGrid) {
+      const list = flexCauseByContainer.get(cand.after.containerId);
+      if (!list) {
+        flexCauseByContainer.set(cand.after.containerId, [cand]);
+      } else if (list.length < 2 && list[0]!.after.structuralKey !== key) {
+        list.push(cand);
+      }
+    }
+    if (cand.resized || cand.moved || cand.markup.ownTextChange !== null || cand.declaredChangedProps.length > 0) {
+      flowCandidates.push(cand);
+    }
+  };
+  for (const cand of askedForPairs) registerCause(cand);
+
   const externalBuckets = new Map<string, BlinkNotCheckedItem[]>();
 
   const hasExternalTouch = (el: BlinkElementState): string | undefined => {
@@ -1202,19 +1231,15 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     item: AnalyzedPair,
     isScriptClassSwitch: boolean
   ): { cause: AnalyzedPair; relation: 'ancestor' | 'child' | 'container' | 'flow' } | null => {
-    const candidates = [...askedForPairs, ...movedPairByKey.values()];
     const ancestors = afterAncestors(item.after);
     for (const anc of ancestors) {
-      const hit = candidates.find(c => c.after.structuralKey === anc.structuralKey);
+      const hit = causePairByKey.get(anc.structuralKey);
       if (hit) return { cause: hit, relation: 'ancestor' };
     }
     // 'child' may explain ONLY size ("Resized because ...")
     if (!item.moved && item.resized && item.declaredChangedProps.length === 0 && item.visualDiffProps.length === 0 && !isScriptClassSwitch) {
-      for (const cand of candidates) {
-        if (afterAncestors(cand.after).some(a => a.structuralKey === item.after.structuralKey)) {
-          return { cause: cand, relation: 'child' };
-        }
-      }
+      const childHit = causeByAncestorKey.get(item.after.structuralKey);
+      if (childHit) return { cause: childHit, relation: 'child' };
     }
     // 'container': flex/grid sibling may explain position shift or size (never "Changed because ..." without move/resize)
     if (
@@ -1223,17 +1248,16 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
       && item.after.inFlexOrGrid
       && (item.visualDiffProps.length === 0 || item.declaredChangedProps.length > 0)
     ) {
-      const sib = candidates.find(
-        c => c.after.containerId === item.after.containerId && c.after.inFlexOrGrid && c.after.structuralKey !== item.after.structuralKey
-      );
+      const list = flexCauseByContainer.get(item.after.containerId);
+      const sib = list?.find(c => c.after.structuralKey !== item.after.structuralKey);
       if (sib) return { cause: sib, relation: 'container' };
     }
     // 'flow' may explain ONLY position shifts ("Moved because ...")
     if (item.moved && !item.resized && item.declaredChangedProps.length === 0 && item.visualDiffProps.length === 0 && !isScriptClassSwitch) {
-      const flowHit = [...candidates]
-        .reverse()
-        .find(c => c.after.domOrder < item.after.domOrder && (c.resized || c.moved || c.markup.ownTextChange !== null || c.declaredChangedProps.length > 0));
-      if (flowHit) return { cause: flowHit, relation: 'flow' };
+      for (let i = flowCandidates.length - 1; i >= 0; i--) {
+        const c = flowCandidates[i]!;
+        if (c.after.domOrder < item.after.domOrder) return { cause: c, relation: 'flow' };
+      }
     }
     return null;
   };
@@ -1322,7 +1346,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
         causeName,
         structuralKey: item.after.structuralKey
       });
-      movedPairByKey.set(item.after.structuralKey, item);
+      registerCause(item);
       continue;
     }
 

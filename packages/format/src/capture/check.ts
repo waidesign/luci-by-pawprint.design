@@ -289,6 +289,21 @@ export function compareStyleMaps(
   afterStyles: Readonly<Record<string, string>>,
   options: CompareStyleMapsOptions = {}
 ): StyleMapDiff[] {
+  if (beforeStyles === afterStyles) return [];
+  const bKeys = Object.keys(beforeStyles);
+  const aKeys = Object.keys(afterStyles);
+  if (bKeys.length === aKeys.length) {
+    let equal = true;
+    for (let i = 0; i < bKeys.length; i++) {
+      const k = bKeys[i]!;
+      if (!Object.prototype.hasOwnProperty.call(afterStyles, k) || beforeStyles[k] !== afterStyles[k]) {
+        equal = false;
+        break;
+      }
+    }
+    if (equal) return [];
+  }
+
   const toList = (map: Readonly<Record<string, string>>): SpecStyle[] =>
     Object.entries(map)
       .filter((entry): entry is [string, string] => typeof entry[1] === 'string')
