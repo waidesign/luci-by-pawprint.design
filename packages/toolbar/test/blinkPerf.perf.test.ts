@@ -206,11 +206,15 @@ describe('Blink 0.9 Milestone 1 performance suite', { timeout: 240_000 }, () => 
     const readStats = async () => {
       const m = await cdp.send('Performance.getMetrics');
       const heap = m.metrics.find(x => x.name === 'JSHeapUsedSize')?.value ?? 0;
-      const entries = await app.page.evaluate(() => performance.getEntries().length);
-      return { heapBytes: heap, perfEntries: entries };
+      const stats = await app.page.evaluate(() => {
+        const all = performance.getEntries();
+        const luciEntries = all.filter(e => e.name.startsWith('luci:blink:')).length;
+        return { perfEntries: all.length, luciEntries };
+      });
+      return { heapBytes: heap, ...stats };
     };
 
-    const samples: Array<{ turn: number; heapBytes: number; perfEntries: number }> = [];
+    const samples: Array<{ turn: number; heapBytes: number; perfEntries: number; luciEntries: number }> = [];
     samples.push({ turn: 0, ...(await readStats()) });
 
     for (let turn = 1; turn <= 50; turn++) {
@@ -230,5 +234,14 @@ describe('Blink 0.9 Milestone 1 performance suite', { timeout: 240_000 }, () => 
 
     console.log('PERF_50_TURNS', JSON.stringify(samples));
     expect(samples).toHaveLength(5);
+    const turn25 = samples[3]!;
+    const turn50 = samples[4]!;
+    // Luci clears its own marks/measures every cycle and performance entries stop growing
+    for (const s of samples) {
+      expect(s.luciEntries).toBe(0);
+    }
+    expect(turn50.perfEntries).toBeLessThanOrEqual(turn25.perfEntries);
+    // Heap stays bounded across 50 turns (no runaway leak)
+    expect(turn50.heapBytes).toBeLessThan(samples[0]!.heapBytes * 3);
   });
 });
