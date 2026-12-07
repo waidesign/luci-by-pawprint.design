@@ -1975,6 +1975,62 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     watcher.stop();
   });
 
+  it('does not mark an ancestor when a noted eligible element is skipped by the cap', async () => {
+    const { doc, body, primaryEl, cardEl, MockElement } = installDomHarness({ viteSupported: true });
+    // Put an eligible child inside primaryEl that falls below the fold and over elementCap = 3
+    const overCapChild = new MockElement('div', { id: 'over-cap-item' }, {}, 'Over cap');
+    overCapChild.ownerDocument = doc;
+    overCapChild.setRect(20, 1200, 120, 30);
+    primaryEl.appendChild(overCapChild);
+
+    const watcher = startBlinkWatcher({
+      doc,
+      elementCap: 2, // captures primary-card and side-card (both in viewport); skips over-cap-item (below fold)
+      skipSettleWait: true,
+      projectDir: 'E:/app',
+      getFrameworkDetails: async (el) => ({
+        components: [el.id || 'Item'],
+        source: { file: el.id === 'over-cap-item' ? 'E:/app/src/OverCap.tsx' : 'E:/app/src/Card.tsx', line: 5 },
+        componentFiles: [el.id === 'over-cap-item' ? 'E:/app/src/OverCap.tsx' : 'E:/app/src/Card.tsx']
+      }),
+      getAnnotations: () => ({
+        annotatedSelectors: ['#over-cap-item'],
+        annotatedName: 'Over cap'
+      }),
+      bridge: {
+        getBlinkContext: async () => ({
+          supported: true,
+          framework: 'react',
+          buildSystem: 'vite',
+          editTracking: { active: true, agents: ['claude'] },
+          serverBaselineAt: 1_000
+        }),
+        getBlinkRecords: async () => ({ serverNow: 1_000, records: [] }),
+        postBlinkContext: async () => ({
+          editedFiles: ['src/OverCap.tsx'],
+          externalEditedFiles: [],
+          sharedFileEdited: null,
+          singleComponentStylesheets: [],
+          noRecords: false,
+          guardError: false,
+          editTrackingActive: true
+        }),
+        postBlinkSummary: async () => ({ ok: true })
+      },
+      onUpdate: () => {}
+    });
+
+    await watcher.run();
+    primaryEl.setComputed('background-color', 'rgb(219, 234, 254)');
+    const after = await watcher.run({ force: true });
+    expect(after.classification?.askedFor).toEqual([]);
+    expect(after.classification?.status).not.toBe('clean');
+    expect(after.classification?.unattributedNotChecked.map(u => u.selector)).toContain('#primary-card');
+    void body;
+    void cardEl;
+    watcher.stop();
+  });
+
   it('uses one cached pass for cheap unique selectors: unique safe #id vs parent > tag:nth-of-type(n) for duplicate ids and id-less siblings', async () => {
     const { doc, body, primaryEl, cardEl, storage, MockElement } = installDomHarness({ viteSupported: true });
     // Two elements with duplicate ids and two elements without ids

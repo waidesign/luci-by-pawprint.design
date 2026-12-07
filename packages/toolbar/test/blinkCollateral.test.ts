@@ -1514,4 +1514,102 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(peekState.bg).toBe('rgb(255, 255, 255)');
     });
   });
+
+  describe('10. Part A follow-up checks', () => {
+    it('1. note on hidden menu item never climbs to <main> across menu close/reopen when Other.css leaks onto Card', async () => {
+      const files: Record<string, string> = {
+        'package.json': JSON.stringify({
+          name: 'hidden-note-app',
+          type: 'module',
+          dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+          devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+        }),
+        'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+        'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Hidden Note</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+        'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.jsx';\ncreateRoot(document.getElementById('root')).render(<App />);\n",
+        'src/Other.css': '.other-box {\n  padding: 10px;\n}\n',
+        'src/Other.jsx': [
+          "import './Other.css';",
+          'export function Other() {',
+          '  return <div id="other-box" className="other-box">Other</div>;',
+          '}',
+          ''
+        ].join('\n'),
+        'src/Card.jsx': [
+          'export function Card() {',
+          '  return <article id="card-1" className="card-box" style={{ padding: "12px" }}>Card body</article>;',
+          '}',
+          ''
+        ].join('\n'),
+        'src/App.jsx': [
+          "import { useState } from 'react';",
+          "import { Other } from './Other.jsx';",
+          "import { Card } from './Card.jsx';",
+          'export default function App() {',
+          '  const [open, setOpen] = useState(true);',
+          '  return (',
+          '    <main id="app-main">',
+          '      <button id="toggle-menu" type="button" onClick={() => setOpen(v => !v)}>Toggle</button>',
+          '      <nav id="menu-nav" style={{ display: open ? "block" : "none" }}>',
+          '        <button id="menu-item" type="button">Menu item</button>',
+          '      </nav>',
+          '      <Other />',
+          '      <Card />',
+          '    </main>',
+          '  );',
+          '}',
+          ''
+        ].join('\n')
+      };
+
+      const app = await openFixtureApp({ browser, bundle, cleanups, files });
+      await app.annotate('#menu-item', 'Fix menu item');
+
+      // Close the menu with display: none and let the quiet baseline refresh
+      await app.page.click('#toggle-menu');
+      await expect.poll(() => styleOf(app.page, '#menu-nav', 'display')).toBe('none');
+      await expect.poll(
+        () => app.page.evaluate(() => sessionStorage.getItem('luci.blink.rollingBaseline')?.includes('#menu-item') ?? true),
+        { timeout: 10_000 }
+      ).toBe(false);
+
+      await runAgentTurn(app, [{
+        file: 'src/Other.css',
+        apply: async () => {
+          app.save(
+            'src/Other.css',
+            '.other-box {\n  padding: 10px;\n}',
+            '.other-box {\n  padding: 10px;\n}\n.card-box {\n  color: rgb(185, 28, 28);\n}'
+          );
+          await expect.poll(() => styleOf(app.page, '#card-1', 'color')).toBe('rgb(185, 28, 28)');
+        }
+      }]);
+
+      const closedSummary = app.summary()!;
+      expect(closedSummary.counts.sideEffects).toBe(1);
+      expect(closedSummary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+      expect(findingsText(closedSummary)).toContain('src/Card.jsx');
+
+      // Open the menu again, let baseline refresh, and leak again onto Card
+      await app.page.click('#toggle-menu');
+      await expect.poll(() => styleOf(app.page, '#menu-nav', 'display')).toBe('block');
+      await expect.poll(
+        () => app.page.evaluate(() => sessionStorage.getItem('luci.blink.rollingBaseline')?.includes('#menu-item') ?? false),
+        { timeout: 10_000 }
+      ).toBe(true);
+
+      await runAgentTurn(app, [{
+        file: 'src/Other.css',
+        apply: async () => {
+          app.save('src/Other.css', 'color: rgb(185, 28, 28);', 'color: rgb(15, 118, 110);');
+          await expect.poll(() => styleOf(app.page, '#card-1', 'color')).toBe('rgb(15, 118, 110)');
+        }
+      }]);
+
+      const reopenedSummary = app.summary()!;
+      expect(reopenedSummary.counts.sideEffects).toBe(1);
+      expect(reopenedSummary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+      expect(findingsText(reopenedSummary)).toContain('src/Card.jsx');
+    });
+  });
 });

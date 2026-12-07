@@ -655,6 +655,13 @@ function createCheapSelectorBuilder(doc: Document): (el: Element) => string {
   return cheapSelectorFor;
 }
 
+function isBlinkSkippedKind(el: Element): boolean {
+  const tag = el.tagName.toLowerCase();
+  if (INLINE_FORMATTING_TAGS.has(tag)) return true;
+  return (el.namespaceURI === 'http://www.w3.org/2000/svg' && tag !== 'svg')
+    || (SVG_INTERNAL_TAGS.has(tag) && Boolean(el.closest('svg')));
+}
+
 /**
  * Determine whether `el` is an eligible element for Blink rolling baselines (plan §3.1 C).
  */
@@ -683,10 +690,7 @@ export function isEligibleBlinkElement(
   if (isAriaHiddenSkeleton(el)) {
     return false;
   }
-  if (INLINE_FORMATTING_TAGS.has(tag)) return false;
-  if ((el.namespaceURI === 'http://www.w3.org/2000/svg' && tag !== 'svg') || (SVG_INTERNAL_TAGS.has(tag) && Boolean(el.closest('svg')))) {
-    return false;
-  }
+  if (isBlinkSkippedKind(el)) return false;
 
   return true;
 }
@@ -1379,10 +1383,19 @@ function safeQueryDeep(doc: Document, selector: string): Element | null {
   }
 }
 
-function climbToCapturedElement(el: Element, isCaptured: (candidate: Element) => boolean): Element | null {
+function climbToCapturedElement(
+  el: Element,
+  doc: Document,
+  isCaptured: (candidate: Element) => boolean
+): Element | null {
+  const win = doc.defaultView ?? window;
   let cur: Element | null = el;
   while (cur) {
     if (isCaptured(cur)) return cur;
+    const rect = cur.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    if (win.getComputedStyle(cur).display === 'none') return null;
+    if (!isBlinkSkippedKind(cur)) return null;
     if (cur.parentElement) {
       cur = cur.parentElement;
     } else {
@@ -2283,14 +2296,10 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       const prev = resolvedNoteEls.get(sel);
       let raw: Element | null = prev && isElementConnected(prev, doc) ? prev : safeQueryDeep(doc, sel);
       if (!raw && prev) raw = safeQueryDeep(doc, sel);
+      if (raw) nextMap.set(sel, raw);
       if (hasLiveBaseline) {
-        const captured = raw ? climbToCapturedElement(raw, c => lockedKeys.has(c)) : null;
-        if (captured) {
-          nextMap.set(sel, captured);
-          ids.push(liveIdFor(captured));
-        }
-      } else if (raw) {
-        nextMap.set(sel, raw);
+        const captured = raw ? climbToCapturedElement(raw, doc, c => lockedKeys.has(c)) : null;
+        if (captured) ids.push(liveIdFor(captured));
       }
     }
     resolvedNoteEls = nextMap;
@@ -2310,16 +2319,10 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     for (const sel of ann.annotatedSelectors) {
       const prev = resolvedNoteEls.get(sel);
       const raw = prev && isElementConnected(prev, doc) ? prev : safeQueryDeep(doc, sel);
+      if (raw) nextMap.set(sel, raw);
       if (hasLiveBaseline) {
-        const captured = raw ? climbToCapturedElement(raw, c => beforeLockedKeyByEl.has(c)) : null;
-        if (captured) {
-          nextMap.set(sel, captured);
-          ids.push(liveIdFor(captured));
-        } else if (raw) {
-          nextMap.set(sel, raw);
-        }
-      } else if (raw) {
-        nextMap.set(sel, raw);
+        const captured = raw ? climbToCapturedElement(raw, doc, c => beforeLockedKeyByEl.has(c)) : null;
+        if (captured) ids.push(liveIdFor(captured));
       }
     }
     resolvedNoteEls = nextMap;
@@ -2343,7 +2346,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           // Reload fallback: resolve saved selector on the live DOM
           target = safeQueryDeep(doc, sel);
         }
-        const captured = target ? climbToCapturedElement(target, c => afterLockedKeys.has(c)) : null;
+        const captured = target ? climbToCapturedElement(target, doc, c => afterLockedKeys.has(c)) : null;
         if (captured) {
           annotatedAfterIds.push(liveIdFor(captured));
         }
