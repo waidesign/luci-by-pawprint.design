@@ -52,7 +52,7 @@ import {
   type CascadeMatch,
   type CascadeState
 } from '../cascade.js';
-import { LUCI_UI_ATTRIBUTE } from '../dom.js';
+import { LUCI_UI_ATTRIBUTE, querySelectorDeep } from '../dom.js';
 import { LUCI_FRAME_NAME } from '../responsive.js';
 import { readBlinkTurn, type BlinkTurn } from './blinkEditGroup.js';
 import { BLINK_PEEK_ATTR, type StyleChange } from './blinkPeek.js';
@@ -253,6 +253,7 @@ export interface BlinkWatcherHandle {
   keepChanges(): Promise<BlinkWatcherState>;
   getState(): BlinkWatcherState;
   setAnnotations(ann: BlinkAnnotationContext | null): void;
+  syncAnnotations(): Promise<void>;
   stop(): void;
 }
 
@@ -1201,6 +1202,39 @@ function readElementComputedProps(cs: CSSStyleDeclaration): {
   return { styles, peekExtra };
 }
 
+function safeQueryDeep(doc: Document, selector: string): Element | null {
+  if (!selector) return null;
+  try {
+    return querySelectorDeep(doc, selector);
+  } catch {
+    return null;
+  }
+}
+
+function climbToCapturedElement(el: Element, isCaptured: (candidate: Element) => boolean): Element | null {
+  let cur: Element | null = el;
+  while (cur) {
+    if (isCaptured(cur)) return cur;
+    if (cur.parentElement) {
+      cur = cur.parentElement;
+    } else {
+      const root = cur.getRootNode?.();
+      cur = root && root !== cur.ownerDocument && 'host' in root && root.host instanceof Element ? root.host : null;
+    }
+  }
+  return null;
+}
+
+function isElementConnected(el: Element, doc: Document): boolean {
+  if (typeof el.isConnected === 'boolean') return el.isConnected;
+  let cur: Element | null = el;
+  while (cur) {
+    if (cur === doc.body || cur === doc.documentElement) return true;
+    cur = cur.parentElement;
+  }
+  return false;
+}
+
 function hasQuietElementChange(before: BlinkElementState, after: BlinkElementState): boolean {
   return before.ownText !== after.ownText
     || before.classes.join(' ') !== after.classes.join(' ')
@@ -1319,6 +1353,10 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   let quietStreaks = new Map<string, number>();
   let seenInBeforeEls = new WeakSet<Element>();
   let beforeLockedKeyByEl = new WeakMap<Element, string>();
+  /** Note selectors resolved to live DOM elements when saved or at baseline (source of truth stays note.selector). */
+  let resolvedNoteEls = new Map<string, Element>();
+  /** Resolved liveIds on the current in-memory before baseline; undefined when restored from sessionStorage after reload. */
+  let currentBaselineNoteIds: string[] | undefined = undefined;
 
   const peerBaselines = new Map<string, { baselineAt: number; lastSeenAt: number }>();
   const byeTabIds = new Set<string>();
@@ -1998,12 +2036,92 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     });
   };
 
-  const buildAnnotationInput = async (): Promise<BlinkAnnotationInput> => {
-    const ann = options.getAnnotations ? await options.getAnnotations() : currentAnnotation;
+  const getActiveAnnotations = async (): Promise<BlinkAnnotationContext | null> =>
+    options.getAnnotations ? await options.getAnnotations() : currentAnnotation;
+
+  const resolveNotesForBaseline = async (lockedKeys: WeakMap<Element, string>, hasLiveBaseline: boolean): Promise<void> => {
+    const ann = await getActiveAnnotations();
+    if (!ann || ann.annotatedSelectors.length === 0) {
+      resolvedNoteEls.clear();
+      currentBaselineNoteIds = hasLiveBaseline ? [] : undefined;
+      return;
+    }
+    const nextMap = new Map<string, Element>();
+    const ids: string[] = [];
+    for (const sel of ann.annotatedSelectors) {
+      const prev = resolvedNoteEls.get(sel);
+      let raw: Element | null = prev && isElementConnected(prev, doc) ? prev : safeQueryDeep(doc, sel);
+      if (!raw && prev) raw = safeQueryDeep(doc, sel);
+      if (hasLiveBaseline) {
+        const captured = raw ? climbToCapturedElement(raw, c => lockedKeys.has(c)) : null;
+        if (captured) {
+          nextMap.set(sel, captured);
+          ids.push(liveIdFor(captured));
+        }
+      } else if (raw) {
+        nextMap.set(sel, raw);
+      }
+    }
+    resolvedNoteEls = nextMap;
+    currentBaselineNoteIds = hasLiveBaseline ? ids : undefined;
+  };
+
+  const syncAnnotations = async (): Promise<void> => {
+    const ann = await getActiveAnnotations();
+    if (!ann || ann.annotatedSelectors.length === 0) {
+      resolvedNoteEls.clear();
+      if (currentBaselineNoteIds !== undefined) currentBaselineNoteIds = [];
+      return;
+    }
+    const hasLiveBaseline = currentBaselineNoteIds !== undefined;
+    const nextMap = new Map<string, Element>();
+    const ids: string[] = [];
+    for (const sel of ann.annotatedSelectors) {
+      const prev = resolvedNoteEls.get(sel);
+      const raw = prev && isElementConnected(prev, doc) ? prev : safeQueryDeep(doc, sel);
+      if (hasLiveBaseline) {
+        const captured = raw ? climbToCapturedElement(raw, c => beforeLockedKeyByEl.has(c)) : null;
+        if (captured) {
+          nextMap.set(sel, captured);
+          ids.push(liveIdFor(captured));
+        } else if (raw) {
+          nextMap.set(sel, raw);
+        }
+      } else if (raw) {
+        nextMap.set(sel, raw);
+      }
+    }
+    resolvedNoteEls = nextMap;
+    if (hasLiveBaseline) currentBaselineNoteIds = ids;
+  };
+
+  const buildAnnotationInput = async (afterLockedKeys: WeakMap<Element, string>): Promise<BlinkAnnotationInput> => {
+    const ann = await getActiveAnnotations();
     if (ann && ann.annotatedSelectors.length > 0) {
+      const annotatedAfterIds: string[] = [];
+      for (const sel of ann.annotatedSelectors) {
+        const prev = resolvedNoteEls.get(sel);
+        let target: Element | null = null;
+        if (prev) {
+          if (isElementConnected(prev, doc)) {
+            target = prev;
+          } else if (currentBaselineNoteIds === undefined) {
+            target = safeQueryDeep(doc, sel);
+          }
+        } else {
+          // Reload fallback: resolve saved selector on the live DOM
+          target = safeQueryDeep(doc, sel);
+        }
+        const captured = target ? climbToCapturedElement(target, c => afterLockedKeys.has(c)) : null;
+        if (captured) {
+          annotatedAfterIds.push(liveIdFor(captured));
+        }
+      }
       return {
         annotatedSelectors: ann.annotatedSelectors,
-        annotatedName: ann.annotatedName
+        annotatedName: ann.annotatedName,
+        ...(currentBaselineNoteIds !== undefined ? { annotatedBeforeIds: currentBaselineNoteIds } : {}),
+        annotatedAfterIds
       };
     }
     return {};
@@ -2321,7 +2439,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       postCtx.singleComponentStylesheets,
       postCtx.singleComponentSheetImporters
     );
-    const annInput = await buildAnnotationInput();
+    const annInput = await buildAnnotationInput(afterSnap.lockedKeyByEl);
     if (isStaleRun()) return state;
 
     // Only report "Luci didn't get your agent's edit list" when an actual page change occurred
@@ -2384,6 +2502,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     writeStorageTab(false);
     broadcastTab('heartbeat');
     syncCaptureTracking(afterSnap, true);
+    await resolveNotesForBaseline(afterSnap.lockedKeyByEl, true);
+    if (isStaleRun()) return state;
 
     const next: BlinkWatcherState = {
       classification: keepEarlierResult ? earlier.classification : result,
@@ -2487,6 +2607,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         writeStorageTab(false);
         broadcastTab('heartbeat');
         syncCaptureTracking(snap, true);
+        await resolveNotesForBaseline(snap.lockedKeyByEl, true);
+        if (isStaleRun()) return state;
 
         const next: BlinkWatcherState = {
           classification: null,
@@ -2567,6 +2689,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           resetTurnState();
           const bytes = saveBaselineToStorage(currentBaseline);
           syncCaptureTracking(snap, true);
+          await resolveNotesForBaseline(snap.lockedKeyByEl, true);
+          if (isStaleRun()) return state;
 
           const result = classifyBlinkCollateral({
             supportedDevServer: true,
@@ -2603,6 +2727,9 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           serverBaselineAt = unpacked.serverBaselineAt;
           restoredPending = true;
           restoredSaved = readSavedResult();
+          // Reloaded baseline has no in-memory DOM references; fall back to note selectors until refreshed
+          resolvedNoteEls.clear();
+          currentBaselineNoteIds = undefined;
           // The reload already shows any edit, so nothing more to wait for
           changedSinceBaseline = true;
           writeStorageTab(false);
@@ -2621,6 +2748,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           resetTurnState();
           const bytes = saveBaselineToStorage(currentBaseline);
           syncCaptureTracking(snap, true);
+          await resolveNotesForBaseline(snap.lockedKeyByEl, true);
+          if (isStaleRun()) return state;
 
           const result = classifyBlinkCollateral({
             supportedDevServer: true,
@@ -2705,6 +2834,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         writeStorageTab(false);
         broadcastTab('heartbeat');
         syncCaptureTracking(snap, false);
+        await resolveNotesForBaseline(snap.lockedKeyByEl, true);
+        if (isStaleRun()) return state;
         if (restoredPending) {
           restoredPending = false;
           restoredSaved = null;
@@ -2773,6 +2904,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       const bytes = saveBaselineToStorage(currentBaseline);
       writeStorageTab(false);
       syncCaptureTracking(quietSnap, false);
+      await resolveNotesForBaseline(quietSnap.lockedKeyByEl, true);
+      if (isStaleRun()) return state;
       // After a reload with no record and no file change since: the result saved before it, if there
       // is one for this page; otherwise what a fresh load shows
       const afterReload = restoredPending && !state.classification;
@@ -2940,6 +3073,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     currentBaseline = null;
     seenInBeforeEls = new WeakSet<Element>();
     beforeLockedKeyByEl = new WeakMap<Element, string>();
+    resolvedNoteEls.clear();
+    currentBaselineNoteIds = undefined;
     styleAnimatedInSettle = new WeakSet<Element>();
     lastSettleAnimatedEls = new WeakSet<Element>();
     runtimeStyleEls = new WeakSet<Element>();
@@ -3117,6 +3252,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       writeStorageTab(false);
       broadcastTab('heartbeat');
       syncCaptureTracking(snap, true);
+      await resolveNotesForBaseline(snap.lockedKeyByEl, true);
+      if (stopped || myResetSeq !== resetSeq) return state;
 
       const emptyResult: BlinkClassificationResult = {
         status: 'no-change',
@@ -3161,7 +3298,9 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     getState: () => state,
     setAnnotations: (ann) => {
       currentAnnotation = ann;
+      void syncAnnotations();
     },
+    syncAnnotations,
     stop: () => {
       stopped = true;
       resetSeq += 1;

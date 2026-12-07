@@ -171,8 +171,34 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
   } finally {
     connecting.remove();
   }
+  let blinkWatcher: BlinkWatcherHandle | null = null;
+  const wrapBackendWithBlinkSync = (b: FeedbackBackend): FeedbackBackend => ({
+    ...b,
+    add: async (...args) => {
+      const res = await b.add(...args);
+      await blinkWatcher?.syncAnnotations();
+      return res;
+    },
+    change: async (...args) => {
+      const res = await b.change(...args);
+      await blinkWatcher?.syncAnnotations();
+      return res;
+    },
+    remove: async (...args) => {
+      const res = await b.remove(...args);
+      await blinkWatcher?.syncAnnotations();
+      return res;
+    },
+    clear: async (...args) => {
+      const res = await b.clear(...args);
+      await blinkWatcher?.syncAnnotations();
+      return res;
+    }
+  });
   let connected = health.ok && health.initialized;
-  let backend: FeedbackBackend = connected ? bridgeBackend(bridge, undefined, figmaToken) : browserBackend(storage, KEYS.items);
+  let backend: FeedbackBackend = connected
+    ? wrapBackendWithBlinkSync(bridgeBackend(bridge, undefined, figmaToken))
+    : browserBackend(storage, KEYS.items);
   let connectNote = noteFor(health);
   if (!connected) console.info(`Luci: ${connectNote}`);
 
@@ -184,7 +210,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
     const offlineItems = await backend.list();
     connected = true;
     health = h;
-    const bridgeB = bridgeBackend(bridge, undefined, figmaToken);
+    const bridgeB = wrapBackendWithBlinkSync(bridgeBackend(bridge, undefined, figmaToken));
     if (offlineItems.length > 0) {
       try {
         const existingBridge = await bridgeB.list();
@@ -218,7 +244,6 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
   };
 
   let specWatcher: SpecWatcherHandle | null = null;
-  let blinkWatcher: BlinkWatcherHandle | null = null;
   let blinkView: BlinkChangesViewData | undefined;
   let blinkEditTrackingActive: boolean | undefined;
   const blinkEditTrackingListeners = new Set<(active: boolean | undefined) => void>();

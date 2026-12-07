@@ -542,6 +542,73 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
         this.right = x + w; this.bottom = y + h;
       }
     }
+    const matchCompound = (el: MockElement, compound: string): boolean => {
+      let rest = compound.trim();
+      if (!rest) return false;
+      const nthMatch = /:nth-of-type\((\d+)\)/.exec(rest);
+      if (nthMatch) {
+        const expected = Number(nthMatch[1]);
+        const sibs = el.parentElement
+          ? el.parentElement.children.filter(c => c.tagName === el.tagName)
+          : [el];
+        if (sibs.indexOf(el) + 1 !== expected) return false;
+        rest = rest.replace(nthMatch[0], '');
+      }
+      const attrMatches = [...rest.matchAll(/\[([^\]=*~]+)(?:([*~]?=)["']?([^"'\]]*)["']?)?\]/g)];
+      for (const m of attrMatches) {
+        const attrName = m[1]!;
+        const op = m[2];
+        const expectedVal = m[3] ?? '';
+        const has = attrName === 'id' ? Boolean(el.id || el.attributes.id) : attrName in el.attributes;
+        if (!has) return false;
+        const actualVal = attrName === 'id' ? (el.id || el.attributes.id || '') : (el.attributes[attrName] ?? '');
+        if (op === '=' && actualVal !== expectedVal) return false;
+        if (op === '*=' && !actualVal.includes(expectedVal)) return false;
+        if (op === '~=' && !actualVal.split(/\s+/).includes(expectedVal)) return false;
+        rest = rest.replace(m[0], '');
+      }
+      const idMatch = /#([\w-]+)/.exec(rest);
+      if (idMatch) {
+        if (el.id !== idMatch[1] && el.attributes.id !== idMatch[1]) return false;
+        rest = rest.replace(idMatch[0], '');
+      }
+      for (const clsMatch of rest.matchAll(/\.([\w-]+)/g)) {
+        const clsList = (el.className || el.attributes.class || '').split(/\s+/);
+        if (!clsList.includes(clsMatch[1]!)) return false;
+      }
+      rest = rest.replace(/\.[\w-]+/g, '');
+      if (rest && rest !== '*') {
+        if (el.tagName.toLowerCase() !== rest.toLowerCase()) return false;
+      }
+      return true;
+    };
+
+    const matchSingleSelector = (el: MockElement, sel: string): boolean => {
+      const tokens = sel.trim().replace(/\s*>\s*/g, ' > ').split(/\s+/);
+      let cur: MockElement | null = el;
+      let idx = tokens.length - 1;
+      if (!matchCompound(cur, tokens[idx]!)) return false;
+      idx -= 1;
+      while (idx >= 0) {
+        if (tokens[idx] === '>') {
+          idx -= 1;
+          cur = cur.parentElement;
+          if (!cur || !matchCompound(cur, tokens[idx]!)) return false;
+          idx -= 1;
+        } else {
+          let anc: MockElement | null = cur.parentElement;
+          while (anc && !matchCompound(anc, tokens[idx]!)) anc = anc.parentElement;
+          if (!anc) return false;
+          cur = anc;
+          idx -= 1;
+        }
+      }
+      return true;
+    };
+
+    const matchSelectorList = (el: MockElement, sel: string): boolean =>
+      sel.split(',').some(part => matchSingleSelector(el, part));
+
     class MockElement {
       tagName: string;
       nodeType = 1;
@@ -577,7 +644,7 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
       setRect(x: number, y: number, w: number, h: number) { this._rect = new MockRect(x, y, w, h); }
       getBoundingClientRect() { return this._rect; }
       getRootNode() { return this.ownerDocument; }
-      matches(sel: string) { return Boolean(this.id && sel === `#${this.id}`); }
+      matches(sel: string) { return matchSelectorList(this, sel); }
       getAttribute(k: string) { return k in this.attributes ? this.attributes[k]! : null; }
       hasAttribute(k: string) { return k in this.attributes; }
       contains(other: MockElement | null): boolean {
@@ -655,29 +722,37 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
         : {})
     };
 
+    const htmlEl = new MockElement('html');
+    htmlEl.appendChild(head);
+    htmlEl.appendChild(body);
+    const allDomElements = (): MockElement[] => {
+      const out: MockElement[] = [htmlEl];
+      const visit = (n: MockElement) => {
+        for (const c of n.children) {
+          out.push(c);
+          visit(c);
+        }
+      };
+      visit(htmlEl);
+      return out;
+    };
+
     const doc = {
       nodeType: 9,
       defaultView: win,
       body,
       head,
-      documentElement: new MockElement('html'),
+      documentElement: htmlEl,
       styleSheets: [],
       addEventListener: () => {},
       removeEventListener: () => {},
       querySelector: (sel: string) => {
-        if (options.viteSupported !== false && sel.includes('vite')) {
-          return head.children[0] ?? null;
+        for (const el of allDomElements()) {
+          if (matchSelectorList(el, sel)) return el;
         }
         return null;
       },
-      querySelectorAll: (sel: string) => {
-        if (sel === 'style[data-vite-dev-id]') {
-          return options.viteSupported !== false ? head.children : [];
-        }
-        if (sel.includes('primary-card')) return [primaryEl];
-        if (sel.includes('side-card')) return [cardEl];
-        return [];
-      },
+      querySelectorAll: (sel: string) => allDomElements().filter(el => matchSelectorList(el, sel)),
       createTreeWalker: (root: MockElement) => {
         const list: MockElement[] = [];
         const walk = (n: MockElement) => {
@@ -701,9 +776,9 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     primaryEl.ownerDocument = doc;
     cardEl.ownerDocument = doc;
     head.ownerDocument = doc;
-    (doc as unknown as { documentElement: MockElement }).documentElement.ownerDocument = doc;
+    htmlEl.ownerDocument = doc;
 
-    return { doc, win, body, primaryEl, cardEl, storage };
+    return { doc, win, body, primaryEl, cardEl, storage, MockElement };
   }
 
   it('keeps unsupported stack pill/classification null on load, writes nothing to blink.json, and marks Changes not checked only after hot reload', async () => {
@@ -1765,6 +1840,58 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     expect(after.classification?.partlyChecked).toBe(true);
     expect(after.classification?.coverageLine).toBe('Checked 2 of 3 elements (the rest are below the fold).');
 
+    watcher.stop();
+  });
+
+  it('resolves note selector via querySelectorDeep and climbs from uncaptured child to nearest captured ancestor', async () => {
+    const { doc, primaryEl, MockElement } = installDomHarness({ viteSupported: true });
+    // Uncaptured inline formatting child <b> inside primaryEl
+    const boldChild = new MockElement('b', {}, {}, 'Important');
+    boldChild.ownerDocument = doc;
+    boldChild.setRect(20, 40, 80, 20);
+    primaryEl.appendChild(boldChild);
+
+    const watcher = startBlinkWatcher({
+      doc,
+      skipSettleWait: true,
+      projectDir: 'E:/app',
+      getFrameworkDetails: async () => ({
+        components: ['Card'],
+        source: { file: 'E:/app/src/Card.tsx', line: 5 },
+        componentFiles: ['E:/app/src/Card.tsx']
+      }),
+      getAnnotations: () => ({
+        annotatedSelectors: ['#primary-card > b'],
+        annotatedName: 'Important'
+      }),
+      bridge: {
+        getBlinkContext: async () => ({
+          supported: true,
+          framework: 'react',
+          buildSystem: 'vite',
+          editTracking: { active: true, agents: ['claude'] },
+          serverBaselineAt: 1_000
+        }),
+        getBlinkRecords: async () => ({ serverNow: 1_000, records: [] }),
+        postBlinkContext: async () => ({
+          editedFiles: ['src/Card.tsx'],
+          externalEditedFiles: [],
+          sharedFileEdited: null,
+          singleComponentStylesheets: [],
+          noRecords: false,
+          guardError: false,
+          editTrackingActive: true
+        }),
+        postBlinkSummary: async () => ({ ok: true })
+      },
+      onUpdate: () => {}
+    });
+
+    await watcher.run();
+    primaryEl.setComputed('background-color', 'rgb(219, 234, 254)');
+    const after = await watcher.run({ force: true });
+    expect(after.classification?.askedFor.map(a => a.selector)).toEqual(['#primary-card']);
+    expect(after.classification?.status).toBe('clean');
     watcher.stop();
   });
 });

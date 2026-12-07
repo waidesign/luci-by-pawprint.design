@@ -1738,4 +1738,60 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     expect(guardRes.unattributedNotChecked).toHaveLength(1);
     expect(guardRes.canShowCleanLine).toBe(false);
   });
+
+  it('marks both sides of a matched pair as annotated using resolved ids instead of comparing selector strings', () => {
+    const b1 = el({
+      name: 'Card',
+      liveId: 'n1',
+      selector: 'main > section:nth-of-type(1)',
+      structuralKey: 'k-card-1',
+      sourceFile: 'src/Card.tsx',
+      ownerFiles: ['src/Card.tsx'],
+      domOrder: 0,
+      classes: ['card']
+    });
+    const b2 = el({
+      name: 'Card',
+      liveId: 'n2',
+      selector: 'main > section:nth-of-type(2)',
+      structuralKey: 'k-card-2',
+      sourceFile: 'src/Card.tsx',
+      ownerFiles: ['src/Card.tsx'],
+      domOrder: 1,
+      classes: ['card']
+    });
+    // Card inserted above b1 during the turn shifts b1's selector to nth-of-type(2), while liveId stays n1
+    const res = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/Card.tsx'],
+      annotatedSelectors: ['main > section:nth-of-type(1)'],
+      annotatedName: 'Card',
+      annotatedBeforeIds: ['n1'],
+      annotatedAfterIds: ['n1'],
+      before: [b1, b2],
+      after: [
+        { ...b1, selector: 'main > section:nth-of-type(2)', domOrder: 1, classes: ['card', 'hi'] },
+        { ...b2, selector: 'main > section:nth-of-type(3)', domOrder: 2, classes: ['card', 'hi'] }
+      ]
+    });
+    expect(res.status).toBe('side-effects');
+    expect(res.askedFor.map(a => a.structuralKey)).toEqual(['k-card-1']);
+    expect(res.sideEffects.map(s => s.structuralKey)).toEqual(['k-card-2']);
+
+    // When resolved element disappears and cannot be found, missing-annotated stays intact
+    const missingRes = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/Card.tsx'],
+      annotatedSelectors: ['main > section:nth-of-type(9)'],
+      annotatedName: 'Card',
+      annotatedBeforeIds: [],
+      annotatedAfterIds: [],
+      before: [b1],
+      after: [b1]
+    });
+    expect(missingRes.status).toBe('missing-annotated');
+    expect(missingRes.summaryLine).toBe("Can't find Card on this page.");
+  });
 });

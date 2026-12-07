@@ -443,8 +443,18 @@ export interface BlinkClassifyBaseInput {
 }
 
 export type BlinkAnnotationInput =
-  | { annotatedSelectors?: undefined; annotatedName?: string }
-  | { annotatedSelectors: readonly string[]; annotatedName: string };
+  | {
+      annotatedSelectors?: undefined;
+      annotatedName?: string;
+      annotatedBeforeIds?: readonly string[];
+      annotatedAfterIds?: readonly string[];
+    }
+  | {
+      annotatedSelectors: readonly string[];
+      annotatedName: string;
+      annotatedBeforeIds?: readonly string[];
+      annotatedAfterIds?: readonly string[];
+    };
 
 export type BlinkClassifyInput = BlinkClassifyBaseInput & BlinkAnnotationInput;
 
@@ -762,35 +772,74 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
   const beforeAncestors = buildAncestorLookup(input.before);
 
   // Determine annotated elements and their own component files (for annotation vs mixed cycle)
+  const directAnnotatedBeforeEls = new Set<BlinkElementState>();
+  const directAnnotatedAfterEls = new Set<BlinkElementState>();
+
+  if (input.annotatedBeforeIds !== undefined) {
+    const beforeIdSet = new Set(input.annotatedBeforeIds);
+    for (const el of input.before) {
+      if ((el.liveId && beforeIdSet.has(el.liveId)) || beforeIdSet.has(el.structuralKey)) {
+        directAnnotatedBeforeEls.add(el);
+      }
+    }
+  } else if (hasAnnotation) {
+    for (const el of input.before) {
+      if (annotatedSelectors.has(el.selector)) {
+        directAnnotatedBeforeEls.add(el);
+      }
+    }
+  }
+
+  if (input.annotatedAfterIds !== undefined) {
+    const afterIdSet = new Set(input.annotatedAfterIds);
+    for (const el of input.after) {
+      if ((el.liveId && afterIdSet.has(el.liveId)) || afterIdSet.has(el.structuralKey)) {
+        directAnnotatedAfterEls.add(el);
+      }
+    }
+  } else if (hasAnnotation) {
+    for (const el of input.after) {
+      if (annotatedSelectors.has(el.selector)) {
+        directAnnotatedAfterEls.add(el);
+      }
+    }
+  }
+
+  // Mark both sides of every matched pair as annotated instead of comparing selector strings
+  if (hasAnnotation) {
+    for (const pair of matchRes.matched) {
+      if (directAnnotatedBeforeEls.has(pair.before) || directAnnotatedAfterEls.has(pair.after)) {
+        directAnnotatedBeforeEls.add(pair.before);
+        directAnnotatedAfterEls.add(pair.after);
+      }
+    }
+  }
+
   const directAnnotatedAfter = new Set<string>();
   const directAnnotatedBefore = new Set<string>();
   const annotatedOwnFiles = new Set<string>();
   const annotatedSourceFiles = new Set<string>();
   const annotatedComponentNames = new Set<string>();
 
-  for (const el of input.after) {
-    if (annotatedSelectors.has(el.selector)) {
-      directAnnotatedAfter.add(el.structuralKey);
-      const paths = normalizeElementPaths(el);
-      if (paths.sourceFile) {
-        annotatedOwnFiles.add(paths.sourceFile);
-        annotatedSourceFiles.add(paths.sourceFile);
-      }
-      for (const s of ownSheetsFor(paths)) annotatedOwnFiles.add(s);
-      if (el.component) annotatedComponentNames.add(el.component);
+  for (const el of directAnnotatedAfterEls) {
+    directAnnotatedAfter.add(el.structuralKey);
+    const paths = normalizeElementPaths(el);
+    if (paths.sourceFile) {
+      annotatedOwnFiles.add(paths.sourceFile);
+      annotatedSourceFiles.add(paths.sourceFile);
     }
+    for (const s of ownSheetsFor(paths)) annotatedOwnFiles.add(s);
+    if (el.component) annotatedComponentNames.add(el.component);
   }
-  for (const el of input.before) {
-    if (annotatedSelectors.has(el.selector)) {
-      directAnnotatedBefore.add(el.structuralKey);
-      const paths = normalizeElementPaths(el);
-      if (paths.sourceFile) {
-        annotatedOwnFiles.add(paths.sourceFile);
-        annotatedSourceFiles.add(paths.sourceFile);
-      }
-      for (const s of ownSheetsFor(paths)) annotatedOwnFiles.add(s);
-      if (el.component) annotatedComponentNames.add(el.component);
+  for (const el of directAnnotatedBeforeEls) {
+    directAnnotatedBefore.add(el.structuralKey);
+    const paths = normalizeElementPaths(el);
+    if (paths.sourceFile) {
+      annotatedOwnFiles.add(paths.sourceFile);
+      annotatedSourceFiles.add(paths.sourceFile);
     }
+    for (const s of ownSheetsFor(paths)) annotatedOwnFiles.add(s);
+    if (el.component) annotatedComponentNames.add(el.component);
   }
 
   const otherEditedFiles = new Set(editedFiles.filter(f => !annotatedOwnFiles.has(f)));
@@ -1365,7 +1414,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     ? BLINK_TEXT.unattributedNotChecked(unattributedNotChecked.length)
     : undefined;
 
-  const annotatedMissing = hasAnnotation && directAnnotatedAfter.size === 0;
+  const annotatedMissing = hasAnnotation && directAnnotatedAfterEls.size === 0;
   let status: BlinkClassificationResult['status'];
   let summaryLine: string | null;
 

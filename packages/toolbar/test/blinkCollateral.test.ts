@@ -1222,4 +1222,110 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
     });
   });
+
+  describe('8. Notes on elements without an id', () => {
+    const makeNoIdFiles = () => ({
+      'package.json': JSON.stringify({
+        name: 'noid-notes-app',
+        type: 'module',
+        dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+        devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+      }),
+      'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+      'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>No-ID Notes</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+      'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.jsx';\ncreateRoot(document.getElementById('root')).render(<App />);\n",
+      'src/NoIdCard.jsx': [
+        'export function NoIdCard({ title, tone = "base" }) {',
+        '  return (',
+        '    <article className="noid-card" data-tone={tone} style={{ padding: "12px", border: "1px solid #ccc", marginBottom: "8px" }}>',
+        '      {title}',
+        '    </article>',
+        '  );',
+        '}',
+        ''
+      ].join('\n'),
+      'src/App.jsx': [
+        "import { NoIdCard } from './NoIdCard.jsx';",
+        'const showTop = false;',
+        'export default function App() {',
+        '  const items = [',
+        '    ...(showTop ? [{ key: "top", title: "Inserted Above" }] : []),',
+        '    { key: "one", title: "Bench" },',
+        '    { key: "two", title: "Bench" }',
+        '  ];',
+        '  return (',
+        '    <main className="noid-main">',
+        '      {items.map(it => <NoIdCard key={it.key} title={it.title} />)}',
+        '    </main>',
+        '  );',
+        '}',
+        ''
+      ].join('\n')
+    });
+
+    it('targets the exact annotated copy of two identical Cards without an id', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, files: makeNoIdFiles() });
+      await app.annotate('.noid-main article:nth-of-type(2)', 'Mark second card');
+      await runAgentTurn(app, [{
+        file: 'src/NoIdCard.jsx',
+        apply: async () => {
+          app.save('src/NoIdCard.jsx', 'data-tone={tone}', 'data-tone={tone} data-mark="yes"');
+          await expect.poll(() => app.page.locator('.noid-main article:nth-of-type(2)').getAttribute('data-mark')).toBe('yes');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.askedFor).toBe(1);
+      expect(summary.counts.sideEffects).toBe(1);
+      expect(findingsText(summary)).toContain(BLINK_TEXT.sharedComponentM1('NoIdCard'));
+    });
+
+    it('keeps the resolved Element when a Card is inserted above the annotated one during the turn', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, files: makeNoIdFiles() });
+      await app.annotate('.noid-main article:nth-of-type(1)', 'Adjust first card');
+      await runAgentTurn(app, [
+        {
+          file: 'src/App.jsx',
+          apply: async () => {
+            app.save('src/App.jsx', 'const showTop = false;', 'const showTop = true;');
+            await expect.poll(() => app.page.locator('.noid-main article').count()).toBe(3);
+          }
+        },
+        {
+          file: 'src/NoIdCard.jsx',
+          apply: async () => {
+            app.save('src/NoIdCard.jsx', 'data-tone={tone}', 'data-tone={tone} data-inserted="yes"');
+            await expect.poll(() => app.page.locator('.noid-main article:nth-of-type(3)').getAttribute('data-inserted')).toBe('yes');
+          }
+        }
+      ]);
+
+      const summary = app.summary()!;
+      // Inserted Above (Asked for via App.jsx) + original 1st Card (Asked for via kept Element) -> original 2nd Card is Side effect
+      expect(summary.status).toBe('side-effects');
+      expect(summary.counts.askedFor).toBe(2);
+      expect(summary.counts.sideEffects).toBe(1);
+      expect(findingsText(summary)).toContain(BLINK_TEXT.sharedComponentM1('NoIdCard'));
+    });
+
+    it('resolves a note that existed before a page reload on elements without an id', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, files: makeNoIdFiles() });
+      await app.annotate('.noid-main article:nth-of-type(2)', 'Note before reload');
+      await app.page.reload();
+      await app.settled();
+
+      await runAgentTurn(app, [{
+        file: 'src/NoIdCard.jsx',
+        apply: async () => {
+          app.save('src/NoIdCard.jsx', 'data-tone={tone}', 'data-tone={tone} data-reloaded="yes"');
+          await expect.poll(() => app.page.locator('.noid-main article:nth-of-type(2)').getAttribute('data-reloaded')).toBe('yes');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.askedFor).toBe(1);
+      expect(summary.counts.sideEffects).toBe(1);
+      expect(findingsText(summary)).toContain(BLINK_TEXT.sharedComponentM1('NoIdCard'));
+    });
+  });
 });
