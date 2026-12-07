@@ -1794,4 +1794,58 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     expect(missingRes.status).toBe('missing-annotated');
     expect(missingRes.summaryLine).toBe("Can't find Card on this page.");
   });
+
+  it('prefers Resized because over Moved because when a flex sibling both moves and resizes, while plain flow rows stay Moved because', () => {
+    const flexBtn = el({
+      name: 'Button',
+      selector: '#flex-btn',
+      structuralKey: 'root|Button||src/BadgeFlex.tsx|0',
+      sourceFile: 'src/BadgeFlex.tsx',
+      ownerFiles: ['src/BadgeFlex.tsx'],
+      containerId: 'flex-row',
+      inFlexOrGrid: true,
+      domOrder: 0,
+      rect: { left: 0, top: 0, width: 80, height: 36 }
+    });
+    const flexSibling = el({
+      name: 'Flexible column',
+      selector: '#flex-sibling',
+      structuralKey: 'root|div||src/BadgeFlex.tsx|0',
+      sourceFile: 'src/BadgeFlex.tsx',
+      ownerFiles: ['src/BadgeFlex.tsx'],
+      containerId: 'flex-row',
+      inFlexOrGrid: true,
+      domOrder: 1,
+      rect: { left: 92, top: 0, width: 416, height: 36 }
+    });
+    const flowRow = el({
+      name: 'Section',
+      selector: '#flow-row',
+      structuralKey: 'root|Section||src/Flow.tsx|0',
+      sourceFile: 'src/Flow.tsx',
+      ownerFiles: ['src/Flow.tsx'],
+      domOrder: 2,
+      rect: { left: 0, top: 60, width: 520, height: 40 }
+    });
+
+    const res = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      annotatedSelectors: ['#flex-btn'],
+      annotatedName: 'Button',
+      editedFiles: ['src/BadgeFlex.tsx'],
+      before: [flexBtn, flexSibling, flowRow],
+      after: [
+        { ...flexBtn, rect: { left: 0, top: 0, width: 220, height: 36 } },
+        { ...flexSibling, rect: { left: 232, top: 0, width: 276, height: 36 } },
+        { ...flowRow, rect: { left: 0, top: 80, width: 520, height: 40 } }
+      ]
+    });
+
+    expect(res.status).toBe('clean');
+    expect(res.movedAlong).toEqual([
+      expect.objectContaining({ selector: '#flex-sibling', reason: 'Resized because Button changed.' }),
+      expect.objectContaining({ selector: '#flow-row', reason: 'Moved because Flexible column changed (20px down).' })
+    ]);
+  });
 });

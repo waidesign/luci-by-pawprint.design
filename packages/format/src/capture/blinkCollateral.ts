@@ -1308,10 +1308,10 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     if (causeMatch && isExplainedRuleFlip) {
       const causeName = causeMatch.cause.after.name;
       let reason: string;
-      if (item.moved) {
-        reason = BLINK_TEXT.movedReason(causeName, formatMovedDirection(item.dx, item.dy));
-      } else if (item.resized) {
+      if (item.resized) {
         reason = BLINK_TEXT.resizedReason(causeName);
+      } else if (item.moved) {
+        reason = BLINK_TEXT.movedReason(causeName, formatMovedDirection(item.dx, item.dy));
       } else {
         reason = BLINK_TEXT.changedReason(causeName);
       }
