@@ -1144,8 +1144,17 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
 
     it('stays quiet on ticking timers', async () => {
       const app = await openFixtureApp({ browser, bundle, cleanups, query: '?timer=1' });
-      // Let two quiet cycles mark #timer-output before the turn starts
-      await app.page.waitForTimeout(1_400);
+      // Wait until the stored baseline marks #timer-output as page activity (animatedQuiet)
+      await expect.poll(
+        () => app.page.evaluate(() => {
+          const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+          if (!raw) return false;
+          const parsed = JSON.parse(raw) as { elements?: unknown[][] };
+          const timerEl = parsed.elements?.find(e => e[4] === '#timer-output');
+          return timerEl?.[22] === 1;
+        }),
+        { timeout: 10_000 }
+      ).toBe(true);
       await runAgentTurn(app, [{
         file: 'src/components/BadgeFlex.jsx',
         apply: async () => {
