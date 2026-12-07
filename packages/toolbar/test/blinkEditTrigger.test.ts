@@ -164,11 +164,17 @@ async function openApp(query = '') {
   page.setDefaultNavigationTimeout(30_000);
 
   const compares: Compare[] = [];
+  const summaries: BlinkSummary[] = [];
   page.on('response', res => {
     const req = res.request();
-    if (req.method() !== 'POST' || !res.url().endsWith('/blink/context')) return;
-    if ((req.postDataJSON() as { mode?: string }).mode !== 'compare') return;
-    void res.json().then(body => compares.push(body as Compare)).catch(() => {});
+    if (req.method() !== 'POST') return;
+    if (res.url().endsWith('/blink/context')) {
+      if ((req.postDataJSON() as { mode?: string }).mode !== 'compare') return;
+      void res.json().then(body => compares.push(body as Compare)).catch(() => {});
+    } else if (res.url().endsWith('/blink/summary') && res.status() >= 200 && res.status() < 300) {
+      const payload = req.postDataJSON() as BlinkSummary | null;
+      void res.json().then(() => { if (payload) summaries.push(payload); }).catch(() => {});
+    }
   });
 
   const settled = async () => {
@@ -201,6 +207,7 @@ async function openApp(query = '') {
   return {
     page,
     compares,
+    summaries,
     settled,
     before: (rel: string) => toolHook('pre-tool-use-edit.json', ['--phase', 'pre'], rel),
     save: (rel: string, from: string, to: string) => {
@@ -263,6 +270,7 @@ describe('Blink compares at the end of the agent turn (real Vite and React)', { 
     app.after('src/Card.css');
     app.stop();
     await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+    await expect.poll(() => app.summaries.length, { timeout: 10_000 }).toBe(1);
 
     await app.page.waitForTimeout(1_200);
     app.before('src/Badge.jsx');
@@ -271,8 +279,9 @@ describe('Blink compares at the end of the agent turn (real Vite and React)', { 
     app.after('src/Badge.jsx');
     app.stop();
     await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(2);
-    await expect.poll(() => app.summary()?.counts.askedFor ?? 0).toBeGreaterThan(0);
+    await expect.poll(() => app.summaries.length, { timeout: 10_000 }).toBe(2);
     const kept = app.summary()!;
+    expect(kept.counts.askedFor).toBeGreaterThan(0);
     expect(kept.counts.sideEffects).toBe(0);
 
     await app.page.waitForTimeout(1_200);
@@ -359,10 +368,14 @@ describe('Blink compares at the end of the agent turn (real Vite and React)', { 
     app.after('src/Card.css');
     app.stop();
     await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
-    await expect.poll(() => app.summary()?.counts.askedFor ?? 0).toBeGreaterThan(0);
+    await expect.poll(() => app.summaries.length, { timeout: 10_000 }).toBe(1);
     const kept = app.summary()!;
+    expect(kept.counts.askedFor).toBeGreaterThan(0);
     const savedResult = () => app.page.evaluate(() => sessionStorage.getItem('luci.blink.rollingBaseline.lastResult'));
-    expect(JSON.parse((await savedResult())!).summary).toEqual(kept);
+    await expect.poll(async () => {
+      const raw = await savedResult();
+      return raw ? (JSON.parse(raw) as { summary?: BlinkSummary }).summary ?? null : null;
+    }, { timeout: 10_000 }).toEqual(kept);
 
     logs.length = 0;
     await app.page.reload();

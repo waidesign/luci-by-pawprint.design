@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import net, { type AddressInfo } from 'node:net';
@@ -87,11 +87,39 @@ export function runBlinkHook(
   expect(run.status).toBe(0);
 }
 
+export async function spawnBlinkHook(
+  dir: string,
+  fixture: string,
+  phaseArgs: string[],
+  session: string,
+  change: (payload: Record<string, unknown>) => void
+): Promise<void> {
+  const payload = JSON.parse(fs.readFileSync(path.join(CLAUDE_PAYLOAD_FIXTURES, fixture), 'utf8')) as Record<string, unknown>;
+  payload['cwd'] = dir;
+  payload['session_id'] = session;
+  change(payload);
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(process.execPath, [path.join(dir, BLINK_SHIM_REL), '--agent', 'claude', ...phaseArgs], {
+      cwd: dir,
+      windowsHide: true,
+      stdio: ['pipe', 'ignore', 'pipe']
+    });
+    let stderr = '';
+    child.stderr?.on('data', (chunk) => { stderr += String(chunk); });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`blink-hook exited with code ${code}: ${stderr}`));
+    });
+    child.stdin!.end(JSON.stringify(payload));
+  });
+}
+
 export interface OpenFixtureOptions {
   browser: Browser;
   bundle: string;
   cleanups: (() => Promise<void> | void)[];
-  fixture?: 'react-vite' | 'unsupported-nextjs' | 'unsupported-remix';
+  fixture?: 'react-vite' | 'unsupported-nextjs' | 'unsupported-remix' | 'unsupported-vitest';
   files?: Record<string, string>;
   query?: string;
   hash?: string;
@@ -109,6 +137,7 @@ export interface OpenFixtureOptions {
   withSpecRule?: boolean;
   settleTimeoutMs?: number;
   session?: string;
+  beforeGoto?: (page: Page) => Promise<void> | void;
 }
 
 export async function openFixtureApp(opts: OpenFixtureOptions) {
@@ -295,16 +324,22 @@ export async function openFixtureApp(opts: OpenFixtureOptions) {
   page.setDefaultNavigationTimeout(30_000);
 
   const compares: CompareEvent[] = [];
+  const summaries: BlinkSummary[] = [];
   const logs: string[] = [];
   page.on('console', msg => {
     if (msg.text().startsWith('Luci Blink:')) logs.push(msg.text());
   });
   page.on('response', res => {
     const req = res.request();
-    if (req.method() !== 'POST' || !res.url().endsWith('/blink/context')) return;
-    const body = req.postDataJSON() as { mode?: string } | null;
-    if (body?.mode !== 'compare') return;
-    void res.json().then(json => compares.push(json as CompareEvent)).catch(() => {});
+    if (req.method() !== 'POST') return;
+    if (res.url().endsWith('/blink/context')) {
+      const body = req.postDataJSON() as { mode?: string } | null;
+      if (body?.mode !== 'compare') return;
+      void res.json().then(json => compares.push(json as CompareEvent)).catch(() => {});
+    } else if (res.url().endsWith('/blink/summary') && res.status() >= 200 && res.status() < 300) {
+      const payload = req.postDataJSON() as BlinkSummary | null;
+      void res.json().then(() => { if (payload) summaries.push(payload); }).catch(() => {});
+    }
   });
 
   const settled = async (targetPage: Page = page) => {
@@ -324,6 +359,9 @@ export async function openFixtureApp(opts: OpenFixtureOptions) {
     }
   };
 
+  if (opts.beforeGoto) {
+    await opts.beforeGoto(page);
+  }
   const targetUrl = `${appUrl}/${opts.query ?? ''}${opts.hash ?? ''}`;
   await page.goto(targetUrl);
   await settled();
@@ -369,6 +407,7 @@ export async function openFixtureApp(opts: OpenFixtureOptions) {
     ctx,
     page,
     compares,
+    summaries,
     logs,
     settled,
     annotate,
@@ -409,3 +448,26 @@ export const styleOf = (page: Page, selector: string, prop: string) =>
 export const textOf = (page: Page, selector: string) => page.locator(selector).textContent();
 
 export const findingsText = (summary: BlinkSummary) => summary.findings.map(f => JSON.stringify(f)).join('\n');
+
+export async function runAgentTurn(
+  app: Awaited<ReturnType<typeof openFixtureApp>>,
+  edits: Array<{ file: string; apply: () => void | Promise<void> }>,
+  opts: { keepEarlierResult?: boolean } = {}
+): Promise<void> {
+  const prevCompares = app.compares.length;
+  const prevSummaries = app.summaries.length;
+  for (let i = 0; i < edits.length; i++) {
+    app.before(edits[i]!.file, `toolu_${prevCompares}_${i}`);
+  }
+  for (const edit of edits) {
+    await edit.apply();
+  }
+  for (let i = 0; i < edits.length; i++) {
+    app.after(edits[i]!.file, `toolu_${prevCompares}_${i}`);
+  }
+  app.stop();
+  await expect.poll(() => app.compares.length, { timeout: 20_000 }).toBe(prevCompares + 1);
+  if (!opts.keepEarlierResult) {
+    await expect.poll(() => app.summaries.length, { timeout: 10_000 }).toBe(prevSummaries + 1);
+  }
+}
