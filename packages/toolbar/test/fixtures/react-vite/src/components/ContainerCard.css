@@ -1,0 +1,30 @@
+.cq-layout {
+  display: flex;
+  gap: 12px;
+}
+
+.cq-sidebar {
+  width: 180px;
+  flex-shrink: 0;
+  padding: 10px;
+  background: #eef1f4;
+}
+
+.cq-slot {
+  flex: 1;
+  min-width: 0;
+  container-type: inline-size;
+  container-name: card-slot;
+}
+
+.cq-card {
+  padding: 16px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+}
+
+@container card-slot (max-width: 480px) {
+  .cq-card {
+    padding: 8px;
+  }
+}

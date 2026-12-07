@@ -15,7 +15,8 @@ import {
   DEFAULT_BLINK_SESSION,
   findingsText,
   openFixtureApp,
-  runBlinkHook,
+  runAgentTurn,
+  spawnBlinkHook,
   styleOf,
   textOf
 } from './blinkHelpers.js';
@@ -33,25 +34,6 @@ const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
-
-async function runAgentTurn(
-  app: Awaited<ReturnType<typeof openFixtureApp>>,
-  edits: Array<{ file: string; apply: () => void | Promise<void> }>
-) {
-  const prevCount = app.compares.length;
-  for (let i = 0; i < edits.length; i++) {
-    app.before(edits[i]!.file, `toolu_${prevCount}_${i}`);
-  }
-  for (const edit of edits) {
-    await edit.apply();
-  }
-  for (let i = 0; i < edits.length; i++) {
-    app.after(edits[i]!.file, `toolu_${prevCount}_${i}`);
-  }
-  app.stop();
-  await expect.poll(() => app.compares.length, { timeout: 20_000 }).toBe(prevCount + 1);
-  await expect.poll(() => app.summary()?.status ?? null, { timeout: 10_000 }).not.toBeNull();
-}
 
 async function pillText(page: Page): Promise<string> {
   return (await page.locator('[data-part="on-spec-pill"]').innerText()).trim();
@@ -106,20 +88,24 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       const app = await openFixtureApp({ browser, bundle, cleanups });
       await app.annotate('#cq-sidebar', 'Widen sidebar');
       await runAgentTurn(app, [{
-        file: 'src/App.css',
+        file: 'src/components/ContainerCard.css',
         apply: async () => {
-          app.save('src/App.css', 'width: 180px;', 'width: 900px;');
+          app.save('src/components/ContainerCard.css', 'width: 180px;', 'width: 900px;');
           await expect.poll(() => styleOf(app.page, '#cq-card', 'padding-top')).toBe('8px');
         }
       }]);
 
       const summary = app.summary()!;
       expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.counts.askedFor).toBeGreaterThan(0);
+      expect(summary.counts.movedAlong).toBeGreaterThan(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
     });
 
     it('4. keeps ResizeObserver class switch out of Side effects', async () => {
       const app = await openFixtureApp({ browser, bundle, cleanups });
-      await app.annotate('#ro-box', 'Narrow monitor container');
+      await app.annotate('#ro-toggle', 'Resize monitor container');
       await runAgentTurn(app, [{
         file: 'src/components/ClassSwitchBox.jsx',
         apply: async () => {
@@ -257,6 +243,28 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(deletedSummary.counts.sideEffects).toBe(0);
       expect(deletedSummary.counts.askedFor).toBeGreaterThan(0);
       expect(deletedSummary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+    });
+
+    it('9f. keeps Card Asked for when a whole rule is deleted from Card.css in a chat edit', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await runAgentTurn(app, [{
+        file: 'src/components/Card.css',
+        apply: async () => {
+          app.save(
+            'src/components/Card.css',
+            '.card-box {\n  padding: 12px;\n  background-color: #ffffff;\n  border: 1px solid var(--border);\n}\n',
+            ''
+          );
+          await expect.poll(() => styleOf(app.page, '#card-1', 'padding-top')).toBe('0px');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.counts.askedFor).toBeGreaterThan(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+      expect(findingsText(summary)).toContain('Card');
     });
 
     it('9d. flags Leaker.css leaking only a color onto Card as a Side effect', async () => {
@@ -414,7 +422,15 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
         }
       }]);
 
-      expect(app.summary()!.counts.sideEffects).toBe(0);
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.counts.askedFor).toBe(1);
+      expect(summary.counts.movedAlong).toBeGreaterThan(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+      const badgeFinding = summary.findings.find(f => f.selector === '#centred-badge');
+      expect(badgeFinding?.bucket).toBe('moved-along');
+      expect(badgeFinding?.reason).toMatch(/^Moved because .+ changed \(\d+px right\)\.$/);
     });
 
     it('14. reports flex: 1 sibling shrinking next to an Asked for button as Resized because <Name> changed.', async () => {
@@ -517,6 +533,40 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
     });
 
+    it('4b. preserves identity when DOM nodes are replaced so matching uses structural keys', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      app.before('src/components/ListSection.jsx', 'replace_0');
+      app.before('src/components/SameTextGroup.jsx', 'replace_1');
+      app.save(
+        'src/components/ListSection.jsx',
+        "    { key: 'alpha', label: 'Alpha Bench' },",
+        "    { key: 'top', label: 'Top Bench' },\n    { key: 'alpha', label: 'Alpha Bench' },"
+      );
+      app.save('src/components/SameTextGroup.jsx', 'North Wing', 'Harbor North Wing');
+      app.save(
+        'src/components/SameTextGroup.jsx',
+        '<div id="same-card-north" className="same-card">Desk Pass</div>',
+        '<div id="same-card-north" className="same-card" style={{ color: "rgb(185, 28, 28)" }}>Desk Pass</div>'
+      );
+      await expect.poll(() => app.page.locator('#list-item-top').count()).toBe(1);
+      // Reload replaces every DOM node and clears WeakMap references so matching must use structural keys
+      await app.page.reload();
+      await app.page.locator('#list-item-top').waitFor({ timeout: 30_000 });
+      app.after('src/components/ListSection.jsx', 'replace_0');
+      app.after('src/components/SameTextGroup.jsx', 'replace_1');
+      const prevCompares = app.compares.length;
+      const prevSummaries = app.summaries.length;
+      app.stop();
+      await expect.poll(() => app.compares.length, { timeout: 20_000 }).toBe(prevCompares + 1);
+      await expect.poll(() => app.summaries.length, { timeout: 10_000 }).toBe(prevSummaries + 1);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.counts.askedFor).toBeGreaterThan(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+    });
+
     it('5. treats a remount with a new React key as a fresh keyed item without false side effects', async () => {
       const app = await openFixtureApp({ browser, bundle, cleanups });
       await runAgentTurn(app, [{
@@ -598,10 +648,15 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
 
     it('2. catches a person saving a file just before baseline settles (quiet -> hold -> not checked)', async () => {
       const app = await openFixtureApp({ browser, bundle, cleanups });
-      // Write without hooks so it lands in externalEditedFiles
+      // Trigger a quiet settle window and save just before it settles (without hooks)
+      await app.page.evaluate(() => {
+        document.body.setAttribute('data-quiet-ping', '1');
+      });
+      await app.page.waitForTimeout(50);
       app.save('src/App.css', 'background-color: var(--surface);', 'background-color: rgb(254, 243, 199);');
       await expect.poll(() => styleOf(app.page, 'body', 'background-color')).toBe('rgb(254, 243, 199)');
       await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+      await expect.poll(() => app.summaries.length, { timeout: 10_000 }).toBe(1);
       await expect.poll(() => app.summary()?.status ?? null, { timeout: 10_000 }).toBe('not-checked');
       expect(app.summary()!.summaryLine).toContain('src/App.css');
     });
@@ -629,6 +684,22 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       });
       const panel = await app.openChangesTab();
       await expect.poll(() => panel.innerText(), { timeout: 15_000 }).toContain(BLINK_TEXT.unsupportedDevServer);
+    });
+
+    it('3d. shows unsupported dev server message on Vitest-only fixture when a file edit occurs', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, fixture: 'unsupported-vitest', withSpecRule: true });
+      app.before('src/App.tsx');
+      app.save('app.css', 'color: #1e2428;', 'color: #b91c1c;');
+      app.after('src/App.tsx');
+      app.stop();
+      await app.page.evaluate(() => {
+        void fetch('/test.hot-update.json');
+      });
+      const panel = await app.openChangesTab();
+      await expect.poll(() => panel.innerText(), { timeout: 15_000 }).toContain(BLINK_TEXT.unsupportedDevServer);
+      await expect.poll(() => pillText(app.page), { timeout: 10_000 }).toContain('Changes not checked');
+      expect(app.compares).toHaveLength(0);
+      expect(app.summary()?.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
     });
 
     it('4. reports missing edit list when hooks are installed, a turn has pre+stop with page change, and no post or disk change', async () => {
@@ -736,12 +807,29 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
 
     it('resets baseline quietly on viewport width or height change >= 2px', async () => {
       const app = await openFixtureApp({ browser, bundle, cleanups });
-      await app.page.setViewportSize({ width: 1100, height: 900 });
-      await app.page.waitForTimeout(800);
+      app.before('src/components/BadgeFlex.jsx');
       await app.page.setViewportSize({ width: 1100, height: 760 });
-      await app.page.waitForTimeout(800);
+      app.save('src/components/BadgeFlex.jsx', '>Go<', '>Viewport OK<');
+      await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Viewport OK');
+      app.after('src/components/BadgeFlex.jsx');
+      app.stop();
+      await app.page.waitForTimeout(1_500);
       expect(app.compares).toHaveLength(0);
       expect(app.summary()).toBeNull();
+
+      // Next turn at the new viewport compares cleanly
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          app.save('src/components/BadgeFlex.jsx', '>Viewport OK<', '>Viewport Settled<');
+          await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Viewport Settled');
+        }
+      }]);
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.counts.askedFor).toBeGreaterThan(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
     });
 
     it('classifies child change driven by props from an edited parent as Asked for', async () => {
@@ -802,35 +890,72 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
     it('reports "Changes not checked: the page reloaded." when sessionStorage baseline was lost on reload', async () => {
       const app = await openFixtureApp({ browser, bundle, cleanups });
       await app.page.evaluate(() => {
-        sessionStorage.setItem(
-          'luci.blink.rollingBaseline',
-          JSON.stringify({ v: 2, lost: true, route: '/', serverBaselineAt: 1000 })
-        );
+        const origSetItem = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key: string, value: string) {
+          if (this === window.sessionStorage && key === 'luci.blink.rollingBaseline' && !value.includes('"lost":true')) {
+            throw new DOMException('QuotaExceededError', 'QuotaExceededError');
+          }
+          return origSetItem.call(this, key, value);
+        };
+        document.body.setAttribute('data-trigger-save', '1');
       });
+      await expect.poll(
+        () => app.page.evaluate(() => sessionStorage.getItem('luci.blink.rollingBaseline')?.includes('"lost":true') ?? false),
+        { timeout: 10_000 }
+      ).toBe(true);
       await app.page.reload();
       await app.page.locator('[data-part="on-spec-pill"]').waitFor({ timeout: 30_000 });
       await expect.poll(() => app.summary()?.summaryLine ?? null, { timeout: 15_000 }).toBe(BLINK_TEXT.pageReloaded);
     });
 
+    it('stays quiet on full-reload state resets without false side effects', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await app.page.click('#open-panel-btn');
+      await app.page.locator('#opened-panel').waitFor();
+      await expect.poll(
+        () => app.page.evaluate(() => sessionStorage.getItem('luci.blink.rollingBaseline')?.includes('#opened-panel') ?? false),
+        { timeout: 10_000 }
+      ).toBe(true);
+
+      await app.page.reload();
+      await app.settled();
+      expect(await app.page.locator('#opened-panel').count()).toBe(0);
+      expect(app.compares).toHaveLength(0);
+      expect(app.summary()).toBeNull();
+
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          app.save('src/components/BadgeFlex.jsx', '>Go<', '>After reload<');
+          await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('After reload');
+        }
+      }]);
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+    });
+
     it('preserves every record under rapid sequential/concurrent hook writes without losing records', async () => {
       const app = await openFixtureApp({ browser, bundle, cleanups });
       const edits = ['src/components/Card.jsx', 'src/components/Card.css', 'src/components/BadgeFlex.jsx', 'src/components/NormalFlow.jsx'];
-      for (const rel of edits) {
-        runBlinkHook(app.dir, 'pre-tool-use-edit.json', ['--phase', 'pre'], DEFAULT_BLINK_SESSION, p => {
+      await Promise.all(edits.map(rel =>
+        spawnBlinkHook(app.dir, 'pre-tool-use-edit.json', ['--phase', 'pre'], DEFAULT_BLINK_SESSION, p => {
           p['tool_use_id'] = `race_${rel}`;
           (p['tool_input'] as Record<string, unknown>)['file_path'] = path.join(app.dir, rel);
-        });
-      }
+        })
+      ));
       app.save('src/components/BadgeFlex.jsx', '>Go<', '>Batch<');
       await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Batch');
-      for (const rel of edits) {
-        runBlinkHook(app.dir, 'post-tool-use-edit.json', [], DEFAULT_BLINK_SESSION, p => {
+      await Promise.all(edits.map(rel =>
+        spawnBlinkHook(app.dir, 'post-tool-use-edit.json', [], DEFAULT_BLINK_SESSION, p => {
           p['tool_use_id'] = `race_${rel}`;
           (p['tool_input'] as Record<string, unknown>)['file_path'] = path.join(app.dir, rel);
-        });
-      }
+        })
+      ));
       app.stop();
       await expect.poll(() => app.compares.length, { timeout: 20_000 }).toBe(1);
+      await expect.poll(() => app.summaries.length, { timeout: 10_000 }).toBe(1);
       expect([...app.compares[0]!.editedFiles].sort()).toEqual([...edits].sort());
     });
 
@@ -860,8 +985,16 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
     });
 
     it('isolates baselines across two open tabs in the same browser context', async () => {
-      const app = await openFixtureApp({ browser, bundle, cleanups });
+      const app = await openFixtureApp({ browser, bundle, cleanups, withSpecRule: true });
       const page2 = await app.ctx.newPage();
+      const page2Summaries: import('@luci-dev/format/capture').BlinkSummary[] = [];
+      page2.on('response', res => {
+        const req = res.request();
+        if (req.method() !== 'POST' || !res.url().endsWith('/blink/summary')) return;
+        if (res.status() < 200 || res.status() >= 300) return;
+        const payload = req.postDataJSON() as import('@luci-dev/format/capture').BlinkSummary | null;
+        void res.json().then(() => { if (payload) page2Summaries.push(payload); }).catch(() => {});
+      });
       await page2.goto(app.appUrl);
       await app.settled(page2);
 
@@ -876,6 +1009,21 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
           await expect.poll(() => textOf(page2, '#badge-btn')).toBe('Shared');
         }
       }]);
+
+      await expect.poll(() => page2Summaries.length, { timeout: 15_000 }).toBe(1);
+      const page2Summary = page2Summaries[0]!;
+      expect(page2Summary.counts.sideEffects).toBe(0);
+      expect(page2Summary.counts.notChecked).toBe(0);
+      expect(page2Summary.counts.askedFor).toBeGreaterThan(0);
+      expect(page2Summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+
+      await expect.poll(async () => {
+        const raw = await page2.evaluate(() => sessionStorage.getItem('luci.blink.rollingBaseline.lastResult'));
+        return raw ? (JSON.parse(raw) as { summary?: { summaryLine?: string } }).summary?.summaryLine ?? null : null;
+      }, { timeout: 10_000 }).toBe(BLINK_TEXT.cleanSummary);
+
+      const panel2 = await app.openChangesTab(page2);
+      await expect.poll(() => panel2.innerText(), { timeout: 10_000 }).toContain(BLINK_TEXT.cleanSummary);
 
       await page2.close();
     });
@@ -895,11 +1043,34 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
     });
 
     it('stays quiet on below-the-fold lazy image and late fonts', async () => {
-      const app = await openFixtureApp({ browser, bundle, cleanups, query: '?lazyimg=1' });
-      await app.page.locator('#lazy-img').scrollIntoViewIfNeeded();
-      await expect.poll(() => app.page.evaluate(() => (document.getElementById('lazy-img') as HTMLImageElement)?.complete)).toBe(true);
-      await app.page.waitForTimeout(800);
-      expect(app.compares).toHaveLength(0);
+      const app = await openFixtureApp({
+        browser,
+        bundle,
+        cleanups,
+        query: '?lazyimg=1',
+        beforeGoto: async (page) => {
+          await page.route('**/late-font.woff2', async (route) => {
+            await new Promise(r => setTimeout(r, 180));
+            await route.continue();
+          });
+        }
+      });
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          await app.page.locator('#lazy-img').scrollIntoViewIfNeeded();
+          await expect.poll(() => app.page.evaluate(() => (document.getElementById('lazy-img') as HTMLImageElement)?.complete)).toBe(true);
+          app.save('src/components/BadgeFlex.jsx', '>Go<', '>Lazy OK<');
+          await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Lazy OK');
+        }
+      }]);
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.counts.askedFor).toBeGreaterThan(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+      expect(findingsText(summary)).not.toContain('late-font-text');
+      expect(findingsText(summary)).not.toContain('lazy-img');
     });
 
     it('routes unexpected added/removed elements outside Asked for to not checked, never Side effect', async () => {
@@ -925,34 +1096,109 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
 
     it('stays quiet on running CSS animations', async () => {
       const app = await openFixtureApp({ browser, bundle, cleanups, query: '?anim=1' });
-      await app.page.waitForTimeout(600);
-      expect(app.compares).toHaveLength(0);
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          app.save('src/components/BadgeFlex.jsx', '>Go<', '>Anim OK<');
+          await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Anim OK');
+        }
+      }]);
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.counts.askedFor).toBeGreaterThan(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+      expect(findingsText(summary)).not.toContain('css-anim-box');
     });
 
     it('stays quiet on short CSS transitions', async () => {
       const app = await openFixtureApp({ browser, bundle, cleanups, query: '?transition=1' });
-      await app.page.click('#trans-btn');
-      await app.page.waitForTimeout(700);
-      expect(app.compares).toHaveLength(0);
+      const prevBaselineAt = await app.page.evaluate(() => {
+        const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+        return raw ? (JSON.parse(raw) as { serverBaselineAt?: number }).serverBaselineAt ?? 0 : 0;
+      });
+      // Trigger a 550ms transition without pointerdown so quiet settle must wait for the transition
+      await app.page.evaluate(() => document.getElementById('trans-btn')?.click());
+      await expect.poll(
+        () => app.page.evaluate((prev) => {
+          const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+          const cur = raw ? (JSON.parse(raw) as { serverBaselineAt?: number }).serverBaselineAt ?? 0 : 0;
+          return cur > prev;
+        }, prevBaselineAt),
+        { timeout: 10_000 }
+      ).toBe(true);
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          app.save('src/components/BadgeFlex.jsx', '>Go<', '>Transition OK<');
+          await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Transition OK');
+        }
+      }]);
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.counts.askedFor).toBeGreaterThan(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+      expect(findingsText(summary)).not.toContain('trans-box');
     });
 
     it('stays quiet on ticking timers', async () => {
       const app = await openFixtureApp({ browser, bundle, cleanups, query: '?timer=1' });
-      await app.page.waitForTimeout(900);
-      expect(app.compares).toHaveLength(0);
+      // Let two quiet cycles mark #timer-output before the turn starts
+      await app.page.waitForTimeout(1_400);
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          const t0 = await textOf(app.page, '#timer-output');
+          await expect.poll(() => textOf(app.page, '#timer-output')).not.toBe(t0);
+          app.save('src/components/BadgeFlex.jsx', '>Go<', '>Timer OK<');
+          await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Timer OK');
+        }
+      }]);
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.counts.askedFor).toBeGreaterThan(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+      expect(findingsText(summary)).not.toContain('timer-output');
     });
 
     it('stays quiet on auto-advancing carousels', async () => {
       const app = await openFixtureApp({ browser, bundle, cleanups, query: '?carousel=1' });
-      await app.page.waitForTimeout(1_000);
-      expect(app.compares).toHaveLength(0);
+      await app.page.waitForTimeout(1_400);
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          app.save('src/components/BadgeFlex.jsx', '>Go<', '>Carousel Quiet<');
+          await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Carousel Quiet');
+        }
+      }]);
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.counts.askedFor).toBeGreaterThan(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+      expect(findingsText(summary)).not.toContain('carousel-track');
     });
 
     it('stays quiet when a 700ms skeleton loader resolves', async () => {
       const app = await openFixtureApp({ browser, bundle, cleanups, query: '?skeleton=1' });
-      await app.page.locator('#skeleton-loaded').waitFor({ timeout: 5_000 });
-      await app.page.waitForTimeout(600);
-      expect(app.compares).toHaveLength(0);
+      expect(await app.page.locator('#skeleton-box').count()).toBe(1);
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          await app.page.click('#resolve-loader-btn');
+          await expect.poll(() => app.page.locator('#skeleton-box').count(), { timeout: 5_000 }).toBe(0);
+          app.save('src/components/BadgeFlex.jsx', '>Go<', '>Skeleton OK<');
+          await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Skeleton OK');
+        }
+      }]);
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.counts.askedFor).toBeGreaterThan(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+      expect(findingsText(summary)).not.toContain('skeleton');
     });
 
     it('stays quiet on hover and focus states', async () => {
@@ -965,9 +1211,19 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
 
     it('stays quiet on page scroll', async () => {
       const app = await openFixtureApp({ browser, bundle, cleanups, query: '?lazyimg=1' });
-      await app.page.evaluate(() => window.scrollTo(0, 600));
-      await app.page.waitForTimeout(600);
-      expect(app.compares).toHaveLength(0);
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          await app.page.evaluate(() => window.scrollTo(0, 600));
+          app.save('src/components/BadgeFlex.jsx', '>Go<', '>Scroll OK<');
+          await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Scroll OK');
+        }
+      }]);
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.counts.askedFor).toBeGreaterThan(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
     });
   });
 
@@ -1172,11 +1428,37 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       await app.page.waitForTimeout(400);
       expect(app.logs.slice(anchorLogs).some(l => l.includes('the page moved from'))).toBe(false);
 
+      const queryLogs = app.logs.length;
+      await app.page.evaluate(() => history.pushState(null, '', '?hash=1&q=1'));
+      await app.page.waitForTimeout(400);
+      expect(app.logs.slice(queryLogs).some(l => l.includes('the page moved from'))).toBe(false);
+      expect(app.compares).toHaveLength(0);
+
       const logsStart = app.logs.length;
       await app.page.click('#hash-link-b');
       await expect.poll(() => textOf(app.page, '#hash-view')).toBe('Route B');
       await expect.poll(() => app.logs.slice(logsStart).some(l => l.includes('the page moved from')), { timeout: 10_000 }).toBe(true);
+      await expect.poll(
+        () => app.page.evaluate(() => {
+          const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+          return raw ? (JSON.parse(raw) as { route?: string }).route ?? null : null;
+        }),
+        { timeout: 10_000 }
+      ).toBe('/#/b');
       expect(app.compares).toHaveLength(0);
+
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          app.save('src/components/BadgeFlex.jsx', '>Go<', '>Route B Go<');
+          await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Route B Go');
+        }
+      }]);
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.counts.askedFor).toBeGreaterThan(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
     });
 
     it('keeps an auto-advancing carousel running during an agent turn out of Side effects and not checked', async () => {
@@ -1193,6 +1475,7 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
 
       const summary = app.summary()!;
       expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
       expect(findingsText(summary)).not.toContain('carousel-track');
     });
 
@@ -1621,6 +1904,122 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(peekState.attr).toBe('before');
       expect(peekState.bg).toBe('rgb(255, 255, 255)');
     });
+
+    const makeNestedShadowFiles = () => ({
+      'package.json': JSON.stringify({
+        name: 'nested-shadow-app',
+        type: 'module',
+        dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+        devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+      }),
+      'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+      'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Nested Shadow</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+      'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.jsx';\ncreateRoot(document.getElementById('root')).render(<App />);\n",
+      'src/Other.jsx': [
+        'export function Other() {',
+        '  return <p id="other-note">Other section</p>;',
+        '}',
+        ''
+      ].join('\n'),
+      'src/NestedShadowCard.jsx': [
+        "import { useEffect, useRef } from 'react';",
+        'export function NestedShadowCard() {',
+        '  const outerRef = useRef(null);',
+        '  useEffect(() => {',
+        '    const outerHost = outerRef.current;',
+        '    if (!outerHost) return;',
+        '    const outerRoot = outerHost.shadowRoot ?? outerHost.attachShadow({ mode: "open" });',
+        '    outerRoot.innerHTML = `<div id="outer-wrap"><div id="inner-shadow-host"></div></div>`;',
+        '    const innerHost = outerRoot.getElementById("inner-shadow-host");',
+        '    const innerRoot = innerHost.shadowRoot ?? innerHost.attachShadow({ mode: "open" });',
+        '    innerRoot.innerHTML = `<style>.nested-shadow-pill { padding: 12px; background-color: rgb(255, 255, 255); color: rgb(17, 17, 17); }</style><div class="nested-shadow-pill">Nested Shadow Pill</div>`;',
+        '  });',
+        '  return <div id="outer-shadow-host" ref={outerRef} />;',
+        '}',
+        ''
+      ].join('\n'),
+      'src/App.jsx': [
+        "import { NestedShadowCard } from './NestedShadowCard.jsx';",
+        "import { Other } from './Other.jsx';",
+        'export default function App() {',
+        '  return <main id="shadow-main"><h1>Nested Shadow Page</h1><NestedShadowCard /><Other /></main>;',
+        '}',
+        ''
+      ].join('\n')
+    });
+
+    it('Show on page and Blink before/after hit an element inside nested open shadow roots', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, files: makeNestedShadowFiles(), withSpecRule: true });
+      await runAgentTurn(app, [{
+        file: 'src/NestedShadowCard.jsx',
+        apply: async () => {
+          app.save('src/NestedShadowCard.jsx', 'rgb(255, 255, 255)', 'rgb(219, 234, 254)');
+          await expect.poll(async () => app.page.evaluate(() => {
+            const inner = document.querySelector('#outer-shadow-host')?.shadowRoot?.querySelector('#inner-shadow-host')?.shadowRoot?.querySelector('.nested-shadow-pill');
+            return inner ? getComputedStyle(inner).backgroundColor : '';
+          })).toBe('rgb(219, 234, 254)');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      const nestedFinding = summary.findings.find(f => f.selector.includes('#outer-shadow-host >> #inner-shadow-host >> '));
+      expect(nestedFinding).toBeDefined();
+      expect(nestedFinding!.bucket).toBe('asked-for');
+      expect(nestedFinding!.selector).toBe('#outer-shadow-host >> #inner-shadow-host >> div:nth-of-type(1)');
+
+      const panel = await app.openChangesTab();
+      const shadowRow = panel.locator('[data-bucket="asked-for"]').filter({ hasText: 'Nested Shadow Pill' }).first();
+      await shadowRow.locator('[data-action="blink-show-on-page"]').click();
+
+      const rects = await app.page.evaluate(() => {
+        const inner = document.querySelector('#outer-shadow-host')!.shadowRoot!.querySelector('#inner-shadow-host')!.shadowRoot!.querySelector('.nested-shadow-pill')!.getBoundingClientRect();
+        const hl = document.querySelector('luci-on-spec')?.shadowRoot?.querySelector('[data-part="on-spec-highlight"]')?.getBoundingClientRect();
+        return {
+          innerTop: Math.round(inner.top),
+          innerHeight: Math.round(inner.height),
+          hlTop: hl ? Math.round(hl.top) : -1,
+          hlHeight: hl ? Math.round(hl.height) : -1
+        };
+      });
+      expect(Math.abs(rects.hlTop - (rects.innerTop - 3))).toBeLessThanOrEqual(2);
+      expect(Math.abs(rects.hlHeight - (rects.innerHeight + 6))).toBeLessThanOrEqual(2);
+
+      await shadowRow.locator('[data-action="blink-peek"]').click();
+      const peekState = await app.page.evaluate(() => {
+        const inner = document.querySelector('#outer-shadow-host')!.shadowRoot!.querySelector('#inner-shadow-host')!.shadowRoot!.querySelector('.nested-shadow-pill')!;
+        return {
+          attr: inner.getAttribute('data-luci-blink-peek'),
+          bg: getComputedStyle(inner).backgroundColor
+        };
+      });
+      expect(peekState.attr).toBe('before');
+      expect(peekState.bg).toBe('rgb(255, 255, 255)');
+    });
+
+    it('reports an untraced change inside a nested open shadow root during a turn with bucket and nested selector', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, files: makeNestedShadowFiles() });
+      await runAgentTurn(app, [{
+        file: 'src/Other.jsx',
+        apply: async () => {
+          app.save('src/Other.jsx', 'Other section', 'Other updated');
+          await app.page.evaluate(() => {
+            const inner = document.querySelector('#outer-shadow-host')?.shadowRoot?.querySelector('#inner-shadow-host')?.shadowRoot?.querySelector('.nested-shadow-pill') as HTMLElement | null;
+            if (inner) inner.style.padding = '24px';
+          });
+          await expect.poll(() => textOf(app.page, '#other-note')).toBe('Other updated');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBeGreaterThan(0);
+      const nestedFinding = summary.findings.find(f => f.selector.includes('#outer-shadow-host >> #inner-shadow-host >> '));
+      expect(nestedFinding).toBeDefined();
+      expect(nestedFinding!.bucket).toBe('not-checked');
+      expect(nestedFinding!.selector).toBe('#outer-shadow-host >> #inner-shadow-host >> div:nth-of-type(1)');
+    });
   });
 
   describe('10. Part A follow-up checks', () => {
@@ -1715,6 +2114,8 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       }]);
 
       const reopenedSummary = app.summary()!;
+      expect(reopenedSummary.updatedAt).not.toBe(closedSummary.updatedAt);
+      expect(reopenedSummary).toEqual(app.summaries.at(-1));
       expect(reopenedSummary.counts.sideEffects).toBe(1);
       expect(reopenedSummary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
       expect(findingsText(reopenedSummary)).toContain('src/Card.jsx');

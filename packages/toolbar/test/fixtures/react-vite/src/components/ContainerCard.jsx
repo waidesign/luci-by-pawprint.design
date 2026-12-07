@@ -1,3 +1,5 @@
+import './ContainerCard.css';
+
 export function ContainerCard() {
   return (
     <div id="cq-layout" className="cq-layout">

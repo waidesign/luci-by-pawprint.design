@@ -32,13 +32,15 @@ function CarouselDemo() {
 
 function SkeletonDemo() {
   const [ready, setReady] = useState(false);
-  useEffect(() => {
-    const t = window.setTimeout(() => setReady(true), 700);
-    return () => window.clearTimeout(t);
-  }, []);
-  return ready
-    ? <div id="skeleton-loaded">Loaded hours</div>
-    : <div id="skeleton-box" className="skeleton-box" aria-hidden="true" />;
+  return (
+    <div style={{ minHeight: '64px' }}>
+      <div id="skeleton-loaded">Loaded hours</div>
+      {!ready ? <div id="skeleton-box" className="skeleton-box" aria-hidden="true" /> : null}
+      <button id="resolve-loader-btn" type="button" onClick={() => window.setTimeout(() => setReady(true), 700)}>
+        Resolve loader
+      </button>
+    </div>
+  );
 }
 
 function MotionDemo() {
@@ -158,8 +160,12 @@ export default function App() {
       {params.has('hover') ? <button id="hover-btn" type="button" className="hover-btn">Hover me</button> : null}
       {params.has('hash') ? <HashDemo /> : null}
       {params.has('lazyimg') ? (
-        <div style={{ marginTop: '1400px' }}>
-          <img id="lazy-img" loading="lazy" src="/studio.svg" width="120" height="60" alt="Studio" />
+        <div>
+          <style>{`@font-face { font-family: 'LateLocalFont'; src: url('/late-font.woff2') format('woff2'); font-display: swap; } .late-font-sample { font-family: 'LateLocalFont', system-ui, sans-serif; font-size: 16px; display: inline-block; }`}</style>
+          <p id="late-font-text" className="late-font-sample">Workshop hours</p>
+          <div style={{ marginTop: '1400px' }}>
+            <img id="lazy-img" loading="lazy" src="/studio.svg" width="120" height="60" alt="Studio" />
+          </div>
         </div>
       ) : null}
     </main>
