@@ -1280,6 +1280,13 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     return false;
   };
 
+  const editedRuleTouchedKeys = new Set<string>();
+  for (const pair of analyzed) {
+    if (!pair.askedFor && hasChangedEditedMatchedRule(pair)) {
+      editedRuleTouchedKeys.add(pair.after.structuralKey);
+    }
+  }
+
   for (const item of remaining) {
     // External edit attribution takes priority over Moved along if touched by an external file
     const extFile = hasExternalTouch(item.after);
@@ -1316,9 +1323,12 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
       || (isScriptClassSwitch && (item.remounted || (srcNorm !== null && editedSet.has(srcNorm))));
 
     const hasUnreadableChange = item.unreadableProps.length > 0 && item.hasVisibleChange;
+    const touchedByEditedRule =
+      editedRuleTouchedKeys.has(item.after.structuralKey)
+      || afterAncestors(item.after).some(a => editedRuleTouchedKeys.has(a.structuralKey));
     const hasEditedRuleStyleChange =
-      (item.declaredChangedProps.length > 0 || item.visualDiffProps.length > 0)
-      && hasChangedEditedMatchedRule(item);
+      (item.declaredChangedProps.length > 0 || item.visualDiffProps.length > 0 || item.moved || item.resized)
+      && touchedByEditedRule;
 
     const causeMatch = !hasDisqualifyingMarkupOrState && !hasUnreadableChange && !hasEditedRuleStyleChange
       ? findCause(item, isScriptClassSwitch)

@@ -1611,5 +1611,86 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(reopenedSummary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
       expect(findingsText(reopenedSummary)).toContain('src/Card.jsx');
     });
+
+    it.each([
+      {
+        label: '(a) padding-inline onto Card section (affects Card inside)',
+        leakedRule: '#card-section {\n  padding-inline: 32px;\n}',
+        pollCheck: (page: Page) => styleOf(page, '#card-section', 'padding-left'),
+        expectedStyle: '32px'
+      },
+      {
+        label: '(b) margin-inline onto Card section',
+        leakedRule: '#card-section {\n  margin-inline: 32px;\n}',
+        pollCheck: (page: Page) => styleOf(page, '#card-section', 'margin-left'),
+        expectedStyle: '32px'
+      },
+      {
+        label: '(c) float onto Card section',
+        leakedRule: '#card-section {\n  float: right;\n}',
+        pollCheck: (page: Page) => styleOf(page, '#card-section', 'float'),
+        expectedStyle: 'right'
+      }
+    ])('2. blocks Moved along when Other.css changes its padding and leaks $label', async ({ leakedRule, pollCheck, expectedStyle }) => {
+      const files: Record<string, string> = {
+        'package.json': JSON.stringify({
+          name: 'moved-along-guard-app',
+          type: 'module',
+          dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+          devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+        }),
+        'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+        'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Moved Along Guard</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+        'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.jsx';\ncreateRoot(document.getElementById('root')).render(<App />);\n",
+        'src/Other.css': '.other-box {\n  padding: 8px;\n}\n',
+        'src/Other.jsx': [
+          "import './Other.css';",
+          'export function Other() {',
+          '  return <div id="other-box" className="other-box">Other</div>;',
+          '}',
+          ''
+        ].join('\n'),
+        'src/Card.jsx': [
+          'export function Card() {',
+          '  return (',
+          '    <section id="card-section" style={{ width: "260px", boxSizing: "border-box" }}>',
+          '      <article id="card-1" className="card-box">Card body</article>',
+          '    </section>',
+          '  );',
+          '}',
+          ''
+        ].join('\n'),
+        'src/App.jsx': [
+          "import { Other } from './Other.jsx';",
+          "import { Card } from './Card.jsx';",
+          'export default function App() {',
+          '  return (',
+          '    <main id="app-main">',
+          '      <Other />',
+          '      <Card />',
+          '    </main>',
+          '  );',
+          '}',
+          ''
+        ].join('\n')
+      };
+
+      const app = await openFixtureApp({ browser, bundle, cleanups, files });
+      await runAgentTurn(app, [{
+        file: 'src/Other.css',
+        apply: async () => {
+          app.save(
+            'src/Other.css',
+            '.other-box {\n  padding: 8px;\n}',
+            `.other-box {\n  padding: 28px;\n}\n${leakedRule}`
+          );
+          await expect.poll(() => pollCheck(app.page)).toBe(expectedStyle);
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+      expect(summary.counts.notChecked + summary.counts.sideEffects).toBeGreaterThan(0);
+    });
   });
 });

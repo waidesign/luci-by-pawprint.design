@@ -1740,6 +1740,97 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     expect(guardRes.canShowCleanLine).toBe(false);
   });
 
+  it('blocks Moved along for moved/resized elements matched by an edited rule and their descendants while keeping Side effect grouping first', () => {
+    const heading = el({
+      name: 'Heading',
+      selector: '#heading',
+      structuralKey: 'k-heading',
+      sourceFile: 'src/Page.tsx',
+      ownerFiles: ['src/Page.tsx'],
+      domOrder: 0,
+      rect: { left: 0, top: 0, width: 300, height: 32 },
+      ownText: 'Short'
+    });
+    const section = el({
+      name: 'CardSection',
+      selector: '#card-section',
+      structuralKey: 'k-section',
+      sourceFile: 'src/Card.tsx',
+      ownerFiles: ['src/Card.tsx'],
+      domOrder: 1,
+      rect: { left: 0, top: 44, width: 260, height: 120 }
+    });
+    const child = el({
+      name: 'Card',
+      selector: '#card-1',
+      structuralKey: 'k-card',
+      parentKey: 'k-section',
+      sourceFile: 'src/Card.tsx',
+      ownerFiles: ['src/Card.tsx'],
+      domOrder: 2,
+      rect: { left: 0, top: 0, width: 260, height: 100 }
+    });
+    const seBox = el({
+      name: 'SideBox',
+      selector: '#se-box',
+      structuralKey: 'k-se-box',
+      sourceFile: 'src/SideBox.tsx',
+      ownerFiles: ['src/SideBox.tsx'],
+      domOrder: 3,
+      rect: { left: 0, top: 180, width: 260, height: 80 },
+      styles: { color: 'rgb(0, 0, 0)' }
+    });
+    const seChild = el({
+      name: 'SideChild',
+      selector: '#se-child',
+      structuralKey: 'k-se-child',
+      parentKey: 'k-se-box',
+      sourceFile: 'src/SideBox.tsx',
+      ownerFiles: ['src/SideBox.tsx'],
+      domOrder: 4,
+      rect: { left: 0, top: 10, width: 200, height: 40 }
+    });
+
+    const res = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/Page.tsx', 'src/Other.css'],
+      singleComponentStylesheets: ['src/Other.css'],
+      stylesheetRules: {
+        before: { 'src/Other.css': [] },
+        after: {
+          'src/Other.css': [
+            '#card-section { padding-inline: 32px; }',
+            '#se-box { color: rgb(185, 28, 28); }'
+          ]
+        }
+      },
+      before: [heading, section, child, seBox, seChild],
+      after: [
+        { ...heading, rect: { left: 0, top: 0, width: 300, height: 56 }, ownText: 'Much longer heading' },
+        // section kept same box (e.g. box-sizing: border-box), child inside resized!
+        { ...section, matchedRules: [{ sheetFile: 'src/Other.css', ruleText: '#card-section { padding-inline: 32px; }' }] },
+        { ...child, rect: { left: 32, top: 0, width: 196, height: 100 } },
+        // seBox is a Kind (a) Side effect, seChild inside moved: Side effect grouping stays first
+        {
+          ...seBox,
+          rect: { left: 0, top: 204, width: 260, height: 80 },
+          matchedRules: [{ sheetFile: 'src/Other.css', ruleText: '#se-box { color: rgb(185, 28, 28); }' }],
+          declared: { color: { value: 'rgb(185, 28, 28)', rule: { sheetFile: 'src/Other.css', ruleText: '#se-box { color: rgb(185, 28, 28); }' } } },
+          styles: { color: 'rgb(185, 28, 28)' }
+        },
+        { ...seChild, rect: { left: 0, top: 18, width: 200, height: 40 } }
+      ]
+    });
+
+    expect(res.movedAlong).toHaveLength(0);
+    expect(res.unattributedNotChecked.map(u => u.selector)).toEqual(['#card-1']);
+    expect(res.sideEffects).toHaveLength(1);
+    expect(res.sideEffects[0]!.selector).toBe('#se-box');
+    expect(res.sideEffects[0]!.descendantCount).toBe(1);
+    expect(res.canShowCleanLine).toBe(false);
+  });
+
   it('marks both sides of a matched pair as annotated using resolved ids instead of comparing selector strings', () => {
     const b1 = el({
       name: 'Card',
