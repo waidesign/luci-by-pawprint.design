@@ -230,6 +230,35 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(findingsText(summary)).toContain("This is in src/components/Card.jsx, which your agent didn't edit.");
     });
 
+    it('9c. keeps Card Asked for when Card.css changes or deletes a rule in a chat edit', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await runAgentTurn(app, [{
+        file: 'src/components/Card.css',
+        apply: async () => {
+          app.save('src/components/Card.css', 'padding: 12px;', 'padding: 20px;');
+          await expect.poll(() => styleOf(app.page, '#card-1', 'padding-top')).toBe('20px');
+        }
+      }]);
+
+      const changedSummary = app.summary()!;
+      expect(changedSummary.counts.sideEffects).toBe(0);
+      expect(changedSummary.counts.askedFor).toBeGreaterThan(0);
+      expect(changedSummary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+
+      await runAgentTurn(app, [{
+        file: 'src/components/Card.css',
+        apply: async () => {
+          app.save('src/components/Card.css', '  padding: 20px;\n', '');
+          await expect.poll(() => styleOf(app.page, '#card-1', 'padding-top')).toBe('0px');
+        }
+      }]);
+
+      const deletedSummary = app.summary()!;
+      expect(deletedSummary.counts.sideEffects).toBe(0);
+      expect(deletedSummary.counts.askedFor).toBeGreaterThan(0);
+      expect(deletedSummary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+    });
+
     it('9b. stays at 0 side effects when an edited stylesheet adds an overridden rule that does not win', async () => {
       const app = await openFixtureApp({ browser, bundle, cleanups });
       await runAgentTurn(app, [{

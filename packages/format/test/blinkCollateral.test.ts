@@ -1490,4 +1490,159 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     expect(untraced.sideEffects).toEqual([]);
     expect(untraced.unattributedNotChecked).toEqual([]);
   });
+
+  it('uses single-component stylesheet importer ownership: ownerFiles for chat edits, sourceFile only for annotations, and rule deletion keeps Card Asked for', () => {
+    const importers = {
+      'src/Card.css': 'src/Card.tsx',
+      'src/HomePage.css': 'src/HomePage.tsx',
+      'src/Other.css': 'src/Other.tsx'
+    };
+    const card = el({
+      name: 'Card',
+      selector: '#card',
+      structuralKey: 'root|HomePage||src/HomePage.tsx|0|Card||src/Card.tsx|0',
+      sourceFile: 'src/Card.tsx',
+      ownerFiles: ['src/Card.tsx', 'src/HomePage.tsx'],
+      domOrder: 1,
+      declared: { 'padding-top': { value: '12px', rule: { sheetFile: 'src/Card.css', ruleText: '.card { padding-top: 12px; }' } } },
+      styles: { 'padding-top': '12px' }
+    });
+
+    // 1. Deleting a rule from Card.css during a chat edit keeps Card Asked for (even with no rule in after)
+    const deletedRuleRes = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/Card.css'],
+      singleComponentStylesheets: ['src/Card.css', 'src/HomePage.css', 'src/Other.css'],
+      singleComponentSheetImporters: importers,
+      stylesheetRules: {
+        before: { 'src/Card.css': ['.card { padding-top: 12px; }'] },
+        after: { 'src/Card.css': [] }
+      },
+      before: [card],
+      after: [{ ...card, declared: {}, styles: { 'padding-top': '0px' } }]
+    });
+    expect(deletedRuleRes.status).toBe('clean');
+    expect(deletedRuleRes.askedFor.map(a => a.selector)).toEqual(['#card']);
+    expect(deletedRuleRes.sideEffects).toEqual([]);
+
+    // 2. HomePage.css (importer on Card's ownerFiles chain) restyling Card in a chat edit is Asked for
+    const ownerChainChatRes = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/HomePage.css'],
+      singleComponentStylesheets: ['src/Card.css', 'src/HomePage.css', 'src/Other.css'],
+      singleComponentSheetImporters: importers,
+      stylesheetRules: {
+        before: { 'src/HomePage.css': [] },
+        after: { 'src/HomePage.css': ['.card { padding-top: 24px; }'] }
+      },
+      before: [card],
+      after: [{
+        ...card,
+        declared: { 'padding-top': { value: '24px', rule: { sheetFile: 'src/HomePage.css', ruleText: '.card { padding-top: 24px; }' } } },
+        styles: { 'padding-top': '24px' }
+      }]
+    });
+    expect(ownerChainChatRes.status).toBe('clean');
+    expect(ownerChainChatRes.askedFor.map(a => a.selector)).toEqual(['#card']);
+    expect(ownerChainChatRes.sideEffects).toEqual([]);
+
+    // 3. Annotation edit on Card (#card-1): HomePage.css is NOT in annotatedOwnFiles (only Card.css is),
+    //    and annotation on #card-btn (inside Card) keeps parent #card as Side effect when Card.css changes
+    const card2 = el({
+      name: 'Card',
+      selector: '#card-2',
+      structuralKey: 'root|HomePage||src/HomePage.tsx|0|Card||src/Card.tsx|1',
+      sourceFile: 'src/Card.tsx',
+      ownerFiles: ['src/Card.tsx', 'src/HomePage.tsx'],
+      domOrder: 2,
+      declared: { 'padding-top': { value: '12px', rule: { sheetFile: 'src/Card.css', ruleText: '.card { padding-top: 12px; }' } } },
+      styles: { 'padding-top': '12px' }
+    });
+    const annotationParentSheetRes = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/HomePage.css'],
+      annotatedSelectors: ['#card'],
+      annotatedName: 'Card',
+      singleComponentStylesheets: ['src/Card.css', 'src/HomePage.css', 'src/Other.css'],
+      singleComponentSheetImporters: importers,
+      stylesheetRules: {
+        before: { 'src/HomePage.css': [] },
+        after: { 'src/HomePage.css': ['.card { padding-top: 24px; }'] }
+      },
+      before: [card, card2],
+      after: [
+        card,
+        {
+          ...card2,
+          declared: { 'padding-top': { value: '24px', rule: { sheetFile: 'src/HomePage.css', ruleText: '.card { padding-top: 24px; }' } } },
+          styles: { 'padding-top': '24px' }
+        }
+      ]
+    });
+    expect(annotationParentSheetRes.sideEffects).toHaveLength(1);
+    expect(annotationParentSheetRes.sideEffects[0]?.reason).toBe("This is in src/Card.tsx, which your agent didn't edit.");
+    expect(annotationParentSheetRes.canShowCleanLine).toBe(false);
+
+    // Annotating an element inside Card keeps parent Card as Side effect when Card.css changes
+    const innerEl = el({
+      name: 'CardButton',
+      selector: '#card-btn',
+      parentKey: card.structuralKey,
+      structuralKey: `${card.structuralKey}|button|||0`,
+      sourceFile: 'src/Card.tsx',
+      ownerFiles: ['src/Card.tsx', 'src/HomePage.tsx'],
+      domOrder: 2,
+      styles: { 'padding-top': '6px' }
+    });
+    const innerNoteRes = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/Card.css'],
+      annotatedSelectors: ['#card-btn'],
+      annotatedName: 'CardButton',
+      singleComponentStylesheets: ['src/Card.css', 'src/HomePage.css', 'src/Other.css'],
+      singleComponentSheetImporters: importers,
+      stylesheetRules: {
+        before: { 'src/Card.css': ['.card { padding-top: 12px; }'] },
+        after: { 'src/Card.css': ['.card { padding-top: 26px; }'] }
+      },
+      before: [card, innerEl],
+      after: [
+        {
+          ...card,
+          declared: { 'padding-top': { value: '26px', rule: { sheetFile: 'src/Card.css', ruleText: '.card { padding-top: 26px; }' } } },
+          styles: { 'padding-top': '26px' }
+        },
+        innerEl
+      ]
+    });
+    expect(innerNoteRes.sideEffects).toHaveLength(1);
+    expect(innerNoteRes.sideEffects[0]?.selector).toBe('#card');
+    expect(innerNoteRes.sideEffects[0]?.reason).toBe('This changed because Card is used in other places too.');
+
+    // 4. Other.css leak onto Card (even if Other.css is a single-component sheet) is a Side effect
+    const otherLeakRes = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/Other.css'],
+      singleComponentStylesheets: ['src/Card.css', 'src/HomePage.css', 'src/Other.css'],
+      singleComponentSheetImporters: importers,
+      stylesheetRules: {
+        before: { 'src/Other.css': [] },
+        after: { 'src/Other.css': ['.card { padding-top: 28px; }'] }
+      },
+      before: [card],
+      after: [{
+        ...card,
+        declared: { 'padding-top': { value: '28px', rule: { sheetFile: 'src/Other.css', ruleText: '.card { padding-top: 28px; }' } } },
+        styles: { 'padding-top': '28px' }
+      }]
+    });
+    expect(otherLeakRes.status).toBe('side-effects');
+    expect(otherLeakRes.sideEffects).toHaveLength(1);
+    expect(otherLeakRes.sideEffects[0]?.reason).toBe("This is in src/Card.tsx, which your agent didn't edit.");
+  });
 });

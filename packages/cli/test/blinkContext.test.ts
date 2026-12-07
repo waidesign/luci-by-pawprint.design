@@ -414,6 +414,7 @@ describe('Vite human-edit guard, path matching, and /blink/* bridge endpoints (v
       externalEditedFiles: [],
       sharedFileEdited: null,
       singleComponentStylesheets: ['src/Card.css'],
+      singleComponentSheetImporters: { 'src/Card.css': 'src/Card.tsx' },
       noRecords: false,
       guardError: false,
       editTrackingActive: true
@@ -1010,6 +1011,7 @@ describe('Vite human-edit guard, path matching, and /blink/* bridge endpoints (v
         externalEditedFiles: [],
         sharedFileEdited: null,
         singleComponentStylesheets: ['src/Card.css'],
+        singleComponentSheetImporters: { 'src/Card.css': 'src/Card.tsx' },
         noRecords: false,
         guardError: false,
         editTrackingActive: true

@@ -327,6 +327,8 @@ export interface BlinkClassifyBaseInput {
   /** Server-decided shared file result when coming from POST /blink/context (null = verified none shared). */
   sharedFileEdited?: string | null;
   singleComponentStylesheets?: readonly string[];
+  /** Map from single-component stylesheet path to its sole importing source file. */
+  singleComponentSheetImporters?: Readonly<Record<string, string>>;
   before: readonly BlinkElementState[];
   after: readonly BlinkElementState[];
   stylesheetRules?: {
@@ -587,6 +589,34 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
   const editedSet = new Set(editedFiles);
   const externalSet = new Set(externalFiles);
   const singleSheets = new Set((input.singleComponentStylesheets ?? []).map(normalizeProjectPath).filter(Boolean));
+  const hasSheetImporters = input.singleComponentSheetImporters !== undefined;
+  const sheetsByImporter = new Map<string, string[]>();
+  if (input.singleComponentSheetImporters) {
+    for (const [rawSheet, rawImporter] of Object.entries(input.singleComponentSheetImporters)) {
+      const sheet = normalizeProjectPath(rawSheet);
+      const importer = normalizeProjectPath(rawImporter);
+      if (!sheet || !importer) continue;
+      if (singleSheets.size > 0 && !singleSheets.has(sheet)) continue;
+      const list = sheetsByImporter.get(importer) ?? [];
+      list.push(sheet);
+      sheetsByImporter.set(importer, list);
+    }
+  }
+  const ownSheetsFor = (paths: { sourceFile: string | null; componentStylesheets: string[] }): string[] => {
+    if (!hasSheetImporters) return paths.componentStylesheets;
+    return paths.sourceFile ? [...(sheetsByImporter.get(paths.sourceFile) ?? [])] : [];
+  };
+  const ownerChainSheetsFor = (paths: { sourceFile: string | null; ownerFiles: string[]; componentStylesheets: string[] }): string[] => {
+    if (!hasSheetImporters) return paths.componentStylesheets;
+    const out = new Set<string>();
+    if (paths.sourceFile) {
+      for (const s of sheetsByImporter.get(paths.sourceFile) ?? []) out.add(s);
+    }
+    for (const f of paths.ownerFiles) {
+      for (const s of sheetsByImporter.get(f) ?? []) out.add(s);
+    }
+    return [...out];
+  };
   const annotatedSelectors = new Set(input.annotatedSelectors ?? []);
   const hasAnnotation = annotatedSelectors.size > 0;
 
@@ -644,7 +674,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
         annotatedOwnFiles.add(paths.sourceFile);
         annotatedSourceFiles.add(paths.sourceFile);
       }
-      for (const s of paths.componentStylesheets) annotatedOwnFiles.add(s);
+      for (const s of ownSheetsFor(paths)) annotatedOwnFiles.add(s);
       if (el.component) annotatedComponentNames.add(el.component);
     }
   }
@@ -656,7 +686,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
         annotatedOwnFiles.add(paths.sourceFile);
         annotatedSourceFiles.add(paths.sourceFile);
       }
-      for (const s of paths.componentStylesheets) annotatedOwnFiles.add(s);
+      for (const s of ownSheetsFor(paths)) annotatedOwnFiles.add(s);
       if (el.component) annotatedComponentNames.add(el.component);
     }
   }
@@ -674,9 +704,9 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
   const isAskedForElement = (el: BlinkElementState, isBefore = false): boolean => {
     const paths = normalizeElementPaths(el);
     if (!hasAnnotation) {
-      // Chat-only edit: ownerFiles chain or single-component stylesheet
+      // Chat-only edit: ownerFiles chain or single-component stylesheet imported in owner chain
       return paths.ownerFiles.some(f => editedSet.has(f))
-        || paths.componentStylesheets.some(f => editedSet.has(f));
+        || ownerChainSheetsFor(paths).some(f => editedSet.has(f));
     }
     // Annotation edit (or mixed cycle)
     const insideAnnotated = isBefore ? isInsideAnnotatedBefore(el) : isInsideAnnotatedAfter(el);
@@ -685,7 +715,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     if (paths.sourceFile && annotatedSourceFiles.has(paths.sourceFile)) return false;
     if (otherEditedFiles.size > 0) {
       return paths.ownerFiles.some(f => otherEditedFiles.has(f))
-        || paths.componentStylesheets.some(f => otherEditedFiles.has(f));
+        || ownerChainSheetsFor(paths).some(f => otherEditedFiles.has(f));
     }
     return false;
   };
@@ -997,7 +1027,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     if (paths.sourceFile && externalSet.has(paths.sourceFile)) return paths.sourceFile;
     const ownerHit = paths.ownerFiles.find(f => externalSet.has(f));
     if (ownerHit) return ownerHit;
-    const sheetHit = paths.componentStylesheets.find(f => externalSet.has(f));
+    const sheetHit = ownerChainSheetsFor(paths).find(f => externalSet.has(f));
     if (sheetHit) return sheetHit;
     const ruleHit = (el.matchedRules ?? []).find(r => externalSet.has(normalizeProjectPath(r.sheetFile)));
     return ruleHit ? normalizeProjectPath(ruleHit.sheetFile) : undefined;
@@ -1298,6 +1328,7 @@ export const blinkContextPostResponseSchema = z.object({
   externalEditedFiles: z.array(z.string()),
   sharedFileEdited: z.string().nullable(),
   singleComponentStylesheets: z.array(z.string()),
+  singleComponentSheetImporters: z.record(z.string(), z.string()).optional(),
   noRecords: z.boolean(),
   guardError: z.boolean(),
   editTrackingActive: z.boolean(),
@@ -1342,7 +1373,7 @@ export type BlinkSummary = z.infer<typeof blinkSummarySchema>;
 /** Turn a POST /blink/context response into the classifier's edit-tracking and guard fields. */
 export function blinkContextToClassifyFields(ctx: BlinkContextPostResponse): Pick<
   BlinkClassifyBaseInput,
-  'hooksInstalled' | 'guardError' | 'missingAgentEditList' | 'editedFiles' | 'externalEditedFiles' | 'sharedFileEdited' | 'singleComponentStylesheets'
+  'hooksInstalled' | 'guardError' | 'missingAgentEditList' | 'editedFiles' | 'externalEditedFiles' | 'sharedFileEdited' | 'singleComponentStylesheets' | 'singleComponentSheetImporters'
 > {
   return {
     hooksInstalled: ctx.editTrackingActive,
@@ -1351,6 +1382,7 @@ export function blinkContextToClassifyFields(ctx: BlinkContextPostResponse): Pic
     editedFiles: ctx.editedFiles,
     externalEditedFiles: ctx.externalEditedFiles,
     sharedFileEdited: ctx.sharedFileEdited,
-    singleComponentStylesheets: ctx.singleComponentStylesheets
+    singleComponentStylesheets: ctx.singleComponentStylesheets,
+    ...(ctx.singleComponentSheetImporters ? { singleComponentSheetImporters: ctx.singleComponentSheetImporters } : {})
   };
 }

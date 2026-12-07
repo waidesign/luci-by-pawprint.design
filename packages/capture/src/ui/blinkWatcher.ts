@@ -2032,14 +2032,30 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
 
   const attachComponentStylesheets = (
     els: BlinkElementState[],
-    singleSheets: readonly string[]
+    singleSheets: readonly string[],
+    singleSheetImporters?: Readonly<Record<string, string>>
   ): BlinkElementState[] => {
     const singleSet = new Set(singleSheets.map(normalizeProjectPath));
+    const sheetsByImporter = new Map<string, string[]>();
+    if (singleSheetImporters) {
+      for (const [rawSheet, rawImporter] of Object.entries(singleSheetImporters)) {
+        const sheet = normalizeProjectPath(rawSheet);
+        const importer = normalizeProjectPath(rawImporter);
+        if (!sheet || !importer) continue;
+        if (singleSet.size > 0 && !singleSet.has(sheet)) continue;
+        const list = sheetsByImporter.get(importer) ?? [];
+        list.push(sheet);
+        sheetsByImporter.set(importer, list);
+      }
+    }
     return els.map(el => {
       const sheets = new Set<string>();
-      for (const r of el.matchedRules ?? []) {
-        const norm = normalizeProjectPath(r.sheetFile);
-        if (singleSet.has(norm)) sheets.add(norm);
+      const owners = new Set<string>(el.ownerFiles.map(normalizeProjectPath).filter(Boolean));
+      if (el.sourceFile) owners.add(normalizeProjectPath(el.sourceFile));
+      for (const owner of owners) {
+        for (const sheet of sheetsByImporter.get(owner) ?? []) {
+          sheets.add(sheet);
+        }
       }
       return sheets.size > 0 ? { ...el, componentStylesheets: [...sheets] } : el;
     });
@@ -2358,8 +2374,16 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
 
     if (nextGetCtx) applyContext(nextGetCtx);
     editTrackingActive = postCtx.editTrackingActive;
-    const beforeWithSheets = attachComponentStylesheets(currentBaseline.elements, postCtx.singleComponentStylesheets);
-    const afterWithSheets = attachComponentStylesheets(afterSnap.baseline.elements, postCtx.singleComponentStylesheets);
+    const beforeWithSheets = attachComponentStylesheets(
+      currentBaseline.elements,
+      postCtx.singleComponentStylesheets,
+      postCtx.singleComponentSheetImporters
+    );
+    const afterWithSheets = attachComponentStylesheets(
+      afterSnap.baseline.elements,
+      postCtx.singleComponentStylesheets,
+      postCtx.singleComponentSheetImporters
+    );
     const annInput = await buildAnnotationInput();
     if (isStaleRun()) return state;
 

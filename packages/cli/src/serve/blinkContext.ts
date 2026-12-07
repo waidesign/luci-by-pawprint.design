@@ -415,6 +415,7 @@ interface ProjectScanResult {
   sharedCandidates: Set<string>;
   multiImportedStylesheets: Set<string>;
   singleComponentStylesheets: Set<string>;
+  singleComponentSheetImporters: Map<string, string>;
 }
 
 function readHtmlEntryScripts(projectDir: string, projectReal: string): Set<string> {
@@ -513,12 +514,14 @@ function scanProjectForBlinkGuard(
       guardError: true,
       sharedCandidates: new Set(),
       multiImportedStylesheets: new Set(),
-      singleComponentStylesheets: new Set()
+      singleComponentStylesheets: new Set(),
+      singleComponentSheetImporters: new Map()
     };
   }
 
   const multiImportedStylesheets = new Set<string>();
   const singleComponentStylesheets = new Set<string>();
+  const singleComponentSheetImporters = new Map<string, string>();
   for (const [cssRel, importers] of stylesheetImporters) {
     const importsFromEntryOrShared = [...importers].some(
       imp => isEntryScriptFile(imp, htmlEntries) || matchesSharedResourceConvention(imp)
@@ -527,11 +530,13 @@ function scanProjectForBlinkGuard(
       multiImportedStylesheets.add(cssRel);
       sharedCandidates.add(cssRel);
     } else if (importers.size === 1) {
+      const [onlyImporter] = importers;
       singleComponentStylesheets.add(cssRel);
+      if (onlyImporter) singleComponentSheetImporters.set(cssRel, onlyImporter);
     }
   }
 
-  return { guardError: false, sharedCandidates, multiImportedStylesheets, singleComponentStylesheets };
+  return { guardError: false, sharedCandidates, multiImportedStylesheets, singleComponentStylesheets, singleComponentSheetImporters };
 }
 
 const scanCache = new Map<string, { at: number; result: ProjectScanResult }>();
@@ -600,6 +605,7 @@ export async function evaluateBlinkContext(
     externalEditedFiles: [],
     sharedFileEdited: null,
     singleComponentStylesheets: [],
+    singleComponentSheetImporters: {},
     noRecords: false,
     guardError: false,
     editTrackingActive,
@@ -694,11 +700,16 @@ export async function evaluateBlinkContext(
     }
   }
 
+  const singleComponentSheetImporters = Object.fromEntries(
+    [...scan.singleComponentSheetImporters.entries()].sort(([a], [b]) => a.localeCompare(b))
+  );
+
   return respond({
     editedFiles,
     externalEditedFiles,
     sharedFileEdited,
     singleComponentStylesheets: [...scan.singleComponentStylesheets].sort(),
+    singleComponentSheetImporters,
     // A file changed with no record is reported as changed outside the agent instead
     noRecords: editTrackingActive && editedFiles.length === 0 && externalEditedFiles.length === 0
   });
