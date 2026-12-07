@@ -1692,5 +1692,43 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
       expect(summary.counts.notChecked + summary.counts.sideEffects).toBeGreaterThan(0);
     });
+
+    it('3. updates blink.json on a page with 55 nested divs (selector > 1000 chars)', async () => {
+      const nestedFiles: Record<string, string> = {
+        'package.json': JSON.stringify({
+          name: 'nested-55-app',
+          type: 'module',
+          dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+          devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+        }),
+        'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+        'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Nested 55 App</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+        'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.jsx';\ncreateRoot(document.getElementById('root')).render(<App />);\n",
+        'src/App.jsx': [
+          'function Nest({ depth }) {',
+          '  if (depth <= 0) return <span className="deep-leaf">Leaf text</span>;',
+          '  return <div style={{ padding: "1px" }}><Nest depth={depth - 1} /></div>;',
+          '}',
+          'export default function App() {',
+          '  return <main className="nested-main"><Nest depth={55} /></main>;',
+          '}',
+          ''
+        ].join('\n')
+      };
+
+      const app = await openFixtureApp({ browser, bundle, cleanups, files: nestedFiles });
+      const prevCount = app.compares.length;
+      app.before('src/App.jsx', 'toolu_nested_55');
+      app.save('src/App.jsx', 'Leaf text', 'Updated leaf text');
+      await expect.poll(() => textOf(app.page, '.deep-leaf')).toBe('Updated leaf text');
+      app.after('src/App.jsx', 'toolu_nested_55');
+      app.stop();
+      await expect.poll(() => app.compares.length, { timeout: 20_000 }).toBe(prevCount + 1);
+      await expect.poll(() => app.summary()?.status ?? null, { timeout: 6_000 }).toBe('clean');
+
+      const summary = app.summary()!;
+      expect(summary.counts.askedFor).toBeGreaterThan(0);
+      expect(summary.findings.some(f => f.selector.length > 1000)).toBe(true);
+    });
   });
 });

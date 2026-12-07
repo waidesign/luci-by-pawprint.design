@@ -1567,7 +1567,7 @@ export const BLINK_SUMMARY_STATUSES = ['clean', 'side-effects', 'not-checked', '
 export const blinkSummaryFindingSchema = z.object({
   bucket: z.enum(BLINK_SUMMARY_BUCKETS),
   name: z.string().max(300),
-  selector: z.string().max(1000),
+  selector: z.string().max(10000),
   sourceFile: z.string().max(1000).nullable(),
   reason: z.string().max(2000),
   insideCount: z.number().int().nonnegative()
