@@ -56,7 +56,6 @@ import { LUCI_UI_ATTRIBUTE, querySelectorDeep } from '../dom.js';
 import { LUCI_FRAME_NAME } from '../responsive.js';
 import { readBlinkTurn, type BlinkTurn } from './blinkEditGroup.js';
 import { BLINK_PEEK_ATTR, type StyleChange } from './blinkPeek.js';
-import { stableSelectorFor } from './specWatcher.js';
 
 export const BLINK_ELEMENT_CAP = 5000;
 export const BLINK_ROLLING_BASELINE_KEY = 'luci.blink.rollingBaseline';
@@ -556,6 +555,106 @@ function isAriaHiddenSkeleton(el: Element): boolean {
   return isSkeletonElement(el) || isSkeletonElement(hiddenHost);
 }
 
+function isInsideBody(body: Element, el: Element): boolean {
+  if (body.contains(el)) return true;
+  let root = el.getRootNode?.();
+  while (root && root !== body.ownerDocument && 'host' in root && root.host instanceof Element) {
+    if (body.contains(root.host)) return true;
+    root = root.host.getRootNode?.();
+  }
+  return false;
+}
+
+const BLINK_SAFE_ID_RE = /^[A-Za-z][\w-]*$/;
+const looksHashedBlinkId = (id: string): boolean =>
+  /\d{3,}|[a-z]+[A-Z0-9][a-zA-Z0-9]{4,}|_[a-z0-9]{5,}$/i.test(id) && /\d/.test(id);
+
+function createCheapSelectorBuilder(doc: Document): (el: Element) => string {
+  const idCountsByRoot = new Map<Node, Map<string, number>>();
+  const nthCache = new WeakMap<Node, WeakMap<Element, number>>();
+  const innerCache = new WeakMap<Element, string>();
+  const fullCache = new WeakMap<Element, string>();
+
+  const getIdCounts = (root: Document | ShadowRoot): Map<string, number> => {
+    let counts = idCountsByRoot.get(root);
+    if (counts) return counts;
+    counts = new Map<string, number>();
+    try {
+      for (const node of Array.from(root.querySelectorAll('[id]'))) {
+        const id = (node as Element).id || node.getAttribute('id') || '';
+        if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
+      }
+    } catch {
+      // ignore roots without querySelectorAll('[id]')
+    }
+    idCountsByRoot.set(root, counts);
+    return counts;
+  };
+
+  const getNthOfType = (el: Element, root: Document | ShadowRoot): number => {
+    const container: Node = el.parentElement ?? root;
+    let childMap = nthCache.get(container);
+    if (!childMap) {
+      childMap = new WeakMap<Element, number>();
+      const tagCounts = new Map<string, number>();
+      const children = 'children' in container ? Array.from((container as Element | ShadowRoot).children) : [];
+      for (const child of children) {
+        const t = child.tagName.toLowerCase();
+        const n = (tagCounts.get(t) ?? 0) + 1;
+        tagCounts.set(t, n);
+        childMap.set(child, n);
+      }
+      nthCache.set(container, childMap);
+    }
+    return childMap.get(el) ?? 1;
+  };
+
+  const selectorInner = (el: Element, root: Document | ShadowRoot): string => {
+    const cached = innerCache.get(el);
+    if (cached) return cached;
+    const tag = el.tagName.toLowerCase();
+    if (root === doc && el === doc.documentElement) {
+      innerCache.set(el, 'html');
+      return 'html';
+    }
+    if (root === doc && el === doc.body) {
+      const bodyId = el.id || el.getAttribute('id') || '';
+      const res = bodyId && BLINK_SAFE_ID_RE.test(bodyId) && !looksHashedBlinkId(bodyId) && getIdCounts(root).get(bodyId) === 1
+        ? `#${bodyId}`
+        : 'body';
+      innerCache.set(el, res);
+      return res;
+    }
+    const id = el.id || el.getAttribute('id') || '';
+    if (id && BLINK_SAFE_ID_RE.test(id) && !looksHashedBlinkId(id) && getIdCounts(root).get(id) === 1) {
+      const res = `#${id}`;
+      innerCache.set(el, res);
+      return res;
+    }
+    const nth = `${tag}:nth-of-type(${getNthOfType(el, root)})`;
+    const parent = el.parentElement;
+    const res = parent ? `${selectorInner(parent, root)} > ${nth}` : nth;
+    innerCache.set(el, res);
+    return res;
+  };
+
+  const cheapSelectorFor = (el: Element): string => {
+    const cached = fullCache.get(el);
+    if (cached) return cached;
+    const elRoot = (el.getRootNode?.() ?? doc) as Document | ShadowRoot;
+    let res: string;
+    if (elRoot !== doc && 'host' in elRoot && elRoot.host instanceof Element) {
+      res = `${cheapSelectorFor(elRoot.host)} >> ${selectorInner(el, elRoot)}`;
+    } else {
+      res = selectorInner(el, doc);
+    }
+    fullCache.set(el, res);
+    return res;
+  };
+
+  return cheapSelectorFor;
+}
+
 /**
  * Determine whether `el` is an eligible element for Blink rolling baselines (plan §3.1 C).
  */
@@ -571,7 +670,7 @@ export function isEligibleBlinkElement(
   const tag = el.tagName.toLowerCase();
   if (SKIP_ELEMENT_TAGS.has(tag)) return false;
   if (isLuciElement(el)) return false;
-  if (doc.body && el !== doc.body && !doc.body.contains(el)) return false;
+  if (doc.body && el !== doc.body && !isInsideBody(doc.body, el)) return false;
 
   const rect = options.rect ?? el.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return false;
@@ -1353,6 +1452,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   let quietStreaks = new Map<string, number>();
   let seenInBeforeEls = new WeakSet<Element>();
   let beforeLockedKeyByEl = new WeakMap<Element, string>();
+  const observedShadowRoots = new WeakSet<ShadowRoot>();
   /** Note selectors resolved to live DOM elements when saved or at baseline (source of truth stays note.selector). */
   let resolvedNoteEls = new Map<string, Element>();
   /** Resolved liveIds on the current in-memory before baseline; undefined when restored from sessionStorage after reload. */
@@ -1702,17 +1802,41 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       const vh = win.innerHeight || 800;
       const body = doc.body;
       const rawEls: Element[] = [];
-      if (body) {
-        const walker = doc.createTreeWalker(body, NodeFilter.SHOW_ELEMENT);
+      const shadowRoots: ShadowRoot[] = [];
+      const observeShadowRoot = (sr: ShadowRoot) => {
+        if (observedShadowRoots.has(sr)) return;
+        observedShadowRoots.add(sr);
+        if (styleObserver) {
+          styleObserver.observe(sr, { subtree: true, attributes: true, attributeFilter: ['style'] });
+        }
+        if (observer) {
+          observer.observe(sr, {
+            subtree: true,
+            childList: true,
+            attributes: true,
+            attributeOldValue: true,
+            characterData: true
+          });
+        }
+      };
+      const walkRoot = (rootNode: Node) => {
+        const walker = doc.createTreeWalker(rootNode, NodeFilter.SHOW_ELEMENT);
         let node: Node | null = walker.nextNode();
         while (node) {
           const el = node as Element;
           if (!SKIP_ELEMENT_TAGS.has(el.tagName.toLowerCase()) && !isLuciElement(el)) {
             rawEls.push(el);
+            const sr = (el as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot;
+            if (sr && sr.mode === 'open') {
+              shadowRoots.push(sr);
+              observeShadowRoot(sr);
+              walkRoot(sr);
+            }
           }
           node = walker.nextNode();
         }
-      }
+      };
+      if (body) walkRoot(body);
 
       // Pass 1: Batch ALL getBoundingClientRect() reads BEFORE any getComputedStyle() call
       const chunkRef = { t: nowPerf() };
@@ -1781,6 +1905,18 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         yieldFn: () => delayMs(0),
         ...((lockedKeys && lockedKeys.size > 0) || coverage ? { targetElements: selectedSet } : {})
       });
+      for (const sr of shadowRoots) {
+        const srMatches = await matchRulesChunked(sr, cascadeState, {
+          chunkMs,
+          yieldFn: () => delayMs(0),
+          ...((lockedKeys && lockedKeys.size > 0) || coverage ? { targetElements: selectedSet } : {})
+        });
+        for (const [el, list] of srMatches) {
+          const existing = cascadeMatches.get(el);
+          if (existing) existing.push(...list);
+          else cascadeMatches.set(el, list);
+        }
+      }
       chunkRef.t = nowPerf();
 
       const normalizedSheetRules: Record<string, string[]> = {};
@@ -1795,24 +1931,50 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       const keyByElement = new Map<Element, string>();
       const lockedKeyByEl = new WeakMap<Element, string>();
       const elByKey = new Map<string, Element>();
+      const shadowHostDetails = new Map<Element, BlinkFrameworkDetails>();
       const siblingCounts = new Map<string, number>();
+      const cheapSelectorFor = createCheapSelectorBuilder(doc);
       const elements: BlinkElementState[] = [];
       const peekExtraByKey: Record<string, Record<string, string>> = {};
+      const parentOfEl = (node: Element): Element | null => {
+        if (node.parentElement) return node.parentElement;
+        const r = node.getRootNode?.();
+        return r && r !== doc && 'host' in r && r.host instanceof Element ? r.host : null;
+      };
 
       for (const cand of selectedCandidates) {
         await yieldChunk(chunkRef);
         const { el, rect, cs } = cand;
 
-        let parentEl: Element | null = el.parentElement;
+        let parentEl: Element | null = parentOfEl(el);
         while (parentEl && parentEl !== body && !keyByElement.has(parentEl)) {
-          parentEl = parentEl.parentElement;
+          parentEl = parentOfEl(parentEl);
         }
         const parentKey = parentEl && keyByElement.has(parentEl) ? keyByElement.get(parentEl)! : 'body';
         const parentRect = parentEl ? (rectMap.get(parentEl) ?? parentEl.getBoundingClientRect()) : bodyRect;
         const parentCs = parentEl ? win.getComputedStyle(parentEl) : null;
         const inFlexOrGrid = Boolean(parentCs && /^(?:inline-)?(?:flex|grid)$/i.test(parentCs.display));
 
-        const details = await getDetails(el);
+        const rawDetails = await getDetails(el);
+        if ((el as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot?.mode === 'open') {
+          shadowHostDetails.set(el, rawDetails);
+        }
+        let details = rawDetails;
+        if (!details.source?.file && !(details.componentFiles?.length)) {
+          let srRoot = el.getRootNode?.();
+          while (srRoot && srRoot !== doc && 'host' in srRoot && srRoot.host instanceof Element) {
+            const hd = shadowHostDetails.get(srRoot.host) ?? await getDetails(srRoot.host);
+            if (hd.source?.file || hd.componentFiles?.length) {
+              details = {
+                ...rawDetails,
+                ...(hd.source ? { source: hd.source } : {}),
+                ...(hd.componentFiles ? { componentFiles: hd.componentFiles } : {})
+              };
+              break;
+            }
+            srRoot = srRoot.host.getRootNode?.();
+          }
+        }
         const nearestComp = details.components?.at(-1);
         const ownCompFiber = nearestComponentFiber(el);
         const parentCompFiber = el.parentElement ? nearestComponentFiber(el.parentElement) : null;
@@ -1944,7 +2106,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           parentKey,
           name: readElementDisplayName(el, nearestComp, isComponentRoot),
           component: nearestComp ?? el.tagName.toLowerCase(),
-          selector: stableSelectorFor(el, doc),
+          selector: cheapSelectorFor(el),
           sourceFile,
           sourceLine,
           ownerFiles,

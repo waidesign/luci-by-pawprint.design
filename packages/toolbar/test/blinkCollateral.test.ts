@@ -1328,4 +1328,165 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(findingsText(summary)).toContain(BLINK_TEXT.sharedComponentM1('NoIdCard'));
     });
   });
+
+  describe('9. Cheap unique selectors, Show on page, and shadow roots', () => {
+    it('Show on page and Blink before/after hit the exact second copy of two identical Cards without an id', async () => {
+      const files: Record<string, string> = {
+        'package.json': JSON.stringify({
+          name: 'dup-show-app',
+          type: 'module',
+          dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+          devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+        }),
+        'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+        'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Dup Show</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+        'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.jsx';\ncreateRoot(document.getElementById('root')).render(<App />);\n",
+        'src/DupCard.jsx': [
+          'export function DupCard() {',
+          '  return (',
+          '    <article className="dup-card" style={{ padding: "12px", backgroundColor: "rgb(255, 255, 255)", marginBottom: "12px" }}>',
+          '      Identical Card',
+          '    </article>',
+          '  );',
+          '}',
+          ''
+        ].join('\n'),
+        'src/App.jsx': [
+          "import { DupCard } from './DupCard.jsx';",
+          'export default function App() {',
+          '  return (',
+          '    <main className="dup-main">',
+          '      <DupCard />',
+          '      <DupCard />',
+          '    </main>',
+          '  );',
+          '}',
+          ''
+        ].join('\n')
+      };
+
+      const app = await openFixtureApp({ browser, bundle, cleanups, files, withSpecRule: true });
+      await app.annotate('.dup-main article:nth-of-type(1)', 'Recolor first card');
+      await runAgentTurn(app, [{
+        file: 'src/DupCard.jsx',
+        apply: async () => {
+          app.save('src/DupCard.jsx', 'rgb(255, 255, 255)', 'rgb(219, 234, 254)');
+          await expect.poll(() => styleOf(app.page, '.dup-main article:nth-of-type(2)', 'background-color')).toBe('rgb(219, 234, 254)');
+        }
+      }]);
+
+      const panel = await app.openChangesTab();
+      const sideRow = panel.locator('[data-bucket="side-effect"]').first();
+      await sideRow.locator('[data-action="blink-show-on-page"]').click();
+
+      const rects = await app.page.evaluate(() => {
+        const card2 = document.querySelector('.dup-main article:nth-of-type(2)')!.getBoundingClientRect();
+        const host = document.querySelector('luci-on-spec');
+        const hl = host?.shadowRoot?.querySelector('[data-part="on-spec-highlight"]')?.getBoundingClientRect();
+        return {
+          cardTop: Math.round(card2.top),
+          cardHeight: Math.round(card2.height),
+          hlTop: hl ? Math.round(hl.top) : -1,
+          hlHeight: hl ? Math.round(hl.height) : -1
+        };
+      });
+      // Highlight ring adds 3px padding around target rect
+      expect(Math.abs(rects.hlTop - (rects.cardTop - 3))).toBeLessThanOrEqual(2);
+      expect(Math.abs(rects.hlHeight - (rects.cardHeight + 6))).toBeLessThanOrEqual(2);
+
+      // Blink before/after peeks the 2nd card specifically, not the 1st
+      await sideRow.locator('[data-action="blink-peek"]').click();
+      const peekState = await app.page.evaluate(() => {
+        const c1 = document.querySelector('.dup-main article:nth-of-type(1)')!;
+        const c2 = document.querySelector('.dup-main article:nth-of-type(2)')!;
+        return {
+          c1Attr: c1.getAttribute('data-luci-blink-peek'),
+          c2Attr: c2.getAttribute('data-luci-blink-peek'),
+          c2Bg: getComputedStyle(c2).backgroundColor
+        };
+      });
+      expect(peekState.c1Attr).toBeNull();
+      expect(peekState.c2Attr).toBe('before');
+      expect(peekState.c2Bg).toBe('rgb(255, 255, 255)');
+    });
+
+    it('Show on page and Blink before/after hit an element inside an open shadow root', async () => {
+      const files: Record<string, string> = {
+        'package.json': JSON.stringify({
+          name: 'shadow-show-app',
+          type: 'module',
+          dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+          devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+        }),
+        'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+        'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Shadow Show</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+        'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.jsx';\ncreateRoot(document.getElementById('root')).render(<App />);\n",
+        'src/ShadowCard.jsx': [
+          "import { useEffect, useRef } from 'react';",
+          'export function ShadowCard() {',
+          '  const hostRef = useRef(null);',
+          '  useEffect(() => {',
+          '    const host = hostRef.current;',
+          '    if (!host) return;',
+          '    const sr = host.shadowRoot ?? host.attachShadow({ mode: "open" });',
+          '    sr.innerHTML = `<style>.shadow-pill { padding: 12px; background-color: rgb(255, 255, 255); color: rgb(17, 17, 17); }</style><div class="shadow-pill">Shadow Card</div>`;',
+          '  });',
+          '  return <div id="shadow-host" ref={hostRef} />;',
+          '}',
+          ''
+        ].join('\n'),
+        'src/App.jsx': [
+          "import { ShadowCard } from './ShadowCard.jsx';",
+          'export default function App() {',
+          '  return <main id="shadow-main"><h1>Shadow Page</h1><ShadowCard /></main>;',
+          '}',
+          ''
+        ].join('\n')
+      };
+
+      const app = await openFixtureApp({ browser, bundle, cleanups, files, withSpecRule: true });
+      await runAgentTurn(app, [{
+        file: 'src/ShadowCard.jsx',
+        apply: async () => {
+          app.save('src/ShadowCard.jsx', 'rgb(255, 255, 255)', 'rgb(219, 234, 254)');
+          await expect.poll(async () => app.page.evaluate(() => {
+            const inner = document.querySelector('#shadow-host')?.shadowRoot?.querySelector('.shadow-pill');
+            return inner ? getComputedStyle(inner).backgroundColor : '';
+          })).toBe('rgb(219, 234, 254)');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.findings.some(f => f.selector.includes(' >> '))).toBe(true);
+
+      const panel = await app.openChangesTab();
+      const shadowRow = panel.locator('[data-bucket="asked-for"]').filter({ hasText: 'Shadow Card' }).first();
+      await shadowRow.locator('[data-action="blink-show-on-page"]').click();
+
+      const rects = await app.page.evaluate(() => {
+        const inner = document.querySelector('#shadow-host')!.shadowRoot!.querySelector('.shadow-pill')!.getBoundingClientRect();
+        const hl = document.querySelector('luci-on-spec')?.shadowRoot?.querySelector('[data-part="on-spec-highlight"]')?.getBoundingClientRect();
+        return {
+          innerTop: Math.round(inner.top),
+          innerHeight: Math.round(inner.height),
+          hlTop: hl ? Math.round(hl.top) : -1,
+          hlHeight: hl ? Math.round(hl.height) : -1
+        };
+      });
+      expect(Math.abs(rects.hlTop - (rects.innerTop - 3))).toBeLessThanOrEqual(2);
+      expect(Math.abs(rects.hlHeight - (rects.innerHeight + 6))).toBeLessThanOrEqual(2);
+
+      await shadowRow.locator('[data-action="blink-peek"]').click();
+      const peekState = await app.page.evaluate(() => {
+        const inner = document.querySelector('#shadow-host')!.shadowRoot!.querySelector('.shadow-pill')!;
+        return {
+          attr: inner.getAttribute('data-luci-blink-peek'),
+          bg: getComputedStyle(inner).backgroundColor
+        };
+      });
+      expect(peekState.attr).toBe('before');
+      expect(peekState.bg).toBe('rgb(255, 255, 255)');
+    });
+  });
 });

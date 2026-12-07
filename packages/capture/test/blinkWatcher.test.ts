@@ -645,6 +645,28 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
       getBoundingClientRect() { return this._rect; }
       getRootNode() { return this.ownerDocument; }
       matches(sel: string) { return matchSelectorList(this, sel); }
+      querySelector(sel: string): MockElement | null {
+        const visit = (n: MockElement): MockElement | null => {
+          for (const c of n.children) {
+            if (matchSelectorList(c, sel)) return c;
+            const hit = visit(c);
+            if (hit) return hit;
+          }
+          return null;
+        };
+        return visit(this);
+      }
+      querySelectorAll(sel: string): MockElement[] {
+        const out: MockElement[] = [];
+        const visit = (n: MockElement) => {
+          for (const c of n.children) {
+            if (matchSelectorList(c, sel)) out.push(c);
+            visit(c);
+          }
+        };
+        visit(this);
+        return out;
+      }
       getAttribute(k: string) { return k in this.attributes ? this.attributes[k]! : null; }
       hasAttribute(k: string) { return k in this.attributes; }
       contains(other: MockElement | null): boolean {
@@ -1892,6 +1914,78 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     const after = await watcher.run({ force: true });
     expect(after.classification?.askedFor.map(a => a.selector)).toEqual(['#primary-card']);
     expect(after.classification?.status).toBe('clean');
+    watcher.stop();
+  });
+
+  it('uses one cached pass for cheap unique selectors: unique safe #id vs parent > tag:nth-of-type(n) for duplicate ids and id-less siblings', async () => {
+    const { doc, body, primaryEl, cardEl, storage, MockElement } = installDomHarness({ viteSupported: true });
+    // Two elements with duplicate ids and two elements without ids
+    const dupA = new MockElement('div', { id: 'dup-id' }, {}, 'Dup A');
+    dupA.ownerDocument = doc;
+    dupA.setRect(0, 0, 100, 30);
+    const dupB = new MockElement('div', { id: 'dup-id' }, {}, 'Dup B');
+    dupB.ownerDocument = doc;
+    dupB.setRect(0, 40, 100, 30);
+    const plain1 = new MockElement('article', {}, {}, 'Plain 1');
+    plain1.ownerDocument = doc;
+    plain1.setRect(0, 80, 100, 30);
+    const plain2 = new MockElement('article', {}, {}, 'Plain 2');
+    plain2.ownerDocument = doc;
+    plain2.setRect(0, 120, 100, 30);
+    body.appendChild(dupA);
+    body.appendChild(dupB);
+    body.appendChild(plain1);
+    body.appendChild(plain2);
+
+    let idQueryCount = 0;
+    const origQsa = doc.querySelectorAll.bind(doc);
+    (doc as unknown as { querySelectorAll: (s: string) => NodeListOf<Element> }).querySelectorAll = (sel: string) => {
+      if (sel === '[id]') idQueryCount += 1;
+      return origQsa(sel);
+    };
+
+    const watcher = startBlinkWatcher({
+      doc,
+      skipSettleWait: true,
+      bridge: {
+        getBlinkContext: async () => ({
+          supported: true,
+          framework: 'react',
+          buildSystem: 'vite',
+          editTracking: { active: true, agents: ['claude'] },
+          serverBaselineAt: 1_000
+        }),
+        getBlinkRecords: async () => ({ serverNow: 1_000, records: [] }),
+        postBlinkContext: async () => ({
+          editedFiles: [],
+          externalEditedFiles: [],
+          sharedFileEdited: null,
+          singleComponentStylesheets: [],
+          noRecords: false,
+          guardError: false,
+          editTrackingActive: true
+        }),
+        postBlinkSummary: async () => ({ ok: true })
+      },
+      onUpdate: () => {}
+    });
+
+    await watcher.run();
+    // Only one '[id]' pass per snapshot
+    expect(idQueryCount).toBe(1);
+    const stored = unpackRollingBaseline(storage.getItem(BLINK_ROLLING_BASELINE_KEY)!);
+    if (!stored || 'lost' in stored) throw new Error('expected stored baseline');
+    const selectors = stored.elements.map(e => e.selector);
+    expect(selectors).toContain('#primary-card');
+    expect(selectors).toContain('#side-card');
+    expect(selectors).not.toContain('#dup-id');
+    expect(selectors).toContain('body > div:nth-of-type(1)');
+    expect(selectors).toContain('body > div:nth-of-type(2)');
+    expect(selectors).toContain('body > article:nth-of-type(1)');
+    expect(selectors).toContain('body > article:nth-of-type(2)');
+    expect(new Set(selectors).size).toBe(selectors.length);
+    void primaryEl;
+    void cardEl;
     watcher.stop();
   });
 });
