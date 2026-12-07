@@ -259,6 +259,59 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(deletedSummary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
     });
 
+    it('9d. flags Leaker.css leaking only a color onto Card as a Side effect', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await runAgentTurn(app, [{
+        file: 'src/components/Leaker.css',
+        apply: async () => {
+          app.save(
+            'src/components/Leaker.css',
+            '.leaker-panel {\n  padding: 10px;\n  background-color: #ffffff;\n}',
+            '.leaker-panel {\n  padding: 10px;\n  background-color: #ffffff;\n}\n.card-box {\n  color: rgb(185, 28, 28);\n}'
+          );
+          await expect.poll(() => styleOf(app.page, '#card-1', 'color')).toBe('rgb(185, 28, 28)');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBeGreaterThan(0);
+      expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+      expect(findingsText(summary)).toContain("This is in src/components/Card.jsx, which your agent didn't edit.");
+    });
+
+    it('9e. keeps Card as a Side effect when Leaker.css leaks a color AND a heading edit moves the page', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await runAgentTurn(app, [
+        {
+          file: 'src/components/NormalFlow.jsx',
+          apply: async () => {
+            app.save(
+              'src/components/NormalFlow.jsx',
+              'Studio Schedule',
+              'Extended Autumn Workshop Studio Schedule Across All Three Community Wings'
+            );
+            await expect.poll(() => textOf(app.page, '#flow-heading')).toContain('Extended Autumn');
+          }
+        },
+        {
+          file: 'src/components/Leaker.css',
+          apply: async () => {
+            app.save(
+              'src/components/Leaker.css',
+              '.leaker-panel {\n  padding: 10px;\n  background-color: #ffffff;\n}',
+              '.leaker-panel {\n  padding: 10px;\n  background-color: #ffffff;\n}\n.card-box {\n  color: rgb(185, 28, 28);\n}'
+            );
+            await expect.poll(() => styleOf(app.page, '#card-1', 'color')).toBe('rgb(185, 28, 28)');
+          }
+        }
+      ]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBeGreaterThan(0);
+      expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+      expect(findingsText(summary)).toContain("This is in src/components/Card.jsx, which your agent didn't edit.");
+    });
+
     it('9b. stays at 0 side effects when an edited stylesheet adds an overridden rule that does not win', async () => {
       const app = await openFixtureApp({ browser, bundle, cleanups });
       await runAgentTurn(app, [{

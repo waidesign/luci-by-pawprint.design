@@ -1665,4 +1665,77 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     expect(otherLeakRes.sideEffects).toHaveLength(1);
     expect(otherLeakRes.sideEffects[0]?.reason).toBe("This is in src/Card.tsx, which your agent didn't edit.");
   });
+
+  it('traces visual properties in findKindARule and blocks Moved along when a changed edited rule matches with a changed style', () => {
+    const heading = el({
+      name: 'Heading',
+      selector: '#heading',
+      structuralKey: 'root|Heading||src/Page.tsx|0',
+      sourceFile: 'src/Page.tsx',
+      ownerFiles: ['src/Page.tsx'],
+      domOrder: 0,
+      rect: { left: 0, top: 0, width: 300, height: 28 },
+      ownText: 'Short'
+    });
+    const card = el({
+      name: 'Card',
+      selector: '#card',
+      structuralKey: 'root|Card||src/Card.tsx|0',
+      sourceFile: 'src/Card.tsx',
+      ownerFiles: ['src/Card.tsx'],
+      domOrder: 1,
+      rect: { left: 0, top: 40, width: 300, height: 120 },
+      styles: { color: 'rgb(17, 17, 17)' }
+    });
+
+    // Visual prop (color) traced to winning rule in Other.css -> Side effect even when heading moves Card down
+    const tracedVisualRes = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/Page.tsx', 'src/Other.css'],
+      singleComponentStylesheets: ['src/Other.css'],
+      stylesheetRules: {
+        before: { 'src/Other.css': [] },
+        after: { 'src/Other.css': ['.card { color: rgb(185, 28, 28); }'] }
+      },
+      before: [heading, card],
+      after: [
+        { ...heading, rect: { left: 0, top: 0, width: 300, height: 56 }, ownText: 'Much longer heading' },
+        {
+          ...card,
+          rect: { left: 0, top: 68, width: 300, height: 120 },
+          declared: { color: { value: 'rgb(185, 28, 28)', rule: { sheetFile: 'src/Other.css', ruleText: '.card { color: rgb(185, 28, 28); }' } } },
+          styles: { color: 'rgb(185, 28, 28)' }
+        }
+      ]
+    });
+    expect(tracedVisualRes.status).toBe('side-effects');
+    expect(tracedVisualRes.sideEffects).toHaveLength(1);
+    expect(tracedVisualRes.canShowCleanLine).toBe(false);
+
+    // Guard: matched by changed rule in edited stylesheet + style value changed (without winning declared entry) -> never Moved along
+    const guardRes = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/Page.tsx', 'src/Other.css'],
+      singleComponentStylesheets: ['src/Other.css'],
+      stylesheetRules: {
+        before: { 'src/Other.css': [] },
+        after: { 'src/Other.css': ['.card { color: rgb(185, 28, 28); }'] }
+      },
+      before: [heading, card],
+      after: [
+        { ...heading, rect: { left: 0, top: 0, width: 300, height: 56 }, ownText: 'Much longer heading' },
+        {
+          ...card,
+          rect: { left: 0, top: 68, width: 300, height: 120 },
+          matchedRules: [{ sheetFile: 'src/Other.css', ruleText: '.card { color: rgb(185, 28, 28); }' }],
+          styles: { color: 'rgb(185, 28, 28)' }
+        }
+      ]
+    });
+    expect(guardRes.movedAlong).toHaveLength(0);
+    expect(guardRes.unattributedNotChecked).toHaveLength(1);
+    expect(guardRes.canShowCleanLine).toBe(false);
+  });
 });

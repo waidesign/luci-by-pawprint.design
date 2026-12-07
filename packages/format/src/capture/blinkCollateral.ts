@@ -6,6 +6,83 @@
 import { z } from 'zod';
 import { compareStyleMaps, type CheckOptions } from './check.js';
 
+export const BLINK_DECLARED_PROPS = [
+  'width',
+  'height',
+  'min-width',
+  'max-width',
+  'min-height',
+  'max-height',
+  'padding-top',
+  'padding-right',
+  'padding-bottom',
+  'padding-left',
+  'margin-top',
+  'margin-right',
+  'margin-bottom',
+  'margin-left',
+  'position',
+  'top',
+  'right',
+  'bottom',
+  'left',
+  'inset',
+  'inset-block',
+  'inset-inline',
+  'transform',
+  'translate',
+  'z-index',
+  'grid-template-columns',
+  'grid-template-rows',
+  'grid-template-areas',
+  'grid-template',
+  'grid',
+  'flex-grow',
+  'flex-shrink',
+  'flex-basis'
+] as const;
+
+export const BLINK_VISUAL_PROPS = [
+  'color',
+  'background-color',
+  'opacity',
+  'box-shadow',
+  'border-top-color',
+  'border-right-color',
+  'border-bottom-color',
+  'border-left-color',
+  'border-top-width',
+  'border-right-width',
+  'border-bottom-width',
+  'border-left-width',
+  'border-top-style',
+  'border-right-style',
+  'border-bottom-style',
+  'border-left-style',
+  'border-top-left-radius',
+  'border-top-right-radius',
+  'border-bottom-right-radius',
+  'border-bottom-left-radius',
+  'font-family',
+  'font-size',
+  'font-weight',
+  'font-style',
+  'line-height',
+  'letter-spacing',
+  'text-align',
+  'gap',
+  'row-gap',
+  'column-gap',
+  'display',
+  'flex-direction',
+  'flex-wrap',
+  'align-items',
+  'justify-content',
+  'visibility'
+] as const;
+
+const BLINK_VISUAL_PROP_SET: ReadonlySet<string> = new Set(BLINK_VISUAL_PROPS);
+
 export type BlinkCoverageReason = 'the rest are below the fold' | 'the page is too large';
 
 export const BLINK_TEXT = {
@@ -795,17 +872,24 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
       }
     }
 
-    const declaredChangedProps = regularDeclaredKeys.length
+    const rawDeclaredChangedProps = regularDeclaredKeys.length
       ? compareStyleMaps(beforeDeclVals, afterDeclVals, { ...input.compareOptions, properties: regularDeclaredKeys }).map(d => d.property)
       : [];
+    const visualDiffProps = compareStyleMaps(before.styles, after.styles, input.compareOptions).map(d => d.property);
+    const visualDiffSet = new Set(visualDiffProps);
+    // For traced visual properties, only count a declared diff when the computed visual value actually changed
+    const declaredChangedProps = rawDeclaredChangedProps.filter(prop => {
+      if (!BLINK_VISUAL_PROP_SET.has(prop)) return true;
+      if (visualDiffSet.has(prop)) return true;
+      if (prop === 'gap' && (visualDiffSet.has('row-gap') || visualDiffSet.has('column-gap'))) return true;
+      return false;
+    });
     // Note: compareStyleMaps may expand 'gap' into 'row-gap'/'column-gap'; preserve custom props
     for (const cp of customProps) {
       const bv = (before.declared[cp]?.value ?? 'no declaration').trim().replace(/\s+/g, ' ');
       const av = (after.declared[cp]?.value ?? 'no declaration').trim().replace(/\s+/g, ' ');
       if (bv !== av) declaredChangedProps.push(cp);
     }
-
-    const visualDiffProps = compareStyleMaps(before.styles, after.styles, input.compareOptions).map(d => d.property);
 
     const dx = after.rect.left - before.rect.left;
     const dy = after.rect.top - before.rect.top;
@@ -903,7 +987,14 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
   };
 
   const findKindARule = (item: AnalyzedPair): BlinkRuleMatch | null => {
-    for (const prop of item.declaredChangedProps) {
+    const propsToCheck = new Set<string>(item.declaredChangedProps);
+    for (const vp of item.visualDiffProps) {
+      propsToCheck.add(vp);
+      if (vp === 'row-gap' || vp === 'column-gap') {
+        propsToCheck.add('gap');
+      }
+    }
+    for (const prop of propsToCheck) {
       const aDecl = item.after.declared[prop];
       const bDecl = item.before.declared[prop];
       // Added or changed winning rule in after
@@ -1098,6 +1189,24 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     return null;
   };
 
+  const hasChangedEditedMatchedRule = (item: AnalyzedPair): boolean => {
+    for (const r of item.after.matchedRules ?? []) {
+      const sheet = normalizeProjectPath(r.sheetFile);
+      if (!editedSet.has(sheet)) continue;
+      if (isRuleAddedOrChanged(r, beforeSheetRules, afterSheetRules) !== 'unchanged') {
+        return true;
+      }
+    }
+    for (const r of item.before.matchedRules ?? []) {
+      const sheet = normalizeProjectPath(r.sheetFile);
+      if (!editedSet.has(sheet)) continue;
+      if (isRuleRemovedOrChanged(r, beforeSheetRules, afterSheetRules) !== 'unchanged') {
+        return true;
+      }
+    }
+    return false;
+  };
+
   for (const item of remaining) {
     // External edit attribution takes priority over Moved along if touched by an external file
     const extFile = hasExternalTouch(item.after);
@@ -1134,8 +1243,11 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
       || (isScriptClassSwitch && (item.remounted || (srcNorm !== null && editedSet.has(srcNorm))));
 
     const hasUnreadableChange = item.unreadableProps.length > 0 && item.hasVisibleChange;
+    const hasEditedRuleStyleChange =
+      (item.declaredChangedProps.length > 0 || item.visualDiffProps.length > 0)
+      && hasChangedEditedMatchedRule(item);
 
-    const causeMatch = !hasDisqualifyingMarkupOrState && !hasUnreadableChange
+    const causeMatch = !hasDisqualifyingMarkupOrState && !hasUnreadableChange && !hasEditedRuleStyleChange
       ? findCause(item, isScriptClassSwitch)
       : null;
 

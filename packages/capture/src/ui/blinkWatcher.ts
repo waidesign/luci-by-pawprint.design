@@ -14,11 +14,13 @@
  *   and POST /blink/summary.
  */
 import {
+  BLINK_DECLARED_PROPS,
   BLINK_DISK_HOLD_MS,
   BLINK_GUARD_MARGIN_MS,
   BLINK_HOT_RELOAD_WAIT_MS,
   BLINK_RECORDS_POLL_MS,
   BLINK_TEXT,
+  BLINK_VISUAL_PROPS,
   blinkContextToClassifyFields,
   buildElementIdentityKey,
   classifyBlinkCollateral,
@@ -78,80 +80,8 @@ export const BLINK_INPUT_GUARD_MS = 600;
 export const BLINK_TAB_HEARTBEAT_MS = 10_000;
 export const BLINK_TAB_STALE_MS = 5 * 60 * 1000;
 
-export const BLINK_DECLARED_PROPS = [
-  'width',
-  'height',
-  'min-width',
-  'max-width',
-  'min-height',
-  'max-height',
-  'padding-top',
-  'padding-right',
-  'padding-bottom',
-  'padding-left',
-  'margin-top',
-  'margin-right',
-  'margin-bottom',
-  'margin-left',
-  'position',
-  'top',
-  'right',
-  'bottom',
-  'left',
-  'inset',
-  'inset-block',
-  'inset-inline',
-  'transform',
-  'translate',
-  'z-index',
-  'grid-template-columns',
-  'grid-template-rows',
-  'grid-template-areas',
-  'grid-template',
-  'grid',
-  'flex-grow',
-  'flex-shrink',
-  'flex-basis'
-] as const;
-
-export const BLINK_VISUAL_PROPS = [
-  'color',
-  'background-color',
-  'opacity',
-  'box-shadow',
-  'border-top-color',
-  'border-right-color',
-  'border-bottom-color',
-  'border-left-color',
-  'border-top-width',
-  'border-right-width',
-  'border-bottom-width',
-  'border-left-width',
-  'border-top-style',
-  'border-right-style',
-  'border-bottom-style',
-  'border-left-style',
-  'border-top-left-radius',
-  'border-top-right-radius',
-  'border-bottom-right-radius',
-  'border-bottom-left-radius',
-  'font-family',
-  'font-size',
-  'font-weight',
-  'font-style',
-  'line-height',
-  'letter-spacing',
-  'text-align',
-  'gap',
-  'row-gap',
-  'column-gap',
-  'display',
-  'flex-direction',
-  'flex-wrap',
-  'align-items',
-  'justify-content',
-  'visibility'
-] as const;
+export { BLINK_DECLARED_PROPS, BLINK_VISUAL_PROPS };
+export const BLINK_TRACED_PROPS = [...BLINK_DECLARED_PROPS, ...BLINK_VISUAL_PROPS] as const;
 
 const PEEK_EXTRA_PROPS = [
   'padding-top',
@@ -948,7 +878,7 @@ export function unpackRollingBaseline(
         }
       }
       if (!allReadable) {
-        for (const prop of BLINK_DECLARED_PROPS) {
+        for (const prop of BLINK_TRACED_PROPS) {
           if (!declared[prop]) declared[prop] = { value: '', unreadable: true };
         }
       }
@@ -1893,23 +1823,30 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         const { styles, peekExtra } = readElementComputedProps(cs);
         const elMatches: CascadeMatch[] = cascadeMatches.get(el) ?? [];
         const declared: Record<string, BlinkDeclaredProperty> = {};
-        for (const prop of BLINK_DECLARED_PROPS) {
-          const res = resolveAuthoredValue(el, prop, elMatches, { allReadable: cascadeState.allReadable });
-          if (res.status === 'unreadable') {
-            declared[prop] = { value: '', unreadable: true };
-          } else if (res.status === 'declared') {
-            declared[prop] = {
-              value: res.value,
-              ...(res.inline ? { inline: true } : {}),
-              ...(res.match
-                ? {
-                    rule: {
-                      sheetFile: normalizeBlinkSheetFile(res.match.sheetId ?? '', { origin, projectDir: options.projectDir }) || res.match.sheetId || '',
-                      ruleText: res.match.ruleText ?? ''
+        const hasInlineStyle = Boolean((el as HTMLElement).style && (el as HTMLElement).style.length > 0);
+        if (elMatches.length > 0 || hasInlineStyle) {
+          for (const prop of BLINK_TRACED_PROPS) {
+            const res = resolveAuthoredValue(el, prop, elMatches, { allReadable: cascadeState.allReadable });
+            if (res.status === 'unreadable') {
+              declared[prop] = { value: '', unreadable: true };
+            } else if (res.status === 'declared') {
+              declared[prop] = {
+                value: res.value,
+                ...(res.inline ? { inline: true } : {}),
+                ...(res.match
+                  ? {
+                      rule: {
+                        sheetFile: normalizeBlinkSheetFile(res.match.sheetId ?? '', { origin, projectDir: options.projectDir }) || res.match.sheetId || '',
+                        ruleText: res.match.ruleText ?? ''
+                      }
                     }
-                  }
-                : {})
-            };
+                  : {})
+              };
+            }
+          }
+        } else if (!cascadeState.allReadable) {
+          for (const prop of BLINK_TRACED_PROPS) {
+            declared[prop] = { value: '', unreadable: true };
           }
         }
         const customProps = declaredCustomProperties(el, elMatches, { allReadable: cascadeState.allReadable });
