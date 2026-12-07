@@ -804,7 +804,7 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       await app.page.evaluate(() => {
         sessionStorage.setItem(
           'luci.blink.rollingBaseline',
-          JSON.stringify({ v: 1, lost: true, route: '/', serverBaselineAt: 1000 })
+          JSON.stringify({ v: 2, lost: true, route: '/', serverBaselineAt: 1000 })
         );
       });
       await app.page.reload();

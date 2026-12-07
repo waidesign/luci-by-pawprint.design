@@ -426,12 +426,70 @@ describe('blinkWatcher pure helpers', () => {
       expect(smallLimit.withinLimit).toBe(false);
       expect(smallLimit.bytes).toBeGreaterThan(2048);
 
-      const lostJson = JSON.stringify({ v: 1, lost: true, route: '/', serverBaselineAt: 100 });
+      const lostJson = JSON.stringify({ v: 2, lost: true, route: '/', serverBaselineAt: 100 });
       expect(unpackRollingBaseline(lostJson, '/')).toEqual({
         lost: true,
         route: '/',
         serverBaselineAt: 100
       });
+
+      // Old v1 stored payloads are dropped safely
+      expect(unpackRollingBaseline(JSON.stringify({ v: 1, lost: true, route: '/', serverBaselineAt: 100 }), '/')).toBeNull();
+      expect(unpackRollingBaseline(JSON.stringify({ v: 1, route: '/', serverBaselineAt: 100, elements: [] }), '/')).toBeNull();
+    });
+
+    it('pools identical declared maps once and packs/unpacks parent-relative selectors including shadow roots', () => {
+      const parent = makeElementState({
+        structuralKey: 'k-main',
+        parentKey: 'body',
+        selector: '#root > main:nth-of-type(1)',
+        domOrder: 0
+      });
+      const child1 = makeElementState({
+        structuralKey: 'k-card-1',
+        parentKey: 'k-main',
+        selector: '#root > main:nth-of-type(1) > article:nth-of-type(1)',
+        domOrder: 1
+      });
+      const child2 = makeElementState({
+        structuralKey: 'k-card-2',
+        parentKey: 'k-main',
+        selector: '#root > main:nth-of-type(1) > article:nth-of-type(2)',
+        domOrder: 2
+      });
+      const shadowChild = makeElementState({
+        structuralKey: 'k-shadow-1',
+        parentKey: 'k-card-2',
+        selector: '#root > main:nth-of-type(1) > article:nth-of-type(2) >> div:nth-of-type(1)',
+        domOrder: 3
+      });
+      const packed = packRollingBaseline({
+        version: 1,
+        route: '/',
+        serverBaselineAt: 100,
+        allReadable: true,
+        viewport: { width: 1280, height: 800 },
+        sheetRules: {},
+        elements: [parent, child1, child2, shadowChild]
+      });
+      const raw = JSON.parse(packed.json);
+      expect(raw.v).toBe(2);
+      // All four share identical declared map -> pooled once
+      expect(raw.declPool).toHaveLength(1);
+      expect(raw.elements[1][4]).toBe('>article:nth-of-type(1)');
+      expect(raw.elements[3][4]).toBe('>>div:nth-of-type(1)');
+
+      const unpacked = unpackRollingBaseline(packed.json, '/');
+      expect(unpacked && !('lost' in unpacked)).toBe(true);
+      if (unpacked && !('lost' in unpacked)) {
+        expect(unpacked.elements.map(e => e.selector)).toEqual([
+          '#root > main:nth-of-type(1)',
+          '#root > main:nth-of-type(1) > article:nth-of-type(1)',
+          '#root > main:nth-of-type(1) > article:nth-of-type(2)',
+          '#root > main:nth-of-type(1) > article:nth-of-type(2) >> div:nth-of-type(1)'
+        ]);
+        expect(unpacked.elements[2]!.declared).toEqual(child2.declared);
+      }
     });
   });
 
@@ -979,7 +1037,7 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     });
 
     // 4. Reload fallback when sessionStorage carries { lost: true }
-    storage.setItem('luci.blink.rollingBaseline', JSON.stringify({ v: 1, lost: true, route: '/', serverBaselineAt: 1_000 }));
+    storage.setItem('luci.blink.rollingBaseline', JSON.stringify({ v: 2, lost: true, route: '/', serverBaselineAt: 1_000 }));
     const watcher2 = startBlinkWatcher({
       doc,
       skipSettleWait: true,
@@ -1475,7 +1533,7 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
       await t.showAResult(first);
       first.stop();
 
-      t.storage.setItem(BLINK_ROLLING_BASELINE_KEY, JSON.stringify({ v: 1, lost: true, route: '/', serverBaselineAt: 1_000 }));
+      t.storage.setItem(BLINK_ROLLING_BASELINE_KEY, JSON.stringify({ v: 2, lost: true, route: '/', serverBaselineAt: 1_000 }));
       t.logs.length = 0;
       const second = t.start();
       const reloaded = await second.run();
