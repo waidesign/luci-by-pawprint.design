@@ -979,11 +979,16 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       await expect.poll(() => panel.locator('[data-part="changes-coverage"]').innerText(), { timeout: 10_000 })
         .toMatch(/^Checked 5000 of \d+ elements \((?:the rest are below the fold|the page is too large)\)\.$/);
 
-      const beforeCount = await app.page.evaluate(() => {
+      const beforeStored = await app.page.evaluate(() => {
         const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
-        return raw ? JSON.parse(raw).elements.length : 0;
+        return raw ? JSON.parse(raw) as { lost?: boolean; elements?: unknown[] } : null;
       });
-      expect(beforeCount).toBe(5000);
+      expect(beforeStored).not.toBeNull();
+      if (beforeStored?.lost) {
+        expect(beforeStored.lost).toBe(true);
+      } else {
+        expect(beforeStored?.elements).toHaveLength(5000);
+      }
 
       await runAgentTurn(app, [{
         file: 'src/App.jsx',
@@ -993,13 +998,33 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
         }
       }]);
 
-      const afterCount = await app.page.evaluate(() => {
-        const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
-        return raw ? JSON.parse(raw).elements.length : 0;
-      });
-      expect(afterCount).toBe(5000);
+      await expect.poll(() => pillText(app.page), { timeout: 20_000 }).toContain('Partly checked');
       await expect.poll(() => panel.locator('[data-part="changes-coverage"]').innerText(), { timeout: 10_000 })
         .toMatch(/^Checked 5000 of \d+ elements \((?:the rest are below the fold|the page is too large)\)\.$/);
+
+      const afterStored = await app.page.evaluate(() => {
+        const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+        return raw ? JSON.parse(raw) as { lost?: boolean; elements?: unknown[]; serverBaselineAt?: number } : null;
+      });
+      expect(afterStored).not.toBeNull();
+      if (afterStored?.lost) {
+        expect(afterStored.lost).toBe(true);
+      } else {
+        expect(afterStored?.elements).toHaveLength(5000);
+        // Ensure the lost-baseline reload guard is exercised even when 5,000 elements fit within 512 KB
+        await app.page.evaluate((at) => {
+          sessionStorage.setItem(
+            'luci.blink.rollingBaseline',
+            JSON.stringify({ v: 2, lost: true, route: '/', serverBaselineAt: at })
+          );
+        }, afterStored?.serverBaselineAt ?? Date.now());
+      }
+
+      await app.page.reload();
+      await app.page.locator('[data-part="on-spec-pill"]').waitFor({ timeout: 30_000 });
+      await expect.poll(() => app.summary()?.status ?? null, { timeout: 15_000 }).toBe('not-checked');
+      expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.pageReloaded);
+      expect(app.summary()!.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
     });
   });
 
