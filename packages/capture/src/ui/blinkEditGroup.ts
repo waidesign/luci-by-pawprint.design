@@ -7,6 +7,8 @@ import {
   BLINK_GUARD_MARGIN_MS,
   BLINK_PRE_EDIT_WAIT_MS,
   BLINK_TURN_GAP_FALLBACK_MS,
+  isBlinkShellRecord,
+  isSameBlinkSession,
   type BlinkEditRecord
 } from '@luci-dev/format/capture';
 
@@ -37,15 +39,11 @@ export type BlinkTurn =
       edited: boolean;
     };
 
-function sameSession(a: BlinkEditRecord, b: BlinkEditRecord): boolean {
-  return !a.session || !b.session || a.session === b.session;
-}
-
 /** An edit that started and has no record of finishing. */
 function unfinished(pre: BlinkEditRecord, edits: readonly BlinkEditRecord[]): boolean {
   return !edits.some(r =>
     r.phase === 'post'
-    && sameSession(pre, r)
+    && isSameBlinkSession(pre, r)
     && (pre.toolUseId && r.toolUseId ? pre.toolUseId === r.toolUseId : r.file === pre.file && r.serverAt >= pre.serverAt)
   );
 }
@@ -53,25 +51,29 @@ function unfinished(pre: BlinkEditRecord, edits: readonly BlinkEditRecord[]): bo
 export function readBlinkTurn(input: BlinkTurnInput): BlinkTurn {
   // After a compare the baseline time is moved past the turn's records, so they drop out here
   const records = input.records.filter(r => r.serverAt >= input.baselineAt - BLINK_GUARD_MARGIN_MS);
-  const edits = records.filter(r => r.phase === 'pre' || r.phase === 'post');
-  if (edits.length === 0) return { status: 'none' };
+  // Shell records are evidence only: they never open, close, or count as an edit turn
+  const fileEdits = records.filter(r => (r.phase === 'pre' || r.phase === 'post') && !isBlinkShellRecord(r));
+  if (fileEdits.length === 0) return { status: 'none' };
 
-  // The session that edited last decides when the turn ends, so an abandoned one can't hold it open
-  const last = edits.reduce((a, b) => (b.serverAt >= a.serverAt ? b : a));
-  const afterLast = records.filter(r => r.serverAt >= last.serverAt && sameSession(last, r));
+  // The session that edited a file last decides when the turn ends, so an abandoned one can't hold it open
+  const last = fileEdits.reduce((a, b) => (b.serverAt >= a.serverAt ? b : a));
+  const afterLast = records.filter(r => r.serverAt >= last.serverAt && isSameBlinkSession(last, r));
   const stops = afterLast.filter(r => r.phase === 'stop');
+  const lastActivityAt = records
+    .filter(r => (r.phase === 'pre' || r.phase === 'post') && isSameBlinkSession(last, r))
+    .reduce((max, r) => Math.max(max, r.serverAt), last.serverAt);
   const closed: BlinkTurn = {
     status: 'closed',
     through: records.reduce((max, r) => Math.max(max, r.serverAt), 0),
-    edited: edits.some(r => r.phase === 'post')
+    edited: fileEdits.some(r => r.phase === 'post')
   };
 
   if (input.turnEnd) {
     if (stops.length === 0) {
-      // A started edit that never finished, with no edit activity since, was declined or cut short:
+      // A started edit that never finished, with no activity since, was declined or cut short:
       // Claude Code runs no Stop hook then. When an earlier edit finished, show a preview while waiting for Stop.
-      const stuck = edits.some(r => r.phase === 'pre' && sameSession(last, r) && unfinished(r, edits));
-      if (stuck && input.serverNow - last.serverAt >= BLINK_PRE_EDIT_WAIT_MS) {
+      const stuck = fileEdits.some(r => r.phase === 'pre' && isSameBlinkSession(last, r) && unfinished(r, fileEdits));
+      if (stuck && input.serverNow - lastActivityAt >= BLINK_PRE_EDIT_WAIT_MS) {
         return closed.edited
           ? { status: 'preview', through: closed.through, edited: true }
           : closed;
@@ -91,10 +93,10 @@ export function readBlinkTurn(input: BlinkTurnInput): BlinkTurn {
 
   // No Stop hook: a quiet gap ends the turn, once every started edit finished or timed out
   if (stops.length > 0) return closed;
-  const waiting = edits.some(r =>
-    r.phase === 'pre' && unfinished(r, edits) && input.serverNow - r.serverAt < BLINK_PRE_EDIT_WAIT_MS
+  const waiting = fileEdits.some(r =>
+    r.phase === 'pre' && unfinished(r, fileEdits) && input.serverNow - r.serverAt < BLINK_PRE_EDIT_WAIT_MS
   );
-  if (waiting || input.serverNow - last.serverAt < BLINK_TURN_GAP_FALLBACK_MS) return { status: 'open' };
+  if (waiting || input.serverNow - lastActivityAt < BLINK_TURN_GAP_FALLBACK_MS) return { status: 'open' };
   return closed;
 }
 

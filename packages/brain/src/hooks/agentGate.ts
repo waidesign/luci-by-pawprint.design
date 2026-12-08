@@ -51,7 +51,7 @@ export const GATE_SHIM_REL = `${PRODUCT.projectDir}/${MEMORY_FILES.hooks}/${GATE
 export const BLINK_SHIM_FILE = 'blink-hook.mjs';
 export const BLINK_SHIM_REL = `${PRODUCT.projectDir}/${MEMORY_FILES.hooks}/${BLINK_SHIM_FILE}`;
 export const BLINK_POST_TOOL_MATCHER = 'Edit|Write|NotebookEdit';
-export const BLINK_PRE_TOOL_MATCHER = 'Edit|Write|NotebookEdit';
+export const BLINK_PRE_TOOL_MATCHER = 'Edit|Write|NotebookEdit|Bash|PowerShell';
 /** Edit tracking needs all three: a record before each edit, one after it, and one when the turn ends. */
 export const BLINK_HOOK_PHASES = ['pre', 'post', 'stop'] as const;
 export type BlinkHookPhase = (typeof BLINK_HOOK_PHASES)[number];
@@ -287,7 +287,8 @@ import { appendFileSync, existsSync } from 'node:fs';
 import { dirname, join, posix, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const TRACKED_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit']);
+const FILE_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit']);
+const COMMAND_TOOLS = new Set(['Bash', 'PowerShell']);
 
 function lowerWinDrive(p) {
   return /^[A-Za-z]:/.test(p) ? p[0].toLowerCase() + p.slice(1) : p;
@@ -360,7 +361,19 @@ async function main() {
     return;
   }
 
-  if (!TRACKED_TOOLS.has(payload.tool_name)) {
+  // Shell commands: evidence only (time, session, tool name); never read or store command text or description
+  if (phase === 'pre' && COMMAND_TOOLS.has(payload.tool_name)) {
+    append({
+      phase,
+      serverAt: Date.now(),
+      agent,
+      tool: payload.tool_name,
+      ...session
+    });
+    return;
+  }
+
+  if (!FILE_TOOLS.has(payload.tool_name)) {
     process.exit(0);
   }
 

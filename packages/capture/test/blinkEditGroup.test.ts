@@ -7,6 +7,8 @@ const pre = (serverAt: number, toolUseId = 'a', session = 's'): BlinkEditRecord 
 const post = (serverAt: number, toolUseId = 'a', session = 's'): BlinkEditRecord =>
   ({ phase: 'post', file: 'src/A.tsx', serverAt, toolUseId, session });
 const stop = (serverAt: number, session = 's'): BlinkEditRecord => ({ phase: 'stop', serverAt, session });
+const shellPre = (serverAt: number, tool: 'PowerShell' | 'Bash' = 'PowerShell', session = 's'): BlinkEditRecord =>
+  ({ phase: 'pre', serverAt, agent: 'claude', tool, session });
 const gate = (serverAt: number, blocked: boolean, session = 's'): BlinkEditRecord => ({ phase: 'gate', serverAt, blocked, session });
 
 function turn(records: BlinkEditRecord[], over: Partial<BlinkTurnInput> = {}) {
@@ -58,6 +60,20 @@ describe('readBlinkTurn with a Stop hook', () => {
     expect(turn([pre(20_000, 'a', 'gone'), post(30_000, 'b', 'two'), stop(31_000, 'two')])).toMatchObject({ status: 'closed' });
     // Records without a session are ended by any Stop
     expect(turn([{ phase: 'post', file: 'src/A.tsx', serverAt: 20_000 }, stop(21_000, 'two')])).toMatchObject({ status: 'closed' });
+  });
+
+  it('treats shell PreToolUse records as evidence only (never opens or closes a turn, resets 120s timer only during an open edit turn)', () => {
+    expect(turn([shellPre(20_000)])).toEqual({ status: 'none' });
+    expect(turn([shellPre(20_000), stop(21_000)])).toEqual({ status: 'none' });
+
+    // An open edit turn with an unanswered edit gets its 120s wait reset by a same-session shell PreToolUse
+    const openWithShell = [pre(20_000), post(20_100), pre(30_000, 'b'), shellPre(140_000)];
+    expect(turn(openWithShell, { serverNow: 259_999 })).toEqual({ status: 'open' });
+    expect(turn(openWithShell, { serverNow: 260_000 })).toEqual({ status: 'preview', through: 140_000, edited: true });
+
+    // Shell record from another session does not extend this session's 120s wait
+    expect(turn([pre(20_000), post(20_100), pre(30_000, 'b'), shellPre(140_000, 'PowerShell', 'other')], { serverNow: 150_000 }))
+      .toEqual({ status: 'preview', through: 140_000, edited: true });
   });
 
   it('with the On spec gate, waits for its decision and stays open while it sends the agent back', () => {

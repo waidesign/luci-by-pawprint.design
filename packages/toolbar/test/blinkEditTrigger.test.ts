@@ -215,6 +215,9 @@ async function openApp(query = '', opts?: { now?: () => number }) {
     summaries,
     settled,
     before: (rel: string) => toolHook('pre-tool-use-edit.json', ['--phase', 'pre'], rel),
+    shellBefore: (tool: 'PowerShell' | 'Bash' = 'PowerShell') => hook('pre-tool-use-powershell.json', ['--phase', 'pre'], payload => {
+      payload['tool_name'] = tool;
+    }),
     save: (rel: string, from: string, to: string) => {
       const file = path.join(dir, rel);
       const text = fs.readFileSync(file, 'utf8');
@@ -645,5 +648,62 @@ describe('Blink compares at the end of the agent turn (real Vite and React)', { 
     await expect.poll(() => appLost.compares.length, { timeout: 15_000 }).toBe(1);
     await expect.poll(() => appLost.summary()?.summaryLine ?? null, { timeout: 10_000 }).toBe(BLINK_TEXT.pageReloadedDuringTurn);
     await expect.poll(() => openChangesSummary(appLost.page), { timeout: 10_000 }).toBe(BLINK_TEXT.pageReloadedDuringTurn);
+  });
+
+  it('B7: shell-only turn with a menu opened stays quiet, and hand save after Stop is not blamed on a command', async () => {
+    const app = await openApp();
+    app.shellBefore('PowerShell');
+    await app.page.click('#menu-button');
+    await app.page.locator('#menu-list').waitFor();
+    app.stop();
+
+    await app.page.waitForTimeout(2_000);
+    expect(app.compares).toHaveLength(0);
+    expect(app.summary()).toBeNull();
+
+    // Hand save after Stop is attributed to "changed outside your agent", never "changed by a command"
+    app.save('src/Card.css', 'background: rgb(255, 255, 255)', 'background: rgb(240, 249, 255)');
+    await expect.poll(() => style(app.page, '#card', 'background-color')).toBe('rgb(240, 249, 255)');
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+    await expect.poll(() => app.summary()?.status ?? null, { timeout: 10_000 }).toBe('not-checked');
+    expect(app.summary()!.findings[0]?.reason).toBe('1 change not checked. src/Card.css was changed outside your agent.');
+  });
+
+  it('B7: reports singular and plural changed-by-a-command lines, and Keep changes ends post-Esc command state', async () => {
+    // 1. Singular: command changes only #card (background) -> 1 change not checked
+    const app = await openApp();
+    app.shellBefore('PowerShell');
+    app.save('src/Card.css', 'background: rgb(255, 255, 255)', 'background: rgb(240, 249, 255)');
+    await expect.poll(() => style(app.page, '#card', 'background-color')).toBe('rgb(240, 249, 255)');
+    app.stop();
+
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+    await expect.poll(() => app.summary()?.status ?? null, { timeout: 10_000 }).toBe('not-checked');
+    expect(app.summary()!.findings[0]?.reason).toBe(
+      "1 change not checked. src/Card.css was changed by a command, so Luci couldn't check it."
+    );
+
+    // 2. Esc during a command (no Stop) -> plural changed-by-a-command (#card + #card-title via padding) -> Keep changes -> hand save
+    app.shellBefore('PowerShell');
+    app.save('src/Card.css', 'padding: 12px', 'padding: 24px');
+    await expect.poll(() => style(app.page, '#card', 'padding-top')).toBe('24px');
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(2);
+    await expect.poll(() => app.summaries.length, { timeout: 10_000 }).toBe(2);
+    expect(app.summary()!.findings[0]?.reason).toBe(
+      "2 changes not checked. src/Card.css was changed by a command, so Luci couldn't check it."
+    );
+
+    // Open Changes tab and click Keep changes to end the post-Esc command state
+    await app.page.locator('[data-part="on-spec-pill"]').evaluate(el => (el as HTMLElement).click());
+    await app.page.locator('[data-tab="changes"]').click();
+    await app.page.locator('[data-action="keep-changes"]').click();
+    await expect.poll(() => app.summary()?.status ?? null, { timeout: 10_000 }).toBe('no-change');
+
+    // Subsequent hand save is reported as changed outside your agent, not by a command
+    app.save('src/Card.css', 'background: rgb(240, 249, 255)', 'background: rgb(254, 243, 199)');
+    await expect.poll(() => style(app.page, '#card', 'background-color')).toBe('rgb(254, 243, 199)');
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(3);
+    await expect.poll(() => app.summaries.length, { timeout: 10_000 }).toBe(4);
+    expect(app.summary()!.findings[0]?.reason).toBe('1 change not checked. src/Card.css was changed outside your agent.');
   });
 });

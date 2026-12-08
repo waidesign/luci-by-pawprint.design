@@ -499,12 +499,38 @@ describe('luci init', () => {
     expect(readBlinkConfig(dir)).toEqual({ editTracking: true });
 
     const claudeCfg = JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8'));
+    expect(claudeCfg.hooks.PreToolUse).toEqual([
+      {
+        matcher: 'Edit|Write|NotebookEdit|Bash|PowerShell',
+        hooks: [{ type: 'command', command: 'node "${CLAUDE_PROJECT_DIR}/.luci/hooks/blink-hook.mjs" --agent claude --phase pre', timeout: 5 }]
+      }
+    ]);
     expect(claudeCfg.hooks.PostToolUse).toEqual([
       {
         matcher: 'Edit|Write|NotebookEdit',
         hooks: [{ type: 'command', command: 'node "${CLAUDE_PROJECT_DIR}/.luci/hooks/blink-hook.mjs" --agent claude', timeout: 15 }]
       }
     ]);
+
+    // Existing install with old PreToolUse matcher upgrades via init --hooks without duplicates,
+    // stays recognised by luci doctor, and is removed by luci doctor --remove-hooks --yes
+    claudeCfg.hooks.PreToolUse[0].matcher = 'Edit|Write|NotebookEdit';
+    fs.writeFileSync(path.join(dir, '.claude', 'settings.json'), `${JSON.stringify(claudeCfg, null, 2)}\n`, 'utf8');
+    const fUpgrade = fakeContext(dir, { isTTY: false });
+    expect(await run(['init', '--yes', '--hooks'], fUpgrade.ctx)).toBe(0);
+    const upgradedCfg = JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8'));
+    expect(upgradedCfg.hooks.PreToolUse).toHaveLength(1);
+    expect(upgradedCfg.hooks.PreToolUse[0].matcher).toBe('Edit|Write|NotebookEdit|Bash|PowerShell');
+    expect(upgradedCfg.hooks.PostToolUse).toHaveLength(1);
+
+    const fDoctor = fakeContext(dir, { isTTY: false });
+    expect(await run(['doctor'], fDoctor.ctx)).toBe(0);
+    expect(fDoctor.text()).toContain('[ok]   Edit tracking: Claude Code (added by Luci)');
+
+    const fRemove = fakeContext(dir, { isTTY: false });
+    expect(await run(['doctor', '--remove-hooks', '--yes'], fRemove.ctx)).toBe(0);
+    const afterRemoveCfg = JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8'));
+    expect(afterRemoveCfg.hooks).toBeUndefined();
 
     // When blink.editTracking is explicitly false, init --hooks skips edit tracking while keeping On spec gate
     const dirOff = tempProject();

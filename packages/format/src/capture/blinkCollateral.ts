@@ -117,6 +117,10 @@ export const BLINK_TEXT = {
     count === 1
       ? `1 change not checked. ${file} was changed outside your agent.`
       : `${count} changes not checked. ${file} was changed outside your agent.`,
+  changedByCommand: (count: number, file: string): string =>
+    count === 1
+      ? `1 change not checked. ${file} was changed by a command, so Luci couldn't check it.`
+      : `${count} changes not checked. ${file} was changed by a command, so Luci couldn't check it.`,
   unattributedNotChecked: (count: number): string =>
     count === 1
       ? "1 change not checked. Luci couldn't tell which file it came from."
@@ -445,6 +449,7 @@ export interface BlinkClassifyBaseInput {
   missingAgentEditList?: boolean;
   editedFiles: readonly string[];
   externalEditedFiles?: readonly string[];
+  commandEditedFiles?: readonly string[];
   /** Server-decided shared file result when coming from POST /blink/context (null = verified none shared). */
   sharedFileEdited?: string | null;
   singleComponentStylesheets?: readonly string[];
@@ -1571,12 +1576,15 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     unattributedNotChecked.push({ name: 'body', selector: 'body', structuralKey: 'body' });
   }
 
+  const commandSet = new Set((input.commandEditedFiles ?? []).map(normalizeProjectPath).filter(Boolean));
   const externalNotChecked: BlinkExternalNotCheckedGroup[] = [...externalBuckets.entries()]
     .filter(([, items]) => items.length > 0)
     .map(([file, items]) => ({
       file,
       count: items.length,
-      message: BLINK_TEXT.changedOutsideAgent(items.length, file),
+      message: commandSet.has(file)
+        ? BLINK_TEXT.changedByCommand(items.length, file)
+        : BLINK_TEXT.changedOutsideAgent(items.length, file),
       items
     }));
 
@@ -1643,12 +1651,14 @@ export const blinkContextGetResponseSchema = z.object({
 });
 export type BlinkContextGetResponse = z.infer<typeof blinkContextGetResponseSchema>;
 
+export const BLINK_SHELL_TOOLS: ReadonlySet<string> = new Set(['Bash', 'PowerShell']);
+
 /** One line of .luci/local/edited-files.jsonl, as Luci's hooks write it. */
 export const blinkEditRecordSchema = z.object({
   /** Before an edit, after it, the agent's Stop, or the On spec gate's decision on that Stop. */
   phase: z.enum(['pre', 'post', 'stop', 'gate']),
   serverAt: z.number(),
-  /** Project-relative; only on `pre` and `post`. */
+  /** Project-relative; on file `pre` and `post` records (absent on `stop`, `gate`, and shell `pre`). */
   file: z.string().optional(),
   agent: z.string().optional(),
   tool: z.string().optional(),
@@ -1659,6 +1669,16 @@ export const blinkEditRecordSchema = z.object({
   blocked: z.boolean().optional()
 });
 export type BlinkEditRecord = z.infer<typeof blinkEditRecordSchema>;
+
+/** True when `record` is a shell `PreToolUse` evidence record (`Bash` or `PowerShell`, no `file`). */
+export function isBlinkShellRecord(record: Pick<BlinkEditRecord, 'phase' | 'file' | 'tool'>): boolean {
+  return record.phase === 'pre' && !record.file && typeof record.tool === 'string' && BLINK_SHELL_TOOLS.has(record.tool);
+}
+
+/** True when two edit records belong to the same session (or either omits `session`). */
+export function isSameBlinkSession(a: Pick<BlinkEditRecord, 'session'>, b: Pick<BlinkEditRecord, 'session'>): boolean {
+  return !a.session || !b.session || a.session === b.session;
+}
 
 export const blinkRecordsResponseSchema = z.object({
   serverNow: z.number(),
@@ -1685,6 +1705,7 @@ export type BlinkContextPostRequest = z.infer<typeof blinkContextPostRequestSche
 export const blinkContextPostResponseSchema = z.object({
   editedFiles: z.array(z.string()),
   externalEditedFiles: z.array(z.string()),
+  commandEditedFiles: z.array(z.string()).optional(),
   sharedFileEdited: z.string().nullable(),
   singleComponentStylesheets: z.array(z.string()),
   singleComponentSheetImporters: z.record(z.string(), z.string()).optional(),
@@ -1732,7 +1753,7 @@ export type BlinkSummary = z.infer<typeof blinkSummarySchema>;
 /** Turn a POST /blink/context response into the classifier's edit-tracking and guard fields. */
 export function blinkContextToClassifyFields(ctx: BlinkContextPostResponse): Pick<
   BlinkClassifyBaseInput,
-  'hooksInstalled' | 'guardError' | 'missingAgentEditList' | 'editedFiles' | 'externalEditedFiles' | 'sharedFileEdited' | 'singleComponentStylesheets' | 'singleComponentSheetImporters'
+  'hooksInstalled' | 'guardError' | 'missingAgentEditList' | 'editedFiles' | 'externalEditedFiles' | 'commandEditedFiles' | 'sharedFileEdited' | 'singleComponentStylesheets' | 'singleComponentSheetImporters'
 > {
   return {
     hooksInstalled: ctx.editTrackingActive,
@@ -1740,6 +1761,7 @@ export function blinkContextToClassifyFields(ctx: BlinkContextPostResponse): Pic
     missingAgentEditList: ctx.noRecords,
     editedFiles: ctx.editedFiles,
     externalEditedFiles: ctx.externalEditedFiles,
+    ...(ctx.commandEditedFiles?.length ? { commandEditedFiles: ctx.commandEditedFiles } : {}),
     sharedFileEdited: ctx.sharedFileEdited,
     singleComponentStylesheets: ctx.singleComponentStylesheets,
     ...(ctx.singleComponentSheetImporters ? { singleComponentSheetImporters: ctx.singleComponentSheetImporters } : {})

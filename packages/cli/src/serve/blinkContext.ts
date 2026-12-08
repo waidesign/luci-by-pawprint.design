@@ -14,6 +14,8 @@ import {
   BLINK_SCAN_CACHE_MS,
   blinkEditRecordSchema,
   blinkSummarySchema,
+  isBlinkShellRecord,
+  isSameBlinkSession,
   isSharedFile,
   matchesSharedResourceConvention,
   normalizeProjectPath,
@@ -230,7 +232,7 @@ function parseJsonlRecords(content: string, projectDir: string): BlinkEditRecord
       // Records from before the hooks had phases were all made after an edit
       const record = blinkEditRecordSchema.safeParse({ ...parsed, phase: parsed['phase'] ?? 'post' });
       if (!record.success) continue;
-      if (record.data.phase === 'stop' || record.data.phase === 'gate') {
+      if (record.data.phase === 'stop' || record.data.phase === 'gate' || isBlinkShellRecord(record.data)) {
         delete record.data.file;
         out.push(record.data);
         continue;
@@ -394,10 +396,15 @@ export function readBlinkEditRecordsCached(projectDir: string): BlinkEditRecord[
     const cached = recordCache.get(localDir);
     if (cached?.signature === signature) return cached.records;
     // A half-written last line doesn't parse; it changes the file's size, so the next read has it
-    const records = names
+    const sorted = names
       .flatMap(n => parseJsonlRecords(fs.readFileSync(path.join(localDir, n), 'utf8'), projectDir))
-      .sort((a, b) => a.serverAt - b.serverAt)
-      .slice(-BLINK_POLL_MAX_RECORDS);
+      .sort((a, b) => a.serverAt - b.serverAt);
+    const nonShell = sorted.filter(r => !isBlinkShellRecord(r)).slice(-BLINK_POLL_MAX_RECORDS);
+    const latestShellBySession = new Map<string, BlinkEditRecord>();
+    for (const r of sorted) {
+      if (isBlinkShellRecord(r)) latestShellBySession.set(r.session ?? '', r);
+    }
+    const records = [...nonShell, ...latestShellBySession.values()].sort((a, b) => a.serverAt - b.serverAt);
     recordCache.set(localDir, { signature, records });
     return records;
   } catch (err) {
@@ -671,6 +678,7 @@ export async function evaluateBlinkContext(
   );
 
   const diskChanged = new Set<string>();
+  const diskMtimeByFile = new Map<string, number>();
   for (const rel of [...filesToStat, ...mayBeMissing]) {
     const full = path.join(projectDir, rel);
     if (!isInsideProjectReal(projectReal, full)) continue;
@@ -683,10 +691,21 @@ export async function evaluateBlinkContext(
     }
     if (st.mtimeMs > thresholdMs) {
       diskChanged.add(rel);
+      diskMtimeByFile.set(rel, st.mtimeMs);
     }
   }
 
   const externalEditedFiles = [...diskChanged].filter(f => !editedSet.has(f) && !laterFiles.has(f));
+  const shellRecords = cycleRecords.filter(r => isBlinkShellRecord(r) && r.serverAt <= until);
+  const stopRecords = cycleRecords.filter(r => r.phase === 'stop');
+  const commandEditedFiles = externalEditedFiles.filter(file => {
+    const mtimeMs = diskMtimeByFile.get(file);
+    if (mtimeMs === undefined) return false;
+    return shellRecords.some(s =>
+      s.serverAt <= mtimeMs
+      && !stopRecords.some(stop => isSameBlinkSession(s, stop) && stop.serverAt >= s.serverAt && stop.serverAt <= mtimeMs)
+    );
+  });
   const sharedCtx = {
     trackedOwnerFiles: ownerSet,
     singleComponentStylesheets: scan.singleComponentStylesheets
@@ -707,6 +726,7 @@ export async function evaluateBlinkContext(
   return respond({
     editedFiles,
     externalEditedFiles,
+    ...(commandEditedFiles.length > 0 ? { commandEditedFiles } : {}),
     sharedFileEdited,
     singleComponentStylesheets: [...scan.singleComponentStylesheets].sort(),
     singleComponentSheetImporters,

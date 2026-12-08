@@ -1269,6 +1269,57 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     expect(externalEdit.coverageLine).toBe('Checked 100 of 140 elements (the rest are below the fold).');
   });
 
+  it('uses approved singular and plural command-edit lines for files in commandEditedFiles', () => {
+    const sidebar1 = el({
+      name: 'Sidebar',
+      selector: '#sidebar-1',
+      sourceFile: 'src/components/Sidebar.tsx',
+      ownerFiles: ['src/components/Sidebar.tsx'],
+      componentStylesheets: ['src/components/Sidebar.css'],
+      domOrder: 0,
+      styles: { color: 'rgb(0, 0, 0)' }
+    });
+    const oneItem = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: [],
+      externalEditedFiles: ['src/components/Sidebar.css'],
+      commandEditedFiles: ['src/components/Sidebar.css'],
+      singleComponentStylesheets: ['src/components/Sidebar.css'],
+      before: [sidebar1],
+      after: [{ ...sidebar1, styles: { color: 'rgb(220, 38, 38)' } }]
+    });
+    expect(oneItem.status).toBe('not-checked');
+    expect(oneItem.canShowCleanLine).toBe(false);
+    expect(oneItem.externalNotChecked[0]?.message).toBe(
+      '1 change not checked. src/components/Sidebar.css was changed by a command, so Luci couldn\'t check it.'
+    );
+
+    const children = [0, 1, 2, 3].map(i => el({
+      name: `Item ${i}`,
+      selector: `#sidebar-item-${i}`,
+      sourceFile: 'src/components/Sidebar.tsx',
+      ownerFiles: ['src/components/Sidebar.tsx'],
+      componentStylesheets: ['src/components/Sidebar.css'],
+      domOrder: i,
+      styles: { color: 'rgb(0, 0, 0)' }
+    }));
+    const fourItems = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: [],
+      externalEditedFiles: ['src/components/Sidebar.css'],
+      commandEditedFiles: ['src/components/Sidebar.css'],
+      singleComponentStylesheets: ['src/components/Sidebar.css'],
+      before: children,
+      after: children.map(c => ({ ...c, styles: { color: 'rgb(220, 38, 38)' } }))
+    });
+    expect(fourItems.status).toBe('not-checked');
+    expect(fourItems.externalNotChecked[0]?.message).toBe(
+      '4 changes not checked. src/components/Sidebar.css was changed by a command, so Luci couldn\'t check it.'
+    );
+  });
+
   it('external edit with nothing changed on the page returns no-change without emitting a zero-count group or clean line', () => {
     const zeroExternalGroup = classifyBlinkCollateral({
       supportedDevServer: true,

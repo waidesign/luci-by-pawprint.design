@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { LAYOUT_VERSION } from '@luci-dev/format';
 import {
   BLINK_POST_TOOL_MATCHER,
+  BLINK_PRE_TOOL_MATCHER,
   BLINK_SHIM_REL,
   EDITED_FILES_REL,
   diagnose,
@@ -88,7 +89,7 @@ function readRecords(dir: string): Record<string, unknown>[] {
 const BLINK_COMMAND = 'node "${CLAUDE_PROJECT_DIR}/.luci/hooks/blink-hook.mjs" --agent claude';
 const ALL_BLINK_ENTRIES = {
   PreToolUse: {
-    matcher: 'Edit|Write|NotebookEdit',
+    matcher: BLINK_PRE_TOOL_MATCHER,
     hooks: [{ type: 'command', command: `${BLINK_COMMAND} --phase pre`, timeout: 5 }]
   },
   PostToolUse: {
@@ -248,6 +249,72 @@ describe('blink-hook.mjs phases: before an edit, after it, and at the end of the
     expect(records[4]).toMatchObject({ phase: 'stop', stopHookActive: true });
   });
 
+  it('records PowerShell and Bash PreToolUse as shell evidence without storing tool_input.command or tool_input.description, and ignores them on PostToolUse', () => {
+    const dir = makeProject();
+    writeBlinkShim(dir);
+
+    const psPre = loadPayload('pre-tool-use-powershell.json', dir);
+    psPre['session_id'] = 'sess-ps-1';
+    psPre['tool_use_id'] = 'toolu_ps_1';
+    psPre['tool_input'] = {
+      command: 'Set-Content -Path src/Card.css -Value "secret_cmd_marker"',
+      description: 'secret_desc_marker'
+    };
+
+    const bashPre = {
+      ...psPre,
+      session_id: 'sess-bash-1',
+      tool_use_id: 'toolu_bash_1',
+      tool_name: 'Bash',
+      tool_input: {
+        command: 'echo bash_cmd_marker > src/Card.css',
+        description: 'bash_desc_marker'
+      }
+    };
+
+    const psPost = loadPayload('post-tool-use-powershell.json', dir);
+    const bashPost = { ...psPost, tool_name: 'Bash' };
+    const readPre = { ...psPre, tool_name: 'Read', tool_input: { file_path: `${dir}\\src\\Card.css` } };
+
+    for (const res of [
+      runBlinkHook(dir, psPre, ['--phase', 'pre']),
+      runBlinkHook(dir, bashPre, ['--phase', 'pre']),
+      runBlinkHook(dir, psPost),
+      runBlinkHook(dir, bashPost),
+      runBlinkHook(dir, readPre, ['--phase', 'pre'])
+    ]) {
+      expect(res.status).toBe(0);
+      expect(res.stdout).toBe('');
+      expect(res.stderr).toBe('');
+    }
+
+    const raw = fs.readFileSync(path.join(dir, EDITED_FILES_REL), 'utf8');
+    expect(raw).not.toContain('secret_cmd_marker');
+    expect(raw).not.toContain('secret_desc_marker');
+    expect(raw).not.toContain('bash_cmd_marker');
+    expect(raw).not.toContain('bash_desc_marker');
+    expect(raw).not.toContain('toolu_ps_1');
+    expect(raw).not.toContain('toolu_bash_1');
+
+    const records = readRecords(dir);
+    expect(records).toHaveLength(2);
+    expect(Object.keys(records[0]!).sort()).toEqual(['agent', 'phase', 'serverAt', 'session', 'tool']);
+    expect(records[0]).toEqual({
+      phase: 'pre',
+      serverAt: expect.any(Number),
+      agent: 'claude',
+      tool: 'PowerShell',
+      session: 'sess-ps-1'
+    });
+    expect(records[1]).toEqual({
+      phase: 'pre',
+      serverAt: expect.any(Number),
+      agent: 'claude',
+      tool: 'Bash',
+      session: 'sess-bash-1'
+    });
+  });
+
   it('replays real sessions: a denial and an Esc leave a before-edit record and no stop; a send-back ends in a stop that was sent back', () => {
     const replay = (events: Record<string, unknown>[]) => {
       const dir = makeProject();
@@ -386,6 +453,41 @@ describe('unified installAgentHooks / removeAgentHooks / inspectAgentHooks / dia
     expect(afterAllRemove.hooks.PostToolUse).toEqual([
       { matcher: 'Bash', hooks: [{ type: 'command', command: 'echo user-post' }] }
     ]);
+  });
+
+  it('upgrades an old PreToolUse matcher without duplicating hooks, stays recognised by diagnose, and removes cleanly', async () => {
+    const dir = makeProject();
+    fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
+    const settingsPath = path.join(dir, '.claude', 'settings.json');
+    fs.writeFileSync(settingsPath, JSON.stringify({
+      hooks: {
+        PreToolUse: [
+          { matcher: 'Edit|Write|NotebookEdit', hooks: [{ type: 'command', command: `${BLINK_COMMAND} --phase pre`, timeout: 5 }] }
+        ],
+        PostToolUse: [ALL_BLINK_ENTRIES.PostToolUse],
+        Stop: [ALL_BLINK_ENTRIES.Stop]
+      }
+    }, null, 2));
+
+    expect(BLINK_PRE_TOOL_MATCHER).toBe('Edit|Write|NotebookEdit|Bash|PowerShell');
+    expect(BLINK_POST_TOOL_MATCHER).toBe('Edit|Write|NotebookEdit');
+
+    const res = installAgentHooks(dir, ['claude'], { kinds: ['blink'] });
+    expect(res.results[0]?.action).toBe('updated');
+    const cfg = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    expect(cfg.hooks.PreToolUse).toEqual([ALL_BLINK_ENTRIES.PreToolUse]);
+    expect(cfg.hooks.PostToolUse).toEqual([ALL_BLINK_ENTRIES.PostToolUse]);
+    expect(cfg.hooks.Stop).toEqual([ALL_BLINK_ENTRIES.Stop]);
+
+    const diag = await diagnose(dir);
+    expect(diag.checks).toEqual(expect.arrayContaining([
+      { area: 'project', status: 'ok', label: 'Edit tracking', detail: 'Claude Code (added by Luci)' }
+    ]));
+
+    expect(removeAgentHooks(dir, ['claude'], { kinds: ['blink'] })).toEqual([
+      { agent: 'claude', file: '.claude/settings.json', action: 'removed' }
+    ]);
+    expect(installedAgentHooks(dir, { kinds: ['blink'] })).toEqual([]);
   });
 
   it('never changes another PostToolUse entry matcher when Luci blink hook shares it; splits Luci hook into its own entry', () => {

@@ -20,6 +20,7 @@ import {
   EDITED_FILES_FILE,
   PIECE_MAX_AGE_MS,
   evaluateBlinkContext,
+  getBlinkRecords,
   readBlinkEditRecords,
   readBlinkEditRecordsCached,
   toProjectRelativeBlinkPath
@@ -1099,5 +1100,69 @@ describe('Vite human-edit guard, path matching, and /blink/* bridge endpoints (v
     } finally {
       await bridge.close();
     }
+  });
+
+  it('B7: attributes external edits to a command only when mtimeMs is after a shell PreToolUse with no same-session Stop in between, and keeps shell records from crowding the 100-record poll', async () => {
+    const dir = await makeViteProject({
+      'src/Sidebar.tsx': "import './Sidebar.css';\nexport function Sidebar() { return null; }\n",
+      'src/Sidebar.css': '.sidebar { padding: 8px; }\n'
+    });
+    installAgentHooks(dir, ['claude'], { kinds: ['blink'] });
+    const now = Date.now();
+    const baselineAt = now - 5_000;
+    for (const rel of ['package.json', 'vite.config.ts', 'index.html', 'src/main.tsx', 'src/index.css', 'src/Card.tsx', 'src/Card.css', 'src/Sidebar.tsx', 'src/Sidebar.css']) {
+      setMtime(path.join(dir, rel), baselineAt - 5_000);
+    }
+
+    const activePath = path.join(dir, '.luci', 'local', EDITED_FILES_FILE);
+    const req = {
+      tabId: 'tab-cmd',
+      baselineAt,
+      oldestTabBaselineAt: baselineAt,
+      hmrUrls: [],
+      loadedStylesheets: ['/src/Sidebar.css'],
+      ownerFiles: ['/src/Sidebar.tsx']
+    };
+
+    // 1. PowerShell pre (t=1000 relative) -> Sidebar.css mtimeMs=1050 -> Stop (t=1100) => commandEditedFiles: ['src/Sidebar.css']
+    const t0 = now - 4_000;
+    writeJsonl(activePath, [
+      { phase: 'pre', serverAt: t0, agent: 'claude', tool: 'PowerShell', session: 's1' },
+      { phase: 'stop', serverAt: t0 + 100, agent: 'claude', session: 's1' }
+    ]);
+    setMtime(path.join(dir, 'src/Sidebar.css'), t0 + 50);
+    const cmdRes = await evaluateBlinkContext(dir, req);
+    expect(cmdRes.externalEditedFiles).toEqual(['src/Sidebar.css']);
+    expect(cmdRes.commandEditedFiles).toEqual(['src/Sidebar.css']);
+
+    // 2. Hand save after Stop (mtimeMs=1200 > stop t=1100) => commandEditedFiles omitted, externalEditedFiles: ['src/Sidebar.css']
+    setMtime(path.join(dir, 'src/Sidebar.css'), t0 + 200);
+    const afterStopRes = await evaluateBlinkContext(dir, req);
+    expect(afterStopRes.externalEditedFiles).toEqual(['src/Sidebar.css']);
+    expect(afterStopRes.commandEditedFiles).toBeUndefined();
+
+    // 3. Stop from a different session does not close s1's shell record
+    writeJsonl(activePath, [
+      { phase: 'pre', serverAt: t0, agent: 'claude', tool: 'PowerShell', session: 's1' },
+      { phase: 'stop', serverAt: t0 + 100, agent: 'claude', session: 's2' }
+    ]);
+    const otherSessionRes = await evaluateBlinkContext(dir, req);
+    expect(otherSessionRes.commandEditedFiles).toEqual(['src/Sidebar.css']);
+
+    // 4. 150 shell records do not push earlier Edit pre/post records out of getBlinkRecords()'s 100-record poll
+    const manyRecords: Record<string, unknown>[] = [];
+    for (let i = 0; i < 10; i++) {
+      manyRecords.push({ phase: 'pre', file: `src/Edit${i}.tsx`, serverAt: t0 + i * 2, agent: 'claude', tool: 'Edit', toolUseId: `e${i}`, session: 's1' });
+      manyRecords.push({ phase: 'post', file: `src/Edit${i}.tsx`, serverAt: t0 + i * 2 + 1, agent: 'claude', tool: 'Edit', toolUseId: `e${i}`, session: 's1' });
+    }
+    for (let i = 0; i < 150; i++) {
+      manyRecords.push({ phase: 'pre', serverAt: t0 + 100 + i, agent: 'claude', tool: 'PowerShell', session: 's1' });
+    }
+    writeJsonl(activePath, manyRecords);
+    const polled = getBlinkRecords(dir, () => now);
+    const editFilesInPoll = polled.records.filter(r => r.file).map(r => r.file);
+    expect(editFilesInPoll).toHaveLength(20);
+    expect(polled.records.filter(r => !r.file && r.tool === 'PowerShell')).toHaveLength(1);
+    expect(polled.records.at(-1)?.serverAt).toBe(t0 + 249);
   });
 });
