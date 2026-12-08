@@ -176,6 +176,12 @@ export const BLINK_TEXT = {
     count === 1
       ? "1 change not checked. Luci couldn't tell which file it came from."
       : `${count} changes not checked. Luci couldn't tell which file they came from.`,
+  untracedStyleChangeReason: (file: string): string =>
+    `Luci can't check this style change from ${file} yet.`,
+  untracedStyleChangeGroup: (count: number, file: string): string =>
+    count === 1
+      ? `1 change not checked. Luci can't check this style change from ${file} yet.`
+      : `${count} changes not checked. Luci can't check these style changes from ${file} yet.`,
   hooksMissingLead: "Luci can't see which files your agent edited, so it didn't check for changes you didn't ask for.",
   hooksMissingHint: 'Edit tracking works with Claude Code, Codex and Antigravity. Run luci init to turn it on.',
   headingSideEffects: (n: number): string => `Side effects (${n})`,
@@ -661,6 +667,8 @@ export interface BlinkNotCheckedItem {
   structuralKey: string;
   externalFile?: string;
   sourceFile?: string | null;
+  untracedFile?: string;
+  reason?: string;
 }
 
 export interface BlinkExternalNotCheckedGroup {
@@ -1720,28 +1728,31 @@ function createClassifyRuntime(
     return null;
   };
 
-  const hasChangedEditedMatchedRule = (item: AnalyzedPair): boolean => {
+  const changedEditedMatchedSheet = (item: AnalyzedPair): string | null => {
     for (const r of item.after.matchedRules ?? []) {
       const sheet = normalizeProjectPath(r.sheetFile);
       if (!editedSet.has(sheet)) continue;
       if (isRuleAddedOrChanged(r, beforeSheetRules, afterSheetRules) !== 'unchanged') {
-        return true;
+        return sheet;
       }
     }
     for (const r of item.before.matchedRules ?? []) {
       const sheet = normalizeProjectPath(r.sheetFile);
       if (!editedSet.has(sheet)) continue;
       if (isRuleRemovedOrChanged(r, beforeSheetRules, afterSheetRules) !== 'unchanged') {
-        return true;
+        return sheet;
       }
     }
-    return false;
+    return null;
   };
 
   const editedRuleTouchedKeys = new Set<string>();
+  const editedRuleTouchedSheets = new Map<string, string>();
   const recordEditedRuleTouched = (pair: AnalyzedPair) => {
-    if (!pair.askedFor && hasChangedEditedMatchedRule(pair)) {
+    const editedSheet = !pair.askedFor ? changedEditedMatchedSheet(pair) : null;
+    if (editedSheet) {
       editedRuleTouchedKeys.add(pair.after.structuralKey);
+      editedRuleTouchedSheets.set(pair.after.structuralKey, editedSheet);
     }
   };
 
@@ -1759,17 +1770,33 @@ function createClassifyRuntime(
       return;
     }
 
-    const hasUntracedEditedChange = item.untracedDiffs.some(diff => {
-      const bEdited = diff.bRule ? editedSet.has(normalizeProjectPath(diff.bRule.sheetFile)) : false;
-      const aEdited = diff.aRule ? editedSet.has(normalizeProjectPath(diff.aRule.sheetFile)) : false;
-      if (bEdited || aEdited) return true;
-      return diff.unreadableChanged && editedRuleTouchedKeys.has(item.after.structuralKey);
-    });
-    if (hasUntracedEditedChange) {
+    let untracedEditedFile: string | null = null;
+    for (const diff of item.untracedDiffs) {
+      const aFile = diff.aRule ? normalizeProjectPath(diff.aRule.sheetFile) : '';
+      if (aFile && editedSet.has(aFile)) {
+        untracedEditedFile = aFile;
+        break;
+      }
+      const bFile = diff.bRule ? normalizeProjectPath(diff.bRule.sheetFile) : '';
+      if (bFile && editedSet.has(bFile)) {
+        untracedEditedFile = bFile;
+        break;
+      }
+      if (diff.unreadableChanged) {
+        const touchedFile = editedRuleTouchedSheets.get(item.after.structuralKey);
+        if (touchedFile) {
+          untracedEditedFile = touchedFile;
+          break;
+        }
+      }
+    }
+    if (untracedEditedFile) {
       unattributedNotChecked.push({
         name: item.after.name,
         selector: item.after.selector,
-        structuralKey: item.after.structuralKey
+        structuralKey: item.after.structuralKey,
+        untracedFile: untracedEditedFile,
+        reason: BLINK_TEXT.untracedStyleChangeReason(untracedEditedFile)
       });
       return;
     }
@@ -1899,8 +1926,9 @@ function createClassifyRuntime(
     const hasExternalEdits = externalFiles.length > 0;
     const notCheckedCount = unattributedNotChecked.length + externalNotChecked.reduce((sum, g) => sum + g.count, 0);
     const canShowCleanLine = sideEffects.length === 0 && notCheckedCount === 0 && !hasExternalEdits;
-    const unattributedMessage = unattributedNotChecked.length > 0
-      ? BLINK_TEXT.unattributedNotChecked(unattributedNotChecked.length)
+    const nonUntracedCount = unattributedNotChecked.filter(u => !u.untracedFile).length;
+    const unattributedMessage = nonUntracedCount > 0
+      ? BLINK_TEXT.unattributedNotChecked(nonUntracedCount)
       : undefined;
 
     const annotatedMissing = hasAnnotation && directAnnotatedAfterEls.size === 0;

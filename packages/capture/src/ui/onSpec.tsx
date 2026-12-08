@@ -2174,36 +2174,62 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                     </section>
                   )}
 
-                  {blinkResult.unattributedNotChecked.length > 0 && (
-                    <section class="os-changes-section" data-part="changes-section-unattributed-not-checked">
-                      <h3 class="os-changes-heading">
-                        {blinkResult.unattributedMessage ?? BLINK_TEXT.unattributedNotChecked(blinkResult.unattributedNotChecked.length)}
-                      </h3>
-                      <ul class="os-list" data-part="changes-unattributed-list">
-                        {blinkResult.unattributedNotChecked.map((item, idx) => (
-                          <li key={`un:${item.structuralKey}:${idx}`} class="os-row" data-part="changes-row" data-bucket="not-checked">
-                            <div class="os-row-top">
-                              <span class="os-changes-row-title">
-                                <span class="os-changes-row-icon"><Icon icon={IconInfo} size="compact" /></span>
-                                <span class="os-comp-name">{item.name}</span>
-                              </span>
-                            </div>
-                            <div class="os-actions">
-                              <button
-                                type="button"
-                                class="btn-secondary btn-sm"
-                                data-action="blink-show-on-page"
-                                aria-label={`Show ${item.name} on page`}
-                                onClick={() => showElementOnPage(item.selector)}
-                              >
-                                Show on page
-                              </button>
-                            </div>
-                          </li>
+                  {blinkResult.unattributedNotChecked.length > 0 && (() => {
+                    const untracedByFile = new Map<string, typeof blinkResult.unattributedNotChecked>();
+                    const plainUnattributed: typeof blinkResult.unattributedNotChecked = [];
+                    for (const item of blinkResult.unattributedNotChecked) {
+                      if (item.untracedFile) {
+                        const list = untracedByFile.get(item.untracedFile) ?? [];
+                        list.push(item);
+                        untracedByFile.set(item.untracedFile, list);
+                      } else {
+                        plainUnattributed.push(item);
+                      }
+                    }
+                    const renderNotCheckedRow = (item: typeof blinkResult.unattributedNotChecked[number], key: string) => (
+                      <li key={key} class="os-row" data-part="changes-row" data-bucket="not-checked">
+                        <div class="os-row-top">
+                          <span class="os-changes-row-title">
+                            <span class="os-changes-row-icon"><Icon icon={IconInfo} size="compact" /></span>
+                            <span class="os-comp-name">{item.name}</span>
+                          </span>
+                        </div>
+                        <div class="os-actions">
+                          <button
+                            type="button"
+                            class="btn-secondary btn-sm"
+                            data-action="blink-show-on-page"
+                            aria-label={`Show ${item.name} on page`}
+                            onClick={() => showElementOnPage(item.selector)}
+                          >
+                            Show on page
+                          </button>
+                        </div>
+                      </li>
+                    );
+                    return (
+                      <>
+                        {[...untracedByFile.entries()].map(([file, items], gIdx) => (
+                          <section key={`untr:${file}:${gIdx}`} class="os-changes-section" data-part="changes-section-untraced-not-checked">
+                            <h3 class="os-changes-heading">{BLINK_TEXT.untracedStyleChangeGroup(items.length, file)}</h3>
+                            <ul class="os-list" data-part="changes-untraced-list">
+                              {items.map((item, idx) => renderNotCheckedRow(item, `untr:${gIdx}:${item.structuralKey}:${idx}`))}
+                            </ul>
+                          </section>
                         ))}
-                      </ul>
-                    </section>
-                  )}
+                        {plainUnattributed.length > 0 && (
+                          <section class="os-changes-section" data-part="changes-section-unattributed-not-checked">
+                            <h3 class="os-changes-heading">
+                              {blinkResult.unattributedMessage ?? BLINK_TEXT.unattributedNotChecked(plainUnattributed.length)}
+                            </h3>
+                            <ul class="os-list" data-part="changes-unattributed-list">
+                              {plainUnattributed.map((item, idx) => renderNotCheckedRow(item, `un:${item.structuralKey}:${idx}`))}
+                            </ul>
+                          </section>
+                        )}
+                      </>
+                    );
+                  })()}
                 </>
               )}
             </div>

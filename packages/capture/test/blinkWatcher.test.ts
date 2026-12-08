@@ -574,7 +574,7 @@ describe('blinkWatcher pure helpers', () => {
       });
     });
 
-    it('preserves summaryLine: null for untraced edits alongside lists', () => {
+    it('preserves summaryLine: null for untraced edits alongside lists and emits per-row A1 vs non-A1 reasons', () => {
       const summary = buildBlinkSummaryPayload({
         status: 'not-checked',
         summaryLine: null,
@@ -585,9 +585,56 @@ describe('blinkWatcher pure helpers', () => {
         askedFor: [],
         movedAlong: [],
         externalNotChecked: [],
-        unattributedNotChecked: []
+        unattributedNotChecked: [
+          {
+            name: 'Card 2',
+            selector: '#card-2',
+            structuralKey: 'k-c2',
+            untracedFile: 'src/Card.css',
+            reason: "Luci can't check this style change from src/Card.css yet."
+          },
+          {
+            name: 'Badge 1',
+            selector: '#badge-1',
+            structuralKey: 'k-b1',
+            untracedFile: 'src/Badge.css',
+            reason: "Luci can't check this style change from src/Badge.css yet."
+          },
+          {
+            name: 'Unknown',
+            selector: '#unknown',
+            structuralKey: 'k-unk'
+          }
+        ],
+        unattributedMessage: BLINK_TEXT.unattributedNotChecked(1)
       }, 'http://localhost:5173/');
       expect(summary.summaryLine).toBeNull();
+      expect(summary.findings).toEqual([
+        {
+          bucket: 'not-checked',
+          name: 'Card 2',
+          selector: '#card-2',
+          sourceFile: null,
+          reason: "Luci can't check this style change from src/Card.css yet.",
+          insideCount: 0
+        },
+        {
+          bucket: 'not-checked',
+          name: 'Badge 1',
+          selector: '#badge-1',
+          sourceFile: null,
+          reason: "Luci can't check this style change from src/Badge.css yet.",
+          insideCount: 0
+        },
+        {
+          bucket: 'not-checked',
+          name: 'Unknown',
+          selector: '#unknown',
+          sourceFile: null,
+          reason: "1 change not checked. Luci couldn't tell which file it came from.",
+          insideCount: 0
+        }
+      ]);
     });
   });
 });

@@ -1544,4 +1544,128 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
       await page.close();
     }
   });
+
+  it('groups A1 untraced style changes by file with singular, plural, and two-file headings while preserving non-A1 heading', async () => {
+    const page = await openTestPage();
+    try {
+      const mountWith = async (unattributedNotChecked: any[], unattributedMessage?: string) => {
+        await page.evaluate(({ items, msg }) => {
+          const L = (window as any).LuciCapture;
+          const noop = async () => {};
+          if ((window as any).__handle) {
+            (window as any).__handle.update({
+              blink: {
+                enabled: true,
+                supported: true,
+                editTrackingActive: true,
+                classification: {
+                  status: 'not-checked',
+                  summaryLine: null,
+                  changesNotChecked: true,
+                  partlyChecked: false,
+                  canShowCleanLine: false,
+                  sideEffects: [],
+                  askedFor: [],
+                  movedAlong: [],
+                  externalNotChecked: [],
+                  unattributedNotChecked: items,
+                  ...(msg ? { unattributedMessage: msg } : {})
+                }
+              }
+            });
+            return;
+          }
+          (window as any).__handle = L.mountOnSpec({
+            initial: {
+              state: { version: 1, taskKey: 't', updatedAt: '2026-12-08T00:00:00.000Z', widths: [1280], components: [] },
+              rulesMeta: {},
+              report: '',
+              settings: { blockDone: true, hoverBadge: false },
+              profile: { role: 'Designer', saved: true },
+              blink: {
+                enabled: true,
+                supported: true,
+                editTrackingActive: true,
+                classification: {
+                  status: 'not-checked',
+                  summaryLine: null,
+                  changesNotChecked: true,
+                  partlyChecked: false,
+                  canShowCleanLine: false,
+                  sideEffects: [],
+                  askedFor: [],
+                  movedAlong: [],
+                  externalNotChecked: [],
+                  unattributedNotChecked: items,
+                  ...(msg ? { unattributedMessage: msg } : {})
+                }
+              }
+            },
+            callbacks: {
+              onExcuse: noop,
+              onUpdateRule: noop,
+              onSendBack: noop,
+              onMarkReviewed: noop,
+              onAddRule: async () => undefined,
+              onCheckNow: noop,
+              onSaveRole: noop,
+              onKeepChanges: noop
+            }
+          });
+        }, { items: unattributedNotChecked, msg: unattributedMessage });
+      };
+
+      // Singular (1 A1 change in src/Card.css)
+      await mountWith([{
+        name: 'Card 2',
+        selector: '#c2',
+        structuralKey: 'k-c2',
+        untracedFile: 'src/Card.css',
+        reason: "Luci can't check this style change from src/Card.css yet."
+      }]);
+      await page.locator('[data-part="on-spec-pill"]').click();
+      await page.locator('[data-part="changes-panel"]').waitFor();
+      expect(await page.locator('[data-part="changes-panel"] .os-changes-heading').allInnerTexts()).toEqual([
+        "1 change not checked. Luci can't check this style change from src/Card.css yet."
+      ]);
+      expect(await page.locator('[data-part="changes-panel"]').innerText()).not.toContain("couldn't tell which file");
+
+      // Plural + two files + non-A1 unchanged
+      await mountWith([
+        {
+          name: 'Card 2',
+          selector: '#c2',
+          structuralKey: 'k-c2',
+          untracedFile: 'src/Card.css',
+          reason: "Luci can't check this style change from src/Card.css yet."
+        },
+        {
+          name: 'Card 3',
+          selector: '#c3',
+          structuralKey: 'k-c3',
+          untracedFile: 'src/Card.css',
+          reason: "Luci can't check this style change from src/Card.css yet."
+        },
+        {
+          name: 'Badge 1',
+          selector: '#b1',
+          structuralKey: 'k-b1',
+          untracedFile: 'src/Badge.css',
+          reason: "Luci can't check this style change from src/Badge.css yet."
+        },
+        {
+          name: 'Unknown',
+          selector: '#unk',
+          structuralKey: 'k-unk'
+        }
+      ], "1 change not checked. Luci couldn't tell which file it came from.");
+      expect(await page.locator('[data-part="changes-panel"] .os-changes-heading').allInnerTexts()).toEqual([
+        "2 changes not checked. Luci can't check these style changes from src/Card.css yet.",
+        "1 change not checked. Luci can't check this style change from src/Badge.css yet.",
+        "1 change not checked. Luci couldn't tell which file it came from."
+      ]);
+    } finally {
+      await page.close();
+    }
+  });
 });

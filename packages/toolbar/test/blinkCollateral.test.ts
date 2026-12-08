@@ -4300,5 +4300,98 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(summary.findings.some(f => f.bucket === 'not-checked' && f.selector === '#c2')).toBe(true);
       expect(summary.findings.some(f => f.selector === '#plain')).toBe(false);
     });
+
+    it('uses approved per-file untraced wording in Changes UI and blink.json for singular, plural, and two stylesheets', async () => {
+      const app = await openFixtureApp({
+        browser,
+        bundle,
+        cleanups,
+        files: {
+          'package.json': JSON.stringify({
+            name: 'wording-a1-app',
+            type: 'module',
+            dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+            devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+          }),
+          'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+          'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Wording A1</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+          'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.jsx';\ncreateRoot(document.getElementById('root')).render(<App />);\n",
+          'src/Card.css': '.card-one { outline: none; padding: 12px; }\n.card-two { outline: none; padding: 12px; }\n',
+          'src/Badge.css': '.badge-one { outline: none; padding: 6px; }\n',
+          'src/Card.jsx': "import './Card.css';\nexport function Card({ id, cls, children }) { return <div id={id} className={cls}>{children}</div>; }\n",
+          'src/Badge.jsx': "import './Badge.css';\nexport function Badge({ id, children }) { return <div id={id} className=\"badge-one\">{children}</div>; }\n",
+          'src/App.jsx': "import { Card } from './Card.jsx';\nimport { Badge } from './Badge.jsx';\nexport default function App() { return <main><Card id=\"c1\" cls=\"card-one\">One</Card><Card id=\"c2\" cls=\"card-one\">Two</Card><Card id=\"c3\" cls=\"card-two\">Three</Card><Badge id=\"b1\">New</Badge><Badge id=\"b2\">Sale</Badge></main>; }\n"
+        }
+      });
+      await app.annotate('#c1', 'Adjust outline');
+      await app.annotate('#b1', 'Adjust badge');
+
+      // 1. Singular: 1 un-annotated element (.card-two) changed in src/Card.css
+      await runAgentTurn(app, [{
+        file: 'src/Card.css',
+        apply: async () => {
+          app.save('src/Card.css', '.card-two { outline: none; padding: 12px; }', '.card-two { outline: 2px solid rgb(185, 28, 28); padding: 12px; }');
+          await expect.poll(() => styleOf(app.page, '#c3', 'outline-width')).toBe('2px');
+        }
+      }]);
+
+      const singularSummary = app.summary()!;
+      expect(singularSummary.counts.notChecked).toBe(1);
+      expect(singularSummary.findings.find(f => f.selector === '#c3')?.reason).toBe(
+        "Luci can't check this style change from src/Card.css yet."
+      );
+      await app.page.locator('[data-part="on-spec-pill"]').click();
+      const panel = app.page.locator('[data-part="changes-panel"]');
+      await panel.waitFor();
+      expect(await panel.locator('.os-changes-heading').allInnerTexts()).toEqual([
+        "1 change not checked. Luci can't check this style change from src/Card.css yet."
+      ]);
+      expect(await panel.innerText()).not.toContain("couldn't tell which file");
+
+      // 2. Plural + two files: 2 items in src/Card.css (#c2 + #c3) and 1 item in src/Badge.css (#b2)
+      await runAgentTurn(app, [
+        {
+          file: 'src/Card.css',
+          apply: async () => {
+            app.save(
+              'src/Card.css',
+              '.card-one { outline: none; padding: 12px; }\n.card-two { outline: 2px solid rgb(185, 28, 28); padding: 12px; }',
+              '.card-one { outline: 2px dashed rgb(37, 99, 235); padding: 12px; }\n.card-two { outline: 4px solid rgb(185, 28, 28); padding: 12px; }'
+            );
+            await expect.poll(() => styleOf(app.page, '#c2', 'outline-width')).toBe('2px');
+            await expect.poll(() => styleOf(app.page, '#c3', 'outline-width')).toBe('4px');
+          }
+        },
+        {
+          file: 'src/Badge.css',
+          apply: async () => {
+            app.save(
+              'src/Badge.css',
+              '.badge-one { outline: none; padding: 6px; }',
+              '.badge-one { outline: 2px solid rgb(22, 163, 74); padding: 6px; }'
+            );
+            await expect.poll(() => styleOf(app.page, '#b2', 'outline-width')).toBe('2px');
+          }
+        }
+      ]);
+
+      const pluralSummary = app.summary()!;
+      expect(pluralSummary.counts.notChecked).toBe(3);
+      expect(pluralSummary.findings.find(f => f.selector === '#c2')?.reason).toBe(
+        "Luci can't check this style change from src/Card.css yet."
+      );
+      expect(pluralSummary.findings.find(f => f.selector === '#c3')?.reason).toBe(
+        "Luci can't check this style change from src/Card.css yet."
+      );
+      expect(pluralSummary.findings.find(f => f.selector === '#b2')?.reason).toBe(
+        "Luci can't check this style change from src/Badge.css yet."
+      );
+      await expect.poll(() => panel.locator('.os-changes-heading').allInnerTexts()).toEqual([
+        'Asked for (2)',
+        "2 changes not checked. Luci can't check these style changes from src/Card.css yet.",
+        "1 change not checked. Luci can't check this style change from src/Badge.css yet."
+      ]);
+      expect(await panel.innerText()).not.toContain("couldn't tell which file");
+    });
   });
 });

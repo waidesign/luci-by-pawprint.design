@@ -1270,7 +1270,7 @@ export function buildBlinkSummaryPayload(
       name: item.name,
       selector: item.selector,
       sourceFile: null,
-      reason: result.unattributedMessage ?? BLINK_TEXT.unattributedNotChecked(1),
+      reason: item.reason ?? result.unattributedMessage ?? BLINK_TEXT.unattributedNotChecked(1),
       insideCount: 0
     });
   }

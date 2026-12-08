@@ -2751,4 +2751,131 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     expect(asyncClassify).toEqual(syncClassify);
     expect(classifyYields).toBeGreaterThanOrEqual(1);
   });
+
+  it('A1 approved wording: sets per-file untraced reason and group headings for singular, plural, two files, and preserves non-A1 unattributed text', () => {
+    const mk = (id: string, sheet: string, domOrder: number) => el({
+      liveId: id,
+      name: id === 'c1' ? 'Card' : `Item ${id}`,
+      selector: `#${id}`,
+      structuralKey: `k-${id}`,
+      sourceFile: sheet.replace(/\.css$/, '.tsx'),
+      ownerFiles: [sheet.replace(/\.css$/, '.tsx')],
+      componentStylesheets: [sheet],
+      domOrder,
+      rect: { left: 0, top: domOrder * 80, width: 200, height: 60 }
+    });
+    const c1 = mk('c1', 'src/Card.css', 1);
+    const c2 = mk('c2', 'src/Card.css', 2);
+    const c3 = mk('c3', 'src/Card.css', 3);
+    const b1 = mk('b1', 'src/Badge.css', 4);
+    const b2 = mk('b2', 'src/Badge.css', 5);
+
+    // 1. Singular A1 item (pseudo-element)
+    const singular = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/Card.css'],
+      singleComponentStylesheets: ['src/Card.css'],
+      singleComponentSheetImporters: { 'src/Card.css': 'src/Card.tsx' },
+      annotatedSelectors: ['#c1'],
+      annotatedName: 'Card',
+      before: [c1, c2],
+      after: [
+        c1,
+        {
+          ...c2,
+          untracedDeclared: {
+            '::before::color': { value: 'rgb(185, 28, 28)', rule: { sheetFile: 'src/Card.css', ruleText: '#c2::before { color: rgb(185, 28, 28); }' } }
+          }
+        }
+      ]
+    });
+    expect(singular.unattributedNotChecked).toEqual([{
+      name: 'Item c2',
+      selector: '#c2',
+      structuralKey: 'k-c2',
+      untracedFile: 'src/Card.css',
+      reason: "Luci can't check this style change from src/Card.css yet."
+    }]);
+    expect(singular.unattributedMessage).toBeUndefined();
+    expect(BLINK_TEXT.untracedStyleChangeGroup(1, 'src/Card.css')).toBe(
+      "1 change not checked. Luci can't check this style change from src/Card.css yet."
+    );
+
+    // 2. Two A1 files (2 items in src/Card.css, 1 item in src/Badge.css)
+    const twoFiles = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/Card.css', 'src/Badge.css'],
+      singleComponentStylesheets: ['src/Card.css', 'src/Badge.css'],
+      singleComponentSheetImporters: { 'src/Card.css': 'src/Card.tsx', 'src/Badge.css': 'src/Badge.tsx' },
+      annotatedSelectors: ['#c1', '#b1'],
+      annotatedName: 'Card',
+      before: [c1, c2, c3, b1, b2],
+      after: [
+        c1,
+        { ...c2, untracedDeclared: { 'outline-width': { value: '2px', rule: { sheetFile: 'src/Card.css', ruleText: '.card { outline: 2px solid red; }' } } } },
+        { ...c3, untracedDeclared: { 'text-shadow': { value: '0 2px 4px #000', rule: { sheetFile: 'src/Card.css', ruleText: '.card { text-shadow: 0 2px 4px #000; }' } } } },
+        b1,
+        { ...b2, untracedDeclared: { filter: { value: 'blur(2px)', rule: { sheetFile: 'src/Badge.css', ruleText: '.badge { filter: blur(2px); }' } } } }
+      ]
+    });
+    expect(twoFiles.unattributedNotChecked).toEqual([
+      {
+        name: 'Item c2',
+        selector: '#c2',
+        structuralKey: 'k-c2',
+        untracedFile: 'src/Card.css',
+        reason: "Luci can't check this style change from src/Card.css yet."
+      },
+      {
+        name: 'Item c3',
+        selector: '#c3',
+        structuralKey: 'k-c3',
+        untracedFile: 'src/Card.css',
+        reason: "Luci can't check this style change from src/Card.css yet."
+      },
+      {
+        name: 'Item b2',
+        selector: '#b2',
+        structuralKey: 'k-b2',
+        untracedFile: 'src/Badge.css',
+        reason: "Luci can't check this style change from src/Badge.css yet."
+      }
+    ]);
+    expect(twoFiles.unattributedMessage).toBeUndefined();
+    expect(BLINK_TEXT.untracedStyleChangeGroup(2, 'src/Card.css')).toBe(
+      "2 changes not checked. Luci can't check these style changes from src/Card.css yet."
+    );
+
+    // 3. Mixed A1 item + non-A1 ambiguous items keep old unattributed text for the non-A1 items only
+    const ambBefore = el({ liveId: 'a1', name: 'Ambig', selector: '.dup', structuralKey: 'k-a1', domOrder: 5 });
+    const ambAfter = el({ liveId: 'a2', name: 'Ambig', selector: '.dup', structuralKey: 'k-a2', domOrder: 6 });
+    const mixed = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/Card.css'],
+      singleComponentStylesheets: ['src/Card.css'],
+      singleComponentSheetImporters: { 'src/Card.css': 'src/Card.tsx' },
+      annotatedSelectors: ['#c1'],
+      annotatedName: 'Card',
+      before: [c1, c2, ambBefore, ambBefore],
+      after: [
+        c1,
+        { ...c2, untracedDeclared: { 'outline-width': { value: '2px', rule: { sheetFile: 'src/Card.css', ruleText: '.card { outline: 2px solid red; }' } } } },
+        ambAfter,
+        ambAfter
+      ]
+    });
+    expect(mixed.unattributedNotChecked.filter(u => u.untracedFile)).toEqual([{
+      name: 'Item c2',
+      selector: '#c2',
+      structuralKey: 'k-c2',
+      untracedFile: 'src/Card.css',
+      reason: "Luci can't check this style change from src/Card.css yet."
+    }]);
+    const plainNonA1 = mixed.unattributedNotChecked.filter(u => !u.untracedFile);
+    expect(plainNonA1).toHaveLength(4);
+    expect(mixed.unattributedMessage).toBe("4 changes not checked. Luci couldn't tell which file they came from.");
+  });
 });
