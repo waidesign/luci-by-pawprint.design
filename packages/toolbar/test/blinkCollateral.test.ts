@@ -1541,6 +1541,7 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       await app.page.keyboard.press('Enter');
       await expect.poll(() => app.summary()?.status ?? null).toBe('no-change');
       expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+      await expect.poll(() => keepBtn.count()).toBe(0);
     });
 
     it('respects prefers-reduced-motion: reduce without peek animations', async () => {
@@ -3191,6 +3192,89 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(summary.counts.sideEffects).toBe(0);
       expect(summary.counts.notChecked).toBe(2);
       expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+    });
+  });
+
+  describe('12. Small fixes (B9)', () => {
+    it('Keep changes is hidden on no-change and visible when there is a result', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, withSpecRule: true });
+      await app.openChangesTab();
+      const keepBtn = app.page.locator('[data-action="keep-changes"]');
+      expect(await keepBtn.count()).toBe(0);
+
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          app.save(
+            'src/components/BadgeFlex.jsx',
+            '<button id="badge-btn" type="button" className="primary-btn">',
+            '<button id="badge-btn" type="button" className="primary-btn" style={{ backgroundColor: "rgb(15, 118, 110)" }}>'
+          );
+          await expect.poll(() => styleOf(app.page, '#badge-btn', 'background-color')).toBe('rgb(15, 118, 110)');
+        }
+      }]);
+
+      await expect.poll(() => keepBtn.count()).toBe(1);
+      await keepBtn.click();
+      await expect.poll(() => app.summary()?.status ?? null).toBe('no-change');
+      await expect.poll(() => keepBtn.count()).toBe(0);
+    });
+
+    it('shows Blink before/after on rows under "was changed outside your agent" and restores pre-edit style', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, withSpecRule: true });
+      app.save('src/components/Card.css', 'padding: 12px;', 'padding: 28px;');
+      await expect.poll(() => styleOf(app.page, '#card-1', 'padding-top')).toBe('28px');
+      await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+      await expect.poll(() => app.summary()?.status ?? null, { timeout: 10_000 }).toBe('not-checked');
+      expect(findingsText(app.summary()!)).toContain('was changed outside your agent.');
+
+      const panel = await app.openChangesTab();
+      const extSection = panel.locator('[data-part="changes-section-external-not-checked"]');
+      await extSection.waitFor();
+      expect(await extSection.innerText()).toContain('was changed outside your agent.');
+      const peekBtn = extSection.locator('[data-action="blink-peek"]').first();
+      await peekBtn.waitFor();
+      expect((await peekBtn.innerText()).trim()).toBe('Blink before/after');
+
+      await peekBtn.click();
+      await expect.poll(() => peekBtn.innerText()).toBe('Showing before · After');
+      await expect.poll(() => styleOf(app.page, '#card-1', 'padding-top')).toBe('12px');
+
+      await peekBtn.click();
+      await expect.poll(() => peekBtn.innerText()).toBe('Blink before/after');
+      await expect.poll(() => styleOf(app.page, '#card-1', 'padding-top')).toBe('28px');
+    });
+
+    it('clicking Side effect check "On" while already on restarts the watcher and logs the saved-result line', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, withSpecRule: true });
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          app.save(
+            'src/components/BadgeFlex.jsx',
+            '<button id="badge-btn" type="button" className="primary-btn">',
+            '<button id="badge-btn" type="button" className="primary-btn" style={{ backgroundColor: "rgb(180, 83, 9)" }}>'
+          );
+          await expect.poll(() => styleOf(app.page, '#badge-btn', 'background-color')).toBe('rgb(180, 83, 9)');
+        }
+      }]);
+
+      await expect.poll(
+        () => app.page.evaluate(() => sessionStorage.getItem('luci.blink.rollingBaseline.lastResult')),
+        { timeout: 10_000 }
+      ).not.toBeNull();
+
+      app.logs.length = 0;
+      await app.page.click('luci-feedback [data-action="settings"]');
+      const sideEffectOn = app.page.locator('luci-feedback [data-action="side-effect-check-on"]');
+      await sideEffectOn.waitFor();
+      expect(await sideEffectOn.getAttribute('aria-pressed')).toBe('true');
+
+      await sideEffectOn.click();
+      await expect.poll(
+        () => app.logs.some(line => line === 'Luci Blink: showing the result saved before the reload again on /'),
+        { timeout: 15_000 }
+      ).toBe(true);
     });
   });
 });

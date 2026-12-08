@@ -1829,7 +1829,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
               >
                 <Icon icon={copied ? IconSuccess : IconCopy} size="compact" />
               </button>
-              {panelTab === 'changes' && blinkEnabled && callbacks.onKeepChanges && (
+              {panelTab === 'changes' && blinkEnabled && callbacks.onKeepChanges && !blink?.disconnected && blink?.supported !== false && Boolean(blinkResult && blinkResult.status !== 'no-change') && (
                 <button
                   type="button"
                   class="btn-secondary btn-sm"
@@ -2091,27 +2091,41 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                     <section key={`ext:${grp.file}:${gIdx}`} class="os-changes-section" data-part="changes-section-external-not-checked">
                       <h3 class="os-changes-heading">{grp.message}</h3>
                       <ul class="os-list" data-part="changes-not-checked-list">
-                        {grp.items.map((item, idx) => (
-                          <li key={`ext:${gIdx}:${item.structuralKey}:${idx}`} class="os-row" data-part="changes-row" data-bucket="not-checked">
-                            <div class="os-row-top">
-                              <span class="os-changes-row-title">
-                                <span class="os-changes-row-icon"><Icon icon={IconInfo} size="compact" /></span>
-                                <span class="os-comp-name">{item.name}</span>
-                              </span>
-                            </div>
-                            <div class="os-actions">
-                              <button
-                                type="button"
-                                class="btn-secondary btn-sm"
-                                data-action="blink-show-on-page"
-                                aria-label={`Show ${item.name} on page`}
-                                onClick={() => showElementOnPage(item.selector)}
-                              >
-                                Show on page
-                              </button>
-                            </div>
-                          </li>
-                        ))}
+                        {grp.items.map((item, idx) => {
+                          const rowId = `ext:${gIdx}:${item.structuralKey}:${idx}`;
+                          const isPeeking = activePeekRowId === rowId;
+                          return (
+                            <li key={rowId} class="os-row" data-part="changes-row" data-bucket="not-checked">
+                              <div class="os-row-top">
+                                <span class="os-changes-row-title">
+                                  <span class="os-changes-row-icon"><Icon icon={IconInfo} size="compact" /></span>
+                                  <span class="os-comp-name">{item.name}</span>
+                                </span>
+                              </div>
+                              <div class="os-actions">
+                                <button
+                                  type="button"
+                                  class="btn-secondary btn-sm"
+                                  data-action="blink-show-on-page"
+                                  aria-label={`Show ${item.name} on page`}
+                                  onClick={() => showElementOnPage(item.selector)}
+                                >
+                                  Show on page
+                                </button>
+                                <button
+                                  type="button"
+                                  class="btn-secondary btn-sm"
+                                  data-action="blink-peek"
+                                  aria-pressed={isPeeking}
+                                  aria-label={`Peek before and after for ${item.name}`}
+                                  onClick={() => toggleRowPeek(rowId, item.selector, item.structuralKey)}
+                                >
+                                  {isPeeking ? 'Showing before · After' : 'Blink before/after'}
+                                </button>
+                              </div>
+                            </li>
+                          );
+                        })}
                       </ul>
                     </section>
                   ))}

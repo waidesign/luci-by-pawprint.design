@@ -358,7 +358,8 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
               editTrackingActive: true,
               classification: cls,
               peekStylesByKey: {
-                'k-side': { 'background-color': { before: 'rgb(255, 255, 255)', after: 'rgb(219, 234, 254)' } }
+                'k-side': { 'background-color': { before: 'rgb(255, 255, 255)', after: 'rgb(219, 234, 254)' } },
+                'k-ext': { color: { before: 'rgb(17, 24, 39)', after: 'rgb(185, 28, 28)' } }
               }
             }
           },
@@ -444,13 +445,23 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
       expect(await page.locator('#side-card').getAttribute('style')).toBeNull();
       expect(await page.locator('#side-card').evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgb(219, 234, 254)');
 
-      // Keep changes restores active peek, resets baseline and writes empty summary via callback
+      // Blink before/after also works on externalNotChecked rows (B9.2)
+      const extPeekBtn = page.locator('[data-part="changes-section-external-not-checked"] [data-action="blink-peek"]');
+      expect((await extPeekBtn.textContent())?.trim()).toBe('Blink before/after');
+      await extPeekBtn.click();
+      expect((await extPeekBtn.textContent())?.trim()).toBe('Showing before · After');
+      expect(await page.locator('#ext-badge').evaluate(el => getComputedStyle(el).color)).toBe('rgb(17, 24, 39)');
+      await extPeekBtn.click();
+      expect((await extPeekBtn.textContent())?.trim()).toBe('Blink before/after');
+
+      // Keep changes restores active peek, resets baseline, writes empty summary, and hides Keep changes (B9.1)
       await peekBtn.click();
       expect(await page.locator('#side-card').getAttribute('data-luci-blink-peek')).toBe('before');
       await page.locator('[data-action="keep-changes"]').click();
       expect(await page.evaluate(() => (window as any).__keptCount)).toBe(1);
       expect(await page.locator('#side-card').getAttribute('data-luci-blink-peek')).toBeNull();
       expect(await page.locator('[data-part="changes-summary"]').textContent()).toBe('No visible change on this page.');
+      expect(await page.locator('[data-action="keep-changes"]').count()).toBe(0);
 
       // summaryLine: null means no summary line, never the clean line, lists only
       await page.evaluate(() => {
@@ -1409,6 +1420,126 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
       });
       await page.clock.runFor(50);
       await page.locator('[data-part="on-spec-popover"]').waitFor();
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('Keep changes is hidden on no-change and visible when there is a result', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    try {
+      await page.setContent('<button id="btn">Save</button>');
+      await page.addScriptTag({ content: bundle });
+      const specState = makeSpecState([makeSpecComponent('btn', 'on-spec')]);
+      await page.evaluate((initialSpecState) => {
+        const L = (window as any).LuciCapture;
+        const noop = async () => {};
+        (window as any).__handle = L.mountOnSpec({
+          initial: {
+            state: initialSpecState,
+            rulesMeta: {},
+            report: '',
+            settings: { blockDone: true, hoverBadge: false },
+            profile: { role: 'Designer', saved: true },
+            blink: {
+              enabled: true,
+              supported: true,
+              editTrackingActive: true,
+              classification: null
+            }
+          },
+          callbacks: {
+            onExcuse: noop,
+            onUpdateRule: noop,
+            onSendBack: noop,
+            onMarkReviewed: noop,
+            onAddRule: async () => undefined,
+            onCheckNow: noop,
+            onSaveRole: noop,
+            onKeepChanges: noop
+          }
+        });
+      }, specState);
+
+      await page.locator('[data-part="on-spec-pill"]').click();
+      await page.locator('[data-tab="changes"]').click();
+      const keepBtn = page.locator('[data-action="keep-changes"]');
+      expect(await keepBtn.count()).toBe(0);
+
+      // Explicit no-change status also hides Keep changes
+      await page.evaluate(() => {
+        (window as any).__handle.update({
+          blink: {
+            enabled: true,
+            supported: true,
+            editTrackingActive: true,
+            classification: {
+              status: 'no-change',
+              summaryLine: 'No visible change on this page.',
+              changesNotChecked: false,
+              partlyChecked: false,
+              canShowCleanLine: false,
+              sideEffects: [],
+              askedFor: [],
+              movedAlong: [],
+              externalNotChecked: [],
+              unattributedNotChecked: []
+            }
+          }
+        });
+      });
+      expect(await keepBtn.count()).toBe(0);
+
+      // Visible when there is a result (clean, side-effects, or not-checked)
+      for (const status of ['clean', 'side-effects', 'not-checked'] as const) {
+        await page.evaluate((st) => {
+          (window as any).__handle.update({
+            blink: {
+              enabled: true,
+              supported: true,
+              editTrackingActive: true,
+              classification: {
+                status: st,
+                summaryLine: 'Result',
+                changesNotChecked: st === 'not-checked',
+                partlyChecked: false,
+                canShowCleanLine: st === 'clean',
+                sideEffects: [],
+                askedFor: [{ name: 'Save', selector: '#btn', structuralKey: 'k1', sourceFile: 'src/Btn.tsx' }],
+                movedAlong: [],
+                externalNotChecked: [],
+                unattributedNotChecked: []
+              }
+            }
+          });
+        }, status);
+        expect(await keepBtn.count()).toBe(1);
+      }
+
+      // Hidden again when disconnected or unsupported
+      await page.evaluate(() => {
+        (window as any).__handle.update({
+          blink: {
+            enabled: true,
+            supported: true,
+            disconnected: true,
+            editTrackingActive: true,
+            classification: {
+              status: 'clean',
+              summaryLine: 'Only the changes you asked for.',
+              changesNotChecked: false,
+              partlyChecked: false,
+              canShowCleanLine: true,
+              sideEffects: [],
+              askedFor: [{ name: 'Save', selector: '#btn', structuralKey: 'k1', sourceFile: 'src/Btn.tsx' }],
+              movedAlong: [],
+              externalNotChecked: [],
+              unattributedNotChecked: []
+            }
+          }
+        });
+      });
+      expect(await keepBtn.count()).toBe(0);
     } finally {
       await page.close();
     }

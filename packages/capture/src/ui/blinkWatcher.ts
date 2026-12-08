@@ -1225,7 +1225,8 @@ export function buildPeekStylesMap(
   const keys = [
     ...result.sideEffects.map(s => s.structuralKey),
     ...result.askedFor.map(a => a.structuralKey),
-    ...result.movedAlong.map(m => m.structuralKey)
+    ...result.movedAlong.map(m => m.structuralKey),
+    ...result.externalNotChecked.flatMap(g => g.items.map(i => i.structuralKey))
   ];
   const out: Record<string, Record<string, StyleChange>> = {};
   for (const key of keys) {
