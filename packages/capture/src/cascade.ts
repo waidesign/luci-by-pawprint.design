@@ -20,8 +20,10 @@ import type { SnapshotProperty } from './model.js';
 
 /** Selectors that depend on interaction or style pseudo-elements: they don't describe the resting element. */
 const STATEFUL = /::|:(hover|focus|focus-visible|focus-within|active|visited|target|checked)\b/;
+const STATE_PSEUDO_CLASS = /:(hover|focus|focus-visible|focus-within|active|visited|target|checked)\b/;
+const PSEUDO_ELEMENT_TAIL = /^(.*?)(::[a-z-]+)$/i;
 
-// Longhand -> [shorthand, index among top/right/bottom/left (or row/column for gap)]
+// Longhand -> [shorthand, index among top/right/bottom/left (or row/column/block/inline pairs)]
 const SHORTHANDS: Partial<Record<string, [string, number]>> = {
   'padding-top': ['padding', 0], 'padding-right': ['padding', 1], 'padding-bottom': ['padding', 2], 'padding-left': ['padding', 3],
   'margin-top': ['margin', 0], 'margin-right': ['margin', 1], 'margin-bottom': ['margin', 2], 'margin-left': ['margin', 3],
@@ -29,7 +31,128 @@ const SHORTHANDS: Partial<Record<string, [string, number]>> = {
   'border-top-color': ['border-color', 0], 'border-right-color': ['border-color', 1], 'border-bottom-color': ['border-color', 2], 'border-left-color': ['border-color', 3],
   'border-top-width': ['border-width', 0], 'border-right-width': ['border-width', 1], 'border-bottom-width': ['border-width', 2], 'border-left-width': ['border-width', 3],
   'border-top-style': ['border-style', 0], 'border-right-style': ['border-style', 1], 'border-bottom-style': ['border-style', 2], 'border-left-style': ['border-style', 3],
-  'row-gap': ['gap', 0], 'column-gap': ['gap', 1]
+  'row-gap': ['gap', 0], 'column-gap': ['gap', 1],
+  'margin-block-start': ['margin-block', 0], 'margin-block-end': ['margin-block', 1],
+  'margin-inline-start': ['margin-inline', 0], 'margin-inline-end': ['margin-inline', 1],
+  'padding-block-start': ['padding-block', 0], 'padding-block-end': ['padding-block', 1],
+  'padding-inline-start': ['padding-inline', 0], 'padding-inline-end': ['padding-inline', 1],
+  'overflow-x': ['overflow', 0], 'overflow-y': ['overflow', 1],
+  'overscroll-behavior-x': ['overscroll-behavior', 0], 'overscroll-behavior-y': ['overscroll-behavior', 1],
+  'align-items': ['place-items', 0], 'justify-items': ['place-items', 1],
+  'align-content': ['place-content', 0], 'justify-content': ['place-content', 1],
+  'align-self': ['place-self', 0], 'justify-self': ['place-self', 1],
+  'border-block-start-width': ['border-block-width', 0], 'border-block-end-width': ['border-block-width', 1],
+  'border-block-start-style': ['border-block-style', 0], 'border-block-end-style': ['border-block-style', 1],
+  'border-block-start-color': ['border-block-color', 0], 'border-block-end-color': ['border-block-color', 1],
+  'border-inline-start-width': ['border-inline-width', 0], 'border-inline-end-width': ['border-inline-width', 1],
+  'border-inline-start-style': ['border-inline-style', 0], 'border-inline-end-style': ['border-inline-style', 1],
+  'border-inline-start-color': ['border-inline-color', 0], 'border-inline-end-color': ['border-inline-color', 1]
+};
+
+const PAIR_SHORTHAND_NAMES = new Set([
+  'gap',
+  'margin-block',
+  'margin-inline',
+  'padding-block',
+  'padding-inline',
+  'overflow',
+  'overscroll-behavior',
+  'place-items',
+  'place-content',
+  'place-self',
+  'border-block-width',
+  'border-block-style',
+  'border-block-color',
+  'border-inline-width',
+  'border-inline-style',
+  'border-inline-color'
+]);
+
+/** Shorthands mapped to their CSS longhand properties for untraced-property filtering & resolution. */
+export const CSS_SHORTHAND_LONGHANDS: Readonly<Record<string, readonly string[]>> = {
+  padding: ['padding-top', 'padding-right', 'padding-bottom', 'padding-left'],
+  margin: ['margin-top', 'margin-right', 'margin-bottom', 'margin-left'],
+  inset: ['top', 'right', 'bottom', 'left'],
+  'inset-block': ['inset-block-start', 'inset-block-end'],
+  'inset-inline': ['inset-inline-start', 'inset-inline-end'],
+  'border-color': ['border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color'],
+  'border-width': ['border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width'],
+  'border-style': ['border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style'],
+  'border-radius': ['border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius'],
+  'border-top': ['border-top-width', 'border-top-style', 'border-top-color'],
+  'border-right': ['border-right-width', 'border-right-style', 'border-right-color'],
+  'border-bottom': ['border-bottom-width', 'border-bottom-style', 'border-bottom-color'],
+  'border-left': ['border-left-width', 'border-left-style', 'border-left-color'],
+  border: [
+    'border-top-width', 'border-top-style', 'border-top-color',
+    'border-right-width', 'border-right-style', 'border-right-color',
+    'border-bottom-width', 'border-bottom-style', 'border-bottom-color',
+    'border-left-width', 'border-left-style', 'border-left-color'
+  ],
+  gap: ['row-gap', 'column-gap'],
+  'grid-gap': ['row-gap', 'column-gap'],
+  'grid-row-gap': ['row-gap'],
+  'grid-column-gap': ['column-gap'],
+  flex: ['flex-grow', 'flex-shrink', 'flex-basis'],
+  'flex-flow': ['flex-direction', 'flex-wrap'],
+  'grid-template': ['grid-template-rows', 'grid-template-columns', 'grid-template-areas'],
+  grid: ['grid-template-rows', 'grid-template-columns', 'grid-template-areas', 'grid-auto-flow', 'grid-auto-rows', 'grid-auto-columns'],
+  transition: ['transition-property', 'transition-duration', 'transition-timing-function', 'transition-delay', 'transition-behavior'],
+  outline: ['outline-width', 'outline-style', 'outline-color'],
+  overflow: ['overflow-x', 'overflow-y'],
+  'overscroll-behavior': ['overscroll-behavior-x', 'overscroll-behavior-y'],
+  'margin-block': ['margin-block-start', 'margin-block-end'],
+  'margin-inline': ['margin-inline-start', 'margin-inline-end'],
+  'padding-block': ['padding-block-start', 'padding-block-end'],
+  'padding-inline': ['padding-inline-start', 'padding-inline-end'],
+  'border-block-width': ['border-block-start-width', 'border-block-end-width'],
+  'border-block-style': ['border-block-start-style', 'border-block-end-style'],
+  'border-block-color': ['border-block-start-color', 'border-block-end-color'],
+  'border-inline-width': ['border-inline-start-width', 'border-inline-end-width'],
+  'border-inline-style': ['border-inline-start-style', 'border-inline-end-style'],
+  'border-inline-color': ['border-inline-start-color', 'border-inline-end-color'],
+  'border-block-start': ['border-block-start-width', 'border-block-start-style', 'border-block-start-color'],
+  'border-block-end': ['border-block-end-width', 'border-block-end-style', 'border-block-end-color'],
+  'border-inline-start': ['border-inline-start-width', 'border-inline-start-style', 'border-inline-start-color'],
+  'border-inline-end': ['border-inline-end-width', 'border-inline-end-style', 'border-inline-end-color'],
+  'border-block': [
+    'border-block-start-width', 'border-block-start-style', 'border-block-start-color',
+    'border-block-end-width', 'border-block-end-style', 'border-block-end-color'
+  ],
+  'border-inline': [
+    'border-inline-start-width', 'border-inline-start-style', 'border-inline-start-color',
+    'border-inline-end-width', 'border-inline-end-style', 'border-inline-end-color'
+  ],
+  'text-decoration': ['text-decoration-line', 'text-decoration-color', 'text-decoration-style', 'text-decoration-thickness'],
+  background: [
+    'background-image', 'background-position-x', 'background-position-y', 'background-size',
+    'background-repeat', 'background-attachment', 'background-origin', 'background-clip', 'background-color'
+  ],
+  'background-position': ['background-position-x', 'background-position-y'],
+  mask: ['mask-image', 'mask-position', 'mask-size', 'mask-repeat', 'mask-origin', 'mask-clip', 'mask-composite', 'mask-mode'],
+  '-webkit-mask': ['-webkit-mask-image', '-webkit-mask-position', '-webkit-mask-size', '-webkit-mask-repeat', '-webkit-mask-origin', '-webkit-mask-clip', '-webkit-mask-composite'],
+  'list-style': ['list-style-type', 'list-style-position', 'list-style-image'],
+  columns: ['column-width', 'column-count'],
+  'column-rule': ['column-rule-width', 'column-rule-style', 'column-rule-color'],
+  'place-items': ['align-items', 'justify-items'],
+  'place-content': ['align-content', 'justify-content'],
+  'place-self': ['align-self', 'justify-self'],
+  'grid-area': ['grid-row-start', 'grid-column-start', 'grid-row-end', 'grid-column-end'],
+  'grid-row': ['grid-row-start', 'grid-row-end'],
+  'grid-column': ['grid-column-start', 'grid-column-end'],
+  'contain-intrinsic-size': ['contain-intrinsic-width', 'contain-intrinsic-height'],
+  container: ['container-name', 'container-type'],
+  font: ['font-style', 'font-variant', 'font-weight', 'font-stretch', 'font-size', 'line-height', 'font-family'],
+  animation: [
+    'animation-name', 'animation-duration', 'animation-timing-function', 'animation-delay',
+    'animation-iteration-count', 'animation-direction', 'animation-fill-mode', 'animation-play-state', 'animation-timeline'
+  ],
+  'scroll-margin': ['scroll-margin-top', 'scroll-margin-right', 'scroll-margin-bottom', 'scroll-margin-left'],
+  'scroll-padding': ['scroll-padding-top', 'scroll-padding-right', 'scroll-padding-bottom', 'scroll-padding-left'],
+  'scroll-margin-block': ['scroll-margin-block-start', 'scroll-margin-block-end'],
+  'scroll-margin-inline': ['scroll-margin-inline-start', 'scroll-margin-inline-end'],
+  'scroll-padding-block': ['scroll-padding-block-start', 'scroll-padding-block-end'],
+  'scroll-padding-inline': ['scroll-padding-inline-start', 'scroll-padding-inline-end']
 };
 
 /** Split a value on spaces that are not inside parentheses or quotes: "var(--a) 2px" -> ["var(--a)", "2px"]. */
@@ -279,7 +402,7 @@ export function declaredDetailed(style: CSSStyleDeclaration, prop: string): Decl
     const value = style.getPropertyValue(short[0]).trim();
     if (value) {
       const parts = topLevelParts(value);
-      const side = sideOf(parts, short[1], short[0] === 'gap');
+      const side = sideOf(parts, short[1], PAIR_SHORTHAND_NAMES.has(short[0]));
       if (side) return { status: 'declared', value: side, important: style.getPropertyPriority(short[0]) === 'important' };
       if (HAS_VAR.test(value)) return { status: 'ambiguous', important: style.getPropertyPriority(short[0]) === 'important' };
       return null;
@@ -314,6 +437,16 @@ export function declaredDetailed(style: CSSStyleDeclaration, prop: string): Decl
       const part = v ? extract(v) : undefined;
       if (part) return { status: 'declared', value: part, important: style.getPropertyPriority(shorthand) === 'important' };
     }
+  }
+
+  // An outline color, width, or style can also come from "outline: 2px solid red"
+  const outlineMatch = /^outline-(color|width|style)$/.exec(prop);
+  if (outlineMatch) {
+    const kind = outlineMatch[1]!;
+    const extract = kind === 'color' ? borderColorPart : kind === 'width' ? borderWidthPart : borderStylePart;
+    const v = style.getPropertyValue('outline').trim();
+    const part = v ? extract(v) : undefined;
+    if (part) return { status: 'declared', value: part, important: style.getPropertyPriority('outline') === 'important' };
   }
   return null;
 }
@@ -362,6 +495,10 @@ export interface CascadeState {
   order: number;
   /** Per-sheet normalized rule texts collected from readable sheets. */
   sheetRules?: Record<string, string[]>;
+  /** When true, also collect `::before`, `::after`, and other `::*` pseudo-element matches per host element. */
+  collectPseudos?: boolean;
+  /** Collected pseudo-element matches keyed by host Element -> pseudo name (`::before`, `::after`, ...). */
+  pseudoMatches?: Map<Element, Map<string, CascadeMatch[]>>;
 }
 
 /** Registry for CSS Cascade Level 5 @layer ordering within a document/shadow tree. */
@@ -823,18 +960,18 @@ function applyCollectedRule(
   rootFontSize: number,
   containerCache: WeakMap<Element, ContainerMetrics>,
   map: Map<Element, CascadeMatch[]>,
-  targetElements?: ReadonlySet<Element>
+  targetElements?: ReadonlySet<Element>,
+  pseudoMap?: Map<Element, Map<string, CascadeMatch[]>>
 ): void {
-  const pushMatch = (el: Element, specificityValue: number) => {
-    if (targetElements && !targetElements.has(el)) return;
+  const buildEntry = (el: Element, specificityValue: number): CascadeMatch | null => {
+    if (targetElements && !targetElements.has(el)) return null;
     let unsupportedContainer = false;
     if (item.containers.length > 0) {
       const verdict = evaluateContainerStack(el, item.containers, win, rootFontSize, containerCache);
-      if (verdict === 'no-match') return;
+      if (verdict === 'no-match') return null;
       if (verdict === 'unsupported') unsupportedContainer = true;
     }
-    const list = map.get(el);
-    const entry: CascadeMatch = {
+    return {
       style: item.rule.style,
       specificity: specificityValue,
       order,
@@ -845,11 +982,49 @@ function applyCollectedRule(
       ruleText: item.ruleText,
       ...(unsupportedContainer ? { unsupportedContainer: true } : {})
     };
+  };
+
+  const pushMatch = (el: Element, specificityValue: number) => {
+    const entry = buildEntry(el, specificityValue);
+    if (!entry) return;
+    const list = map.get(el);
     if (list) list.push(entry);
     else map.set(el, [entry]);
   };
 
+  const pushPseudoMatch = (el: Element, pseudoName: string, specificityValue: number) => {
+    if (!pseudoMap) return;
+    const entry = buildEntry(el, specificityValue);
+    if (!entry) return;
+    let byPseudo = pseudoMap.get(el);
+    if (!byPseudo) {
+      byPseudo = new Map<string, CascadeMatch[]>();
+      pseudoMap.set(el, byPseudo);
+    }
+    const list = byPseudo.get(pseudoName);
+    if (list) list.push(entry);
+    else byPseudo.set(pseudoName, [entry]);
+  };
+
   for (const part of item.rule.selectorText.split(/,(?![^(]*\))/).map(p => p.trim()).filter(Boolean)) {
+    if (STATE_PSEUDO_CLASS.test(part)) continue;
+    const pseudoMatch = PSEUDO_ELEMENT_TAIL.exec(part);
+    if (pseudoMatch) {
+      if (!pseudoMap) continue;
+      const rawHost = pseudoMatch[1]!.trim();
+      const pseudoName = pseudoMatch[2]!.toLowerCase();
+      const hostSel = !rawHost || /[\s>+~]$/.test(rawHost) ? `${rawHost}*` : rawHost;
+      if (host && /^:host(\(.*\))?$/.test(hostSel)) {
+        const inner = /^:host\((.*)\)$/.exec(hostSel)?.[1];
+        if (!inner || host.matches(inner)) pushPseudoMatch(host, pseudoName, specificity(part));
+        continue;
+      }
+      let found: NodeListOf<Element>;
+      try { found = root.querySelectorAll(hostSel); } catch { continue; }
+      const spec = specificity(part);
+      for (const el of Array.from(found)) pushPseudoMatch(el, pseudoName, spec);
+      continue;
+    }
     if (STATEFUL.test(part)) continue;
     if (host && /^:host(\(.*\))?$/.test(part)) {
       const inner = /^:host\((.*)\)$/.exec(part)?.[1];
@@ -868,13 +1043,14 @@ export function matchRules(root: Document | ShadowRoot, state: CascadeState): Ma
   const win = windowOf(root);
   const rules = collectCascadeRules(sheetsOfEntries(root), state, win);
   const map = new Map<Element, CascadeMatch[]>();
+  const pseudoMap = state.collectPseudos ? (state.pseudoMatches ??= new Map<Element, Map<string, CascadeMatch[]>>()) : undefined;
   const host = isShadowRoot(root) ? root.host : null;
   const docEl = isShadowRoot(root) ? root.ownerDocument.documentElement : root.documentElement;
   const rootFontSize = docEl ? (parseFloat(win.getComputedStyle(docEl).fontSize) || 16) : 16;
   const containerCache = new WeakMap<Element, ContainerMetrics>();
   for (const item of rules) {
     const order = state.order++;
-    applyCollectedRule(root, host, item, order, win, rootFontSize, containerCache, map);
+    applyCollectedRule(root, host, item, order, win, rootFontSize, containerCache, map, undefined, pseudoMap);
   }
   return map;
 }
@@ -890,6 +1066,7 @@ export async function matchRulesChunked(
   const win = windowOf(root);
   const rules = collectCascadeRules(sheetsOfEntries(root), state, win);
   const map = new Map<Element, CascadeMatch[]>();
+  const pseudoMap = state.collectPseudos ? (state.pseudoMatches ??= new Map<Element, Map<string, CascadeMatch[]>>()) : undefined;
   const host = isShadowRoot(root) ? root.host : null;
   const docEl = isShadowRoot(root) ? root.ownerDocument.documentElement : root.documentElement;
   const rootFontSize = docEl ? (parseFloat(win.getComputedStyle(docEl).fontSize) || 16) : 16;
@@ -902,7 +1079,7 @@ export async function matchRulesChunked(
       chunkStart = nowMs();
     }
     const order = state.order++;
-    applyCollectedRule(root, host, item, order, win, rootFontSize, containerCache, map, options.targetElements);
+    applyCollectedRule(root, host, item, order, win, rootFontSize, containerCache, map, options.targetElements, pseudoMap);
   }
   return map;
 }
@@ -944,13 +1121,13 @@ export type AuthoredValueResult =
  * (@layer order, !important reversal, inline style, specificity, source order) and readability status.
  */
 export function resolveAuthoredValue(
-  el: Element,
+  el: Element | null,
   prop: string,
   matches: readonly CascadeMatch[],
   options: { allReadable?: boolean } = {}
 ): AuthoredValueResult {
   const candidates: CascadeCandidate[] = [];
-  const inlineStyle = (el as HTMLElement).style;
+  const inlineStyle = el ? (el as HTMLElement).style : undefined;
   if (inlineStyle) {
     const d = declaredDetailed(inlineStyle, prop);
     if (d) {
@@ -1032,6 +1209,66 @@ export function declaredCustomProperties(
   for (const name of [...names].sort()) {
     const res = resolveAuthoredValue(el, name, matches, options);
     if (res.status !== 'none') out[name] = res;
+  }
+  return out;
+}
+
+/**
+ * Collect and resolve winning declarations for all non-skipped CSS properties declared on `el`
+ * / `matches`, mapping shorthands to longhands before filtering against `skipProps`.
+ * Pass `el = null` when resolving pseudo-element declarations so host inline styles are excluded.
+ */
+export function collectUntracedProperties(
+  el: Element | null,
+  matches: readonly CascadeMatch[],
+  options: {
+    skipProps: ReadonlySet<string>;
+    allReadable?: boolean;
+  }
+): Record<string, AuthoredValueResult> {
+  const candidates = new Set<string>();
+  const addFromStyle = (style: CSSStyleDeclaration) => {
+    for (let i = 0; i < style.length; i++) {
+      const name = style[i]!.toLowerCase();
+      if (!name || name.startsWith('--')) continue;
+      const expanded = CSS_SHORTHAND_LONGHANDS[name];
+      if (expanded) {
+        let addedAnyLonghand = false;
+        let allKnownSkipped = true;
+        for (const lh of expanded) {
+          if (options.skipProps.has(lh)) continue;
+          allKnownSkipped = false;
+          if (declaredDetailed(style, lh)) {
+            candidates.add(lh);
+            addedAnyLonghand = true;
+          }
+        }
+        if (!allKnownSkipped && !addedAnyLonghand && !options.skipProps.has(name)) {
+          if (name === 'background' && backgroundColorPart(style.getPropertyValue(name).trim())) {
+            continue;
+          }
+          candidates.add(name);
+        }
+        continue;
+      }
+      if (!options.skipProps.has(name)) {
+        candidates.add(name);
+      }
+    }
+  };
+
+  const inlineStyle = el ? (el as HTMLElement).style : undefined;
+  if (inlineStyle) addFromStyle(inlineStyle);
+  for (const m of matches) addFromStyle(m.style);
+
+  const out: Record<string, AuthoredValueResult> = {};
+  for (const prop of [...candidates].sort()) {
+    const res = resolveAuthoredValue(el, prop, matches, {
+      ...(options.allReadable !== undefined ? { allReadable: options.allReadable } : {})
+    });
+    if (res.status === 'none') continue;
+    if (res.status === 'declared' && res.value.toLowerCase() === 'initial') continue;
+    out[prop] = res;
   }
   return out;
 }

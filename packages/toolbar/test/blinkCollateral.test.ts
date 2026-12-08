@@ -3561,4 +3561,102 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       await expect.poll(() => styleOf(app.page, summary.findings[0]!.selector, 'background-color')).toBe(beforeBg);
     });
   });
+
+  describe('15. General untraced stylesheet "not checked" rule (A1)', () => {
+    it('flags outline and ::before changes in Card.css as not checked (never clean, never Side effect), while keeping flex and excluded props quiet', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await app.annotate('#card-1', 'Highlight card');
+
+      // 1. Adding excluded properties on Card.css while #card-1 is annotated keeps sideEffects === 0 and notChecked === 0
+      await runAgentTurn(app, [{
+        file: 'src/components/Card.css',
+        apply: async () => {
+          app.save(
+            'src/components/Card.css',
+            '.card-box {\n  padding: 12px;\n  background-color: #ffffff;\n  border: 1px solid var(--border);\n}',
+            '.card-box {\n  padding: 12px;\n  background-color: #ffffff;\n  border: 1px solid var(--border);\n  cursor: pointer;\n  pointer-events: auto;\n  user-select: none;\n  touch-action: manipulation;\n  transition: opacity 200ms ease;\n  will-change: transform;\n}'
+          );
+          await expect.poll(() => styleOf(app.page, '#card-1', 'cursor')).toBe('pointer');
+        }
+      }], { keepEarlierResult: true });
+      expect(app.summary()?.counts.notChecked ?? 0).toBe(0);
+      expect(app.summary()?.counts.sideEffects ?? 0).toBe(0);
+
+      // 2. Adding outline and ::before content to Card.css while #card-1 is annotated flags #card-2 once in not checked
+      await runAgentTurn(app, [{
+        file: 'src/components/Card.css',
+        apply: async () => {
+          app.save(
+            'src/components/Card.css',
+            '  will-change: transform;\n}',
+            '  will-change: transform;\n  outline: 2px solid #b91c1c;\n}\n.card-box::before {\n  content: "*";\n}'
+          );
+          await expect.poll(() => styleOf(app.page, '#card-2', 'outline-width')).toBe('2px');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBeGreaterThanOrEqual(1);
+      expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+      expect(summary.findings.filter(f => f.bucket === 'not-checked' && f.selector === '#card-2')).toHaveLength(1);
+
+      // 3. A flex: 1 -> flex: 2 change in Card.css (chat edit) is not flagged by A1 (notChecked === 0)
+      const flexFiles: Record<string, string> = {
+        'package.json': JSON.stringify({
+          name: 'flex-a1-app',
+          type: 'module',
+          dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+          devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+        }),
+        'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+        'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Flex A1</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+        'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.jsx';\ncreateRoot(document.getElementById('root')).render(<App />);\n",
+        'src/Card.css': '.flex-card { flex: 1; }\n',
+        'src/Card.jsx': "import './Card.css';\nexport function Card({ id, children }) { return <div id={id} className=\"flex-card\">{children}</div>; }\n",
+        'src/App.jsx': "import { Card } from './Card.jsx';\nexport default function App() { return <main style={{ display: 'flex' }}><Card id=\"c1\">One</Card><Card id=\"c2\">Two</Card></main>; }\n"
+      };
+      const flexApp = await openFixtureApp({ browser, bundle, cleanups, files: flexFiles });
+      await runAgentTurn(flexApp, [{
+        file: 'src/Card.css',
+        apply: async () => {
+          flexApp.save('src/Card.css', 'flex: 1;', 'flex: 2;');
+          await expect.poll(() => styleOf(flexApp.page, '#c1', 'flex-grow')).toBe('2');
+        }
+      }]);
+      expect(flexApp.summary()!.counts.notChecked).toBe(0);
+      expect(flexApp.summary()!.counts.sideEffects).toBe(0);
+      expect(flexApp.summary()!.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+
+      // 4. Renaming an untraced selector while keeping identical declarations on #c2 stays quiet
+      const renameFiles: Record<string, string> = {
+        'package.json': JSON.stringify({
+          name: 'rename-a1-app',
+          type: 'module',
+          dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+          devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+        }),
+        'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+        'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Rename A1</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+        'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.jsx';\ncreateRoot(document.getElementById('root')).render(<App />);\n",
+        'src/Card.css': '.card-a, .card-box { outline: 2px solid #b91c1c; }\n',
+        'src/Card.jsx': "import './Card.css';\nexport function Card({ id, children }) { return <div id={id} className=\"card-box\">{children}</div>; }\n",
+        'src/App.jsx': "import { Card } from './Card.jsx';\nexport default function App() { return <main><Card id=\"c1\">One</Card><Card id=\"c2\">Two</Card></main>; }\n"
+      };
+      const renameApp = await openFixtureApp({ browser, bundle, cleanups, files: renameFiles });
+      await runAgentTurn(renameApp, [{
+        file: 'src/Card.css',
+        apply: async () => {
+          renameApp.save('src/Card.css', '.card-a, .card-box', '.card-b, .card-box');
+          await expect.poll(async () => renameApp.page.evaluate(() => {
+            for (const s of Array.from(document.querySelectorAll('style'))) {
+              if (s.textContent?.includes('.card-b')) return true;
+            }
+            return false;
+          })).toBe(true);
+        }
+      }], { keepEarlierResult: true });
+      expect(renameApp.summary()?.counts.notChecked ?? 0).toBe(0);
+    });
+  });
 });

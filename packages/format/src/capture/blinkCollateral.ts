@@ -84,6 +84,22 @@ export const BLINK_VISUAL_PROPS = [
   'visibility'
 ] as const;
 
+export const BLINK_TRACED_PROPS = [...BLINK_DECLARED_PROPS, ...BLINK_VISUAL_PROPS] as const;
+
+export const BLINK_EXCLUDED_PROPS = [
+  'cursor',
+  'pointer-events',
+  'user-select',
+  'touch-action',
+  'transition',
+  'transition-property',
+  'transition-duration',
+  'transition-timing-function',
+  'transition-delay',
+  'transition-behavior',
+  'will-change'
+] as const;
+
 export const BLINK_BG_IMAGE_MAX_LEN = 200;
 
 /** Compact a traced style value, hashing long `background-image` strings (> 200 chars) to bound baseline size. */
@@ -95,6 +111,40 @@ export function compactBlinkStyleValue(prop: string, value: string): string {
 }
 
 const BLINK_VISUAL_PROP_SET: ReadonlySet<string> = new Set(BLINK_VISUAL_PROPS);
+const BLINK_TRACED_PROP_SET: ReadonlySet<string> = new Set(BLINK_TRACED_PROPS);
+const BLINK_EXCLUDED_PROP_SET: ReadonlySet<string> = new Set(BLINK_EXCLUDED_PROPS);
+const BLINK_TRACED_SHORTHAND_SET: ReadonlySet<string> = new Set([
+  'padding',
+  'margin',
+  'inset',
+  'border-color',
+  'border-width',
+  'border-style',
+  'border-radius',
+  'border-top',
+  'border-right',
+  'border-bottom',
+  'border-left',
+  'border',
+  'gap',
+  'grid-gap',
+  'grid-row-gap',
+  'grid-column-gap',
+  'flex',
+  'flex-flow',
+  'grid-template'
+]);
+
+function isUntracedKeyIgnored(key: string): boolean {
+  if (key.startsWith('::')) {
+    const sep = key.indexOf('::', 2);
+    const prop = sep >= 0 ? key.slice(sep + 2) : key;
+    return BLINK_EXCLUDED_PROP_SET.has(prop);
+  }
+  return BLINK_TRACED_PROP_SET.has(key)
+    || BLINK_EXCLUDED_PROP_SET.has(key)
+    || BLINK_TRACED_SHORTHAND_SET.has(key);
+}
 
 export type BlinkCoverageReason = 'the rest are below the fold' | 'the page is too large';
 
@@ -277,6 +327,7 @@ export interface BlinkElementState {
   inFlexOrGrid?: boolean;
   domOrder: number;
   declared: Readonly<Record<string, BlinkDeclaredProperty>>;
+  untracedDeclared?: Readonly<Record<string, BlinkDeclaredProperty>>;
   styles: Readonly<Record<string, string>>;
   classes: readonly string[];
   attributes: Readonly<Record<string, string>>;
@@ -625,9 +676,17 @@ function emptyNotCheckedResult(
   };
 }
 
+interface UntracedDiffEntry {
+  prop: string;
+  bRule?: BlinkRuleMatch;
+  aRule?: BlinkRuleMatch;
+  unreadableChanged: boolean;
+}
+
 interface MatchedPairDiff {
   declaredChangedProps: string[];
   unreadableProps: string[];
+  untracedDiffs: UntracedDiffEntry[];
   visualDiffProps: string[];
   dx: number;
   dy: number;
@@ -703,9 +762,51 @@ function computeMatchedPairDiff(
     || markup.inlineStyleChange !== null
     || markup.ownTextChange !== null;
 
+  const untracedDiffs: UntracedDiffEntry[] = [];
+  const beforeUntraced = before.untracedDeclared;
+  const afterUntraced = after.untracedDeclared;
+  if (beforeUntraced || afterUntraced) {
+    const untracedKeys = new Set([
+      ...Object.keys(beforeUntraced ?? {}),
+      ...Object.keys(afterUntraced ?? {})
+    ]);
+    for (const prop of untracedKeys) {
+      if (isUntracedKeyIgnored(prop)) continue;
+      const bDecl = beforeUntraced?.[prop];
+      const aDecl = afterUntraced?.[prop];
+      const bUnreadable = Boolean(bDecl?.unreadable);
+      const aUnreadable = Boolean(aDecl?.unreadable);
+      if (bUnreadable || aUnreadable) {
+        if (bUnreadable !== aUnreadable) {
+          untracedDiffs.push({
+            prop,
+            ...(bDecl?.rule ? { bRule: bDecl.rule } : {}),
+            ...(aDecl?.rule ? { aRule: aDecl.rule } : {}),
+            unreadableChanged: true
+          });
+        }
+        continue;
+      }
+      const bv = (bDecl?.value ?? '').trim().replace(/\s+/g, ' ');
+      const av = (aDecl?.value ?? '').trim().replace(/\s+/g, ' ');
+      if ((!bDecl && av.toLowerCase() === 'initial') || (!aDecl && bv.toLowerCase() === 'initial')) {
+        continue;
+      }
+      if (bv !== av) {
+        untracedDiffs.push({
+          prop,
+          ...(bDecl?.rule ? { bRule: bDecl.rule } : {}),
+          ...(aDecl?.rule ? { aRule: aDecl.rule } : {}),
+          unreadableChanged: false
+        });
+      }
+    }
+  }
+
   const hasVisibleChange =
     declaredChangedProps.length > 0
     || visualDiffProps.length > 0
+    || untracedDiffs.length > 0
     || moved
     || resized
     || markup.ownTextChange !== null
@@ -715,6 +816,7 @@ function computeMatchedPairDiff(
   return {
     declaredChangedProps,
     unreadableProps,
+    untracedDiffs,
     visualDiffProps,
     dx,
     dy,
@@ -1170,6 +1272,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     insideAnnotated: boolean;
     declaredChangedProps: string[];
     unreadableProps: string[];
+    untracedDiffs: UntracedDiffEntry[];
     visualDiffProps: string[];
     dx: number;
     dy: number;
@@ -1511,6 +1614,22 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
         externalFile: extFile
       });
       externalBuckets.set(extFile, list);
+      continue;
+    }
+
+    // A1: untraced CSS property or pseudo-element declaration changed by an edited stylesheet -> once in not checked
+    const hasUntracedEditedChange = item.untracedDiffs.some(diff => {
+      const bEdited = diff.bRule ? editedSet.has(normalizeProjectPath(diff.bRule.sheetFile)) : false;
+      const aEdited = diff.aRule ? editedSet.has(normalizeProjectPath(diff.aRule.sheetFile)) : false;
+      if (bEdited || aEdited) return true;
+      return diff.unreadableChanged && editedRuleTouchedKeys.has(item.after.structuralKey);
+    });
+    if (hasUntracedEditedChange) {
+      unattributedNotChecked.push({
+        name: item.after.name,
+        selector: item.after.selector,
+        structuralKey: item.after.structuralKey
+      });
       continue;
     }
 

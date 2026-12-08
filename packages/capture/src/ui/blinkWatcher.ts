@@ -16,10 +16,12 @@
 import {
   BLINK_DECLARED_PROPS,
   BLINK_DISK_HOLD_MS,
+  BLINK_EXCLUDED_PROPS,
   BLINK_GUARD_MARGIN_MS,
   BLINK_HOT_RELOAD_WAIT_MS,
   BLINK_RECORDS_POLL_MS,
   BLINK_TEXT,
+  BLINK_TRACED_PROPS,
   BLINK_VISUAL_PROPS,
   blinkContextToClassifyFields,
   buildElementIdentityKey,
@@ -47,6 +49,7 @@ import {
 } from '@luci-dev/format/capture';
 import { routeOf } from '@luci-dev/format/feedback';
 import {
+  collectUntracedProperties,
   declaredCustomProperties,
   matchRulesChunked,
   resolveAuthoredValue,
@@ -88,8 +91,9 @@ export const BLINK_INPUT_GUARD_MS = 600;
 export const BLINK_TAB_HEARTBEAT_MS = 10_000;
 export const BLINK_TAB_STALE_MS = 5 * 60 * 1000;
 
-export { BLINK_DECLARED_PROPS, BLINK_VISUAL_PROPS };
-export const BLINK_TRACED_PROPS = [...BLINK_DECLARED_PROPS, ...BLINK_VISUAL_PROPS] as const;
+export { BLINK_DECLARED_PROPS, BLINK_EXCLUDED_PROPS, BLINK_TRACED_PROPS, BLINK_VISUAL_PROPS };
+const UNTRACED_ELEMENT_SKIP_PROPS: ReadonlySet<string> = new Set([...BLINK_TRACED_PROPS, ...BLINK_EXCLUDED_PROPS]);
+const UNTRACED_PSEUDO_SKIP_PROPS: ReadonlySet<string> = new Set(BLINK_EXCLUDED_PROPS);
 
 const PEEK_EXTRA_PROPS = [
   'padding-top',
@@ -886,36 +890,38 @@ export function packRollingBaseline(
     selectorByKey.set(el.structuralKey, el.selector);
   }
 
-  const elements = baseline.elements.map(el => {
-    const declKeys = Object.keys(el.declared).sort();
-    let declId = -1;
-    if (declKeys.length > 0) {
-      const packedDecl: Record<string, [number, number?, number?, number?, number?]> = {};
-      for (const prop of declKeys) {
-        const d = el.declared[prop]!;
-        if (d.unreadable) {
-          packedDecl[String(sIdx(prop))] = [1];
+  const packDeclRecord = (declMap: Readonly<Record<string, BlinkDeclaredProperty>> | undefined): number => {
+    if (!declMap) return -1;
+    const declKeys = Object.keys(declMap).sort();
+    if (declKeys.length === 0) return -1;
+    const packedDecl: Record<string, [number, number?, number?, number?, number?]> = {};
+    for (const prop of declKeys) {
+      const d = declMap[prop]!;
+      if (d.unreadable) {
+        packedDecl[String(sIdx(prop))] = [1];
+      } else {
+        const valId = sIdx(d.value);
+        if (d.rule) {
+          packedDecl[String(sIdx(prop))] = [0, valId, sIdx(d.rule.sheetFile), sIdx(d.rule.ruleText), d.inline ? 1 : 0];
+        } else if (d.inline) {
+          packedDecl[String(sIdx(prop))] = [0, valId, -1, -1, 1];
         } else {
-          const valId = sIdx(d.value);
-          if (d.rule) {
-            packedDecl[String(sIdx(prop))] = [0, valId, sIdx(d.rule.sheetFile), sIdx(d.rule.ruleText), d.inline ? 1 : 0];
-          } else if (d.inline) {
-            packedDecl[String(sIdx(prop))] = [0, valId, -1, -1, 1];
-          } else {
-            packedDecl[String(sIdx(prop))] = [0, valId];
-          }
+          packedDecl[String(sIdx(prop))] = [0, valId];
         }
       }
-      const declSig = JSON.stringify(packedDecl);
-      const hit = declPoolMap.get(declSig);
-      if (hit !== undefined) {
-        declId = hit;
-      } else {
-        declId = declPool.length;
-        declPool.push(packedDecl);
-        declPoolMap.set(declSig, declId);
-      }
     }
+    const declSig = JSON.stringify(packedDecl);
+    const hit = declPoolMap.get(declSig);
+    if (hit !== undefined) return hit;
+    const id = declPool.length;
+    declPool.push(packedDecl);
+    declPoolMap.set(declSig, id);
+    return id;
+  };
+
+  const elements = baseline.elements.map(el => {
+    const declId = packDeclRecord(el.declared);
+    const untracedDeclId = packDeclRecord(el.untracedDeclared);
 
     const parentSel = el.parentKey ? selectorByKey.get(el.parentKey) : undefined;
     let packedSel = el.selector;
@@ -932,6 +938,9 @@ export function packRollingBaseline(
     const peekMap = baseline.peekExtra?.[el.structuralKey];
     const peekId = peekMap ? internStyleObj(peekPool, peekPoolMap, peekMap) : -1;
     const packedInteraction = el.interactionProps?.length ? el.interactionProps.map(sIdx) : undefined;
+    const trailingSlots: unknown[] = untracedDeclId >= 0
+      ? [packedInteraction ?? [], untracedDeclId]
+      : (packedInteraction ? [packedInteraction] : []);
 
     return [
       el.structuralKey,
@@ -958,7 +967,7 @@ export function packRollingBaseline(
       (el.matchedRules ?? []).map(r => [sIdx(r.sheetFile), sIdx(r.ruleText)]),
       el.animatedQuiet ? 1 : 0,
       peekId,
-      ...(packedInteraction ? [packedInteraction] : [])
+      ...trailingSlots
     ];
   });
 
@@ -1010,7 +1019,7 @@ export function unpackRollingBaseline(
     const peekExtra: Record<string, Record<string, string>> = {};
     const allReadable = parsed.allReadable !== false;
 
-    const unpackDeclObj = (rawDecl: Record<string, [number, number?, number?, number?, number?]>): Record<string, BlinkDeclaredProperty> => {
+    const unpackRawDeclObj = (rawDecl: Record<string, [number, number?, number?, number?, number?]>): Record<string, BlinkDeclaredProperty> => {
       const declared: Record<string, BlinkDeclaredProperty> = {};
       for (const [propIdxStr, dv] of Object.entries(rawDecl)) {
         const prop = strAt(Number(propIdxStr));
@@ -1026,15 +1035,19 @@ export function unpackRollingBaseline(
           declared[prop] = entry;
         }
       }
-      if (!allReadable) {
-        for (const prop of BLINK_TRACED_PROPS) {
-          if (!declared[prop]) declared[prop] = { value: '', unreadable: true };
-        }
-      }
       return declared;
     };
-    const unpackedDeclPool = declPool.map(unpackDeclObj);
-    const emptyDecl: Record<string, BlinkDeclaredProperty> = !allReadable ? unpackDeclObj({}) : {};
+    const rawUnpackedDeclPool = declPool.map(unpackRawDeclObj);
+    const fillTracedUnreadable = (base: Record<string, BlinkDeclaredProperty>): Record<string, BlinkDeclaredProperty> => {
+      if (allReadable) return base;
+      const out = { ...base };
+      for (const prop of BLINK_TRACED_PROPS) {
+        if (!out[prop]) out[prop] = { value: '', unreadable: true };
+      }
+      return out;
+    };
+    const unpackedDeclPool = allReadable ? rawUnpackedDeclPool : rawUnpackedDeclPool.map(fillTracedUnreadable);
+    const emptyDecl: Record<string, BlinkDeclaredProperty> = !allReadable ? fillTracedUnreadable({}) : {};
 
     const rawSelByKey = new Map<string, { raw: string; parentKey: string }>();
     for (const raw of parsed.elements ?? []) {
@@ -1066,12 +1079,16 @@ export function unpackRollingBaseline(
         [number, number, number, number], string, number, number,
         number,
         number, number[], Record<string, number>, string, number, string, string,
-        [number, number][], number, number, number[]?
+        [number, number][], number, number, number[]?, number?
       ];
       const declIdx = t[13];
       const declared = declIdx >= 0 && declIdx < unpackedDeclPool.length
         ? unpackedDeclPool[declIdx]!
         : emptyDecl;
+      const untracedDeclIdx = typeof t[25] === 'number' ? t[25] : -1;
+      const untracedDeclared = untracedDeclIdx >= 0 && untracedDeclIdx < rawUnpackedDeclPool.length
+        ? rawUnpackedDeclPool[untracedDeclIdx]
+        : undefined;
 
       const attributes: Record<string, string> = {};
       for (const [k, vIdx] of Object.entries(t[16] ?? {})) attributes[k] = strAt(vIdx);
@@ -1104,6 +1121,7 @@ export function unpackRollingBaseline(
         ...(t[11] === 1 ? { inFlexOrGrid: true } : {}),
         domOrder: t[12],
         declared,
+        ...(untracedDeclared ? { untracedDeclared } : {}),
         styles,
         classes: (t[15] ?? []).map(strAt).filter(Boolean),
         attributes,
@@ -1453,6 +1471,10 @@ function isElementConnected(el: Element, doc: Document): boolean {
 }
 
 function hasQuietElementChange(before: BlinkElementState, after: BlinkElementState): boolean {
+  const bUntraced = before.untracedDeclared ?? {};
+  const aUntraced = after.untracedDeclared ?? {};
+  const bUKeys = Object.keys(bUntraced);
+  const aUKeys = Object.keys(aUntraced);
   return before.ownText !== after.ownText
     || before.classes.join(' ') !== after.classes.join(' ')
     || (before.inlineStyle ?? '') !== (after.inlineStyle ?? '')
@@ -1462,7 +1484,9 @@ function hasQuietElementChange(before: BlinkElementState, after: BlinkElementSta
     || Math.abs(before.rect.height - after.rect.height) >= 1
     || compareStyleMaps(before.styles, after.styles).length > 0
     || Object.keys(before.declared).length !== Object.keys(after.declared).length
-    || Object.keys(before.declared).some(k => before.declared[k]?.value !== after.declared[k]?.value);
+    || Object.keys(before.declared).some(k => before.declared[k]?.value !== after.declared[k]?.value)
+    || bUKeys.length !== aUKeys.length
+    || bUKeys.some(k => bUntraced[k]?.value !== aUntraced[k]?.value);
 }
 
 const INTERACTION_PSEUDO_RE = /(?:^|[^:]):(?:hover|focus|focus-visible|focus-within|active)(?![\w-])/;
@@ -2445,7 +2469,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
 
       // Pass 4: Chunked cascade rule matching (restricted to selected/locked elements when capped)
       recordChunk(chunkRef.t);
-      const cascadeState: CascadeState = { allReadable: true, order: 0, sheetRules: {} };
+      const cascadeState: CascadeState = { allReadable: true, order: 0, sheetRules: {}, collectPseudos: true };
       const selectedSet = new Set(selectedCandidates.map(c => c.el));
       const cascadeMatches = await matchRulesChunked(doc, cascadeState, {
         chunkMs,
@@ -2653,25 +2677,29 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         const elMatches: CascadeMatch[] = cascadeMatches.get(el) ?? [];
         const declared: Record<string, BlinkDeclaredProperty> = {};
         const hasInlineStyle = Boolean((el as HTMLElement).style && (el as HTMLElement).style.length > 0);
+        const toBlinkDecl = (prop: string, res: ReturnType<typeof resolveAuthoredValue>): BlinkDeclaredProperty | null => {
+          if (res.status === 'unreadable') return { value: '', unreadable: true };
+          if (res.status !== 'declared') return null;
+          const valProp = prop.startsWith('::') ? prop.slice(prop.indexOf('::', 2) + 2) : prop;
+          return {
+            value: compactBlinkStyleValue(valProp, res.value),
+            ...(res.inline ? { inline: true } : {}),
+            ...(res.match
+              ? {
+                  rule: {
+                    sheetFile: normalizeBlinkSheetFile(res.match.sheetId ?? '', { origin, projectDir: options.projectDir }) || res.match.sheetId || '',
+                    ruleText: res.match.ruleText ?? ''
+                  }
+                }
+              : {})
+          };
+        };
+
         if (elMatches.length > 0 || hasInlineStyle) {
           for (const prop of BLINK_TRACED_PROPS) {
             const res = resolveAuthoredValue(el, prop, elMatches, { allReadable: cascadeState.allReadable });
-            if (res.status === 'unreadable') {
-              declared[prop] = { value: '', unreadable: true };
-            } else if (res.status === 'declared') {
-              declared[prop] = {
-                value: compactBlinkStyleValue(prop, res.value),
-                ...(res.inline ? { inline: true } : {}),
-                ...(res.match
-                  ? {
-                      rule: {
-                        sheetFile: normalizeBlinkSheetFile(res.match.sheetId ?? '', { origin, projectDir: options.projectDir }) || res.match.sheetId || '',
-                        ruleText: res.match.ruleText ?? ''
-                      }
-                    }
-                  : {})
-              };
-            }
+            const entry = toBlinkDecl(prop, res);
+            if (entry) declared[prop] = entry;
           }
         } else if (!cascadeState.allReadable) {
           for (const prop of BLINK_TRACED_PROPS) {
@@ -2680,21 +2708,33 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         }
         const customProps = declaredCustomProperties(el, elMatches, { allReadable: cascadeState.allReadable });
         for (const [prop, res] of Object.entries(customProps)) {
-          if (res.status === 'unreadable') {
-            declared[prop] = { value: '', unreadable: true };
-          } else if (res.status === 'declared') {
-            declared[prop] = {
-              value: res.value,
-              ...(res.inline ? { inline: true } : {}),
-              ...(res.match
-                ? {
-                    rule: {
-                      sheetFile: normalizeBlinkSheetFile(res.match.sheetId ?? '', { origin, projectDir: options.projectDir }) || res.match.sheetId || '',
-                      ruleText: res.match.ruleText ?? ''
-                    }
-                  }
-                : {})
-            };
+          const entry = toBlinkDecl(prop, res);
+          if (entry) declared[prop] = entry;
+        }
+
+        const untracedDeclared: Record<string, BlinkDeclaredProperty> = {};
+        if (elMatches.length > 0 || hasInlineStyle) {
+          const rawUntraced = collectUntracedProperties(el, elMatches, {
+            skipProps: UNTRACED_ELEMENT_SKIP_PROPS,
+            allReadable: cascadeState.allReadable
+          });
+          for (const [prop, res] of Object.entries(rawUntraced)) {
+            const entry = toBlinkDecl(prop, res);
+            if (entry) untracedDeclared[prop] = entry;
+          }
+        }
+        const elPseudos = cascadeState.pseudoMatches?.get(el);
+        if (elPseudos) {
+          for (const [pseudoName, pMatches] of elPseudos) {
+            const rawPseudo = collectUntracedProperties(null, pMatches, {
+              skipProps: UNTRACED_PSEUDO_SKIP_PROPS,
+              allReadable: cascadeState.allReadable
+            });
+            for (const [prop, res] of Object.entries(rawPseudo)) {
+              const key = `${pseudoName}::${prop}`;
+              const entry = toBlinkDecl(key, res);
+              if (entry) untracedDeclared[key] = entry;
+            }
           }
         }
 
@@ -2758,6 +2798,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           ...(inFlexOrGrid ? { containerId: parentKey, inFlexOrGrid: true } : {}),
           domOrder: cand.domOrder,
           declared,
+          ...(Object.keys(untracedDeclared).length > 0 ? { untracedDeclared } : {}),
           styles,
           classes: Array.from(el.classList),
           attributes,

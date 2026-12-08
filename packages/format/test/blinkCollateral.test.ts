@@ -2478,4 +2478,147 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
       { name: 'Footer', selector: '#footer', structuralKey: 'k-footer', sourceFile: 'src/Footer.tsx' }
     ]);
   });
+
+  it('A1: flags untraced stylesheet changes (filter, outline, text-shadow, text-decoration-color, margin-block, ::before) as not checked, skips excluded/flex/overridden/renamed, lists moved+untraced once, and keeps Asked for clean', () => {
+    const card1 = el({
+      liveId: 'c1',
+      name: 'Card',
+      selector: '#card-1',
+      structuralKey: 'k-card-1',
+      sourceFile: 'src/Card.tsx',
+      ownerFiles: ['src/Card.tsx'],
+      componentStylesheets: ['src/Card.css'],
+      domOrder: 1,
+      rect: { left: 0, top: 0, width: 200, height: 80 }
+    });
+    const card2 = el({
+      liveId: 'c2',
+      name: 'Card',
+      selector: '#card-2',
+      structuralKey: 'k-card-2',
+      sourceFile: 'src/Card.tsx',
+      ownerFiles: ['src/Card.tsx'],
+      componentStylesheets: ['src/Card.css'],
+      domOrder: 2,
+      rect: { left: 0, top: 100, width: 200, height: 80 }
+    });
+
+    // 1. Untraced props on un-annotated #card-2 -> 1 unattributedNotChecked, 0 sideEffects, canShowCleanLine: false
+    for (const [prop, val] of [
+      ['filter', 'blur(2px)'],
+      ['outline-width', '2px'],
+      ['text-shadow', '0 2px 4px rgba(0, 0, 0, 0.2)'],
+      ['text-decoration-color', 'rgb(185, 28, 28)'],
+      ['margin-block-start', '16px'],
+      ['::before::content', '"New"']
+    ] as const) {
+      const rule = { sheetFile: 'src/Card.css', ruleText: `.card { ${prop}: ${val}; }` };
+      const res = classifyBlinkCollateral({
+        supportedDevServer: true,
+        hooksInstalled: true,
+        editedFiles: ['src/Card.css'],
+        singleComponentStylesheets: ['src/Card.css'],
+        singleComponentSheetImporters: { 'src/Card.css': 'src/Card.tsx' },
+        annotatedSelectors: ['#card-1'],
+        annotatedName: 'Card',
+        before: [card1, card2],
+        after: [
+          card1,
+          { ...card2, untracedDeclared: { [prop]: { value: val, rule } } }
+        ]
+      });
+      expect(res.status, prop).toBe('not-checked');
+      expect(res.canShowCleanLine, prop).toBe(false);
+      expect(res.sideEffects, prop).toEqual([]);
+      expect(res.unattributedNotChecked.map(u => u.selector), prop).toEqual(['#card-2']);
+    }
+
+    // 2. Excluded properties, flex: 1 -> flex: 2, overridden rule, and renamed selector with same declarations -> 0 not checked
+    const quietCardBefore = {
+      ...card2,
+      untracedDeclared: {
+        'outline-style': { value: 'none', rule: { sheetFile: 'src/Other.css', ruleText: '#card-2 { outline: none; }' } },
+        filter: { value: 'blur(1px)', rule: { sheetFile: 'src/Card.css', ruleText: '.old-card { filter: blur(1px); }' } },
+        flex: { value: '1', rule: { sheetFile: 'src/Card.css', ruleText: '.card { flex: 1; }' } }
+      }
+    };
+    const quietCardAfter = {
+      ...card2,
+      untracedDeclared: {
+        'outline-style': { value: 'none', rule: { sheetFile: 'src/Other.css', ruleText: '#card-2 { outline: none; }' } },
+        filter: { value: 'blur(1px)', rule: { sheetFile: 'src/Card.css', ruleText: '.new-card { filter: blur(1px); }' } },
+        flex: { value: '2', rule: { sheetFile: 'src/Card.css', ruleText: '.card { flex: 2; }' } },
+        cursor: { value: 'pointer', rule: { sheetFile: 'src/Card.css', ruleText: '.card { cursor: pointer; }' } },
+        'pointer-events': { value: 'none', rule: { sheetFile: 'src/Card.css', ruleText: '.card { pointer-events: none; }' } },
+        'user-select': { value: 'none', rule: { sheetFile: 'src/Card.css', ruleText: '.card { user-select: none; }' } },
+        'touch-action': { value: 'none', rule: { sheetFile: 'src/Card.css', ruleText: '.card { touch-action: none; }' } },
+        'transition-duration': { value: '200ms', rule: { sheetFile: 'src/Card.css', ruleText: '.card { transition: opacity 200ms; }' } },
+        'will-change': { value: 'transform', rule: { sheetFile: 'src/Card.css', ruleText: '.card { will-change: transform; }' } }
+      }
+    };
+    const quietRes = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/Card.css'],
+      singleComponentStylesheets: ['src/Card.css'],
+      singleComponentSheetImporters: { 'src/Card.css': 'src/Card.tsx' },
+      annotatedSelectors: ['#card-1'],
+      annotatedName: 'Card',
+      before: [card1, quietCardBefore],
+      after: [{ ...card1, styles: { color: 'rgb(37, 99, 235)' } }, quietCardAfter]
+    });
+    expect(quietRes.unattributedNotChecked).toEqual([]);
+    expect(quietRes.sideEffects).toEqual([]);
+    expect(quietRes.status).toBe('clean');
+    expect(quietRes.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+
+    // 3. Element that both moved along AND had an untraced property changed is listed ONCE, in unattributedNotChecked (0 in movedAlong)
+    const movedPlusUntraced = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/Card.css'],
+      singleComponentStylesheets: ['src/Card.css'],
+      singleComponentSheetImporters: { 'src/Card.css': 'src/Card.tsx' },
+      annotatedSelectors: ['#card-1'],
+      annotatedName: 'Card',
+      before: [card1, card2],
+      after: [
+        { ...card1, rect: { left: 0, top: 0, width: 200, height: 120 } },
+        {
+          ...card2,
+          rect: { left: 0, top: 140, width: 200, height: 80 },
+          untracedDeclared: {
+            'outline-width': { value: '2px', rule: { sheetFile: 'src/Card.css', ruleText: '.card { outline: 2px solid red; }' } }
+          }
+        }
+      ]
+    });
+    expect(movedPlusUntraced.movedAlong).toEqual([]);
+    expect(movedPlusUntraced.unattributedNotChecked.map(u => u.selector)).toEqual(['#card-2']);
+    expect(movedPlusUntraced.canShowCleanLine).toBe(false);
+
+    // 4. Untraced edit on an Asked for element only -> 0 unattributedNotChecked and clean
+    const askedOnly = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/Card.css'],
+      singleComponentStylesheets: ['src/Card.css'],
+      singleComponentSheetImporters: { 'src/Card.css': 'src/Card.tsx' },
+      annotatedSelectors: ['#card-1'],
+      annotatedName: 'Card',
+      before: [card1],
+      after: [
+        {
+          ...card1,
+          untracedDeclared: {
+            'outline-width': { value: '2px', rule: { sheetFile: 'src/Card.css', ruleText: '.card { outline: 2px solid red; }' } }
+          }
+        }
+      ]
+    });
+    expect(askedOnly.askedFor.map(a => a.selector)).toEqual(['#card-1']);
+    expect(askedOnly.unattributedNotChecked).toEqual([]);
+    expect(askedOnly.status).toBe('clean');
+    expect(askedOnly.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+  });
 });

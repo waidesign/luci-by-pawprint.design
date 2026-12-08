@@ -58,7 +58,8 @@ function makeElementState(overrides: Partial<BlinkElementState> = {}): BlinkElem
     textFingerprint: overrides.textFingerprint ?? 'Save',
     matchedRules: overrides.matchedRules ?? [{ sheetFile: 'src/PrimaryButton.css', ruleText: '.btn { color: white; }' }],
     animatedQuiet: overrides.animatedQuiet ?? false,
-    ...(overrides.interactionProps ? { interactionProps: overrides.interactionProps } : {})
+    ...(overrides.interactionProps ? { interactionProps: overrides.interactionProps } : {}),
+    ...(overrides.untracedDeclared ? { untracedDeclared: overrides.untracedDeclared } : {})
   };
 }
 
@@ -3194,5 +3195,36 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     expect(peek['k-card']).toEqual({
       color: { before: 'rgb(17, 24, 39)', after: 'rgb(154, 52, 18)' }
     });
+  });
+
+  it('A1: packs and unpacks untracedDeclared (including ::before pseudo-element entries) without adding unreadable traced props', () => {
+    const base = makeElementState({
+      structuralKey: 'k-untraced',
+      declared: {
+        color: { value: 'rgb(17, 24, 39)', rule: { sheetFile: 'src/Card.css', ruleText: '.card { color: rgb(17, 24, 39); }' } }
+      },
+      untracedDeclared: {
+        filter: { value: 'blur(2px)', rule: { sheetFile: 'src/Card.css', ruleText: '.card { filter: blur(2px); }' } },
+        '::before::content': { value: '"New"', rule: { sheetFile: 'src/Card.css', ruleText: '.card::before { content: "New"; }' } }
+      },
+      interactionProps: ['opacity']
+    });
+    const packed = packRollingBaseline({
+      version: 1,
+      route: '/',
+      serverBaselineAt: 1000,
+      allReadable: false,
+      viewport: { width: 1280, height: 800 },
+      sheetRules: {},
+      elements: [base]
+    });
+    expect(packed.withinLimit).toBe(true);
+    const unpacked = unpackRollingBaseline(packed.json, '/');
+    expect(unpacked && !('lost' in unpacked)).toBe(true);
+    if (!unpacked || 'lost' in unpacked) return;
+    const restored = unpacked.elements[0]!;
+    expect(restored.interactionProps).toEqual(['opacity']);
+    expect(restored.untracedDeclared).toEqual(base.untracedDeclared);
+    expect(Object.keys(restored.untracedDeclared ?? {}).sort()).toEqual(['::before::content', 'filter']);
   });
 });

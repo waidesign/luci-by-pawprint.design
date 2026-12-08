@@ -403,4 +403,125 @@ describe('cascade reader (dom.ts / cascade.ts)', () => {
     expect(res.awS).toEqual({ status: 'declared', value: 'solid', important: false });
     await page.close();
   });
+
+  it('A1: collects winning untraced declarations and ::before/::after pseudo-elements while skipping traced, excluded, and :hover rules', async () => {
+    const page = await openPage(`
+      <style data-vite-dev-id="/src/Card.css">
+        .item {
+          flex: 1;
+          padding: 12px;
+          color: rgb(17, 24, 39);
+          text-decoration: underline wavy rgb(220, 38, 38);
+          cursor: pointer;
+          pointer-events: none;
+          user-select: none;
+          touch-action: manipulation;
+          transition: opacity 200ms ease;
+          will-change: transform;
+          filter: blur(2px);
+          outline: 2px solid rgb(185, 28, 28);
+          margin-block: 16px 8px;
+        }
+        #item-override {
+          outline: none;
+        }
+        .item::before {
+          content: "New";
+          color: rgb(37, 99, 235);
+          cursor: pointer;
+        }
+        .item:hover::before {
+          content: "Hover";
+        }
+      </style>
+      <div id="item-normal" class="item">Normal</div>
+      <div id="item-override" class="item">Overridden</div>
+    `);
+
+    const res = await page.evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const L = (window as any).LuciCapture;
+      const state: {
+        allReadable: boolean;
+        order: number;
+        sheetRules?: Record<string, string[]>;
+        collectPseudos?: boolean;
+        pseudoMatches?: Map<Element, Map<string, unknown[]>>;
+      } = { allReadable: true, order: 0, collectPseudos: true };
+      const matches = L.matchRules(document, state);
+      const skipElement = new Set([
+        'width', 'height', 'min-width', 'max-width', 'min-height', 'max-height',
+        'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+        'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+        'position', 'top', 'right', 'bottom', 'left', 'inset', 'inset-block', 'inset-inline',
+        'transform', 'translate', 'z-index',
+        'grid-template-columns', 'grid-template-rows', 'grid-template-areas', 'grid-template', 'grid',
+        'flex-grow', 'flex-shrink', 'flex-basis',
+        'color', 'background-color', 'background-image', 'opacity', 'box-shadow',
+        'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color',
+        'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width',
+        'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style',
+        'border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius',
+        'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing',
+        'text-align', 'text-transform', 'text-decoration-line',
+        'gap', 'row-gap', 'column-gap', 'display', 'flex-direction', 'flex-wrap', 'align-items', 'justify-content', 'visibility',
+        'cursor', 'pointer-events', 'user-select', 'touch-action',
+        'transition', 'transition-property', 'transition-duration', 'transition-timing-function', 'transition-delay', 'transition-behavior',
+        'will-change'
+      ]);
+      const skipPseudo = new Set([
+        'cursor', 'pointer-events', 'user-select', 'touch-action',
+        'transition', 'transition-property', 'transition-duration', 'transition-timing-function', 'transition-delay', 'transition-behavior',
+        'will-change'
+      ]);
+
+      const read = (id: string) => {
+        const el = document.getElementById(id)!;
+        const untraced = L.collectUntracedProperties(el, matches.get(el) ?? [], { skipProps: skipElement, allReadable: state.allReadable });
+        const pseudos: Record<string, unknown> = {};
+        const pMap = state.pseudoMatches?.get(el);
+        if (pMap) {
+          for (const [pseudo, pMatches] of pMap.entries()) {
+            const pRes = L.collectUntracedProperties(null, pMatches, { skipProps: skipPseudo, allReadable: state.allReadable });
+            for (const [prop, val] of Object.entries(pRes)) {
+              pseudos[`${pseudo}::${prop}`] = val;
+            }
+          }
+        }
+        return { untraced, pseudos };
+      };
+      return { normal: read('item-normal'), overridden: read('item-override') };
+    });
+
+    // Traced (flex, padding, color, text-decoration-line) and excluded (cursor, pointer-events, user-select, touch-action, transition*, will-change) are omitted
+    const normalKeys = Object.keys(res.normal.untraced);
+    expect(normalKeys).not.toContain('flex');
+    expect(normalKeys).not.toContain('flex-grow');
+    expect(normalKeys).not.toContain('padding-top');
+    expect(normalKeys).not.toContain('color');
+    expect(normalKeys).not.toContain('text-decoration-line');
+    expect(normalKeys).not.toContain('cursor');
+    expect(normalKeys).not.toContain('pointer-events');
+    expect(normalKeys).not.toContain('user-select');
+    expect(normalKeys).not.toContain('touch-action');
+    expect(normalKeys).not.toContain('transition-duration');
+    expect(normalKeys).not.toContain('will-change');
+
+    // Untraced properties ARE captured
+    expect(res.normal.untraced['filter']).toMatchObject({ status: 'declared', value: 'blur(2px)' });
+    expect(res.normal.untraced['outline-width']).toMatchObject({ status: 'declared', value: '2px' });
+    expect(res.normal.untraced['outline-style']).toMatchObject({ status: 'declared', value: 'solid' });
+    expect(res.normal.untraced['text-decoration-style']).toMatchObject({ status: 'declared', value: 'wavy' });
+    expect(res.normal.untraced['margin-block-start']).toMatchObject({ status: 'declared', value: '16px' });
+    expect(res.normal.untraced['margin-block-end']).toMatchObject({ status: 'declared', value: '8px' });
+
+    // Overridden #item-override wins outline-style: none, not .item's solid
+    expect(res.overridden.untraced['outline-style']).toMatchObject({ status: 'declared', value: 'none' });
+
+    // ::before captured without :hover::before and without cursor
+    expect(res.normal.pseudos['::before::content']).toMatchObject({ status: 'declared', value: '"New"' });
+    expect(res.normal.pseudos['::before::color']).toMatchObject({ status: 'declared', value: 'rgb(37, 99, 235)' });
+    expect(res.normal.pseudos['::before::cursor']).toBeUndefined();
+    await page.close();
+  });
 });

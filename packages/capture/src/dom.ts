@@ -8,6 +8,7 @@ import {
   authoredValue,
   backgroundColorPart,
   collectRules,
+  collectUntracedProperties,
   declared,
   declaredCustomProperties,
   declaredDetailed,
@@ -31,6 +32,7 @@ import { isDocument, isShadowRoot, windowOf } from './realm.js';
 export {
   authoredValue,
   backgroundColorPart,
+  collectUntracedProperties,
   declared,
   declaredCustomProperties,
   declaredDetailed,
