@@ -3275,6 +3275,8 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
         () => app.logs.some(line => line === 'Luci Blink: showing the result saved before the reload again on /'),
         { timeout: 15_000 }
       ).toBe(true);
+      await app.page.waitForTimeout(500);
+      expect(app.logs).toEqual(['Luci Blink: showing the result saved before the reload again on /']);
     });
   });
 });
