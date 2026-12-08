@@ -1148,6 +1148,23 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     expect(guardErr.canShowCleanLine).toBe(false);
   });
 
+  it('returns approved message when an edited file did not update the page (B5)', () => {
+    const unupdated = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      unupdatedEditedFile: 'src/components/Button.css',
+      editedFiles: ['src/components/Button.css'],
+      before: [],
+      after: []
+    });
+    expect(unupdated.status).toBe('not-checked');
+    expect(unupdated.changesNotChecked).toBe(true);
+    expect(unupdated.summaryLine).toBe(
+      "Changes not checked: your agent edited src/components/Button.css, but the page didn't update."
+    );
+    expect(unupdated.canShowCleanLine).toBe(false);
+  });
+
   it('returns approved lead and hint when edit-tracking hooks are missing', () => {
     const hooksMissing = classifyBlinkCollateral({
       supportedDevServer: true,

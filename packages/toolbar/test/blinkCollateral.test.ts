@@ -3279,4 +3279,234 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(app.logs).toEqual(['Luci Blink: showing the result saved before the reload again on /']);
     });
   });
+
+  describe('13. Page update signal and late update (B5)', () => {
+    it('console.log, comment, :hover-only, and cursor: pointer edits still say "No visible change on this page."', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, withSpecRule: true });
+
+      // 1. console.log edit in JS component
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          app.save(
+            'src/components/BadgeFlex.jsx',
+            'export function BadgeFlex() {',
+            "export function BadgeFlex() {\n  console.log('badge render');"
+          );
+          await app.page.waitForTimeout(500);
+        }
+      }]);
+      expect(app.summary()!.status).toBe('no-change');
+      expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+
+      // 2. Comment-only edit in CSS
+      await runAgentTurn(app, [{
+        file: 'src/components/Button.css',
+        apply: async () => {
+          app.save(
+            'src/components/Button.css',
+            '  border: none;\n}',
+            '  border: none;\n  /* button note */\n}'
+          );
+          await app.page.waitForTimeout(500);
+        }
+      }]);
+      expect(app.summary()!.status).toBe('no-change');
+      expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+
+      // 3. :hover-only rule edit in CSS
+      await runAgentTurn(app, [{
+        file: 'src/components/Button.css',
+        apply: async () => {
+          app.save(
+            'src/components/Button.css',
+            '  /* button note */\n}',
+            '  /* button note */\n}\n.accent-btn:hover { opacity: 0.9; }'
+          );
+          await app.page.waitForTimeout(500);
+        }
+      }]);
+      expect(app.summary()!.status).toBe('no-change');
+      expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+
+      // 4. cursor: pointer edit in CSS
+      await runAgentTurn(app, [{
+        file: 'src/components/Button.css',
+        apply: async () => {
+          app.save(
+            'src/components/Button.css',
+            '  border: none;',
+            '  border: none;\n  cursor: pointer;'
+          );
+          await expect.poll(() => styleOf(app.page, '#layout-btn-1', 'cursor')).toBe('pointer');
+        }
+      }]);
+      expect(app.summary()!.status).toBe('no-change');
+      expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+    });
+
+    it('missed Vite update with a click opening a menu still shows the line, skips poll compares, and compares once on late update', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, withSpecRule: true });
+      const prevBaselineAt = await app.page.evaluate(() => {
+        const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+        return raw ? (JSON.parse(raw) as { serverBaselineAt?: number }).serverBaselineAt ?? 0 : 0;
+      });
+
+      // Record an edit to Button.css without writing it to disk (simulating Vite missing the file watch)
+      app.before('src/components/Button.css');
+      await app.page.click('#open-panel-btn');
+      await app.page.locator('#opened-panel').waitFor();
+      app.after('src/components/Button.css');
+      app.stop();
+
+      const expectedLine = BLINK_TEXT.editedPageDidNotUpdate('src/components/Button.css');
+      await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+      await expect.poll(() => app.summary()?.summaryLine ?? null, { timeout: 10_000 }).toBe(expectedLine);
+
+      const panel = await app.openChangesTab();
+      expect(await panel.locator('[data-part="changes-summary"]').innerText()).toBe(expectedLine);
+      expect(await pillText(app.page)).toContain('Changes not checked');
+
+      // Turn-start baseline is preserved and polling does not re-compare
+      const baselineWhileWaiting = await app.page.evaluate(() => {
+        const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+        return raw ? (JSON.parse(raw) as { serverBaselineAt?: number }).serverBaselineAt ?? 0 : 0;
+      });
+      expect(baselineWhileWaiting).toBe(prevBaselineAt);
+      await app.page.waitForTimeout(1_200);
+      expect(app.compares).toHaveLength(1);
+
+      // Late update: writing the pending edit updates the page and triggers ONE compare against turn start
+      app.save('src/components/Button.css', 'padding: 8px 12px;', 'padding: 14px 20px;');
+      await expect.poll(() => styleOf(app.page, '#layout-btn-1', 'padding-top')).toBe('14px');
+      await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(2);
+      await expect.poll(() => app.summary()?.counts.askedFor ?? 0, { timeout: 10_000 }).toBeGreaterThan(0);
+      expect(app.summary()!.summaryLine).not.toBe(expectedLine);
+      await app.page.waitForTimeout(1_200);
+      expect(app.compares).toHaveLength(2);
+    });
+
+    it('missed Vite update with a running clock still shows the line, and Keep changes ends the state', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, query: '?timer=1', withSpecRule: true });
+      await expect.poll(
+        () => app.page.evaluate(() => {
+          const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+          if (!raw) return false;
+          const parsed = JSON.parse(raw) as { elements?: unknown[][] };
+          const timerEl = parsed.elements?.find(e => e[4] === '#timer-output');
+          return timerEl?.[22] === 1;
+        }),
+        { timeout: 10_000 }
+      ).toBe(true);
+
+      const t0 = await textOf(app.page, '#timer-output');
+      app.before('src/components/Button.css');
+      await expect.poll(() => textOf(app.page, '#timer-output')).not.toBe(t0);
+      app.after('src/components/Button.css');
+      app.stop();
+
+      const expectedLine = BLINK_TEXT.editedPageDidNotUpdate('src/components/Button.css');
+      await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+      await expect.poll(() => app.summary()?.summaryLine ?? null, { timeout: 10_000 }).toBe(expectedLine);
+
+      const panel = await app.openChangesTab();
+      const keepBtn = app.page.locator('[data-action="keep-changes"]');
+      expect(await keepBtn.count()).toBe(1);
+      await keepBtn.click();
+      await expect.poll(() => app.summary()?.status ?? null, { timeout: 10_000 }).toBe('no-change');
+      expect(await panel.locator('[data-part="changes-summary"]').innerText()).toBe(BLINK_TEXT.noVisibleChange);
+      await app.page.waitForTimeout(1_000);
+      expect(app.compares).toHaveLength(1);
+
+      // Next turn on a clean page: missed update followed by late update produces clean result against kept baseline
+      const cleanApp = await openFixtureApp({ browser, bundle, cleanups, withSpecRule: true });
+      cleanApp.before('src/components/Button.css', 'late_clean_1');
+      cleanApp.after('src/components/Button.css', 'late_clean_1');
+      cleanApp.stop();
+      await expect.poll(() => cleanApp.compares.length, { timeout: 15_000 }).toBe(1);
+      await expect.poll(() => cleanApp.summary()?.summaryLine ?? null, { timeout: 10_000 }).toBe(expectedLine);
+      cleanApp.save('src/components/Button.css', 'padding: 8px 12px;', 'padding: 12px 16px;');
+      await expect.poll(() => styleOf(cleanApp.page, '#layout-btn-1', 'padding-top')).toBe('12px');
+      await expect.poll(() => cleanApp.compares.length, { timeout: 15_000 }).toBe(2);
+      await expect.poll(() => cleanApp.summary()?.status ?? null, { timeout: 10_000 }).toBe('clean');
+      expect(cleanApp.summary()!.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+      await cleanApp.page.waitForTimeout(1_000);
+      expect(cleanApp.compares).toHaveLength(2);
+    });
+
+    it('@imported CSS partial and unused files not loaded directly do not trigger the missed-update line', async () => {
+      const baseFiles: Record<string, string> = {
+        'package.json': JSON.stringify({
+          name: 'blink-partial-test',
+          type: 'module',
+          dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+          devDependencies: { vite: '8.3.8' }
+        }),
+        'vite.config.js': 'export default {};\n',
+        'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Partial test</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+        'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.jsx';\ncreateRoot(document.getElementById('root')).render(<App />);\n",
+        'src/App.jsx': "import { Card } from './components/Card.jsx';\nexport default function App() { return <main><Card /></main>; }\n",
+        'src/components/Card.jsx': "import './Card.css';\nexport function Card() { return <section id=\"card\" className=\"card\">Bench</section>; }\n",
+        'src/components/Card.css': "@import './partial.css';\n.card { padding: 12px; }\n",
+        'src/components/partial.css': '.card { color: rgb(17, 24, 39); }\n',
+        'src/components/Unused.css': '.unused { color: red; }\n'
+      };
+      const app = await openFixtureApp({ browser, bundle, cleanups, files: baseFiles });
+
+      // Editing an @imported partial (which Vite inlines into Card.css and never loads directly) must not trigger the missed-update line
+      app.before('src/components/partial.css');
+      app.save('src/components/partial.css', 'rgb(17, 24, 39)', 'rgb(185, 28, 28)');
+      await expect.poll(() => styleOf(app.page, '#card', 'color')).toBe('rgb(185, 28, 28)');
+      app.after('src/components/partial.css');
+      app.stop();
+      await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+      await expect.poll(() => app.summary()?.summaryLine ?? null, { timeout: 10_000 }).not.toBeNull();
+      expect(app.summary()!.summaryLine).not.toContain("didn't update");
+
+      // Editing an unused file not loaded on the page must not trigger the missed-update line either
+      app.before('src/components/Unused.css', 'unused_1');
+      app.after('src/components/Unused.css', 'unused_1');
+      app.stop();
+      await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(2);
+      expect(app.summary()!.summaryLine).not.toContain("didn't update");
+    });
+
+    it('tracks HMR ?t=n updates past 250 resource entries and keeps today behaviour without PerformanceObserver', async () => {
+      // 1. > 250 resource entries do not hide Vite ?t=n updates from PerformanceObserver
+      const app = await openFixtureApp({ browser, bundle, cleanups, withSpecRule: true });
+      await app.page.evaluate(async () => {
+        for (let i = 0; i < 260; i++) {
+          await fetch(`/studio.svg?fill=${i}`);
+        }
+      });
+      expect(await app.page.evaluate(() => performance.getEntriesByType('resource').length)).toBeGreaterThanOrEqual(250);
+
+      await runAgentTurn(app, [{
+        file: 'src/components/Button.css',
+        apply: async () => {
+          app.save('src/components/Button.css', 'padding: 8px 12px;', 'padding: 16px 24px;');
+          await expect.poll(() => styleOf(app.page, '#layout-btn-1', 'padding-top')).toBe('16px');
+        }
+      }]);
+      expect(app.summary()!.status).toBe('clean');
+      expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+
+      // 2. Without PerformanceObserver signal, missed update behaves as today ("No visible change on this page.")
+      const noSignalApp = await openFixtureApp({
+        browser,
+        bundle,
+        cleanups,
+        beforeGoto: async (page) => {
+          await page.addInitScript(() => {
+            delete (window as unknown as { PerformanceObserver?: unknown }).PerformanceObserver;
+          });
+        }
+      });
+      noSignalApp.before('src/components/Button.css');
+      noSignalApp.after('src/components/Button.css');
+      noSignalApp.stop();
+      await expect.poll(() => noSignalApp.compares.length, { timeout: 15_000 }).toBe(1);
+      await expect.poll(() => noSignalApp.summary()?.summaryLine ?? null, { timeout: 10_000 }).toBe(BLINK_TEXT.noVisibleChange);
+    });
+  });
 });

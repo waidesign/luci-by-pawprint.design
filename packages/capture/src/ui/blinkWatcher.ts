@@ -489,6 +489,8 @@ export function normalizeBlinkSheetFile(
 }
 
 const VITE_INTERNAL_URL_RE = /\/(?:@vite|@react-refresh|node_modules\/\.vite\/deps)\//;
+/** Vite HMR timestamp query appended when a module or stylesheet is re-fetched after an edit. */
+const HMR_TIMESTAMP_QUERY_RE = /[?&]t=\d+(?=&|#|$)/;
 /** Dev-server update requests only (webpack and Parcel); a query on an ordinary file is not one. */
 const UNSUPPORTED_HOT_RELOAD_URL_RE = /(?:\.hot-update\.(?:json|js|mjs)(?:[?#]|$)|\/__(?:webpack_hmr|parcel_hmr)\b)/i;
 const SOURCE_MODULE_PATH_RE = /\.(?:[cm]?[jt]sx?|css|scss|sass|less|json|vue|svelte|astro|mdx?)$/i;
@@ -1935,9 +1937,14 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   let hotReloadDeadline: number | null = null;
   let previewedThrough: number | null = null;
   let reloadedDuringTurn = false;
+  let reloadedSinceBaseline = false;
   let baselineLostInTurn = false;
   let changedSinceBaseline = false;
   let changedSinceShadow = false;
+  let baselinePerf = nowPerf();
+  const updatedFilesSinceBaseline = new Set<string>();
+  let pendingUnupdatedFiles: string[] = [];
+  let unupdatedTurnThrough: number | null = null;
   /** The previous snapshot taken during a frozen turn, and what the records and disk said then. */
   let shadow: { seen: string; elements: BlinkElementState[] } | null = null;
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2940,6 +2947,64 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     emitUnsupportedState(true);
   };
 
+  const markUpdatedFile = (raw: string) => {
+    if (!raw) return;
+    const norm = normalizeBlinkSheetFile(raw, { origin, projectDir: options.projectDir });
+    if (!norm) return;
+    updatedFilesSinceBaseline.add(norm);
+    if (pendingUnupdatedFiles.includes(norm)) {
+      pendingUnupdatedFiles = [];
+      unupdatedTurnThrough = null;
+      previewedThrough = null;
+      scheduleEvaluation();
+    } else if (hotReloadDeadline !== null) {
+      scheduleEvaluation();
+    }
+  };
+
+  const recordMutationFileUpdates = (m: MutationRecord) => {
+    if (m.type === 'childList') {
+      const targetEl = m.target instanceof Element ? m.target : m.target?.parentElement;
+      if (targetEl && targetEl.tagName?.toUpperCase() === 'STYLE') {
+        const devId = targetEl.getAttribute('data-vite-dev-id')?.trim();
+        if (devId) markUpdatedFile(devId);
+      }
+      for (const added of Array.from(m.addedNodes ?? [])) {
+        if (!(added instanceof Element)) continue;
+        if (added.tagName?.toUpperCase() === 'STYLE') {
+          const devId = added.getAttribute('data-vite-dev-id')?.trim();
+          if (devId) markUpdatedFile(devId);
+          continue;
+        }
+        const linkHref = stylesheetLinkHref(added);
+        if (linkHref) markUpdatedFile(linkHref);
+        if (typeof added.querySelectorAll === 'function') {
+          for (const st of Array.from(added.querySelectorAll('style[data-vite-dev-id]'))) {
+            const devId = st.getAttribute('data-vite-dev-id')?.trim();
+            if (devId) markUpdatedFile(devId);
+          }
+          for (const lk of Array.from(added.querySelectorAll('link[rel~="stylesheet"][href]'))) {
+            const href = lk.getAttribute('href')?.trim();
+            if (href) markUpdatedFile(href);
+          }
+        }
+      }
+      return;
+    }
+    if (m.type === 'characterData') {
+      const targetEl = m.target instanceof Element ? m.target : m.target?.parentElement;
+      if (targetEl && targetEl.tagName?.toUpperCase() === 'STYLE') {
+        const devId = targetEl.getAttribute('data-vite-dev-id')?.trim();
+        if (devId) markUpdatedFile(devId);
+      }
+      return;
+    }
+    if (m.type === 'attributes' && m.attributeName === 'href') {
+      const linkHref = stylesheetLinkHref(m.target);
+      if (linkHref) markUpdatedFile(linkHref);
+    }
+  };
+
   const consumeResourceEntries = (entries: readonly { name?: string; startTime?: number }[]) => {
     if (stopped) return;
     let sawUnsupportedHotReload = false;
@@ -2948,6 +3013,15 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       if (!name) continue;
       const modulePath = blinkLoadedModulePath(name, origin);
       if (modulePath && loadedModules.size < LOADED_MODULE_CAP) loadedModules.add(modulePath);
+      if (
+        serverSupported
+        && !VITE_INTERNAL_URL_RE.test(name)
+        && isSameOriginOrRelative(name, origin)
+        && (typeof entry.startTime !== 'number' || entry.startTime >= baselinePerf)
+        && HMR_TIMESTAMP_QUERY_RE.test(name)
+      ) {
+        markUpdatedFile(name);
+      }
       if (
         !serverSupported
         && unsupportedInitialized
@@ -2961,8 +3035,9 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   };
 
   let resourceObserver: PerformanceObserver | null = null;
-  const PO = (win as unknown as { PerformanceObserver?: typeof PerformanceObserver }).PerformanceObserver
-    ?? (typeof PerformanceObserver !== 'undefined' ? PerformanceObserver : undefined);
+  const PO = 'PerformanceObserver' in win
+    ? (win as unknown as { PerformanceObserver?: typeof PerformanceObserver }).PerformanceObserver
+    : (typeof PerformanceObserver !== 'undefined' ? PerformanceObserver : undefined);
   if (PO) {
     try {
       resourceObserver = new PO(list => {
@@ -3026,6 +3101,33 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     ? readBlinkTurn({ records, serverNow, baselineAt: currentBaseline.serverBaselineAt, turnEnd, gateStop })
     : { status: 'none' };
 
+  const hasPageUpdateSignal = (): boolean => Boolean(resourceObserver && detectPageReactViteMarkers(doc).hasVite);
+
+  const buildUsedPageFiles = (): Set<string> => {
+    const used = new Set<string>();
+    for (const s of collectLoadedStylesheets(doc)) {
+      const norm = normalizeBlinkSheetFile(s, { origin, projectDir: options.projectDir });
+      if (norm) used.add(norm);
+    }
+    for (const m of loadedModules) {
+      const norm = normalizeBlinkSheetFile(m, { origin, projectDir: options.projectDir });
+      if (norm) used.add(norm);
+    }
+    return used;
+  };
+
+  const postFilesInTurn = (through: number): string[] => {
+    const minAt = (currentBaseline?.serverBaselineAt ?? 0) - BLINK_GUARD_MARGIN_MS;
+    const files = new Set<string>();
+    for (const r of records) {
+      if (r.phase === 'post' && r.file && r.serverAt >= minAt && r.serverAt <= through) {
+        const norm = normalizeProjectPath(r.file);
+        if (norm) files.add(norm);
+      }
+    }
+    return [...files];
+  };
+
   /**
    * The time for a new baseline: never earlier than the last one, and past an ended turn's records.
    * Just after a turn the server's clock is still within the margin of them; they aren't compared again.
@@ -3035,7 +3137,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     const past = turn.status === 'closed' || turn.status === 'preview'
       ? turn.through + BLINK_GUARD_MARGIN_MS + 1
       : 0;
-    return Math.max(at, past, currentBaseline?.serverBaselineAt ?? 0);
+    const unupdatedPast = unupdatedTurnThrough !== null ? unupdatedTurnThrough + BLINK_GUARD_MARGIN_MS + 1 : 0;
+    return Math.max(at, past, unupdatedPast, currentBaseline?.serverBaselineAt ?? 0);
   };
 
   const lockedKeysOf = (baseline: BlinkStoredBaseline): Set<string> | undefined =>
@@ -3048,10 +3151,15 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     hotReloadDeadline = null;
     previewedThrough = null;
     reloadedDuringTurn = false;
+    reloadedSinceBaseline = false;
     baselineLostInTurn = false;
     changedSinceBaseline = false;
     changedSinceShadow = false;
     shadow = null;
+    baselinePerf = nowPerf();
+    updatedFilesSinceBaseline.clear();
+    pendingUnupdatedFiles = [];
+    unupdatedTurnThrough = null;
   };
 
   const freeze = () => {
@@ -3248,6 +3356,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     let result: BlinkClassificationResult;
     let peekStylesByKey: Record<string, Record<string, StyleChange>>;
     let keepEarlierResult = false;
+    let unupdatedEditedFiles: string[] = [];
+    let waitingForLateUpdate = false;
     let earlier = earlierResult();
 
     if (lostTurnReload) {
@@ -3282,7 +3392,19 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         afterSnap.baseline.peekExtra
       );
 
-      // B5 (batch 3): check here whether edited used files updated the page (for closed and preview).
+      // B5: check whether edited used files updated the page (for both closed and 120s preview).
+      if (hasPageUpdateSignal() && !reloadedDuringTurn && !reloadedSinceBaseline && 'edited' in turn && turn.edited) {
+        const usedPageFiles = buildUsedPageFiles();
+        const seenUnupdated = new Set<string>();
+        for (const rawFile of postCtx.editedFiles) {
+          const norm = normalizeProjectPath(rawFile);
+          if (norm && usedPageFiles.has(norm) && !updatedFilesSinceBaseline.has(norm) && !seenUnupdated.has(norm)) {
+            seenUnupdated.add(norm);
+            unupdatedEditedFiles.push(norm);
+          }
+        }
+      }
+      const unupdatedEditedFile = unupdatedEditedFiles[0];
 
       // Only report "Luci didn't get your agent's edit list" when an actual page change occurred
       const hasPageDiff = pageDiffers(beforeWithSheets, maskedAfterEls);
@@ -3293,6 +3415,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       result = classifyBlinkCollateral({
         supportedDevServer: true,
         ...classifyFields,
+        ...(unupdatedEditedFile ? { unupdatedEditedFile } : {}),
         missingAgentEditList: Boolean(classifyFields.missingAgentEditList && hasPageDiff),
         ...annInput,
         before: beforeWithSheets,
@@ -3303,6 +3426,11 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         },
         ...(currentBaseline.coverage ? { coverage: currentBaseline.coverage } : {})
       });
+      waitingForLateUpdate = Boolean(
+        unupdatedEditedFile
+        && !classifyFields.guardError
+        && (turn.status === 'closed' || turn.status === 'preview')
+      );
 
       // A turn with only declined edits, or a saved file that shows nothing, leaves the result alone
       const hasEarlierResult = Boolean(earlier.classification && earlier.classification.status !== 'no-change');
@@ -3331,7 +3459,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     }
 
     let bytes = state.storageBytes;
-    if (!isPreview) {
+    if (!isPreview && !waitingForLateUpdate) {
       // Advance the rolling baseline to the settled post-edit state
       let at = nextGetCtx ? nextGetCtx.serverBaselineAt : nowClock();
       if (turn.status === 'closed') {
@@ -3353,6 +3481,17 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       await delayMs(0);
       if (isStaleRun()) return state;
       freeze();
+      if (waitingForLateUpdate && (turn.status === 'closed' || turn.status === 'preview')) {
+        if (unupdatedEditedFiles.some(f => updatedFilesSinceBaseline.has(f))) {
+          pendingUnupdatedFiles = [];
+          unupdatedTurnThrough = null;
+          previewedThrough = null;
+          scheduleEvaluation();
+        } else {
+          pendingUnupdatedFiles = unupdatedEditedFiles;
+          unupdatedTurnThrough = turn.through;
+        }
+      }
     }
 
     const next: BlinkWatcherState = {
@@ -3375,7 +3514,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     // A kept result is already saved; a restored one stays as it was
     if (!keepEarlierResult) rememberResult(next);
     else if (restoredShown) log(`showing the result saved before the reload again on ${currentRoute}`);
-    if (!isPreview) {
+    if (!isPreview && !waitingForLateUpdate) {
       await resolveNotesForBaseline(afterSnap.lockedKeyByEl, true);
       if (isStaleRun()) return state;
     }
@@ -3398,6 +3537,11 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       }
       return state;
     }
+    if ((turn.status === 'closed' || turn.status === 'preview') && unupdatedTurnThrough === turn.through) {
+      freeze();
+      await refreshShadow(isStaleRun);
+      return state;
+    }
     if (turn.status === 'preview') {
       if (previewedThrough === turn.through) {
         freeze();
@@ -3408,13 +3552,24 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       freeze();
       return compareAgainstBaseline(turn, isStaleRun);
     }
-    if (turn.status === 'closed' && turn.edited && !changedSinceBaseline) {
-      hotReloadDeadline ??= nowClock() + hotReloadWaitMs;
-      const remaining = hotReloadDeadline - nowClock();
-      if (remaining > 0) {
-        freeze();
-        scheduleEvaluation(remaining);
-        return state;
+    if (turn.status === 'closed' && turn.edited) {
+      let waitForUpdate = !changedSinceBaseline;
+      if (hasPageUpdateSignal()) {
+        if (reloadedDuringTurn || reloadedSinceBaseline) {
+          waitForUpdate = false;
+        } else {
+          const usedPageFiles = buildUsedPageFiles();
+          waitForUpdate = postFilesInTurn(turn.through).some(f => usedPageFiles.has(f) && !updatedFilesSinceBaseline.has(f));
+        }
+      }
+      if (waitForUpdate) {
+        hotReloadDeadline ??= nowClock() + hotReloadWaitMs;
+        const remaining = hotReloadDeadline - nowClock();
+        if (remaining > 0) {
+          freeze();
+          scheduleEvaluation(remaining);
+          return state;
+        }
       }
     }
     return compareAgainstBaseline(turn, isStaleRun);
@@ -3663,6 +3818,11 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           currentBaselineNoteIds = undefined;
           // The reload already shows any edit, so nothing more to wait for
           changedSinceBaseline = true;
+          reloadedSinceBaseline = true;
+          baselinePerf = nowPerf();
+          updatedFilesSinceBaseline.clear();
+          pendingUnupdatedFiles = [];
+          unupdatedTurnThrough = null;
           writeStorageTab(false);
           broadcastTab('heartbeat');
           if (openTurnBaselineAt !== null || turnClosedAfterLostInTurn) {
@@ -3737,6 +3897,10 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       }
       if (previewedThrough !== null && records.some(r => r.serverAt > previewedThrough!)) {
         previewedThrough = null;
+      }
+      if (unupdatedTurnThrough !== null && records.some(r => r.serverAt > unupdatedTurnThrough!)) {
+        unupdatedTurnThrough = null;
+        pendingUnupdatedFiles = [];
       }
       const turn = readTurn();
 
@@ -3974,8 +4138,16 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     if (previewedThrough !== null && records.some(r => r.serverAt > previewedThrough!)) {
       previewedThrough = null;
     }
+    if (unupdatedTurnThrough !== null && records.some(r => r.serverAt > unupdatedTurnThrough!)) {
+      unupdatedTurnThrough = null;
+      pendingUnupdatedFiles = [];
+    }
     const turn = readTurn();
-    if (turn.status === 'open' || (turn.status === 'preview' && previewedThrough === turn.through)) {
+    if (
+      turn.status === 'open'
+      || (turn.status === 'preview' && previewedThrough === turn.through)
+      || (unupdatedTurnThrough !== null && (turn.status === 'closed' || turn.status === 'preview') && unupdatedTurnThrough === turn.through)
+    ) {
       freeze();
       return;
     }
@@ -4054,12 +4226,14 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   const onSheetLoad = (e: Event) => {
     if (stopped) return;
     const t = e.target;
-    if (t instanceof HTMLLinkElement && (t.rel ?? '').toLowerCase().includes('stylesheet')) {
+    const href = t instanceof Element ? stylesheetLinkHref(t) : null;
+    if (href) {
       if (!serverSupported || !currentBaseline) return;
       // Styles change when the sheet loads, with no further DOM mutation
       sawStylesheetInBatch = true;
       changedSinceBaseline = true;
       changedSinceShadow = true;
+      markUpdatedFile(href);
       scheduleEvaluation();
     }
   };
@@ -4184,6 +4358,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           }
           sawNonLuci = true;
           if (touchesStylesheet(m)) sawStylesheetInBatch = true;
+          recordMutationFileUpdates(m);
         }
         if (serverSupported && sawNonLuci) {
           changedSinceBaseline = true;
@@ -4221,6 +4396,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     run: (runOpts) => evaluateCycle(runOpts),
     keepChanges: async () => {
       if (stopped) return state;
+      const minKeepAt = unupdatedTurnThrough !== null ? unupdatedTurnThrough + BLINK_GUARD_MARGIN_MS + 1 : 0;
       resetSeq += 1;
       const myResetSeq = resetSeq;
       clearSavedResult();
@@ -4249,7 +4425,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       }
       if (stopped || myResetSeq !== resetSeq) return state;
 
-      serverBaselineAt = baselineTimeFrom(ctx.serverBaselineAt);
+      serverBaselineAt = Math.max(baselineTimeFrom(ctx.serverBaselineAt), minKeepAt);
       applyContext(ctx);
       serverSupported = ctx.supported && detectPageReactViteMarkers(doc).supported;
       if (!serverSupported) {

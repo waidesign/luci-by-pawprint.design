@@ -2261,7 +2261,7 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
           const until = req.until ?? Number.POSITIVE_INFINITY;
           const editedFiles = [...new Set(
             records
-              .filter(r => r.serverAt >= req.baselineAt - 5_000 && r.phase === 'post' && r.serverAt <= until)
+              .filter(r => r.serverAt >= req.baselineAt - BLINK_GUARD_MARGIN_MS && r.phase === 'post' && r.serverAt <= until)
               .map(r => r.file!)
           )];
           return {
@@ -2602,5 +2602,297 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     const lostStop = await w3.run();
     expect(lostStop.classification?.summaryLine).toBe(BLINK_TEXT.pageReloadedDuringTurn);
     w3.stop();
+  });
+
+  it('B5: flags missed page update (even with DOM change or >250 resources), skips poll compares, compares once on late update, and Keep changes ends state', async () => {
+    const { doc, win, primaryEl, storage } = installDomHarness({ viteSupported: true });
+    let poCallback: ((list: { getEntries: () => { name: string; startTime?: number }[] }) => void) | null = null;
+    class MockPerformanceObserver {
+      constructor(cb: (list: { getEntries: () => { name: string; startTime?: number }[] }) => void) {
+        poCallback = cb;
+      }
+      observe() {}
+      takeRecords() { return []; }
+      disconnect() {}
+    }
+    (win as Record<string, unknown>).PerformanceObserver = MockPerformanceObserver;
+
+    let serverNow = 1_000;
+    let records: BlinkEditRecord[] = [];
+    const compareCalls: Array<{ baselineAt: number; until?: number }> = [];
+
+    const watcher = startBlinkWatcher({
+      doc,
+      skipSettleWait: true,
+      debounceMs: 10,
+      stylesheetFollowupMs: 10,
+      hotReloadWaitMs: 0,
+      recordPollMs: 60_000,
+      now: () => serverNow,
+      projectDir: 'E:/app',
+      getFrameworkDetails: async (el) => {
+        const isPrimary = el.id === 'primary-card';
+        return {
+          components: [isPrimary ? 'PrimaryCard' : 'SideCard'],
+          source: { file: isPrimary ? 'E:/app/src/PrimaryCard.tsx' : 'E:/app/src/SideCard.tsx', line: 5 },
+          componentFiles: [isPrimary ? 'E:/app/src/PrimaryCard.tsx' : 'E:/app/src/SideCard.tsx']
+        };
+      },
+      bridge: {
+        getBlinkContext: async () => ({
+          supported: true,
+          framework: 'react',
+          buildSystem: 'vite',
+          editTracking: { active: true, agents: ['claude'], turnEnd: true },
+          serverBaselineAt: serverNow
+        }),
+        getBlinkRecords: async () => ({ serverNow, records }),
+        postBlinkContext: async (req) => {
+          if (req.mode === 'compare') compareCalls.push({ baselineAt: req.baselineAt, until: req.until });
+          const until = req.until ?? Number.POSITIVE_INFINITY;
+          const editedFiles = [...new Set(
+            records
+              .filter(r => r.serverAt >= req.baselineAt - BLINK_GUARD_MARGIN_MS && r.phase === 'post' && r.serverAt <= until)
+              .map(r => r.file!)
+          )];
+          return {
+            editedFiles,
+            externalEditedFiles: [],
+            sharedFileEdited: null,
+            singleComponentStylesheets: ['src/SideCard.css'],
+            singleComponentSheetImporters: { 'src/SideCard.css': 'src/SideCard.tsx' },
+            noRecords: false,
+            guardError: false,
+            editTrackingActive: true,
+            ...(req.mode === 'quiet' ? { serverNow, records } : {})
+          };
+        },
+        postBlinkSummary: async () => ({ ok: true })
+      },
+      onUpdate: () => {}
+    });
+
+    await watcher.run();
+    // Simulate >250 resource entries plus PrimaryCard.tsx loaded on the page
+    const bulkEntries = Array.from({ length: 260 }, (_, i) => ({
+      name: `http://localhost:5173/src/chunk-${i}.js`,
+      startTime: performance.now()
+    }));
+    poCallback!({
+      getEntries: () => [...bulkEntries, { name: 'http://localhost:5173/src/PrimaryCard.tsx', startTime: performance.now() }]
+    });
+
+    // Turn 1: PrimaryCard.tsx edited, unrelated DOM diff occurs, but no ?t= update arrives
+    records = [
+      { phase: 'pre', file: 'src/PrimaryCard.tsx', serverAt: 20_000, toolUseId: 'p1', session: 's' },
+      { phase: 'post', file: 'src/PrimaryCard.tsx', serverAt: 20_100, toolUseId: 'p1', session: 's' },
+      { phase: 'stop', serverAt: 20_200, session: 's' }
+    ];
+    serverNow = 20_500;
+    primaryEl.setComputed('background-color', 'rgb(219, 234, 254)');
+
+    const missed = await watcher.run();
+    expect(missed.classification?.status).toBe('not-checked');
+    expect(missed.classification?.summaryLine).toBe(BLINK_TEXT.editedPageDidNotUpdate('src/PrimaryCard.tsx'));
+    expect(missed.serverBaselineAt).toBe(1_000);
+    const storedBeforeLate = unpackRollingBaseline(storage.getItem(BLINK_ROLLING_BASELINE_KEY)!);
+    expect(storedBeforeLate && !('lost' in storedBeforeLate) ? storedBeforeLate.serverBaselineAt : null).toBe(1_000);
+    expect(compareCalls).toHaveLength(1);
+
+    // Subsequent poll runs while unupdatedTurnThrough matches do not re-compare
+    await watcher.run();
+    await watcher.run();
+    expect(compareCalls).toHaveLength(1);
+
+    // Late update: ?t=n fetch arrives via PerformanceObserver -> compares once against turn-start baseline
+    poCallback!({
+      getEntries: () => [{ name: 'http://localhost:5173/src/PrimaryCard.tsx?t=99999', startTime: performance.now() + 10 }]
+    });
+    await new Promise(resolve => setTimeout(resolve, 60));
+    expect(compareCalls).toHaveLength(2);
+    expect(compareCalls[1]).toEqual({ baselineAt: 1_000, until: 20_200 });
+    const afterLate = watcher.getState();
+    expect(afterLate.classification?.status).toBe('clean');
+    expect(afterLate.classification?.askedFor.map(a => a.selector)).toEqual(['#primary-card']);
+    expect(afterLate.serverBaselineAt).toBeGreaterThan(20_200);
+
+    // Turn 2: SideCard.css edited with no update, then Keep changes advances past unupdatedTurnThrough
+    records = [
+      ...records,
+      { phase: 'pre', file: 'src/SideCard.css', serverAt: 40_000, toolUseId: 's1', session: 's' },
+      { phase: 'post', file: 'src/SideCard.css', serverAt: 40_100, toolUseId: 's1', session: 's' },
+      { phase: 'stop', serverAt: 40_200, session: 's' }
+    ];
+    serverNow = 40_500;
+    const missedCss = await watcher.run();
+    expect(missedCss.classification?.summaryLine).toBe(BLINK_TEXT.editedPageDidNotUpdate('src/SideCard.css'));
+    expect(compareCalls).toHaveLength(3);
+
+    const kept = await watcher.keepChanges();
+    expect(kept.classification?.status).toBe('no-change');
+    expect(kept.serverBaselineAt).toBeGreaterThan(40_200 + BLINK_GUARD_MARGIN_MS);
+    await watcher.run();
+    expect(compareCalls).toHaveLength(3);
+    watcher.stop();
+  });
+
+  it('B5: applies same update check in B3 120s preview and triggers once on style[data-vite-dev-id] mutation, while !resourceObserver keeps today behaviour', async () => {
+    const { doc, win, cardEl } = installDomHarness({ viteSupported: true });
+    let moCallback: ((records: MutationRecord[]) => void) | null = null;
+    const prevMO = globalThis.MutationObserver;
+    class MockMutationObserver {
+      constructor(cb: (records: MutationRecord[]) => void) {
+        moCallback = cb;
+      }
+      observe() {}
+      disconnect() {}
+    }
+    (globalThis as { MutationObserver?: unknown }).MutationObserver = MockMutationObserver;
+
+    try {
+      class MockPerformanceObserver {
+        observe() {}
+        takeRecords() { return []; }
+        disconnect() {}
+      }
+      (win as Record<string, unknown>).PerformanceObserver = MockPerformanceObserver;
+
+      let serverNow = 1_000;
+      let records: BlinkEditRecord[] = [];
+      const compareCalls: Array<{ baselineAt: number; until?: number }> = [];
+
+      const watcher = startBlinkWatcher({
+        doc,
+        skipSettleWait: true,
+        debounceMs: 10,
+        stylesheetFollowupMs: 10,
+        hotReloadWaitMs: 0,
+        recordPollMs: 60_000,
+        now: () => serverNow,
+        projectDir: 'E:/app',
+        getFrameworkDetails: async () => ({
+          components: ['SideCard'],
+          source: { file: 'E:/app/src/SideCard.tsx', line: 5 },
+          componentFiles: ['E:/app/src/SideCard.tsx']
+        }),
+        bridge: {
+          getBlinkContext: async () => ({
+            supported: true,
+            framework: 'react',
+            buildSystem: 'vite',
+            editTracking: { active: true, agents: ['claude'], turnEnd: true },
+            serverBaselineAt: serverNow
+          }),
+          getBlinkRecords: async () => ({ serverNow, records }),
+          postBlinkContext: async (req) => {
+            if (req.mode === 'compare') compareCalls.push({ baselineAt: req.baselineAt, until: req.until });
+            const until = req.until ?? Number.POSITIVE_INFINITY;
+            const editedFiles = [...new Set(
+              records
+                .filter(r => r.serverAt >= req.baselineAt - BLINK_GUARD_MARGIN_MS && r.phase === 'post' && r.serverAt <= until)
+                .map(r => r.file!)
+            )];
+            return {
+              editedFiles,
+              externalEditedFiles: [],
+              sharedFileEdited: null,
+              singleComponentStylesheets: ['src/SideCard.css'],
+              singleComponentSheetImporters: { 'src/SideCard.css': 'src/SideCard.tsx' },
+              noRecords: false,
+              guardError: false,
+              editTrackingActive: true,
+              ...(req.mode === 'quiet' ? { serverNow, records } : {})
+            };
+          },
+          postBlinkSummary: async () => ({ ok: true })
+        },
+        onUpdate: () => {}
+      });
+
+      await watcher.run();
+      records = [
+        { phase: 'pre', file: 'src/SideCard.css', serverAt: 20_000, toolUseId: 'a', session: 's' },
+        { phase: 'post', file: 'src/SideCard.css', serverAt: 20_100, toolUseId: 'a', session: 's' },
+        { phase: 'pre', file: 'src/PrimaryCard.tsx', serverAt: 30_000, toolUseId: 'b', session: 's' }
+      ];
+      serverNow = 150_000;
+      const preview = await watcher.run();
+      expect(preview.classification?.summaryLine).toBe(BLINK_TEXT.editedPageDidNotUpdate('src/SideCard.css'));
+      expect(preview.serverBaselineAt).toBe(1_000);
+      expect(compareCalls).toHaveLength(1);
+
+      // Polling while still in preview unupdated state must not re-compare
+      await watcher.run();
+      expect(compareCalls).toHaveLength(1);
+
+      // Late style[data-vite-dev-id] update triggers one preview compare against turn-start baseline
+      cardEl.setComputed('background-color', 'rgb(220, 252, 231)');
+      const styleEl = doc.querySelector('style[data-vite-dev-id]')!;
+      moCallback!([{
+        type: 'childList',
+        target: styleEl,
+        addedNodes: [] as unknown as NodeList,
+        removedNodes: [] as unknown as NodeList,
+        previousSibling: null,
+        nextSibling: null,
+        attributeName: null,
+        attributeNamespace: null,
+        oldValue: null
+      }]);
+      await new Promise(resolve => setTimeout(resolve, 60));
+      expect(compareCalls).toHaveLength(2);
+      expect(watcher.getState().classification?.status).toBe('clean');
+      expect(watcher.getState().classification?.askedFor.map(a => a.selector)).toEqual(['#side-card']);
+      watcher.stop();
+
+      // Environment without resourceObserver keeps today's behaviour
+      const noSignalHarness = installDomHarness({ viteSupported: true });
+      (noSignalHarness.win as Record<string, unknown>).PerformanceObserver = undefined;
+      let noSignalRecords: BlinkEditRecord[] = [];
+      const noSignalWatcher = startBlinkWatcher({
+        doc: noSignalHarness.doc,
+        skipSettleWait: true,
+        hotReloadWaitMs: 0,
+        recordPollMs: 60_000,
+        now: () => 20_500,
+        projectDir: 'E:/app',
+        bridge: {
+          getBlinkContext: async () => ({
+            supported: true,
+            framework: 'react',
+            buildSystem: 'vite',
+            editTracking: { active: true, agents: ['claude'], turnEnd: true },
+            serverBaselineAt: 1_000
+          }),
+          getBlinkRecords: async () => ({ serverNow: 20_500, records: noSignalRecords }),
+          postBlinkContext: async () => ({
+            editedFiles: ['src/SideCard.css'],
+            externalEditedFiles: [],
+            sharedFileEdited: null,
+            singleComponentStylesheets: ['src/SideCard.css'],
+            singleComponentSheetImporters: { 'src/SideCard.css': 'src/SideCard.tsx' },
+            noRecords: false,
+            guardError: false,
+            editTrackingActive: true,
+            serverNow: 20_500,
+            records: noSignalRecords
+          }),
+          postBlinkSummary: async () => ({ ok: true })
+        },
+        onUpdate: () => {}
+      });
+      await noSignalWatcher.run();
+      noSignalRecords = [
+        { phase: 'pre', file: 'src/SideCard.css', serverAt: 20_000, toolUseId: 'x', session: 's' },
+        { phase: 'post', file: 'src/SideCard.css', serverAt: 20_100, toolUseId: 'x', session: 's' },
+        { phase: 'stop', serverAt: 20_200, session: 's' }
+      ];
+      const noSignalRes = await noSignalWatcher.run();
+      expect(noSignalRes.classification?.status).toBe('no-change');
+      expect(noSignalRes.classification?.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+      noSignalWatcher.stop();
+    } finally {
+      (globalThis as { MutationObserver?: unknown }).MutationObserver = prevMO;
+    }
   });
 });
