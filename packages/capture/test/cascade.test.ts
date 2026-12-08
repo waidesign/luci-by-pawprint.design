@@ -482,7 +482,7 @@ describe('cascade reader (dom.ts / cascade.ts)', () => {
         const pMap = state.pseudoMatches?.get(el);
         if (pMap) {
           for (const [pseudo, pMatches] of pMap.entries()) {
-            const pRes = L.collectUntracedProperties(null, pMatches, { skipProps: skipPseudo, allReadable: state.allReadable });
+            const pRes = L.collectUntracedProperties(null, pMatches, { skipProps: skipPseudo, allReadable: state.allReadable, pseudoName: pseudo });
             for (const [prop, val] of Object.entries(pRes)) {
               pseudos[`${pseudo}::${prop}`] = val;
             }
@@ -567,6 +567,113 @@ describe('cascade reader (dom.ts / cascade.ts)', () => {
     expect(res.inlineOverride['filter']).toMatchObject({ status: 'declared', value: 'initial', inline: true });
     expect(Object.keys(res.bgOnly)).toEqual([]);
     expect(Object.keys(res.bgTwo)).toEqual([]);
+    await page.close();
+  });
+
+  it('A1: filters pseudo-elements to hosts where they can show (winning content for ::before/::after, form fields, dialog, list items)', async () => {
+    const page = await openPage(`
+      <style data-vite-dev-id="/src/index.css">
+        *, ::before, ::after, ::backdrop, ::file-selector-button {
+          box-sizing: border-box;
+          margin: 0;
+        }
+        ::placeholder { opacity: 0.7; }
+        ::file-selector-button { margin-inline-end: 4px; }
+        ::-webkit-search-decoration { appearance: none; }
+        ::backdrop { background-color: rgba(0, 0, 0, 0.5); }
+        ::marker { color: rgb(185, 28, 28); }
+        .with-before::before { content: "*"; color: rgb(37, 99, 235); }
+        .with-empty-after::after { content: ""; display: block; width: 4px; }
+        .none-before::before { content: none; color: rgb(37, 99, 235); }
+        .normal-before::before { content: normal; color: rgb(37, 99, 235); }
+        .overridden-none::before { content: none; }
+      </style>
+      <div id="plain-div">Plain</div>
+      <button id="plain-btn" type="button">Btn</button>
+      <div id="before-div" class="with-before">Before</div>
+      <div id="after-div" class="with-empty-after">After</div>
+      <div id="none-div" class="none-before">None</div>
+      <div id="normal-div" class="normal-before">Normal</div>
+      <div id="overridden-div" class="with-before overridden-none">Overridden</div>
+      <input id="field-input" type="text" placeholder="Type">
+      <textarea id="field-textarea"></textarea>
+      <select id="field-select"><option>A</option></select>
+      <dialog id="dlg">Modal</dialog>
+      <ul><li id="list-item">Item</li></ul>
+    `);
+
+    const res = await page.evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const L = (window as any).LuciCapture;
+      const state: {
+        allReadable: boolean;
+        order: number;
+        collectPseudos?: boolean;
+        pseudoMatches?: Map<Element, Map<string, unknown[]>>;
+      } = { allReadable: true, order: 0, collectPseudos: true };
+      L.matchRules(document, state);
+      const skipPseudo = new Set(['cursor']);
+      const pseudosOf = (id: string) => {
+        const el = document.getElementById(id)!;
+        const pMap = state.pseudoMatches?.get(el);
+        const out: Record<string, unknown> = {};
+        if (!pMap) return out;
+        for (const [pseudo, pMatches] of pMap.entries()) {
+          const pRes = L.collectUntracedProperties(null, pMatches, {
+            skipProps: skipPseudo,
+            allReadable: state.allReadable,
+            pseudoName: pseudo
+          });
+          for (const [prop, val] of Object.entries(pRes)) {
+            out[`${pseudo}::${prop}`] = val;
+          }
+        }
+        return out;
+      };
+      return {
+        plainDiv: Object.keys(pseudosOf('plain-div')),
+        plainBtn: Object.keys(pseudosOf('plain-btn')),
+        beforeDiv: pseudosOf('before-div'),
+        afterDiv: pseudosOf('after-div'),
+        noneDiv: Object.keys(pseudosOf('none-div')),
+        normalDiv: Object.keys(pseudosOf('normal-div')),
+        overriddenDiv: Object.keys(pseudosOf('overridden-div')),
+        fieldInput: Object.keys(pseudosOf('field-input')),
+        fieldTextarea: Object.keys(pseudosOf('field-textarea')),
+        fieldSelect: Object.keys(pseudosOf('field-select')),
+        dlg: Object.keys(pseudosOf('dlg')),
+        listItem: Object.keys(pseudosOf('list-item'))
+      };
+    });
+
+    // Global reset rules produce zero pseudo keys on plain elements or disabled ::before/::after
+    expect(res.plainDiv).toEqual([]);
+    expect(res.plainBtn).toEqual([]);
+    expect(res.noneDiv).toEqual([]);
+    expect(res.normalDiv).toEqual([]);
+    expect(res.overriddenDiv).toEqual([]);
+
+    // Active ::before and ::after (including content: "") are collected
+    expect(res.beforeDiv['::before::content']).toMatchObject({ status: 'declared', value: '"*"' });
+    expect(res.beforeDiv['::before::color']).toMatchObject({ status: 'declared', value: 'rgb(37, 99, 235)' });
+    expect(res.afterDiv['::after::content']).toMatchObject({ status: 'declared', value: '""' });
+    expect(res.afterDiv['::after::width']).toMatchObject({ status: 'declared', value: '4px' });
+
+    // Form fields receive ::-webkit-*, ::placeholder, ::file-selector-button (not ::backdrop or ::marker)
+    for (const keys of [res.fieldInput, res.fieldTextarea, res.fieldSelect]) {
+      expect(keys).toContain('::placeholder::opacity');
+      expect(keys).toContain('::file-selector-button::margin-inline-end');
+      expect(keys).toContain('::-webkit-search-decoration::appearance');
+      expect(keys.some(k => k.startsWith('::backdrop::') || k.startsWith('::marker::'))).toBe(false);
+    }
+
+    // Dialog receives ::backdrop only
+    expect(res.dlg).toContain('::backdrop::background-color');
+    expect(res.dlg.some(k => k.startsWith('::placeholder::') || k.startsWith('::-webkit-') || k.startsWith('::marker::'))).toBe(false);
+
+    // List item receives ::marker only
+    expect(res.listItem).toContain('::marker::color');
+    expect(res.listItem.some(k => k.startsWith('::placeholder::') || k.startsWith('::-webkit-') || k.startsWith('::backdrop::'))).toBe(false);
     await page.close();
   });
 });

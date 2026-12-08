@@ -3578,9 +3578,10 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
           );
           await expect.poll(() => styleOf(app.page, '#card-1', 'cursor')).toBe('pointer');
         }
-      }], { keepEarlierResult: true });
-      expect(app.summary()?.counts.notChecked ?? 0).toBe(0);
-      expect(app.summary()?.counts.sideEffects ?? 0).toBe(0);
+      }]);
+      const excludedSummary = app.summary()!;
+      expect(excludedSummary.counts.notChecked).toBe(0);
+      expect(excludedSummary.counts.sideEffects).toBe(0);
 
       // 2. Adding outline and ::before content to Card.css while #card-1 is annotated flags #card-2 once in not checked
       await runAgentTurn(app, [{
@@ -3655,8 +3656,10 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
             return false;
           })).toBe(true);
         }
-      }], { keepEarlierResult: true });
-      expect(renameApp.summary()?.counts.notChecked ?? 0).toBe(0);
+      }]);
+      const renameSummary = renameApp.summary()!;
+      expect(renameSummary.counts.notChecked).toBe(0);
+      expect(renameSummary.counts.sideEffects).toBe(0);
     });
 
     it('flags a filter: initial override on a child Button as not checked (never clean) while background: red -> background-color: blue stays quiet', async () => {
@@ -3714,6 +3717,96 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(overrideSummary.counts.notChecked).toBeGreaterThanOrEqual(1);
       expect(overrideSummary.findings.some(f => f.bucket === 'not-checked' && f.selector === '#btn')).toBe(true);
       expect(overrideSummary.findings.some(f => f.bucket === 'moved-along' && f.selector === '#btn')).toBe(false);
+    });
+
+    it('flags a ::before change on its own as not checked', async () => {
+      const app = await openFixtureApp({
+        browser,
+        bundle,
+        cleanups,
+        files: {
+          'package.json': JSON.stringify({
+            name: 'before-only-a1-app',
+            type: 'module',
+            dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+            devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+          }),
+          'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+          'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Before Only A1</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+          'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.jsx';\ncreateRoot(document.getElementById('root')).render(<App />);\n",
+          'src/Card.css': '.card-row { position: relative; padding: 12px; }\n',
+          'src/Card.jsx': "import './Card.css';\nexport function Card({ id, children }) { return <div id={id} className=\"card-row\">{children}</div>; }\n",
+          'src/App.jsx': "import { Card } from './Card.jsx';\nexport default function App() { return <main><Card id=\"c1\">One</Card><Card id=\"c2\">Two</Card></main>; }\n"
+        }
+      });
+      await app.annotate('#c1', 'Add corner marker');
+
+      await runAgentTurn(app, [{
+        file: 'src/Card.css',
+        apply: async () => {
+          app.save(
+            'src/Card.css',
+            '.card-row { position: relative; padding: 12px; }',
+            '.card-row { position: relative; padding: 12px; }\n.card-row::before { content: "*"; position: absolute; right: 8px; top: 8px; color: rgb(185, 28, 28); }'
+          );
+          await expect.poll(() => app.page.evaluate(() => getComputedStyle(document.querySelector('#c2')!, '::before').content)).toBe('"*"');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.status).toBe('not-checked');
+      expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.movedAlong).toBe(0);
+      expect(summary.counts.notChecked).toBe(1);
+      expect(summary.findings.filter(f => f.bucket === 'not-checked' && f.selector === '#c2')).toHaveLength(1);
+    });
+
+    it('lists an element that both moved along and has an untraced change once, as not checked', async () => {
+      const app = await openFixtureApp({
+        browser,
+        bundle,
+        cleanups,
+        files: {
+          'package.json': JSON.stringify({
+            name: 'moved-untraced-a1-app',
+            type: 'module',
+            dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+            devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+          }),
+          'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+          'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Moved Untraced A1</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+          'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.jsx';\ncreateRoot(document.getElementById('root')).render(<App />);\n",
+          'src/Card.css': '.card-row { padding: 12px; }\n',
+          'src/Card.jsx': "import './Card.css';\nexport function Card({ id, children }) { return <div id={id} className=\"card-row\">{children}</div>; }\n",
+          'src/App.jsx': "import { Card } from './Card.jsx';\nexport default function App() { return <main style={{ height: '320px' }}><Card id=\"c1\">One</Card><Card id=\"c2\">Two</Card></main>; }\n"
+        }
+      });
+      await app.annotate('#c1', 'Make first row taller');
+      const topBefore = await app.page.evaluate(() => document.getElementById('c2')!.getBoundingClientRect().top);
+
+      await runAgentTurn(app, [{
+        file: 'src/Card.css',
+        apply: async () => {
+          app.save(
+            'src/Card.css',
+            '.card-row { padding: 12px; }',
+            '.card-row { padding: 12px; }\n#c1 { padding-bottom: 48px; }\n#c2 { outline: 2px solid #b91c1c; }'
+          );
+          await expect.poll(() => styleOf(app.page, '#c2', 'outline-width')).toBe('2px');
+          await expect.poll(() => app.page.evaluate(() => document.getElementById('c2')!.getBoundingClientRect().top)).toBeGreaterThan(topBefore + 20);
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.status).toBe('not-checked');
+      expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.movedAlong).toBe(0);
+      expect(summary.counts.notChecked).toBe(1);
+      expect(summary.findings.filter(f => f.selector === '#c2')).toHaveLength(1);
+      expect(summary.findings.filter(f => f.bucket === 'not-checked' && f.selector === '#c2')).toHaveLength(1);
+      expect(summary.findings.filter(f => f.bucket === 'moved-along' && f.selector === '#c2')).toHaveLength(0);
     });
   });
 });

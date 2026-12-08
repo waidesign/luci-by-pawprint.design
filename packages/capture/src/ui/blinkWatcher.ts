@@ -2728,7 +2728,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           for (const [pseudoName, pMatches] of elPseudos) {
             const rawPseudo = collectUntracedProperties(null, pMatches, {
               skipProps: UNTRACED_PSEUDO_SKIP_PROPS,
-              allReadable: cascadeState.allReadable
+              allReadable: cascadeState.allReadable,
+              pseudoName
             });
             for (const [prop, res] of Object.entries(rawPseudo)) {
               const key = `${pseudoName}::${prop}`;

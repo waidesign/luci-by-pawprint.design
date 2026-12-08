@@ -22,6 +22,22 @@ import type { SnapshotProperty } from './model.js';
 const STATEFUL = /::|:(hover|focus|focus-visible|focus-within|active|visited|target|checked)\b/;
 const STATE_PSEUDO_CLASS = /:(hover|focus|focus-visible|focus-within|active|visited|target|checked)\b/;
 const PSEUDO_ELEMENT_TAIL = /^(.*?)(::[a-z-]+)$/i;
+const FORM_FIELD_PSEUDO_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
+const LIST_ITEM_PSEUDO_TAGS = new Set(['LI', 'SUMMARY']);
+
+function canHostPseudoElement(el: Element, pseudoName: string): boolean {
+  const tag = el.tagName.toUpperCase();
+  if (pseudoName === '::placeholder' || pseudoName === '::file-selector-button' || pseudoName.startsWith('::-webkit-')) {
+    return FORM_FIELD_PSEUDO_TAGS.has(tag);
+  }
+  if (pseudoName === '::backdrop') {
+    return tag === 'DIALOG';
+  }
+  if (pseudoName === '::marker') {
+    return LIST_ITEM_PSEUDO_TAGS.has(tag);
+  }
+  return true;
+}
 
 // Longhand -> [shorthand, index among top/right/bottom/left (or row/column/block/inline pairs)]
 const SHORTHANDS: Partial<Record<string, [string, number]>> = {
@@ -993,7 +1009,7 @@ function applyCollectedRule(
   };
 
   const pushPseudoMatch = (el: Element, pseudoName: string, specificityValue: number) => {
-    if (!pseudoMap) return;
+    if (!pseudoMap || !canHostPseudoElement(el, pseudoName)) return;
     const entry = buildEntry(el, specificityValue);
     if (!entry) return;
     let byPseudo = pseudoMap.get(el);
@@ -1254,8 +1270,20 @@ export function collectUntracedProperties(
   options: {
     skipProps: ReadonlySet<string>;
     allReadable?: boolean;
+    pseudoName?: string;
   }
 ): Record<string, AuthoredValueResult> {
+  const resolveOpts = options.allReadable !== undefined ? { allReadable: options.allReadable } : undefined;
+  if (options.pseudoName === '::before' || options.pseudoName === '::after') {
+    const contentCheck = resolveAuthoredValueDetailed(null, 'content', matches, resolveOpts);
+    if (contentCheck.candidateCount === 0 || contentCheck.result.status === 'none') return {};
+    if (contentCheck.result.status === 'declared') {
+      const contentVal = contentCheck.result.value.trim().toLowerCase();
+      if (contentVal === 'none' || contentVal === 'normal') return {};
+      if (contentVal === 'initial' && !contentCheck.overridesAnother) return {};
+    }
+  }
+
   const candidates = new Set<string>();
   const addFromStyle = (style: CSSStyleDeclaration) => {
     for (let i = 0; i < style.length; i++) {
@@ -1292,7 +1320,6 @@ export function collectUntracedProperties(
   for (const m of matches) addFromStyle(m.style);
 
   const out: Record<string, AuthoredValueResult> = {};
-  const resolveOpts = options.allReadable !== undefined ? { allReadable: options.allReadable } : undefined;
   for (const prop of [...candidates].sort()) {
     const { result: res, overridesAnother } = resolveAuthoredValueDetailed(el, prop, matches, resolveOpts);
     if (res.status === 'none') continue;
