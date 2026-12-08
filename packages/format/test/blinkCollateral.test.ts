@@ -2620,5 +2620,45 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     expect(askedOnly.unattributedNotChecked).toEqual([]);
     expect(askedOnly.status).toBe('clean');
     expect(askedOnly.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+
+    // 5. Winning initial that overrides another rule (filter: blur(2px) -> filter: initial) is not checked, never clean
+    const btnBefore = el({
+      liveId: 'btn-1',
+      name: 'Button',
+      selector: '#btn',
+      structuralKey: 'k-btn',
+      parentKey: 'k-card-1',
+      sourceFile: 'src/Button.tsx',
+      ownerFiles: ['src/Button.tsx', 'src/App.tsx'],
+      componentStylesheets: ['src/Button.css'],
+      domOrder: 2,
+      rect: { left: 8, top: 8, width: 100, height: 32 },
+      untracedDeclared: {
+        filter: { value: 'blur(2px)', rule: { sheetFile: 'src/Button.css', ruleText: '.btn { filter: blur(2px); }' } }
+      }
+    });
+    const initialOverrideRes = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/Card.css'],
+      singleComponentStylesheets: ['src/Card.css', 'src/Button.css'],
+      singleComponentSheetImporters: { 'src/Card.css': 'src/Card.tsx', 'src/Button.css': 'src/Button.tsx' },
+      before: [card1, btnBefore],
+      after: [
+        { ...card1, styles: { color: 'rgb(185, 28, 28)' } },
+        {
+          ...btnBefore,
+          rect: { left: 8, top: 16, width: 100, height: 32 },
+          untracedDeclared: {
+            filter: { value: 'initial', rule: { sheetFile: 'src/Card.css', ruleText: '.card .btn { filter: initial; }' } }
+          }
+        }
+      ]
+    });
+    expect(initialOverrideRes.status).toBe('not-checked');
+    expect(initialOverrideRes.canShowCleanLine).toBe(false);
+    expect(initialOverrideRes.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+    expect(initialOverrideRes.movedAlong).toEqual([]);
+    expect(initialOverrideRes.unattributedNotChecked.map(u => u.selector)).toEqual(['#btn']);
   });
 });

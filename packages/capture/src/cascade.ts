@@ -1116,16 +1116,18 @@ export type AuthoredValueResult =
   | { status: 'none' }
   | { status: 'unreadable' };
 
-/**
- * Resolve the winning declared value of a property for an element with CSS Cascade Level 5
- * (@layer order, !important reversal, inline style, specificity, source order) and readability status.
- */
-export function resolveAuthoredValue(
+interface ResolvedAuthoredDetailed {
+  result: AuthoredValueResult;
+  candidateCount: number;
+  overridesAnother: boolean;
+}
+
+function resolveAuthoredValueDetailed(
   el: Element | null,
   prop: string,
   matches: readonly CascadeMatch[],
   options: { allReadable?: boolean } = {}
-): AuthoredValueResult {
+): ResolvedAuthoredDetailed {
   const candidates: CascadeCandidate[] = [];
   const inlineStyle = el ? (el as HTMLElement).style : undefined;
   if (inlineStyle) {
@@ -1163,20 +1165,48 @@ export function resolveAuthoredValue(
   }
 
   if (candidates.length === 0) {
-    return options.allReadable === false ? { status: 'unreadable' } : { status: 'none' };
+    return {
+      result: options.allReadable === false ? { status: 'unreadable' } : { status: 'none' },
+      candidateCount: 0,
+      overridesAnother: false
+    };
   }
 
   candidates.sort((a, b) => compareCascadeCandidates(b, a));
   const winner = candidates[0]!;
+  // A winning `initial` is kept only when it overrides a non-initial declaration from another rule or inline style.
+  const overridesAnother = candidates.some(
+    c =>
+      c !== winner
+      && (c.inline !== winner.inline || c.match?.style !== winner.match?.style)
+      && (c.ambiguous || c.unsupportedContainer || c.value.trim().toLowerCase() !== 'initial')
+  );
   if (winner.ambiguous || winner.unsupportedContainer) {
-    return { status: 'unreadable' };
+    return { result: { status: 'unreadable' }, candidateCount: candidates.length, overridesAnother };
   }
   return {
-    status: 'declared',
-    value: winner.value,
-    ...(winner.match ? { match: winner.match } : {}),
-    ...(winner.inline ? { inline: true } : {})
+    result: {
+      status: 'declared',
+      value: winner.value,
+      ...(winner.match ? { match: winner.match } : {}),
+      ...(winner.inline ? { inline: true } : {})
+    },
+    candidateCount: candidates.length,
+    overridesAnother
   };
+}
+
+/**
+ * Resolve the winning declared value of a property for an element with CSS Cascade Level 5
+ * (@layer order, !important reversal, inline style, specificity, source order) and readability status.
+ */
+export function resolveAuthoredValue(
+  el: Element | null,
+  prop: string,
+  matches: readonly CascadeMatch[],
+  options: { allReadable?: boolean } = {}
+): AuthoredValueResult {
+  return resolveAuthoredValueDetailed(el, prop, matches, options).result;
 }
 
 /** The winning declared value of a property for an element: inline style, then the cascade. */
@@ -1262,12 +1292,11 @@ export function collectUntracedProperties(
   for (const m of matches) addFromStyle(m.style);
 
   const out: Record<string, AuthoredValueResult> = {};
+  const resolveOpts = options.allReadable !== undefined ? { allReadable: options.allReadable } : undefined;
   for (const prop of [...candidates].sort()) {
-    const res = resolveAuthoredValue(el, prop, matches, {
-      ...(options.allReadable !== undefined ? { allReadable: options.allReadable } : {})
-    });
+    const { result: res, overridesAnother } = resolveAuthoredValueDetailed(el, prop, matches, resolveOpts);
     if (res.status === 'none') continue;
-    if (res.status === 'declared' && res.value.toLowerCase() === 'initial') continue;
+    if (res.status === 'declared' && res.value.toLowerCase() === 'initial' && !overridesAnother) continue;
     out[prop] = res;
   }
   return out;

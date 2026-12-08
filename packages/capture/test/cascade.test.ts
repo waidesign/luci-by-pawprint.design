@@ -524,4 +524,49 @@ describe('cascade reader (dom.ts / cascade.ts)', () => {
     expect(res.normal.pseudos['::before::cursor']).toBeUndefined();
     await page.close();
   });
+
+  it('A1: keeps winning initial when overriding another rule or inline style, while still dropping standalone shorthand initials', async () => {
+    const page = await openPage(`
+      <style data-vite-dev-id="/src/Button.css">
+        .btn { filter: blur(2px); }
+      </style>
+      <style data-vite-dev-id="/src/Card.css">
+        .card .btn { filter: initial; }
+        .bg-only, .bg-dup { background: red; }
+        .bg-two { background: blue; }
+      </style>
+      <div class="card">
+        <button id="btn-override" class="btn">Override</button>
+      </div>
+      <button id="btn-inline" class="btn" style="filter: initial">Inline</button>
+      <div id="bg-only" class="bg-only bg-dup">BG</div>
+      <div id="bg-two" class="bg-only bg-two">BG2</div>
+    `);
+
+    const res = await page.evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const L = (window as any).LuciCapture;
+      const state = { allReadable: true, order: 0 };
+      const matches = L.matchRules(document, state);
+      const skipElement = new Set([
+        'color', 'background-color', 'background-image'
+      ]);
+      const read = (id: string) => {
+        const el = document.getElementById(id)!;
+        return L.collectUntracedProperties(el, matches.get(el) ?? [], { skipProps: skipElement, allReadable: state.allReadable });
+      };
+      return {
+        ruleOverride: read('btn-override'),
+        inlineOverride: read('btn-inline'),
+        bgOnly: read('bg-only'),
+        bgTwo: read('bg-two')
+      };
+    });
+
+    expect(res.ruleOverride['filter']).toMatchObject({ status: 'declared', value: 'initial' });
+    expect(res.inlineOverride['filter']).toMatchObject({ status: 'declared', value: 'initial', inline: true });
+    expect(Object.keys(res.bgOnly)).toEqual([]);
+    expect(Object.keys(res.bgTwo)).toEqual([]);
+    await page.close();
+  });
 });

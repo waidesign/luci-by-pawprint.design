@@ -3658,5 +3658,62 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       }], { keepEarlierResult: true });
       expect(renameApp.summary()?.counts.notChecked ?? 0).toBe(0);
     });
+
+    it('flags a filter: initial override on a child Button as not checked (never clean) while background: red -> background-color: blue stays quiet', async () => {
+      const app = await openFixtureApp({
+        browser,
+        bundle,
+        cleanups,
+        files: {
+          'package.json': JSON.stringify({
+            name: 'initial-override-a1-app',
+            type: 'module',
+            dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+            devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+          }),
+          'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+          'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Initial Override A1</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+          'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.jsx';\ncreateRoot(document.getElementById('root')).render(<App />);\n",
+          'src/Button.css': '.btn { filter: blur(2px); padding: 6px 10px; }\n',
+          'src/Button.jsx': "import './Button.css';\nexport function Button({ id }) { return <button id={id} type=\"button\" className=\"btn\">Save</button>; }\n",
+          'src/Card.css': '.card { padding: 12px; background: red; }\n',
+          'src/Card.jsx': "import './Card.css';\nexport function Card({ id, children }) { return <section id={id} className=\"card\">{children}</section>; }\n",
+          'src/App.jsx': "import { Card } from './Card.jsx';\nimport { Button } from './Button.jsx';\nexport default function App() { return <main><Card id=\"card\"><Button id=\"btn\" /></Card></main>; }\n"
+        }
+      });
+
+      // 1. Chat edit changing Card.css background: red -> background-color: blue stays quiet (clean, 0 not checked)
+      await runAgentTurn(app, [{
+        file: 'src/Card.css',
+        apply: async () => {
+          app.save('src/Card.css', '.card { padding: 12px; background: red; }', '.card { padding: 12px; background-color: blue; }');
+          await expect.poll(() => styleOf(app.page, '#card', 'background-color')).toBe('rgb(0, 0, 255)');
+        }
+      }]);
+      const bgSummary = app.summary()!;
+      expect(bgSummary.counts.notChecked).toBe(0);
+      expect(bgSummary.counts.sideEffects).toBe(0);
+      expect(bgSummary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+
+      // 2. Chat edit changing Card and adding .card .btn { filter: initial } overrides Button.css filter: blur(2px) -> not checked
+      await runAgentTurn(app, [{
+        file: 'src/Card.css',
+        apply: async () => {
+          app.save(
+            'src/Card.css',
+            '.card { padding: 12px; background-color: blue; }',
+            '.card { padding: 24px; background-color: blue; }\n.card .btn { filter: initial; }'
+          );
+          await expect.poll(() => styleOf(app.page, '#btn', 'filter')).toBe('none');
+        }
+      }]);
+      const overrideSummary = app.summary()!;
+      expect(overrideSummary.status).toBe('not-checked');
+      expect(overrideSummary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+      expect(overrideSummary.counts.sideEffects).toBe(0);
+      expect(overrideSummary.counts.notChecked).toBeGreaterThanOrEqual(1);
+      expect(overrideSummary.findings.some(f => f.bucket === 'not-checked' && f.selector === '#btn')).toBe(true);
+      expect(overrideSummary.findings.some(f => f.bucket === 'moved-along' && f.selector === '#btn')).toBe(false);
+    });
   });
 });
