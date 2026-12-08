@@ -551,4 +551,34 @@ describe('every problem has a fix', () => {
     expect(doc.text()).toContain('[info] Edit tracking: not available for Cursor, Copilot and Gemini CLI (side effects not checked)');
     expect(doc.text()).not.toContain('off (side effects not checked)');
   });
+
+  it('reports edit tracking as installed when .claude/settings.json still has the old PreToolUse matcher', async () => {
+    const dir = await setUp();
+    write(dir, '.claude/settings.json', JSON.stringify({
+      hooks: {
+        PreToolUse: [
+          {
+            matcher: 'Edit|Write|NotebookEdit',
+            hooks: [{ type: 'command', command: 'node "${CLAUDE_PROJECT_DIR}/.luci/hooks/blink-hook.mjs" --agent claude --phase pre', timeout: 5 }]
+          }
+        ],
+        PostToolUse: [
+          {
+            matcher: 'Edit|Write|NotebookEdit',
+            hooks: [{ type: 'command', command: 'node "${CLAUDE_PROJECT_DIR}/.luci/hooks/blink-hook.mjs" --agent claude', timeout: 15 }]
+          }
+        ],
+        Stop: [
+          {
+            hooks: [{ type: 'command', command: 'node "${CLAUDE_PROJECT_DIR}/.luci/hooks/blink-hook.mjs" --agent claude --phase stop', timeout: 15 }]
+          }
+        ]
+      }
+    }, null, 2));
+
+    const doc = fakeContext(dir);
+    expect(await run(['doctor'], doc.ctx)).toBe(0);
+    expect(doc.text()).toContain('[ok]   Edit tracking: Claude Code (added by Luci)');
+    expect(doc.text()).not.toContain('off (side effects not checked)');
+  });
 });

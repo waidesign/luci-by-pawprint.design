@@ -472,6 +472,12 @@ describe('unified installAgentHooks / removeAgentHooks / inspectAgentHooks / dia
     expect(BLINK_PRE_TOOL_MATCHER).toBe('Edit|Write|NotebookEdit|Bash|PowerShell');
     expect(BLINK_POST_TOOL_MATCHER).toBe('Edit|Write|NotebookEdit');
 
+    // Before re-running installAgentHooks, diagnose still reports edit tracking as installed
+    const diagBefore = await diagnose(dir);
+    expect(diagBefore.checks).toEqual(expect.arrayContaining([
+      { area: 'project', status: 'ok', label: 'Edit tracking', detail: 'Claude Code (added by Luci)' }
+    ]));
+
     const res = installAgentHooks(dir, ['claude'], { kinds: ['blink'] });
     expect(res.results[0]?.action).toBe('updated');
     const cfg = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));

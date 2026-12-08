@@ -3013,4 +3013,100 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     expect(watcher.getState().classification?.status).toBe('no-change');
     watcher.stop();
   });
+
+  it('B8: Stop in the same turn after 125s clears mid-turn line and compares from turn start; reload while stalled shows reload-during-turn line', async () => {
+    const { doc, win, primaryEl, storage } = installDomHarness({ viteSupported: true });
+    let records: BlinkEditRecord[] = [];
+    let serverNow = 1_000;
+    const compareCalls: { baselineAt: number; until?: number }[] = [];
+    const bridge = {
+      getBlinkContext: async () => ({
+        supported: true,
+        framework: 'react',
+        buildSystem: 'vite',
+        editTracking: { active: true, agents: ['claude'], turnEnd: true },
+        serverBaselineAt: serverNow
+      }),
+      getBlinkRecords: async () => ({ serverNow, records }),
+      postBlinkContext: async (req: BlinkContextPostRequest) => {
+        if (req.mode !== 'quiet') {
+          compareCalls.push({ baselineAt: req.baselineAt, ...(req.until !== undefined ? { until: req.until } : {}) });
+        }
+        return {
+          editedFiles: req.mode === 'quiet' ? [] : ['src/PrimaryCard.tsx'],
+          externalEditedFiles: [],
+          sharedFileEdited: null,
+          singleComponentStylesheets: [],
+          noRecords: false,
+          guardError: false,
+          editTrackingActive: true,
+          ...(req.mode === 'quiet' ? { serverNow, records } : {})
+        };
+      },
+      postBlinkSummary: async () => ({ ok: true })
+    };
+    const start = () => startBlinkWatcher({
+      doc,
+      skipSettleWait: true,
+      hotReloadWaitMs: 0,
+      recordPollMs: 60_000,
+      now: () => serverNow,
+      projectDir: 'E:/app',
+      getFrameworkDetails: async (el) => ({
+        components: [el.id === 'primary-card' ? 'PrimaryCard' : 'SideCard'],
+        source: { file: el.id === 'primary-card' ? 'E:/app/src/PrimaryCard.tsx' : 'E:/app/src/SideCard.tsx', line: 5 },
+        componentFiles: [el.id === 'primary-card' ? 'E:/app/src/PrimaryCard.tsx' : 'E:/app/src/SideCard.tsx']
+      }),
+      getAnnotations: () => ({ annotatedSelectors: ['#primary-card'], annotatedName: 'Primary Card' }),
+      bridge,
+      onUpdate: () => {}
+    });
+
+    // 1. Edit, then command, then 125s -> mid-turn line -> Stop in the same turn compares from turn start
+    const w1 = start();
+    await w1.run();
+    records = [
+      { phase: 'pre', file: 'src/PrimaryCard.tsx', serverAt: 10_000, toolUseId: 'p1', session: 's' },
+      { phase: 'post', file: 'src/PrimaryCard.tsx', serverAt: 10_100, toolUseId: 'p1', session: 's' },
+      { phase: 'pre', serverAt: 11_000, agent: 'claude', tool: 'PowerShell', session: 's' }
+    ];
+    primaryEl.setComputed('background-color', 'rgb(219, 234, 254)');
+    serverNow = 136_000;
+    const stalled = await w1.run();
+    expect(stalled.classification?.summaryLine).toBe(BLINK_TEXT.midTurnStopped);
+    expect(compareCalls).toHaveLength(0);
+
+    records = [...records, { phase: 'stop', serverAt: 137_000, session: 's' }];
+    serverNow = 137_100;
+    const afterSameTurnStop = await w1.run();
+    expect(compareCalls).toEqual([{ baselineAt: 1_000, until: 137_000 }]);
+    expect(afterSameTurnStop.classification?.status).toBe('clean');
+    expect(afterSameTurnStop.classification?.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+    w1.stop();
+
+    // 2. Reload while mid-turn line shows emits pageReloadedDuringTurn
+    storage.clear();
+    primaryEl.setComputed('background-color', 'rgb(255, 255, 255)');
+    serverNow = 200_000;
+    records = [];
+    const w2 = start();
+    await w2.run();
+    records = [
+      { phase: 'pre', file: 'src/PrimaryCard.tsx', serverAt: 210_000, toolUseId: 'p2', session: 's' },
+      { phase: 'post', file: 'src/PrimaryCard.tsx', serverAt: 210_100, toolUseId: 'p2', session: 's' },
+      { phase: 'pre', serverAt: 211_000, agent: 'claude', tool: 'PowerShell', session: 's' }
+    ];
+    primaryEl.setComputed('background-color', 'rgb(219, 234, 254)');
+    serverNow = 336_000;
+    const stalled2 = await w2.run();
+    expect(stalled2.classification?.summaryLine).toBe(BLINK_TEXT.midTurnStopped);
+    w2.stop();
+
+    (win as Record<string, unknown>).performance = { getEntriesByType: () => [{ type: 'reload' }] };
+    const w2AfterReload = start();
+    const afterReload = await w2AfterReload.run();
+    expect(afterReload.classification?.status).toBe('not-checked');
+    expect(afterReload.classification?.summaryLine).toBe(BLINK_TEXT.pageReloadedDuringTurn);
+    w2AfterReload.stop();
+  });
 });

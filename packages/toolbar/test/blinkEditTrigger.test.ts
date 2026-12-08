@@ -768,4 +768,55 @@ describe('Blink compares at the end of the agent turn (real Vite and React)', { 
     expect(app.summary()!.counts.sideEffects).toBe(0);
     expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.cleanSummary);
   });
+
+  it('B7/B8 batch 4 checks: two commands before Stop still reads changed by a command; same-turn Stop after 125s compares from turn start; reload while mid-turn line shows keeps Keep changes visible', async () => {
+    // 1. Two commands (first edits Card.css, second runs after, then Stop) still reads "changed by a command"
+    const cmdApp = await openApp();
+    cmdApp.shellBefore('PowerShell');
+    cmdApp.save('src/Card.css', 'background: rgb(255, 255, 255)', 'background: rgb(240, 249, 255)');
+    await expect.poll(() => style(cmdApp.page, '#card', 'background-color')).toBe('rgb(240, 249, 255)');
+    cmdApp.shellBefore('Bash');
+    cmdApp.stop();
+    await expect.poll(() => cmdApp.compares.length, { timeout: 15_000 }).toBe(1);
+    await expect.poll(() => cmdApp.summary()?.status ?? null, { timeout: 10_000 }).toBe('not-checked');
+    expect(cmdApp.summary()!.findings[0]?.reason).toBe(
+      "1 change not checked. src/Card.css was changed by a command, so Luci couldn't check it."
+    );
+
+    // 2. Edit, then command, then 125s, then Stop in the same turn -> mid-turn line clears and compares from turn start
+    let offsetMs = 0;
+    const sameTurnApp = await openApp('', { now: () => Date.now() + offsetMs });
+    sameTurnApp.before('src/Card.css');
+    sameTurnApp.save('src/Card.css', 'padding: 12px', 'padding: 28px');
+    await expect.poll(() => style(sameTurnApp.page, '#card', 'padding-top')).toBe('28px');
+    sameTurnApp.after('src/Card.css');
+    sameTurnApp.shellBefore('PowerShell');
+    offsetMs = 125_000;
+    await expect.poll(() => openChangesSummary(sameTurnApp.page), { timeout: 15_000 }).toBe(BLINK_TEXT.midTurnStopped);
+
+    sameTurnApp.stop();
+    await expect.poll(() => sameTurnApp.compares.length, { timeout: 15_000 }).toBe(1);
+    expect(sameTurnApp.compares[0]!.editedFiles).toEqual(['src/Card.css']);
+    await expect.poll(() => sameTurnApp.summary()?.counts.askedFor ?? 0, { timeout: 10_000 }).toBeGreaterThan(0);
+    expect(sameTurnApp.summary()!.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+    await expect.poll(() => openChangesSummary(sameTurnApp.page), { timeout: 10_000 }).toBe(BLINK_TEXT.cleanSummary);
+
+    // 3. Reload while mid-turn line shows -> "Changes not checked: the page reloaded during your agent's turn." with Keep changes visible
+    let reloadOffsetMs = 0;
+    const reloadApp = await openApp('', { now: () => Date.now() + reloadOffsetMs });
+    reloadApp.before('src/Card.css');
+    reloadApp.save('src/Card.css', 'padding: 12px', 'padding: 28px');
+    await expect.poll(() => style(reloadApp.page, '#card', 'padding-top')).toBe('28px');
+    reloadApp.after('src/Card.css');
+    reloadApp.shellBefore('PowerShell');
+    reloadOffsetMs = 125_000;
+    await expect.poll(() => openChangesSummary(reloadApp.page), { timeout: 15_000 }).toBe(BLINK_TEXT.midTurnStopped);
+
+    await reloadApp.page.reload();
+    await reloadApp.page.locator('#card').waitFor({ timeout: 30_000 });
+    await expect.poll(() => openChangesSummary(reloadApp.page), { timeout: 15_000 }).toBe(BLINK_TEXT.pageReloadedDuringTurn);
+    const keepBtn = reloadApp.page.locator('[data-action="keep-changes"]');
+    expect(await keepBtn.count()).toBe(1);
+    expect(await keepBtn.isVisible()).toBe(true);
+  });
 });

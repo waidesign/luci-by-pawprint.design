@@ -187,5 +187,11 @@ describe('findOpenTurnBaselineAt', () => {
         gateStop: false
       })
     ).toBeNull();
+
+    // Batch 4 check: stalled open turns and shell-only closed turns
+    const at = (records: BlinkEditRecord[]) => findOpenTurnBaselineAt({ records, serverNow: 500_000, turnEnd: true, gateStop: false });
+    expect(at([pre(20_000), post(20_100), shellPre(30_000)])).toBe(20_000);
+    expect(at([post(10_000), stop(11_000), pre(20_000, 'b'), post(20_100, 'b')])).toBe(11_000 + BLINK_GUARD_MARGIN_MS + 1);
+    expect(at([post(10_000), stop(11_000), shellPre(20_000), stop(21_000)])).toBeNull();
   });
 });
