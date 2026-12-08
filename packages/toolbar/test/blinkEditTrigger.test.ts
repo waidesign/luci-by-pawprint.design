@@ -17,7 +17,7 @@ import react from '@vitejs/plugin-react';
 import { createServer, type ViteDevServer } from 'vite';
 import { BLINK_SHIM_REL, initProject, installAgentHooks } from '@luci-dev/brain';
 import { SkillRegistry } from '@luci-dev/skills';
-import { type BlinkSummary } from '@luci-dev/format/capture';
+import { BLINK_TEXT, type BlinkSummary } from '@luci-dev/format/capture';
 import { startBridge, type Bridge } from '../../cli/src/serve/bridge.js';
 import { launch } from '../../capture/test/browser.js';
 import { waitForLuciServer } from './helpers.js';
@@ -387,5 +387,77 @@ describe('Blink compares at the end of the agent turn (real Vite and React)', { 
     // Nothing was posted again: the result in blink.json is the one from the turn
     expect(app.summary()).toEqual(kept);
     expect(app.compares).toHaveLength(1);
+  });
+
+  it('does not show the saved result again after a window size change before reload (hand test 8.3)', async () => {
+    const app = await openApp();
+    const logs: string[] = [];
+    app.page.on('console', msg => { if (msg.text().startsWith('Luci Blink:')) logs.push(msg.text()); });
+
+    app.before('src/Card.css');
+    app.save('src/Card.css', 'padding: 12px', 'padding: 36px');
+    await expect.poll(() => style(app.page, '#card', 'padding-top')).toBe('36px');
+    app.after('src/Card.css');
+    app.stop();
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+    await expect.poll(() => app.summaries.length, { timeout: 10_000 }).toBe(1);
+
+    const savedResult = () => app.page.evaluate(() => sessionStorage.getItem('luci.blink.rollingBaseline.lastResult'));
+    await expect.poll(async () => {
+      const raw = await savedResult();
+      return raw ? (JSON.parse(raw) as { viewport?: { width: number; height: number } }).viewport ?? null : null;
+    }, { timeout: 10_000 }).toEqual({ width: 1280, height: 900 });
+
+    // Resize to 640x900 and wait for resize settle before reloading (reset-quiet saves 640x900 baseline)
+    await app.page.setViewportSize({ width: 640, height: 900 });
+    await expect.poll(() => app.page.evaluate(() => {
+      const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+      return raw ? (JSON.parse(raw) as { viewport?: { width: number; height: number } }).viewport?.width ?? null : null;
+    }), { timeout: 10_000 }).toBe(640);
+
+    logs.length = 0;
+    await app.page.reload();
+    await app.page.locator('#card').waitFor({ timeout: 30_000 });
+    await app.settled();
+
+    await expect.poll(() => logs.some(line =>
+      line === 'Luci Blink: panel reset on /: the window size changed after the reload, so the saved result is not shown again'
+    ), { timeout: 15_000 }).toBe(true);
+    expect(logs.filter(line => line.includes('panel reset') || line.includes('showing the result saved before the reload again'))).toHaveLength(1);
+    expect(logs.some(line => line.includes('showing the result saved before the reload again'))).toBe(false);
+    expect(await savedResult()).toBeNull();
+
+    // Open Changes tab and confirm it shows "No visible change on this page."
+    await app.page.locator('[data-part="on-spec-pill"]').evaluate(el => (el as HTMLElement).click());
+    await app.page.locator('[data-tab="changes"]').click();
+    await expect.poll(() => app.page.locator('[data-part="changes-summary"]').innerText()).toBe(BLINK_TEXT.noVisibleChange);
+  });
+
+  it('does not show the saved result again on immediate reload right after resize before debounce settles', async () => {
+    const app = await openApp();
+    const logs: string[] = [];
+    app.page.on('console', msg => { if (msg.text().startsWith('Luci Blink:')) logs.push(msg.text()); });
+
+    app.before('src/Card.css');
+    app.save('src/Card.css', 'padding: 12px', 'padding: 36px');
+    await expect.poll(() => style(app.page, '#card', 'padding-top')).toBe('36px');
+    app.after('src/Card.css');
+    app.stop();
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+    await expect.poll(() => app.summaries.length, { timeout: 10_000 }).toBe(1);
+    await expect.poll(() => app.page.evaluate(() => sessionStorage.getItem('luci.blink.rollingBaseline.lastResult')), { timeout: 10_000 }).not.toBeNull();
+
+    logs.length = 0;
+    await app.page.setViewportSize({ width: 640, height: 900 });
+    await app.page.reload();
+    await app.page.locator('#card').waitFor({ timeout: 30_000 });
+    await app.settled();
+
+    await expect.poll(() => logs.some(line =>
+      line === 'Luci Blink: panel reset on /: the window size changed after the reload, so the saved result is not shown again'
+    ), { timeout: 15_000 }).toBe(true);
+    expect(logs.filter(line => line.includes('panel reset') || line.includes('showing the result saved before the reload again'))).toHaveLength(1);
+    expect(logs.some(line => line.includes('showing the result saved before the reload again'))).toBe(false);
+    expect(await app.page.evaluate(() => sessionStorage.getItem('luci.blink.rollingBaseline.lastResult'))).toBeNull();
   });
 });

@@ -1493,6 +1493,37 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
       second.stop();
     });
 
+    it('drops the saved result and logs when the window size changed and settled before reload (hand test 8.3)', async () => {
+      const t = setup();
+      t.win.innerWidth = 1280;
+      t.win.innerHeight = 900;
+      const first = t.start();
+      await t.showAResult(first);
+      expect(JSON.parse(t.storage.getItem(RESULT_KEY)!).viewport).toEqual({ width: 1280, height: 900 });
+
+      // Window snaps to 640x900 and settles before reload (reset-quiet updates baseline viewport without clearing lastResult)
+      t.win.innerWidth = 640;
+      await first.run();
+      first.stop();
+
+      // Reload at 640x900: baseline viewport already matches 640x900, but saved result viewport is 1280x900
+      t.logs.length = 0;
+      const second = t.start();
+      const afterReload = await second.run();
+      expect(afterReload.classification).toBeNull();
+      expect(t.storage.getItem(RESULT_KEY)).toBeNull();
+      const resetLogs = t.logs.filter(line =>
+        line === 'Luci Blink: panel reset on /: the window size changed after the reload, so the saved result is not shown again'
+      );
+      expect(resetLogs).toHaveLength(1);
+      expect(t.logs.some(line => line.includes('showing the result saved before the reload again'))).toBe(false);
+
+      const nextQuiet = await second.run();
+      expect(nextQuiet.classification).toBeNull();
+      expect(t.logs.filter(line => line.includes('panel reset'))).toHaveLength(1);
+      second.stop();
+    });
+
     it("doesn't show it for another page, and says why", async () => {
       const t = setup();
       const first = t.start();

@@ -216,6 +216,7 @@ interface SavedBlinkResult {
   v: 1;
   route: string;
   pageUrl: string;
+  viewport?: { width: number; height: number };
   classification: BlinkClassificationResult;
   summary: BlinkSummary;
   peekStylesByKey: Record<string, Record<string, StyleChange>>;
@@ -2115,10 +2116,15 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       clearSavedResult();
       return;
     }
+    const viewport = currentBaseline?.viewport ?? {
+      width: win.innerWidth || 1280,
+      height: win.innerHeight || 800
+    };
     const build = (withPeeks: boolean): string => JSON.stringify({
       v: 1,
       route: currentRoute,
       pageUrl: getPageUrl(),
+      viewport,
       classification,
       summary,
       peekStylesByKey: withPeeks ? shown.peekStylesByKey : {}
@@ -2156,10 +2162,15 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         || !parsed.classification || typeof parsed.classification.status !== 'string'
         || !parsed.summary
       ) return null;
+      const vp = parsed.viewport;
+      const viewport = vp && typeof vp.width === 'number' && typeof vp.height === 'number'
+        ? { width: vp.width, height: vp.height }
+        : undefined;
       return {
         v: 1,
         route: parsed.route,
         pageUrl: parsed.pageUrl,
+        ...(viewport ? { viewport } : {}),
         classification: parsed.classification,
         summary: parsed.summary,
         peekStylesByKey: parsed.peekStylesByKey ?? {}
@@ -3632,6 +3643,22 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         };
         emitState(next);
         return next;
+      }
+
+      if (
+        restoredPending
+        && restoredSaved?.viewport
+        && (
+          Math.abs(vw - restoredSaved.viewport.width) >= BLINK_VIEWPORT_RESET_PX
+          || Math.abs(vh - restoredSaved.viewport.height) >= BLINK_VIEWPORT_RESET_PX
+        )
+      ) {
+        restoredSaved = null;
+        clearSavedResult();
+        if (turn.status === 'none') {
+          restoredPending = false;
+          logReset('the window size changed after the reload, so the saved result is not shown again');
+        }
       }
 
       if (opts.force) return await compareAgainstBaseline(turn, isStaleRun);
