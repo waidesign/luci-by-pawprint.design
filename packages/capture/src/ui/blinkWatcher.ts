@@ -94,6 +94,7 @@ export const BLINK_TAB_STALE_MS = 5 * 60 * 1000;
 export { BLINK_DECLARED_PROPS, BLINK_EXCLUDED_PROPS, BLINK_TRACED_PROPS, BLINK_VISUAL_PROPS };
 const UNTRACED_ELEMENT_SKIP_PROPS: ReadonlySet<string> = new Set([...BLINK_TRACED_PROPS, ...BLINK_EXCLUDED_PROPS]);
 const UNTRACED_PSEUDO_SKIP_PROPS: ReadonlySet<string> = new Set(BLINK_EXCLUDED_PROPS);
+const MARKER_HOST_TAGS: ReadonlySet<string> = new Set(['LI', 'SUMMARY']);
 
 const PEEK_EXTRA_PROPS = [
   'padding-top',
@@ -2725,7 +2726,12 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         }
         const elPseudos = cascadeState.pseudoMatches?.get(el);
         if (elPseudos) {
+          const elTag = el.tagName.toUpperCase();
+          const elDisplay = (styles.display ?? '').toLowerCase();
           for (const [pseudoName, pMatches] of elPseudos) {
+            if (pseudoName === '::marker' && !MARKER_HOST_TAGS.has(elTag) && !elDisplay.includes('list-item')) {
+              continue;
+            }
             const rawPseudo = collectUntracedProperties(null, pMatches, {
               skipProps: UNTRACED_PSEUDO_SKIP_PROPS,
               allReadable: cascadeState.allReadable,

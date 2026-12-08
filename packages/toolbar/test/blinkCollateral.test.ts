@@ -3808,5 +3808,99 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(summary.findings.filter(f => f.bucket === 'not-checked' && f.selector === '#c2')).toHaveLength(1);
       expect(summary.findings.filter(f => f.bucket === 'moved-along' && f.selector === '#c2')).toHaveLength(0);
     });
+
+    it('flags a ::-webkit-scrollbar-thumb change on an un-annotated card as not checked', async () => {
+      const app = await openFixtureApp({
+        browser,
+        bundle,
+        cleanups,
+        files: {
+          'package.json': JSON.stringify({
+            name: 'scrollbar-a1-app',
+            type: 'module',
+            dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+            devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+          }),
+          'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+          'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Scrollbar A1</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+          'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.jsx';\ncreateRoot(document.getElementById('root')).render(<App />);\n",
+          'src/Card.css': '.card-scroll { height: 60px; overflow: auto; padding: 12px; }\n.card-scroll::-webkit-scrollbar { width: 10px; }\n.card-scroll::-webkit-scrollbar-thumb { background-color: rgb(148, 163, 184); }\n',
+          'src/Card.jsx': "import './Card.css';\nexport function Card({ id, children }) { return <div id={id} className=\"card-scroll\"><div style={{ height: '240px', pointerEvents: 'none' }}>{children}</div></div>; }\n",
+          'src/App.jsx': "import { Card } from './Card.jsx';\nexport default function App() { return <main><Card id=\"c1\">One</Card><Card id=\"c2\">Two</Card></main>; }\n"
+        }
+      });
+      await app.annotate('#c1', 'Tweak scrollbar');
+
+      await runAgentTurn(app, [{
+        file: 'src/Card.css',
+        apply: async () => {
+          app.save(
+            'src/Card.css',
+            '.card-scroll::-webkit-scrollbar-thumb { background-color: rgb(148, 163, 184); }',
+            '.card-scroll::-webkit-scrollbar-thumb { background-color: rgb(185, 28, 28); }'
+          );
+          await expect.poll(() => app.page.evaluate(() => {
+            for (const s of Array.from(document.styleSheets)) {
+              try {
+                for (const r of Array.from(s.cssRules)) {
+                  if (r.cssText.includes('scrollbar-thumb') && r.cssText.includes('185')) return true;
+                }
+              } catch { /* ignore */ }
+            }
+            return false;
+          })).toBe(true);
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.status).toBe('not-checked');
+      expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(1);
+      expect(summary.findings.some(f => f.bucket === 'not-checked' && f.selector === '#c2')).toBe(true);
+    });
+
+    it('flags a ::marker color change on a div with display: list-item as not checked (and ignores block divs)', async () => {
+      const app = await openFixtureApp({
+        browser,
+        bundle,
+        cleanups,
+        files: {
+          'package.json': JSON.stringify({
+            name: 'marker-a1-app',
+            type: 'module',
+            dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+            devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+          }),
+          'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+          'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Marker A1</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+          'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.jsx';\ncreateRoot(document.getElementById('root')).render(<App />);\n",
+          'src/Card.css': '.item-box { display: list-item; list-style: decimal inside; padding: 8px; }\n.plain-box { padding: 8px; }\n::marker { color: rgb(71, 85, 105); }\n',
+          'src/Card.jsx': "import './Card.css';\nexport function Card({ id, cls, children }) { return <div id={id} className={cls}>{children}</div>; }\n",
+          'src/App.jsx': "import { Card } from './Card.jsx';\nexport default function App() { return <main><Card id=\"c1\" cls=\"item-box\">One</Card><Card id=\"c2\" cls=\"item-box\">Two</Card><Card id=\"plain\" cls=\"plain-box\">Plain</Card></main>; }\n"
+        }
+      });
+      await app.annotate('#c1', 'Style marker');
+
+      await runAgentTurn(app, [{
+        file: 'src/Card.css',
+        apply: async () => {
+          app.save(
+            'src/Card.css',
+            '::marker { color: rgb(71, 85, 105); }',
+            '::marker { color: rgb(185, 28, 28); }'
+          );
+          await expect.poll(() => app.page.evaluate(() => getComputedStyle(document.getElementById('c2')!, '::marker').color)).toBe('rgb(185, 28, 28)');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.status).toBe('not-checked');
+      expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(1);
+      expect(summary.findings.some(f => f.bucket === 'not-checked' && f.selector === '#c2')).toBe(true);
+      expect(summary.findings.some(f => f.selector === '#plain')).toBe(false);
+    });
   });
 });

@@ -23,18 +23,46 @@ const STATEFUL = /::|:(hover|focus|focus-visible|focus-within|active|visited|tar
 const STATE_PSEUDO_CLASS = /:(hover|focus|focus-visible|focus-within|active|visited|target|checked)\b/;
 const PSEUDO_ELEMENT_TAIL = /^(.*?)(::[a-z-]+)$/i;
 const FORM_FIELD_PSEUDO_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
-const LIST_ITEM_PSEUDO_TAGS = new Set(['LI', 'SUMMARY']);
+const FORM_FIELD_PSEUDO_EXACT = new Set([
+  '::placeholder',
+  '::file-selector-button',
+  '::-webkit-input-placeholder',
+  '::-webkit-inner-spin-button',
+  '::-webkit-outer-spin-button',
+  '::-webkit-calendar-picker-indicator',
+  '::-webkit-file-upload-button',
+  '::-webkit-date-and-time-value',
+  '::-webkit-datetime-edit',
+  '::-webkit-color-swatch'
+]);
+const FORM_FIELD_PSEUDO_PREFIXES = [
+  '::-webkit-search-',
+  '::-webkit-datetime-edit-',
+  '::-webkit-slider-',
+  '::-webkit-color-swatch-'
+];
+
+function isFormFieldPseudo(pseudoName: string): boolean {
+  if (FORM_FIELD_PSEUDO_EXACT.has(pseudoName)) return true;
+  return FORM_FIELD_PSEUDO_PREFIXES.some(prefix => pseudoName.startsWith(prefix));
+}
 
 function canHostPseudoElement(el: Element, pseudoName: string): boolean {
   const tag = el.tagName.toUpperCase();
-  if (pseudoName === '::placeholder' || pseudoName === '::file-selector-button' || pseudoName.startsWith('::-webkit-')) {
+  if (isFormFieldPseudo(pseudoName)) {
     return FORM_FIELD_PSEUDO_TAGS.has(tag);
   }
   if (pseudoName === '::backdrop') {
     return tag === 'DIALOG';
   }
-  if (pseudoName === '::marker') {
-    return LIST_ITEM_PSEUDO_TAGS.has(tag);
+  if (pseudoName === '::-webkit-details-marker') {
+    return tag === 'SUMMARY';
+  }
+  if (pseudoName.startsWith('::-webkit-progress-')) {
+    return tag === 'PROGRESS';
+  }
+  if (pseudoName.startsWith('::-webkit-meter-')) {
+    return tag === 'METER';
   }
   return true;
 }

@@ -570,7 +570,7 @@ describe('cascade reader (dom.ts / cascade.ts)', () => {
     await page.close();
   });
 
-  it('A1: filters pseudo-elements to hosts where they can show (winning content for ::before/::after, form fields, dialog, list items)', async () => {
+  it('A1: filters pseudo-elements to hosts where they can show (winning content for ::before/::after, form fields, scrollbar, details-marker, progress, meter, dialog)', async () => {
     const page = await openPage(`
       <style data-vite-dev-id="/src/index.css">
         *, ::before, ::after, ::backdrop, ::file-selector-button {
@@ -579,9 +579,21 @@ describe('cascade reader (dom.ts / cascade.ts)', () => {
         }
         ::placeholder { opacity: 0.7; }
         ::file-selector-button { margin-inline-end: 4px; }
+        ::-webkit-input-placeholder { opacity: 0.6; }
+        ::-webkit-inner-spin-button { appearance: none; }
         ::-webkit-search-decoration { appearance: none; }
+        ::-webkit-date-and-time-value { min-height: 1.5em; }
+        ::-webkit-datetime-edit-text { color: rgb(17, 24, 39); }
+        ::-webkit-calendar-picker-indicator { opacity: 0.5; }
+        ::-webkit-slider-thumb { width: 14px; }
+        ::-webkit-file-upload-button { opacity: 0.8; }
+        ::-webkit-color-swatch { opacity: 0.9; }
+        ::-webkit-scrollbar-thumb { background-color: rgb(100, 116, 139); }
+        ::-webkit-details-marker { color: rgb(220, 38, 38); }
+        ::-webkit-progress-value { background-color: rgb(37, 99, 235); }
+        ::-webkit-meter-optimum-value { background-color: rgb(22, 163, 74); }
         ::backdrop { background-color: rgba(0, 0, 0, 0.5); }
-        ::marker { color: rgb(185, 28, 28); }
+        li::marker, summary::marker, .list-div::marker { color: rgb(185, 28, 28); }
         .with-before::before { content: "*"; color: rgb(37, 99, 235); }
         .with-empty-after::after { content: ""; display: block; width: 4px; }
         .none-before::before { content: none; color: rgb(37, 99, 235); }
@@ -599,7 +611,11 @@ describe('cascade reader (dom.ts / cascade.ts)', () => {
       <textarea id="field-textarea"></textarea>
       <select id="field-select"><option>A</option></select>
       <dialog id="dlg">Modal</dialog>
+      <details><summary id="summary-el">Sum</summary>Body</details>
+      <progress id="prog" value="0.5" max="1"></progress>
+      <meter id="mtr" value="0.5" min="0" max="1"></meter>
       <ul><li id="list-item">Item</li></ul>
+      <div id="list-div" class="list-div" style="display: list-item">Div Item</div>
     `);
 
     const res = await page.evaluate(() => {
@@ -642,16 +658,20 @@ describe('cascade reader (dom.ts / cascade.ts)', () => {
         fieldTextarea: Object.keys(pseudosOf('field-textarea')),
         fieldSelect: Object.keys(pseudosOf('field-select')),
         dlg: Object.keys(pseudosOf('dlg')),
-        listItem: Object.keys(pseudosOf('list-item'))
+        summaryEl: Object.keys(pseudosOf('summary-el')),
+        prog: Object.keys(pseudosOf('prog')),
+        mtr: Object.keys(pseudosOf('mtr')),
+        listItem: Object.keys(pseudosOf('list-item')),
+        listDiv: Object.keys(pseudosOf('list-div'))
       };
     });
 
-    // Global reset rules produce zero pseudo keys on plain elements or disabled ::before/::after
-    expect(res.plainDiv).toEqual([]);
-    expect(res.plainBtn).toEqual([]);
-    expect(res.noneDiv).toEqual([]);
-    expect(res.normalDiv).toEqual([]);
-    expect(res.overriddenDiv).toEqual([]);
+    // Global ::-webkit-scrollbar* attaches to any element, while disabled ::before/::after & form/dialog/etc. stay filtered
+    expect(res.plainDiv).toEqual(['::-webkit-scrollbar-thumb::background-color']);
+    expect(res.plainBtn).toEqual(['::-webkit-scrollbar-thumb::background-color']);
+    expect(res.noneDiv).toEqual(['::-webkit-scrollbar-thumb::background-color']);
+    expect(res.normalDiv).toEqual(['::-webkit-scrollbar-thumb::background-color']);
+    expect(res.overriddenDiv).toEqual(['::-webkit-scrollbar-thumb::background-color']);
 
     // Active ::before and ::after (including content: "") are collected
     expect(res.beforeDiv['::before::content']).toMatchObject({ status: 'declared', value: '"*"' });
@@ -659,21 +679,45 @@ describe('cascade reader (dom.ts / cascade.ts)', () => {
     expect(res.afterDiv['::after::content']).toMatchObject({ status: 'declared', value: '""' });
     expect(res.afterDiv['::after::width']).toMatchObject({ status: 'declared', value: '4px' });
 
-    // Form fields receive ::-webkit-*, ::placeholder, ::file-selector-button (not ::backdrop or ::marker)
+    // Form fields receive form-field pseudo-elements + scrollbar (not ::backdrop, ::-webkit-details-marker, progress, meter)
     for (const keys of [res.fieldInput, res.fieldTextarea, res.fieldSelect]) {
       expect(keys).toContain('::placeholder::opacity');
       expect(keys).toContain('::file-selector-button::margin-inline-end');
+      expect(keys).toContain('::-webkit-input-placeholder::opacity');
+      expect(keys).toContain('::-webkit-inner-spin-button::appearance');
       expect(keys).toContain('::-webkit-search-decoration::appearance');
-      expect(keys.some(k => k.startsWith('::backdrop::') || k.startsWith('::marker::'))).toBe(false);
+      expect(keys).toContain('::-webkit-date-and-time-value::min-height');
+      expect(keys).toContain('::-webkit-datetime-edit-text::color');
+      expect(keys).toContain('::-webkit-calendar-picker-indicator::opacity');
+      expect(keys).toContain('::-webkit-slider-thumb::width');
+      expect(keys).toContain('::-webkit-file-upload-button::opacity');
+      expect(keys).toContain('::-webkit-color-swatch::opacity');
+      expect(keys).toContain('::-webkit-scrollbar-thumb::background-color');
+      expect(keys.some(k =>
+        k.startsWith('::backdrop::')
+        || k.startsWith('::-webkit-details-marker::')
+        || k.startsWith('::-webkit-progress-')
+        || k.startsWith('::-webkit-meter-')
+      )).toBe(false);
     }
 
-    // Dialog receives ::backdrop only
+    // Dialog receives ::backdrop + scrollbar (not form fields)
     expect(res.dlg).toContain('::backdrop::background-color');
-    expect(res.dlg.some(k => k.startsWith('::placeholder::') || k.startsWith('::-webkit-') || k.startsWith('::marker::'))).toBe(false);
+    expect(res.dlg.some(k => k.startsWith('::placeholder::') || k.startsWith('::-webkit-search-') || k.startsWith('::-webkit-details-marker::'))).toBe(false);
 
-    // List item receives ::marker only
+    // Summary receives ::-webkit-details-marker and ::marker
+    expect(res.summaryEl).toContain('::-webkit-details-marker::color');
+    expect(res.summaryEl).toContain('::marker::color');
+
+    // Progress and meter receive their respective pseudo-elements only
+    expect(res.prog).toContain('::-webkit-progress-value::background-color');
+    expect(res.prog.some(k => k.startsWith('::-webkit-meter-'))).toBe(false);
+    expect(res.mtr).toContain('::-webkit-meter-optimum-value::background-color');
+    expect(res.mtr.some(k => k.startsWith('::-webkit-progress-'))).toBe(false);
+
+    // List item and div.list-div both pass ::marker through cascade.ts (blinkWatcher.ts filters by display)
     expect(res.listItem).toContain('::marker::color');
-    expect(res.listItem.some(k => k.startsWith('::placeholder::') || k.startsWith('::-webkit-') || k.startsWith('::backdrop::'))).toBe(false);
+    expect(res.listDiv).toContain('::marker::color');
     await page.close();
   });
 });
