@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BLINK_GUARD_MARGIN_MS, BLINK_TEXT, type BlinkContextGetResponse, type BlinkContextPostRequest, type BlinkContextPostResponse, type BlinkEditRecord, type BlinkElementState, type BlinkSummary } from '@luci-dev/format/capture';
+import { BLINK_GUARD_MARGIN_MS, BLINK_TEXT, type BlinkClassificationResult, type BlinkContextGetResponse, type BlinkContextPostRequest, type BlinkContextPostResponse, type BlinkEditRecord, type BlinkElementState, type BlinkSummary } from '@luci-dev/format/capture';
 import {
   BLINK_ELEMENT_CAP,
   BLINK_LAST_RESULT_KEY_SUFFIX,
@@ -3108,5 +3108,91 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     expect(afterReload.classification?.status).toBe('not-checked');
     expect(afterReload.classification?.summaryLine).toBe(BLINK_TEXT.pageReloadedDuringTurn);
     w2AfterReload.stop();
+  });
+
+  it('B6: includes sharedPageChanges in blink.json summary with shared-file reason and builds peek styles for each row', () => {
+    const { primaryEl, cardEl } = installDomHarness({ viteSupported: true });
+    const beforePrimary = {
+      structuralKey: 'k-primary',
+      parentKey: 'root',
+      name: 'PrimaryButton',
+      selector: '#primary-btn',
+      sourceFile: 'src/PrimaryButton.tsx',
+      ownerFiles: ['src/PrimaryButton.tsx'],
+      rect: { left: 0, top: 0, width: 100, height: 32 },
+      domOrder: 1,
+      declared: {},
+      styles: { 'background-color': 'rgb(36, 87, 122)' },
+      classes: [],
+      attributes: {},
+      ownText: primaryEl.textContent ?? 'Save'
+    };
+    const beforeCard = {
+      structuralKey: 'k-card',
+      parentKey: 'root',
+      name: 'Card',
+      selector: '#side-card',
+      sourceFile: 'src/SideCard.tsx',
+      ownerFiles: ['src/SideCard.tsx'],
+      rect: { left: 0, top: 40, width: 200, height: 80 },
+      domOrder: 2,
+      declared: {},
+      styles: { color: 'rgb(17, 24, 39)' },
+      classes: [],
+      attributes: {},
+      ownText: cardEl.textContent ?? 'Card'
+    };
+    const result: BlinkClassificationResult = {
+      status: 'not-checked',
+      summaryLine: BLINK_TEXT.sharedFileEdited('src/tokens.css'),
+      changesNotChecked: true,
+      partlyChecked: false,
+      canShowCleanLine: false,
+      sideEffects: [],
+      askedFor: [],
+      movedAlong: [],
+      externalNotChecked: [],
+      unattributedNotChecked: [],
+      sharedPageChanges: [
+        { name: 'PrimaryButton', selector: '#primary-btn', structuralKey: 'k-primary', sourceFile: 'src/PrimaryButton.tsx' },
+        { name: 'Card', selector: '#side-card', structuralKey: 'k-card', sourceFile: 'src/SideCard.tsx' }
+      ]
+    };
+
+    const summary = buildBlinkSummaryPayload(result, 'http://localhost:5173/');
+    expect(summary.counts).toEqual({ askedFor: 0, movedAlong: 0, sideEffects: 0, notChecked: 2 });
+    expect(summary.findings).toEqual([
+      {
+        bucket: 'not-checked',
+        name: 'PrimaryButton',
+        selector: '#primary-btn',
+        sourceFile: 'src/PrimaryButton.tsx',
+        reason: 'Changes not checked: a shared file was edited (src/tokens.css)',
+        insideCount: 0
+      },
+      {
+        bucket: 'not-checked',
+        name: 'Card',
+        selector: '#side-card',
+        sourceFile: 'src/SideCard.tsx',
+        reason: 'Changes not checked: a shared file was edited (src/tokens.css)',
+        insideCount: 0
+      }
+    ]);
+
+    const peek = buildPeekStylesMap(
+      result,
+      [beforePrimary, beforeCard],
+      [
+        { ...beforePrimary, styles: { 'background-color': 'rgb(154, 52, 18)' } },
+        { ...beforeCard, styles: { color: 'rgb(154, 52, 18)' } }
+      ]
+    );
+    expect(peek['k-primary']).toEqual({
+      'background-color': { before: 'rgb(36, 87, 122)', after: 'rgb(154, 52, 18)' }
+    });
+    expect(peek['k-card']).toEqual({
+      color: { before: 'rgb(17, 24, 39)', after: 'rgb(154, 52, 18)' }
+    });
   });
 });

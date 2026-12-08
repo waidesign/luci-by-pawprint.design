@@ -131,6 +131,7 @@ export const BLINK_TEXT = {
   headingSideEffects: (n: number): string => `Side effects (${n})`,
   headingAskedFor: (n: number): string => `Asked for (${n})`,
   headingMovedAlong: (n: number): string => `Moved along (${n})`,
+  headingSharedChanges: (n: number): string => `What changed on this page (${n})`,
   sharedComponentM1: (component: string): string => `This changed because ${component} is used in other places too.`,
   sharedComponentM2: (component: string, places: number): string =>
     `This changed because ${component} is used in ${places} places.`,
@@ -516,6 +517,7 @@ export interface BlinkNotCheckedItem {
   selector: string;
   structuralKey: string;
   externalFile?: string;
+  sourceFile?: string | null;
 }
 
 export interface BlinkExternalNotCheckedGroup {
@@ -539,6 +541,7 @@ export interface BlinkClassificationResult {
   externalNotChecked: BlinkExternalNotCheckedGroup[];
   unattributedNotChecked: BlinkNotCheckedItem[];
   unattributedMessage?: string;
+  sharedPageChanges?: BlinkNotCheckedItem[];
 }
 
 interface MarkupSnapshotDiff {
@@ -617,7 +620,111 @@ function emptyNotCheckedResult(
     askedFor: [],
     movedAlong: [],
     externalNotChecked: [],
-    unattributedNotChecked: []
+    unattributedNotChecked: [],
+    sharedPageChanges: []
+  };
+}
+
+interface MatchedPairDiff {
+  declaredChangedProps: string[];
+  unreadableProps: string[];
+  visualDiffProps: string[];
+  dx: number;
+  dy: number;
+  dw: number;
+  dh: number;
+  moved: boolean;
+  resized: boolean;
+  markup: MarkupSnapshotDiff;
+  hasVisibleChange: boolean;
+  hasAnyChange: boolean;
+}
+
+function computeMatchedPairDiff(
+  before: BlinkElementState,
+  after: BlinkElementState,
+  compareOptions?: CheckOptions
+): MatchedPairDiff {
+  // Declared properties diff (size/position/transform/translate/padding-* + custom properties --*)
+  const declaredKeys = new Set([...Object.keys(before.declared), ...Object.keys(after.declared)]);
+  const beforeDeclVals: Record<string, string> = {};
+  const afterDeclVals: Record<string, string> = {};
+  const customProps: string[] = [];
+  const unreadableProps: string[] = [];
+  const regularDeclaredKeys: string[] = [];
+
+  for (const prop of declaredKeys) {
+    const bProp = before.declared[prop];
+    const aProp = after.declared[prop];
+    if (bProp?.unreadable || aProp?.unreadable) {
+      unreadableProps.push(prop);
+      continue;
+    }
+    if (prop.startsWith('--')) {
+      customProps.push(prop);
+    } else {
+      regularDeclaredKeys.push(prop);
+      beforeDeclVals[prop] = bProp?.value ?? 'no declaration';
+      afterDeclVals[prop] = aProp?.value ?? 'no declaration';
+    }
+  }
+
+  const rawDeclaredChangedProps = regularDeclaredKeys.length
+    ? compareStyleMaps(beforeDeclVals, afterDeclVals, { ...compareOptions, properties: regularDeclaredKeys }).map(d => d.property)
+    : [];
+  const visualDiffProps = compareStyleMaps(before.styles, after.styles, compareOptions).map(d => d.property);
+  const visualDiffSet = new Set(visualDiffProps);
+  // For traced visual properties, only count a declared diff when the computed visual value actually changed
+  const declaredChangedProps = rawDeclaredChangedProps.filter(prop => {
+    if (!BLINK_VISUAL_PROP_SET.has(prop)) return true;
+    if (visualDiffSet.has(prop)) return true;
+    if (prop === 'gap' && (visualDiffSet.has('row-gap') || visualDiffSet.has('column-gap'))) return true;
+    return false;
+  });
+  // Note: compareStyleMaps may expand 'gap' into 'row-gap'/'column-gap'; preserve custom props
+  for (const cp of customProps) {
+    const bv = (before.declared[cp]?.value ?? 'no declaration').trim().replace(/\s+/g, ' ');
+    const av = (after.declared[cp]?.value ?? 'no declaration').trim().replace(/\s+/g, ' ');
+    if (bv !== av) declaredChangedProps.push(cp);
+  }
+
+  const dx = after.rect.left - before.rect.left;
+  const dy = after.rect.top - before.rect.top;
+  const dw = after.rect.width - before.rect.width;
+  const dh = after.rect.height - before.rect.height;
+  const moved = Math.abs(dx) >= 1 || Math.abs(dy) >= 1;
+  const resized = Math.abs(dw) >= 1 || Math.abs(dh) >= 1;
+
+  const markup = diffElementMarkup(before, after);
+  const hasMarkupChange =
+    markup.addedClasses.length > 0
+    || markup.removedClasses.length > 0
+    || markup.attrChanges.length > 0
+    || markup.inlineStyleChange !== null
+    || markup.ownTextChange !== null;
+
+  const hasVisibleChange =
+    declaredChangedProps.length > 0
+    || visualDiffProps.length > 0
+    || moved
+    || resized
+    || markup.ownTextChange !== null
+    || hasMarkupChange;
+  const hasAnyChange = hasVisibleChange || markup.hasIgnoredStateChange;
+
+  return {
+    declaredChangedProps,
+    unreadableProps,
+    visualDiffProps,
+    dx,
+    dy,
+    dw,
+    dh,
+    moved,
+    resized,
+    markup,
+    hasVisibleChange,
+    hasAnyChange
   };
 }
 
@@ -890,16 +997,57 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
   }
 
   // Shared-file rule takes priority over missing edit list (plan §3.2.2)
+  let sharedFileHit: string | null = null;
   if (input.sharedFileEdited !== undefined) {
     if (input.sharedFileEdited) {
-      return emptyNotCheckedResult(BLINK_TEXT.sharedFileEdited(normalizeProjectPath(input.sharedFileEdited)), coverageLine, partlyChecked);
+      sharedFileHit = normalizeProjectPath(input.sharedFileEdited);
     }
   } else {
     for (const file of [...editedFiles, ...externalFiles]) {
       if (isSharedFile(file, { trackedOwnerFiles, singleComponentStylesheets: singleSheets })) {
-        return emptyNotCheckedResult(BLINK_TEXT.sharedFileEdited(file), coverageLine, partlyChecked);
+        sharedFileHit = file;
+        break;
       }
     }
+  }
+  if (sharedFileHit) {
+    const sharedMatch = matchBaselineElements(input.before, input.after);
+    const collected: { item: BlinkNotCheckedItem; domOrder: number }[] = [];
+    const toSharedItem = (el: BlinkElementState): BlinkNotCheckedItem => {
+      const sourceFile = el.sourceFile ? normalizeProjectPath(el.sourceFile) : null;
+      return {
+        name: el.name,
+        selector: el.selector,
+        structuralKey: el.structuralKey,
+        ...(sourceFile ? { sourceFile } : {})
+      };
+    };
+    for (const pair of sharedMatch.matched) {
+      if (pair.before.animatedQuiet || pair.after.animatedQuiet) continue;
+      const diff = computeMatchedPairDiff(pair.before, pair.after, input.compareOptions);
+      if (diff.hasVisibleChange) {
+        collected.push({ item: toSharedItem(pair.after), domOrder: pair.after.domOrder });
+      }
+    }
+    for (const el of sharedMatch.added) {
+      if (!el.animatedQuiet) collected.push({ item: toSharedItem(el), domOrder: el.domOrder });
+    }
+    for (const el of sharedMatch.removed) {
+      if (!el.animatedQuiet) collected.push({ item: toSharedItem(el), domOrder: el.domOrder });
+    }
+    for (const el of sharedMatch.ambiguousAfter) {
+      if (!el.animatedQuiet) collected.push({ item: toSharedItem(el), domOrder: el.domOrder });
+    }
+    for (const el of sharedMatch.ambiguousBefore) {
+      if (!el.animatedQuiet && !sharedMatch.ambiguousAfter.some(a => a.structuralKey === el.structuralKey)) {
+        collected.push({ item: toSharedItem(el), domOrder: el.domOrder });
+      }
+    }
+    collected.sort((a, b) => a.domOrder - b.domOrder);
+    return {
+      ...emptyNotCheckedResult(BLINK_TEXT.sharedFileEdited(sharedFileHit), coverageLine, partlyChecked),
+      sharedPageChanges: collected.map(c => c.item)
+    };
   }
 
   if (input.missingAgentEditList && !hasAnnotation) {
@@ -1039,73 +1187,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
   for (const pair of matchRes.matched) {
     const { before, after, remounted } = pair;
     const animatedQuiet = Boolean(before.animatedQuiet || after.animatedQuiet);
-
-    // Declared properties diff (size/position/transform/translate/padding-* + custom properties --*)
-    const declaredKeys = new Set([...Object.keys(before.declared), ...Object.keys(after.declared)]);
-    const beforeDeclVals: Record<string, string> = {};
-    const afterDeclVals: Record<string, string> = {};
-    const customProps: string[] = [];
-    const unreadableProps: string[] = [];
-    const regularDeclaredKeys: string[] = [];
-
-    for (const prop of declaredKeys) {
-      const bProp = before.declared[prop];
-      const aProp = after.declared[prop];
-      if (bProp?.unreadable || aProp?.unreadable) {
-        unreadableProps.push(prop);
-        continue;
-      }
-      if (prop.startsWith('--')) {
-        customProps.push(prop);
-      } else {
-        regularDeclaredKeys.push(prop);
-        beforeDeclVals[prop] = bProp?.value ?? 'no declaration';
-        afterDeclVals[prop] = aProp?.value ?? 'no declaration';
-      }
-    }
-
-    const rawDeclaredChangedProps = regularDeclaredKeys.length
-      ? compareStyleMaps(beforeDeclVals, afterDeclVals, { ...input.compareOptions, properties: regularDeclaredKeys }).map(d => d.property)
-      : [];
-    const visualDiffProps = compareStyleMaps(before.styles, after.styles, input.compareOptions).map(d => d.property);
-    const visualDiffSet = new Set(visualDiffProps);
-    // For traced visual properties, only count a declared diff when the computed visual value actually changed
-    const declaredChangedProps = rawDeclaredChangedProps.filter(prop => {
-      if (!BLINK_VISUAL_PROP_SET.has(prop)) return true;
-      if (visualDiffSet.has(prop)) return true;
-      if (prop === 'gap' && (visualDiffSet.has('row-gap') || visualDiffSet.has('column-gap'))) return true;
-      return false;
-    });
-    // Note: compareStyleMaps may expand 'gap' into 'row-gap'/'column-gap'; preserve custom props
-    for (const cp of customProps) {
-      const bv = (before.declared[cp]?.value ?? 'no declaration').trim().replace(/\s+/g, ' ');
-      const av = (after.declared[cp]?.value ?? 'no declaration').trim().replace(/\s+/g, ' ');
-      if (bv !== av) declaredChangedProps.push(cp);
-    }
-
-    const dx = after.rect.left - before.rect.left;
-    const dy = after.rect.top - before.rect.top;
-    const dw = after.rect.width - before.rect.width;
-    const dh = after.rect.height - before.rect.height;
-    const moved = Math.abs(dx) >= 1 || Math.abs(dy) >= 1;
-    const resized = Math.abs(dw) >= 1 || Math.abs(dh) >= 1;
-
-    const markup = diffElementMarkup(before, after);
-    const hasMarkupChange =
-      markup.addedClasses.length > 0
-      || markup.removedClasses.length > 0
-      || markup.attrChanges.length > 0
-      || markup.inlineStyleChange !== null
-      || markup.ownTextChange !== null;
-
-    const hasVisibleChange =
-      declaredChangedProps.length > 0
-      || visualDiffProps.length > 0
-      || moved
-      || resized
-      || markup.ownTextChange !== null
-      || hasMarkupChange;
-    const hasAnyChange = hasVisibleChange || markup.hasIgnoredStateChange;
+    const diff = computeMatchedPairDiff(before, after, input.compareOptions);
 
     analyzed.push({
       before,
@@ -1113,18 +1195,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
       remounted,
       askedFor: isAskedForElement(after),
       insideAnnotated: isInsideAnnotatedAfter(after),
-      declaredChangedProps,
-      unreadableProps,
-      visualDiffProps,
-      dx,
-      dy,
-      dw,
-      dh,
-      moved,
-      resized,
-      markup,
-      hasVisibleChange,
-      hasAnyChange,
+      ...diff,
       animatedQuiet
     });
   }
@@ -1636,7 +1707,8 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     movedAlong,
     externalNotChecked,
     unattributedNotChecked,
-    ...(unattributedMessage ? { unattributedMessage } : {})
+    ...(unattributedMessage ? { unattributedMessage } : {}),
+    sharedPageChanges: []
   };
 }
 

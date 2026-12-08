@@ -2409,4 +2409,73 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     expect(withoutNote.unattributedNotChecked).toHaveLength(0);
     expect(withoutNote.summaryLine).toBe(BLINK_TEXT.cleanSummary);
   });
+
+  it('B6: shared-file edit keeps top line and lists changed elements in DOM order under sharedPageChanges (no Asked for or Side effects sorting)', () => {
+    const header = el({
+      liveId: 'h',
+      name: 'Header',
+      selector: '#header',
+      structuralKey: 'k-header',
+      sourceFile: 'src/Header.tsx',
+      domOrder: 1,
+      styles: { color: 'rgb(17, 24, 39)' }
+    });
+    const card = el({
+      liveId: 'c',
+      name: 'Card',
+      selector: '#card',
+      structuralKey: 'k-card',
+      sourceFile: 'src/Card.tsx',
+      domOrder: 2,
+      styles: { 'background-color': 'rgb(255, 255, 255)' }
+    });
+    const quiet = el({
+      liveId: 'q',
+      name: 'Spinner',
+      selector: '#spinner',
+      structuralKey: 'k-spinner',
+      sourceFile: 'src/Spinner.tsx',
+      domOrder: 3,
+      animatedQuiet: true,
+      styles: { opacity: '0.5' }
+    });
+    const footer = el({
+      liveId: 'f',
+      name: 'Footer',
+      selector: '#footer',
+      structuralKey: 'k-footer',
+      sourceFile: 'src/Footer.tsx',
+      domOrder: 4,
+      styles: { color: 'rgb(17, 24, 39)' }
+    });
+
+    const res = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/tokens.css'],
+      sharedFileEdited: 'src/tokens.css',
+      annotatedSelectors: ['#footer'],
+      annotatedName: 'Footer',
+      before: [footer, header, quiet, card],
+      after: [
+        { ...footer, styles: { color: 'rgb(154, 52, 18)' } },
+        { ...header, styles: { color: 'rgb(154, 52, 18)' } },
+        { ...quiet, styles: { opacity: '1' } },
+        { ...card, styles: { 'background-color': 'rgb(254, 243, 199)' } }
+      ]
+    });
+
+    expect(res.status).toBe('not-checked');
+    expect(res.summaryLine).toBe('Changes not checked: a shared file was edited (src/tokens.css)');
+    expect(res.changesNotChecked).toBe(true);
+    expect(res.canShowCleanLine).toBe(false);
+    expect(res.askedFor).toEqual([]);
+    expect(res.sideEffects).toEqual([]);
+    expect(res.movedAlong).toEqual([]);
+    expect(res.sharedPageChanges).toEqual([
+      { name: 'Header', selector: '#header', structuralKey: 'k-header', sourceFile: 'src/Header.tsx' },
+      { name: 'Card', selector: '#card', structuralKey: 'k-card', sourceFile: 'src/Card.tsx' },
+      { name: 'Footer', selector: '#footer', structuralKey: 'k-footer', sourceFile: 'src/Footer.tsx' }
+    ]);
+  });
 });

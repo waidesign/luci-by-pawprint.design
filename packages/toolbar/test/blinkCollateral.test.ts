@@ -3509,4 +3509,56 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       await expect.poll(() => noSignalApp.summary()?.summaryLine ?? null, { timeout: 10_000 }).toBe(BLINK_TEXT.noVisibleChange);
     });
   });
+
+  describe('14. Shared file changes list (B6)', () => {
+    it('keeps shared-file top line, lists page changes unsorted under What changed on this page (N), sets blink.json reason, and supports Blink before/after', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      const beforeBg = await styleOf(app.page, '#layout-btn-1', 'background-color');
+
+      await runAgentTurn(app, [{
+        file: 'src/tokens.css',
+        apply: async () => {
+          app.save('src/tokens.css', '--accent: #24577a;', '--accent: #9a3412;');
+          await expect.poll(() => styleOf(app.page, '#layout-btn-1', 'background-color')).toBe('rgb(154, 52, 18)');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.status).toBe('not-checked');
+      expect(summary.summaryLine).toBe(BLINK_TEXT.sharedFileEdited('src/tokens.css'));
+      expect(summary.counts.askedFor).toBe(0);
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBeGreaterThan(0);
+      expect(summary.findings.length).toBeGreaterThan(0);
+      expect(summary.findings.every(f => f.bucket === 'not-checked' && f.reason === BLINK_TEXT.sharedFileEdited('src/tokens.css'))).toBe(true);
+
+      const panel = await app.openChangesTab();
+      await expect.poll(() => panel.locator('[data-part="changes-summary"]').innerText()).toBe(
+        BLINK_TEXT.sharedFileEdited('src/tokens.css')
+      );
+      const sharedSection = panel.locator('[data-part="changes-section-shared-changes"]');
+      await sharedSection.waitFor();
+      const rows = sharedSection.locator('[data-part="changes-row"]');
+      const rowCount = await rows.count();
+      expect(rowCount).toBe(summary.counts.notChecked);
+      expect(await sharedSection.locator('.os-changes-heading').innerText()).toBe(
+        BLINK_TEXT.headingSharedChanges(rowCount)
+      );
+
+      // No Asked for or Side effects sections
+      expect(await panel.locator('[data-part="changes-section-asked-for"]').count()).toBe(0);
+      expect(await panel.locator('[data-part="changes-section-side-effects"]').count()).toBe(0);
+
+      // Every row has Show on page and Blink before/after; clicking Blink before/after restores pre-edit style
+      expect(summary.findings[0]?.selector).toBeTruthy();
+      const targetRow = rows.first();
+      expect(await targetRow.locator('[data-action="blink-show-on-page"]').count()).toBe(1);
+      const peekBtn = targetRow.locator('[data-action="blink-peek"]');
+      expect(await peekBtn.count()).toBe(1);
+
+      await peekBtn.click();
+      await expect.poll(() => peekBtn.innerText()).toBe('Showing before · After');
+      await expect.poll(() => styleOf(app.page, summary.findings[0]!.selector, 'background-color')).toBe(beforeBg);
+    });
+  });
 });

@@ -1197,9 +1197,20 @@ export function buildBlinkSummaryPayload(
       insideCount: 0
     });
   }
+  for (const item of result.sharedPageChanges ?? []) {
+    pushFinding({
+      bucket: 'not-checked',
+      name: item.name,
+      selector: item.selector,
+      sourceFile: item.sourceFile ?? null,
+      reason: result.summaryLine ?? BLINK_TEXT.unattributedNotChecked(1),
+      insideCount: 0
+    });
+  }
 
   const notChecked =
     result.unattributedNotChecked.length
+    + (result.sharedPageChanges?.length ?? 0)
     + result.externalNotChecked.reduce((sum, g) => sum + g.count, 0);
 
   return {
@@ -1232,7 +1243,8 @@ export function buildPeekStylesMap(
     ...result.sideEffects.map(s => s.structuralKey),
     ...result.askedFor.map(a => a.structuralKey),
     ...result.movedAlong.map(m => m.structuralKey),
-    ...result.externalNotChecked.flatMap(g => g.items.map(i => i.structuralKey))
+    ...result.externalNotChecked.flatMap(g => g.items.map(i => i.structuralKey)),
+    ...(result.sharedPageChanges ?? []).map(c => c.structuralKey)
   ];
   const out: Record<string, Record<string, StyleChange>> = {};
   for (const key of keys) {

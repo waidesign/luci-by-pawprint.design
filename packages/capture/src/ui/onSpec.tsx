@@ -2130,6 +2130,50 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                     </section>
                   ))}
 
+                  {(blinkResult.sharedPageChanges?.length ?? 0) > 0 && (
+                    <section class="os-changes-section" data-part="changes-section-shared-changes">
+                      <h3 class="os-changes-heading">{BLINK_TEXT.headingSharedChanges(blinkResult.sharedPageChanges!.length)}</h3>
+                      <ul class="os-list" data-part="changes-shared-changes-list">
+                        {blinkResult.sharedPageChanges!.map((item, idx) => {
+                          const rowId = `sh:${item.structuralKey}:${idx}`;
+                          const isPeeking = activePeekRowId === rowId;
+                          return (
+                            <li key={rowId} class="os-row" data-part="changes-row" data-bucket="not-checked">
+                              <div class="os-row-top">
+                                <span class="os-changes-row-title">
+                                  <span class="os-changes-row-icon"><Icon icon={IconInfo} size="compact" /></span>
+                                  <span class="os-comp-name">{item.name}</span>
+                                </span>
+                                {item.sourceFile && <span class="os-comp-sel">{item.sourceFile}</span>}
+                              </div>
+                              <div class="os-actions">
+                                <button
+                                  type="button"
+                                  class="btn-secondary btn-sm"
+                                  data-action="blink-show-on-page"
+                                  aria-label={`Show ${item.name} on page`}
+                                  onClick={() => showElementOnPage(item.selector)}
+                                >
+                                  Show on page
+                                </button>
+                                <button
+                                  type="button"
+                                  class="btn-secondary btn-sm"
+                                  data-action="blink-peek"
+                                  aria-pressed={isPeeking}
+                                  aria-label={`Peek before and after for ${item.name}`}
+                                  onClick={() => toggleRowPeek(rowId, item.selector, item.structuralKey)}
+                                >
+                                  {isPeeking ? 'Showing before · After' : 'Blink before/after'}
+                                </button>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </section>
+                  )}
+
                   {blinkResult.unattributedNotChecked.length > 0 && (
                     <section class="os-changes-section" data-part="changes-section-unattributed-not-checked">
                       <h3 class="os-changes-heading">
