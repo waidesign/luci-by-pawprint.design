@@ -3724,6 +3724,188 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       await expect.poll(() => noSignalApp.compares.length, { timeout: 15_000 }).toBe(1);
       await expect.poll(() => noSignalApp.summary()?.summaryLine ?? null, { timeout: 10_000 }).toBe(BLINK_TEXT.noVisibleChange);
     });
+
+    it('back-to-back turns where next edit hits the page before previous compare finishes do not give a false didn\'t update line', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, withSpecRule: true });
+      let holdFirstSummary = true;
+      let summaryIntercepted = false;
+      let releaseSummary!: () => void;
+      const summaryGate = new Promise<void>(resolve => { releaseSummary = resolve; });
+      let markSummaryContinued!: () => void;
+      const summaryContinued = new Promise<void>(resolve => { markSummaryContinued = resolve; });
+
+      const summaryHandler = async (route: Parameters<Parameters<typeof app.page.route>[1]>[0]) => {
+        if (holdFirstSummary) {
+          holdFirstSummary = false;
+          summaryIntercepted = true;
+          await summaryGate;
+          try {
+            await route.continue();
+          } catch {
+            // page may have closed before continuation
+          }
+          markSummaryContinued();
+          return;
+        }
+        await route.continue().catch(() => {});
+      };
+
+      await app.page.route('**/blink/summary', summaryHandler);
+
+      app.before('src/components/BadgeFlex.jsx', 'race_t1');
+      app.save('src/components/BadgeFlex.jsx', '>Go<', '>Turn 1<');
+      await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Turn 1');
+      app.after('src/components/BadgeFlex.jsx', 'race_t1');
+      app.stop();
+
+      await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+      await expect.poll(() => summaryIntercepted, { timeout: 10_000 }).toBe(true);
+
+      // Next turn's edit lands on the page while Turn 1's compare is still finishing before resetTurnState
+      app.save('src/components/Button.css', 'padding: 8px 12px;', 'padding: 16px 24px;');
+      await expect.poll(() => styleOf(app.page, '#layout-btn-1', 'padding-top')).toBe('16px');
+
+      releaseSummary();
+      await summaryContinued;
+      await app.page.unroute('**/blink/summary', summaryHandler);
+      await expect.poll(() => app.summaries.length, { timeout: 10_000 }).toBe(1);
+
+      app.before('src/components/Button.css', 'race_t2');
+      app.after('src/components/Button.css', 'race_t2');
+      app.stop();
+
+      await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(2);
+      await expect.poll(() => app.summaries.length, { timeout: 10_000 }).toBe(2);
+      expect(app.summary()!.status).toBe('clean');
+      expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+    });
+
+    it('flags a missed update to a .jsx or .tsx module', async () => {
+      const jsxApp = await openFixtureApp({ browser, bundle, cleanups, withSpecRule: true });
+      jsxApp.before('src/components/BadgeFlex.jsx');
+      jsxApp.after('src/components/BadgeFlex.jsx');
+      jsxApp.stop();
+      await expect.poll(() => jsxApp.compares.length, { timeout: 15_000 }).toBe(1);
+      await expect.poll(() => jsxApp.summary()?.summaryLine ?? null, { timeout: 10_000 })
+        .toBe(BLINK_TEXT.editedPageDidNotUpdate('src/components/BadgeFlex.jsx'));
+
+      const tsxApp = await openFixtureApp({
+        browser,
+        bundle,
+        cleanups,
+        files: {
+          'package.json': JSON.stringify({
+            name: 'b5-tsx-app',
+            type: 'module',
+            dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+            devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+          }),
+          'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+          'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>TSX App</title></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>\n',
+          'src/main.tsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.tsx';\ncreateRoot(document.getElementById('root')!).render(<App />);\n",
+          'src/Widget.tsx': "export function Widget() { return <button id=\"widget-btn\" type=\"button\">Save</button>; }\n",
+          'src/App.tsx': "import { Widget } from './Widget.tsx';\nexport default function App() { return <main><Widget /></main>; }\n"
+        }
+      });
+      tsxApp.before('src/Widget.tsx');
+      tsxApp.after('src/Widget.tsx');
+      tsxApp.stop();
+      await expect.poll(() => tsxApp.compares.length, { timeout: 15_000 }).toBe(1);
+      await expect.poll(() => tsxApp.summary()?.summaryLine ?? null, { timeout: 10_000 })
+        .toBe(BLINK_TEXT.editedPageDidNotUpdate('src/Widget.tsx'));
+    });
+
+    it('does not trigger the missed-update line for an edited component on an unvisited lazy route or README.md', async () => {
+      const app = await openFixtureApp({
+        browser,
+        bundle,
+        cleanups,
+        files: {
+          'package.json': JSON.stringify({
+            name: 'b5-lazy-readme-app',
+            type: 'module',
+            dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+            devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+          }),
+          'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+          'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Lazy App</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+          'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.jsx';\ncreateRoot(document.getElementById('root')).render(<App />);\n",
+          'src/LazyPage.jsx': "export default function LazyPage() { return <section id=\"lazy-sec\">Lazy route</section>; }\n",
+          'src/Home.jsx': "export function Home() { return <button id=\"home-btn\" type=\"button\">Home</button>; }\n",
+          'src/App.jsx': [
+            "import { Suspense, lazy } from 'react';",
+            "import { Home } from './Home.jsx';",
+            "const LazyPage = lazy(() => import('./LazyPage.jsx'));",
+            'export default function App() {',
+            "  const isLazy = window.location.pathname === '/lazy';",
+            '  return <main><Home />{isLazy ? <Suspense fallback={null}><LazyPage /></Suspense> : null}</main>;',
+            '}',
+            ''
+          ].join('\n'),
+          'README.md': '# Lazy App\n'
+        }
+      });
+
+      // 1. Edit LazyPage.jsx while /lazy was never visited
+      app.before('src/LazyPage.jsx', 'lazy_1');
+      app.save('src/LazyPage.jsx', 'Lazy route', 'Updated lazy route');
+      app.after('src/LazyPage.jsx', 'lazy_1');
+      app.stop();
+      await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+      await expect.poll(() => app.summaries.length, { timeout: 10_000 }).toBe(1);
+      expect(app.summary()!.summaryLine ?? '').not.toContain("didn't update");
+
+      // 2. Edit README.md
+      app.before('README.md', 'readme_1');
+      app.save('README.md', '# Lazy App', '# Lazy App Updated');
+      app.after('README.md', 'readme_1');
+      app.stop();
+      await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(2);
+      await expect.poll(() => app.summaries.length, { timeout: 10_000 }).toBe(2);
+      expect(app.summary()!.summaryLine ?? '').not.toContain("didn't update");
+    });
+
+    it('handles a new turn and a route change while the missed-update line is showing', async () => {
+      // 1. A new turn while the missed-update line shows clears unupdatedTurnThrough + hotReloadDeadline and compares from turn start
+      const app1 = await openFixtureApp({ browser, bundle, cleanups, withSpecRule: true });
+      app1.before('src/components/Button.css', 'nt_1');
+      app1.after('src/components/Button.css', 'nt_1');
+      app1.stop();
+      const missedLine = BLINK_TEXT.editedPageDidNotUpdate('src/components/Button.css');
+      await expect.poll(() => app1.compares.length, { timeout: 15_000 }).toBe(1);
+      await expect.poll(() => app1.summary()?.summaryLine ?? null, { timeout: 10_000 }).toBe(missedLine);
+
+      app1.before('src/components/BadgeFlex.jsx', 'nt_2');
+      app1.save('src/components/Button.css', 'padding: 8px 12px;', 'padding: 14px 20px;');
+      app1.save('src/components/BadgeFlex.jsx', '>Go<', '>Turn 2<');
+      await expect.poll(() => styleOf(app1.page, '#layout-btn-1', 'padding-top')).toBe('14px');
+      await expect.poll(() => textOf(app1.page, '#badge-btn')).toBe('Turn 2');
+      app1.after('src/components/BadgeFlex.jsx', 'nt_2');
+      app1.stop();
+
+      await expect.poll(() => app1.compares.length, { timeout: 15_000 }).toBe(2);
+      await expect.poll(() => app1.summary()?.status ?? null, { timeout: 10_000 }).toBe('clean');
+      expect(app1.summary()!.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+      expect(app1.summary()!.counts.askedFor).toBeGreaterThan(0);
+
+      // 2. A route change while the missed-update line shows resets state quietly for the new route
+      const app2 = await openFixtureApp({ browser, bundle, cleanups, withSpecRule: true });
+      app2.before('src/components/Button.css', 'rc_1');
+      app2.after('src/components/Button.css', 'rc_1');
+      app2.stop();
+      await expect.poll(() => app2.compares.length, { timeout: 15_000 }).toBe(1);
+      await expect.poll(() => app2.summary()?.summaryLine ?? null, { timeout: 10_000 }).toBe(missedLine);
+
+      const panel = await app2.openChangesTab();
+      expect(await panel.locator('[data-part="changes-summary"]').innerText()).toBe(missedLine);
+
+      await app2.page.evaluate(() => {
+        window.history.pushState({}, '', '/other');
+      });
+      await expect.poll(() => panel.locator('[data-part="changes-summary"]').innerText(), { timeout: 10_000 })
+        .toBe(BLINK_TEXT.noVisibleChange);
+      await expect.poll(() => pillText(app2.page), { timeout: 10_000 }).not.toContain('Changes not checked');
+    });
   });
 
   describe('14. Shared file changes list (B6)', () => {

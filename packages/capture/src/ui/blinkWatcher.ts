@@ -2101,7 +2101,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   let changedSinceBaseline = false;
   let changedSinceShadow = false;
   let baselinePerf = nowPerf();
-  const updatedFilesSinceBaseline = new Set<string>();
+  const updatedFilesSinceBaseline = new Map<string, number>();
   let pendingUnupdatedFiles: string[] = [];
   let unupdatedTurnThrough: number | null = null;
   /** The previous snapshot taken during a frozen turn, and what the records and disk said then. */
@@ -3154,15 +3154,17 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     emitUnsupportedState(true);
   };
 
-  const markUpdatedFile = (raw: string) => {
+  const markUpdatedFile = (raw: string, updatedAtPerf: number = nowPerf()) => {
     if (!raw) return;
     const norm = normalizeBlinkSheetFile(raw, { origin, projectDir: options.projectDir });
     if (!norm) return;
-    updatedFilesSinceBaseline.add(norm);
+    const prev = updatedFilesSinceBaseline.get(norm);
+    if (prev === undefined || updatedAtPerf > prev) updatedFilesSinceBaseline.set(norm, updatedAtPerf);
     if (pendingUnupdatedFiles.includes(norm)) {
       pendingUnupdatedFiles = [];
       unupdatedTurnThrough = null;
       previewedThrough = null;
+      hotReloadDeadline = null;
       scheduleEvaluation();
     } else if (hotReloadDeadline !== null) {
       scheduleEvaluation();
@@ -3212,14 +3214,17 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     }
   };
 
-  const consumeResourceEntries = (entries: readonly { name?: string; startTime?: number }[]) => {
+  const consumeResourceEntries = (entries: readonly { name?: string; startTime?: number; initiatorType?: string }[]) => {
     if (stopped) return;
     let sawUnsupportedHotReload = false;
     for (const entry of entries) {
       const name = entry?.name?.trim();
       if (!name) continue;
-      const modulePath = blinkLoadedModulePath(name, origin);
-      if (modulePath && loadedModules.size < LOADED_MODULE_CAP) loadedModules.add(modulePath);
+      const initiator = typeof entry.initiatorType === 'string' ? entry.initiatorType.toLowerCase() : '';
+      if (initiator !== 'fetch' && initiator !== 'xmlhttprequest') {
+        const modulePath = blinkLoadedModulePath(name, origin);
+        if (modulePath && loadedModules.size < LOADED_MODULE_CAP) loadedModules.add(modulePath);
+      }
       if (
         serverSupported
         && !VITE_INTERNAL_URL_RE.test(name)
@@ -3227,7 +3232,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         && (typeof entry.startTime !== 'number' || entry.startTime >= baselinePerf)
         && HMR_TIMESTAMP_QUERY_RE.test(name)
       ) {
-        markUpdatedFile(name);
+        markUpdatedFile(name, typeof entry.startTime === 'number' ? entry.startTime : nowPerf());
       }
       if (
         !serverSupported
@@ -3248,7 +3253,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   if (PO) {
     try {
       resourceObserver = new PO(list => {
-        consumeResourceEntries(list.getEntries() as { name?: string; startTime?: number }[]);
+        consumeResourceEntries(list.getEntries() as { name?: string; startTime?: number; initiatorType?: string }[]);
       });
       resourceObserver.observe({ type: 'resource', buffered: true });
     } catch {
@@ -3258,7 +3263,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
 
   const flushResourceObserver = () => {
     if (!resourceObserver || typeof resourceObserver.takeRecords !== 'function') return;
-    consumeResourceEntries(resourceObserver.takeRecords() as { name?: string; startTime?: number }[]);
+    consumeResourceEntries(resourceObserver.takeRecords() as { name?: string; startTime?: number; initiatorType?: string }[]);
   };
 
   /** Count which elements changed in this quiet refresh; one that didn't starts again at zero. */
@@ -3355,7 +3360,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     baseline.coverage ? new Set(baseline.elements.map(e => e.structuralKey)) : undefined;
 
   /** The baseline was just taken again: no turn, hold or pending change is left. */
-  const resetTurnState = () => {
+  const resetTurnState = (keepUpdatesSincePerf?: number) => {
     frozen = false;
     holdUntil = null;
     hotReloadDeadline = null;
@@ -3367,8 +3372,15 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     changedSinceBaseline = false;
     changedSinceShadow = false;
     shadow = null;
-    baselinePerf = nowPerf();
-    updatedFilesSinceBaseline.clear();
+    if (keepUpdatesSincePerf !== undefined) {
+      baselinePerf = keepUpdatesSincePerf;
+      for (const [file, at] of updatedFilesSinceBaseline.entries()) {
+        if (at < keepUpdatesSincePerf) updatedFilesSinceBaseline.delete(file);
+      }
+    } else {
+      baselinePerf = nowPerf();
+      updatedFilesSinceBaseline.clear();
+    }
     pendingUnupdatedFiles = [];
     unupdatedTurnThrough = null;
   };
@@ -3564,6 +3576,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   /** The one compare: an ended turn, or a change on disk that no record explains. */
   const compareAgainstBaseline = async (turn: BlinkTurn, isStaleRun: () => boolean): Promise<BlinkWatcherState> => {
     if (!currentBaseline) return state;
+    const afterSnapPerf = nowPerf();
     const afterSnap = await captureSnapshot(lockedKeysOf(currentBaseline), currentBaseline.coverage);
     if (isStaleRun()) return state;
     markQuietStreaks(afterSnap.baseline.elements);
@@ -3758,7 +3771,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       const saved = await saveBaselineToStorageChunked(nextBaseline, isStaleRun, () => {
         serverBaselineAt = at;
         currentBaseline = nextBaseline;
-        resetTurnState();
+        resetTurnState(afterSnapPerf);
       });
       if (saved.aborted) return state;
       bytes = saved.bytes;
@@ -3774,6 +3787,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           pendingUnupdatedFiles = [];
           unupdatedTurnThrough = null;
           previewedThrough = null;
+          hotReloadDeadline = null;
           scheduleEvaluation();
         } else {
           pendingUnupdatedFiles = unupdatedEditedFiles;
@@ -4216,6 +4230,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       if (unupdatedTurnThrough !== null && records.some(r => r.serverAt > unupdatedTurnThrough!)) {
         unupdatedTurnThrough = null;
         pendingUnupdatedFiles = [];
+        hotReloadDeadline = null;
       }
       const turn = readTurn();
 
@@ -4376,6 +4391,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         scheduleEvaluation(remainingMs);
         return state;
       }
+      const quietSnapPerf = nowPerf();
       const quietSnap = await captureSnapshot(lockedKeysOf(currentBaseline), currentBaseline.coverage);
       if (isStaleRun()) return state;
 
@@ -4405,7 +4421,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       const saved = await saveBaselineToStorageChunked(nextBaseline, isStaleRun, () => {
         serverBaselineAt = nextAt;
         currentBaseline = nextBaseline;
-        resetTurnState();
+        resetTurnState(quietSnapPerf);
       });
       if (saved.aborted) return state;
       const bytes = saved.bytes;
@@ -4473,6 +4489,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     if (unupdatedTurnThrough !== null && records.some(r => r.serverAt > unupdatedTurnThrough!)) {
       unupdatedTurnThrough = null;
       pendingUnupdatedFiles = [];
+      hotReloadDeadline = null;
     }
     const turn = readTurn();
     if (
