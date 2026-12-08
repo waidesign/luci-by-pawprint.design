@@ -43,6 +43,21 @@ function SkeletonDemo() {
   );
 }
 
+function SkeletonAutoDemo() {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const t = window.setTimeout(() => setReady(true), 1200);
+    return () => window.clearTimeout(t);
+  }, []);
+  return (
+    <section id="skeleton-auto-section" style={{ minHeight: '64px' }}>
+      {ready
+        ? <div id="skeleton-auto-content">Fresh studio schedule</div>
+        : <div id="skeleton-auto-placeholder" className="skeleton-box" aria-hidden="true" />}
+    </section>
+  );
+}
+
 function MotionDemo() {
   const ref = useRef(null);
   useEffect(() => {
@@ -153,6 +168,7 @@ export default function App() {
       <ContainerCard />
       {params.has('carousel') ? <CarouselDemo /> : null}
       {params.has('skeleton') ? <SkeletonDemo /> : null}
+      {params.has('skeleton-auto') ? <SkeletonAutoDemo /> : null}
       {params.has('motion') ? <MotionDemo /> : null}
       {params.has('timer') ? <TimerDemo /> : null}
       {params.has('anim') ? <div id="css-anim-box" className="css-anim-box" /> : null}

@@ -279,7 +279,10 @@ export async function openFixtureApp(opts: OpenFixtureOptions) {
       const urlPath = (req.url ?? '/').split('?')[0] ?? '/';
       if (urlPath === '/' || urlPath === '/index.html') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-        res.end(opts.mismatchHtml ?? fs.readFileSync(path.join(dir, 'index.html'), 'utf8'));
+        const htmlPath = fs.existsSync(path.join(dir, 'index.html'))
+          ? path.join(dir, 'index.html')
+          : path.join(dir, 'preview.html');
+        res.end(opts.mismatchHtml ?? fs.readFileSync(htmlPath, 'utf8'));
         return;
       }
       if (urlPath.endsWith('.hot-update.json')) {

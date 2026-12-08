@@ -3369,4 +3369,76 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     expect(afterKeep && !('lost' in afterKeep) && afterKeep.serverBaselineAt).toBe(30_000);
     watcher.stop();
   });
+
+  it('A4: refreshes baseline quietly when document.fonts fires loadingdone after initial settle', async () => {
+    const { doc, cardEl, storage } = installDomHarness({ viteSupported: true });
+    const fontListeners = new Set<() => void>();
+    (doc as unknown as Record<string, unknown>).fonts = {
+      ready: new Promise(() => {}),
+      addEventListener: (type: string, fn: () => void) => {
+        if (type === 'loadingdone') fontListeners.add(fn);
+      },
+      removeEventListener: (type: string, fn: () => void) => {
+        if (type === 'loadingdone') fontListeners.delete(fn);
+      }
+    };
+
+    let serverNow = 1_000;
+    let compareCalls = 0;
+    const watcher = startBlinkWatcher({
+      doc,
+      skipSettleWait: true,
+      debounceMs: 5,
+      fontsCapMs: 5,
+      recordPollMs: 60_000,
+      now: () => serverNow,
+      projectDir: 'E:/app',
+      bridge: {
+        getBlinkContext: async () => ({
+          supported: true,
+          framework: 'react',
+          buildSystem: 'vite',
+          editTracking: { active: true, agents: ['claude'], turnEnd: true },
+          serverBaselineAt: serverNow
+        }),
+        getBlinkRecords: async () => ({ serverNow, records: [] }),
+        postBlinkContext: async (req) => {
+          if (req.mode === 'compare') compareCalls += 1;
+          return {
+            editedFiles: [],
+            externalEditedFiles: [],
+            sharedFileEdited: null,
+            singleComponentStylesheets: [],
+            noRecords: false,
+            guardError: false,
+            editTrackingActive: true,
+            serverNow,
+            records: []
+          };
+        },
+        postBlinkSummary: async () => ({ ok: true })
+      },
+      onUpdate: () => {}
+    });
+
+    await watcher.run();
+    expect(fontListeners.size).toBe(1);
+    const initial = unpackRollingBaseline(storage.getItem(BLINK_ROLLING_BASELINE_KEY)!, '/');
+    expect(initial && !('lost' in initial) && initial.elements.find(e => e.selector === '#side-card')?.rect.top).toBe(200);
+
+    // Font finishes loading after 3 s: metrics shift without a DOM mutation
+    cardEl.setRect(20, 224, 300, 120);
+    serverNow = 5_000;
+    for (const fn of fontListeners) fn();
+
+    await vi.waitFor(() => {
+      const updated = unpackRollingBaseline(storage.getItem(BLINK_ROLLING_BASELINE_KEY)!, '/');
+      expect(updated && !('lost' in updated) && updated.serverBaselineAt).toBe(5_000);
+      expect(updated && !('lost' in updated) && updated.elements.find(e => e.selector === '#side-card')?.rect.top).toBe(224);
+    });
+    expect(compareCalls).toBe(0);
+
+    watcher.stop();
+    expect(fontListeners.size).toBe(0);
+  });
 });

@@ -879,11 +879,17 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       await expect.poll(() => panel.innerText(), { timeout: 15_000 }).toContain(BLINK_TEXT.unsupportedDevServer);
     });
 
-    it('3d. shows unsupported dev server message on Vitest-only fixture when a file edit occurs', async () => {
+    it('3d. shows unsupported dev server message on Vitest-only fixture with vite.config.ts when a file edit occurs', async () => {
       const app = await openFixtureApp({ browser, bundle, cleanups, fixture: 'unsupported-vitest', withSpecRule: true });
-      app.before('src/App.tsx');
+      const ctxRes = await app.page.evaluate(async (bridgeUrl) => {
+        const res = await fetch(`${bridgeUrl}/blink/context`);
+        return await res.json() as { supported?: boolean; framework?: string; buildSystem?: string };
+      }, app.bridgeUrl);
+      expect(ctxRes.supported).toBe(false);
+      expect(ctxRes.buildSystem).not.toBe('vite');
+      app.before('src/Button.tsx');
       app.save('app.css', 'color: #1e2428;', 'color: #b91c1c;');
-      app.after('src/App.tsx');
+      app.after('src/Button.tsx');
       app.stop();
       await app.page.evaluate(() => {
         void fetch('/test.hot-update.json');
@@ -1243,11 +1249,12 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
         query: '?lazyimg=1',
         beforeGoto: async (page) => {
           await page.route('**/late-font.woff2', async (route) => {
-            await new Promise(r => setTimeout(r, 180));
+            await new Promise(r => setTimeout(r, 600));
             await route.continue();
           });
         }
       });
+      await expect.poll(() => app.page.evaluate(() => document.fonts.check('16px LateLocalFont')), { timeout: 10_000 }).toBe(true);
       await runAgentTurn(app, [{
         file: 'src/components/BadgeFlex.jsx',
         apply: async () => {
@@ -1264,6 +1271,90 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
       expect(findingsText(summary)).not.toContain('late-font-text');
       expect(findingsText(summary)).not.toContain('lazy-img');
+    });
+
+    it('refreshes baseline via document.fonts loadingdone when a font arrives after 3s so next turn has 0 false Moved along rows', async () => {
+      let releaseFont!: () => void;
+      const fontGate = new Promise<void>(resolve => { releaseFont = resolve; });
+      const app = await openFixtureApp({
+        browser,
+        bundle,
+        cleanups,
+        files: {
+          'package.json': JSON.stringify({
+            name: 'late-font-3s-app',
+            type: 'module',
+            dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+            devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+          }),
+          'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+          'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Late Font 3s</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+          'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.jsx';\ncreateRoot(document.getElementById('root')).render(<App />);\n",
+          'src/BadgeFlex.jsx': "export function BadgeFlex() { return <button id=\"badge-btn\" type=\"button\">Go</button>; }\n",
+          'src/App.jsx': [
+            "import { BadgeFlex } from './BadgeFlex.jsx';",
+            'export default function App() {',
+            '  return (',
+            '    <main>',
+            '      <div style={{ height: "60px" }}>',
+            '        <p id="late-font-text" style={{ fontFamily: "\'DelayedLateFont\', monospace", fontSize: "24px", display: "inline-block", margin: 0 }}>Workshop hours</p>',
+            '        <span id="late-font-follower">Next</span>',
+            '      </div>',
+            '      <BadgeFlex />',
+            '    </main>',
+            '  );',
+            '}',
+            ''
+          ].join('\n')
+        },
+        beforeGoto: async (page) => {
+          const woff2 = await import('node:fs').then(fs => fs.readFileSync('packages/toolbar/test/fixtures/react-vite/public/late-font.woff2'));
+          await page.route('**/delayed-late-font.woff2', async (route) => {
+            await fontGate;
+            await route.fulfill({ status: 200, contentType: 'font/woff2', body: woff2 });
+          });
+        }
+      });
+
+      const initialBaselineAt = await app.page.evaluate(() => {
+        const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+        return raw ? (JSON.parse(raw) as { serverBaselineAt?: number }).serverBaselineAt ?? 0 : 0;
+      });
+
+      // Load font via FontFace API with zero DOM/<style> mutation, then release it > 3s later
+      await app.page.evaluate(() => {
+        const f = new FontFace('DelayedLateFont', "url('/delayed-late-font.woff2')");
+        document.fonts.add(f);
+        void f.load();
+      });
+      await app.page.waitForTimeout(3_100);
+      releaseFont();
+
+      await expect.poll(() => app.page.evaluate(() => document.fonts.check('24px DelayedLateFont')), { timeout: 10_000 }).toBe(true);
+      await expect.poll(
+        () => app.page.evaluate((prev) => {
+          const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+          const cur = raw ? (JSON.parse(raw) as { serverBaselineAt?: number }).serverBaselineAt ?? 0 : 0;
+          return cur > prev;
+        }, initialBaselineAt),
+        { timeout: 10_000 }
+      ).toBe(true);
+
+      await runAgentTurn(app, [{
+        file: 'src/BadgeFlex.jsx',
+        apply: async () => {
+          app.save('src/BadgeFlex.jsx', '>Go<', '>Late Font OK<');
+          await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Late Font OK');
+        }
+      }]);
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.counts.movedAlong).toBe(0);
+      expect(summary.counts.askedFor).toBeGreaterThan(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+      expect(findingsText(summary)).not.toContain('late-font-text');
+      expect(findingsText(summary)).not.toContain('late-font-follower');
     });
 
     it('routes unexpected added/removed elements outside Asked for to not checked, never Side effect', async () => {
@@ -1365,6 +1456,47 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(findingsText(summary)).not.toContain('timer-output');
     });
 
+    it('stays quiet on ticking timers after reloading through unpackRollingBaseline', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, query: '?timer=1' });
+      await expect.poll(
+        () => app.page.evaluate(() => {
+          const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+          if (!raw) return false;
+          const parsed = JSON.parse(raw) as { elements?: unknown[][] };
+          const timerEl = parsed.elements?.find(e => e[4] === '#timer-output');
+          return timerEl?.[22] === 1;
+        }),
+        { timeout: 10_000 }
+      ).toBe(true);
+
+      await app.page.reload();
+      await app.settled();
+      const keptAfterReload = await app.page.evaluate(() => {
+        const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+        if (!raw) return false;
+        const parsed = JSON.parse(raw) as { elements?: unknown[][] };
+        const timerEl = parsed.elements?.find(e => e[4] === '#timer-output');
+        return timerEl?.[22] === 1;
+      });
+      expect(keptAfterReload).toBe(true);
+
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          const t0 = await textOf(app.page, '#timer-output');
+          await expect.poll(() => textOf(app.page, '#timer-output')).not.toBe(t0);
+          app.save('src/components/BadgeFlex.jsx', '>Go<', '>Timer Reload OK<');
+          await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Timer Reload OK');
+        }
+      }]);
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.counts.askedFor).toBeGreaterThan(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+      expect(findingsText(summary)).not.toContain('timer-output');
+    });
+
     it('stays quiet on auto-advancing carousels', async () => {
       const app = await openFixtureApp({ browser, bundle, cleanups, query: '?carousel=1' });
       await app.page.waitForTimeout(1_400);
@@ -1401,6 +1533,90 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(summary.counts.askedFor).toBeGreaterThan(0);
       expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
       expect(findingsText(summary)).not.toContain('skeleton');
+    });
+
+    it('stays quiet when an automatic 1.2s timer-driven skeleton swaps in loaded content', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, query: '?skeleton-auto=1' });
+      expect(await app.page.locator('#skeleton-auto-placeholder').count()).toBe(1);
+      await app.page.locator('#skeleton-auto-content').waitFor({ timeout: 5_000 });
+      await expect.poll(
+        () => app.page.evaluate(() => {
+          const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+          if (!raw) return false;
+          const parsed = JSON.parse(raw) as { elements?: unknown[][] };
+          return Boolean(parsed.elements?.some(e => e[4] === '#skeleton-auto-content'));
+        }),
+        { timeout: 10_000 }
+      ).toBe(true);
+
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          app.save('src/components/BadgeFlex.jsx', '>Go<', '>Auto Skeleton OK<');
+          await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Auto Skeleton OK');
+        }
+      }]);
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.counts.askedFor).toBeGreaterThan(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+      expect(findingsText(summary)).not.toContain('skeleton-auto');
+    });
+
+    it('does not mask unreadable resting values when a cross-origin Google Fonts link throws SecurityError', async () => {
+      const app = await openFixtureApp({
+        browser,
+        bundle,
+        cleanups,
+        beforeGoto: async (page) => {
+          await page.route('https://fonts.googleapis.com/css2**', async (route) => {
+            await route.fulfill({
+              status: 200,
+              contentType: 'text/css',
+              body: '.gf-body { font-family: "Inter", sans-serif; }\n'
+            });
+          });
+        },
+        files: {
+          'package.json': JSON.stringify({
+            name: 'google-fonts-unreadable-app',
+            type: 'module',
+            dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+            devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+          }),
+          'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+          'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>GF Unreadable</title><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter"></head><body class="gf-body"><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+          'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.jsx';\ncreateRoot(document.getElementById('root')).render(<App />);\n",
+          'src/Card.css': '.gf-card { padding: 12px; color: rgb(17, 24, 39); }\n.gf-card:hover { background-color: rgb(219, 234, 254); }\n',
+          'src/EditBtn.jsx': "export function EditBtn() { return <button id=\"edit-btn\" type=\"button\">Go</button>; }\n",
+          'src/App.jsx': "import './Card.css';\nimport { EditBtn } from './EditBtn.jsx';\nexport default function App() { return <main><EditBtn /><button id=\"gf-btn\" type=\"button\" className=\"gf-card\">Hover card</button></main>; }\n"
+        }
+      });
+
+      const allReadable = await app.page.evaluate(() => {
+        const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+        return raw ? (JSON.parse(raw) as { allReadable?: boolean }).allReadable : null;
+      });
+      expect(allReadable).toBe(false);
+
+      await app.annotate('#edit-btn', 'Update label');
+      await runAgentTurn(app, [{
+        file: 'src/EditBtn.jsx',
+        apply: async () => {
+          await app.page.hover('#gf-btn');
+          await expect.poll(() => styleOf(app.page, '#gf-btn', 'background-color')).toBe('rgb(219, 234, 254)');
+          app.save('src/EditBtn.jsx', '>Go<', '>Done<');
+          await expect.poll(() => textOf(app.page, '#edit-btn')).toBe('Done');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.status).toBe('not-checked');
+      expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBeGreaterThan(0);
+      expect(summary.findings.some(f => f.bucket === 'not-checked' && f.selector === '#gf-btn')).toBe(true);
     });
 
     it('stays quiet on hover and focus states during an agent turn on #hover-btn', async () => {

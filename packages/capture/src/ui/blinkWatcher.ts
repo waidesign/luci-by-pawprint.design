@@ -4120,6 +4120,10 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           // Reloaded: keep the stored baseline; the records and the disk say what to do with it
           currentBaseline = unpackedSurvived;
           serverBaselineAt = unpackedSurvived.serverBaselineAt;
+          quietStreaks.clear();
+          for (const el of unpackedSurvived.elements) {
+            if (el.animatedQuiet) quietStreaks.set(el.structuralKey, 2);
+          }
           // Reloaded baseline has no in-memory DOM references; fall back to note selectors until refreshed
           resolvedNoteEls.clear();
           currentBaselineNoteIds = undefined;
@@ -4568,6 +4572,15 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   };
   doc.addEventListener('load', onSheetLoad, true);
 
+  const onFontsLoadingDone = () => {
+    if (stopped || !serverSupported || !currentBaseline) return;
+    changedSinceBaseline = true;
+    changedSinceShadow = true;
+    scheduleEvaluation();
+  };
+  const fontSet = (doc as Document & { fonts?: FontFaceSet }).fonts;
+  fontSet?.addEventListener?.('loadingdone', onFontsLoadingDone);
+
   const onRouteChange = () => {
     if (stopped) return;
     const nextRoute = getRoute();
@@ -4845,6 +4858,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       doc.removeEventListener('input', onInput, true);
       win.removeEventListener('resize', onResize);
       doc.removeEventListener('load', onSheetLoad, true);
+      fontSet?.removeEventListener?.('loadingdone', onFontsLoadingDone);
       win.removeEventListener('popstate', onRouteChange);
       win.removeEventListener('hashchange', onRouteChange);
       try {
