@@ -32,6 +32,12 @@ export type BlinkTurn =
       edited: true;
     }
   | {
+      status: 'stalled';
+      /** The newest record of the interrupted turn so far. */
+      through: number;
+      edited: true;
+    }
+  | {
       status: 'closed';
       /** The newest record of this turn. */
       through: number;
@@ -70,13 +76,18 @@ export function readBlinkTurn(input: BlinkTurnInput): BlinkTurn {
 
   if (input.turnEnd) {
     if (stops.length === 0) {
-      // A started edit that never finished, with no activity since, was declined or cut short:
-      // Claude Code runs no Stop hook then. When an earlier edit finished, show a preview while waiting for Stop.
+      // Without a Stop after 120s of inactivity: an unfinished edit shows a preview (or closes if none finished),
+      // while finished edits with no Stop indicate the agent stopped mid-turn.
       const stuck = fileEdits.some(r => r.phase === 'pre' && isSameBlinkSession(last, r) && unfinished(r, fileEdits));
-      if (stuck && input.serverNow - lastActivityAt >= BLINK_PRE_EDIT_WAIT_MS) {
-        return closed.edited
-          ? { status: 'preview', through: closed.through, edited: true }
-          : closed;
+      if (input.serverNow - lastActivityAt >= BLINK_PRE_EDIT_WAIT_MS) {
+        if (stuck) {
+          return closed.edited
+            ? { status: 'preview', through: closed.through, edited: true }
+            : closed;
+        }
+        if (closed.edited) {
+          return { status: 'stalled', through: closed.through, edited: true };
+        }
       }
       return { status: 'open' };
     }
@@ -110,7 +121,7 @@ export function findOpenTurnBaselineAt(input: Omit<BlinkTurnInput, 'baselineAt'>
   if (Number.isFinite(firstRecord)) candidates.push(firstRecord);
   for (const baselineAt of candidates) {
     const turn = readBlinkTurn({ ...input, baselineAt });
-    if (turn.status === 'open' || turn.status === 'preview') return baselineAt;
+    if (turn.status === 'open' || turn.status === 'preview' || turn.status === 'stalled') return baselineAt;
     if (turn.status === 'closed') return null;
   }
   return null;

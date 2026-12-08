@@ -1320,6 +1320,23 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     );
   });
 
+  it('returns mid-turn stopped message with not-checked status when midTurnStopped is true', () => {
+    const res = classifyBlinkCollateral({
+      supportedDevServer: true,
+      midTurnStopped: true,
+      hooksInstalled: true,
+      editedFiles: [],
+      before: [],
+      after: []
+    });
+    expect(res.status).toBe('not-checked');
+    expect(res.changesNotChecked).toBe(true);
+    expect(res.canShowCleanLine).toBe(false);
+    expect(res.summaryLine).toBe(
+      'Your agent stopped mid-turn. Luci checks after your next turn, or press Keep changes.'
+    );
+  });
+
   it('external edit with nothing changed on the page returns no-change without emitting a zero-count group or clean line', () => {
     const zeroExternalGroup = classifyBlinkCollateral({
       supportedDevServer: true,

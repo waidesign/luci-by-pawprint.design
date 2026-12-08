@@ -706,4 +706,66 @@ describe('Blink compares at the end of the agent turn (real Vite and React)', { 
     await expect.poll(() => app.summaries.length, { timeout: 10_000 }).toBe(4);
     expect(app.summary()!.findings[0]?.reason).toBe('1 change not checked. src/Card.css was changed outside your agent.');
   });
+
+  it('B8: shows mid-turn stopped line with Keep changes visible after Esc during a command, and Keep changes clears it', async () => {
+    let offsetMs = 0;
+    const app = await openApp('', { now: () => Date.now() + offsetMs });
+
+    app.before('src/Card.css');
+    app.save('src/Card.css', 'padding: 12px', 'padding: 28px');
+    await expect.poll(() => style(app.page, '#card', 'padding-top')).toBe('28px');
+    app.after('src/Card.css');
+    app.shellBefore('PowerShell');
+
+    // Esc during the PowerShell step -> 120s passes with no Stop
+    offsetMs = 125_000;
+    await expect.poll(() => openChangesSummary(app.page), { timeout: 15_000 }).toBe(BLINK_TEXT.midTurnStopped);
+    expect(app.compares).toHaveLength(0);
+
+    const keepBtn = app.page.locator('[data-action="keep-changes"]');
+    expect(await keepBtn.count()).toBe(1);
+    expect(await keepBtn.isVisible()).toBe(true);
+
+    await keepBtn.click();
+    await expect.poll(() => openChangesSummary(app.page), { timeout: 10_000 }).toBe(BLINK_TEXT.noVisibleChange);
+    await expect.poll(() => keepBtn.count(), { timeout: 10_000 }).toBe(0);
+    await app.page.waitForTimeout(1_000);
+    expect(app.compares).toHaveLength(0);
+  });
+
+  it('B8: after mid-turn stop, a next turn ending in Stop compares everything from the start of the first turn, while shell-only past 120s never shows the line', async () => {
+    // Shell-only turn past 120s never shows the mid-turn line or "Changes not checked" pill
+    let shellOffsetMs = 0;
+    const shellApp = await openApp('', { now: () => Date.now() + shellOffsetMs });
+    shellApp.shellBefore('PowerShell');
+    shellOffsetMs = 125_000;
+    await shellApp.page.waitForTimeout(1_200);
+    expect(shellApp.compares).toHaveLength(0);
+    expect(shellApp.summary()).toBeNull();
+    expect(await shellApp.page.locator('[data-part="on-spec-pill"]').count()).toBe(0);
+
+    // Finish an edit, then simulate Esc during a command -> mid-turn line shows
+    let offsetMs = 0;
+    const app = await openApp('', { now: () => Date.now() + offsetMs });
+    app.before('src/Card.css');
+    app.save('src/Card.css', 'padding: 12px', 'padding: 28px');
+    await expect.poll(() => style(app.page, '#card', 'padding-top')).toBe('28px');
+    app.after('src/Card.css');
+    app.shellBefore('PowerShell');
+    offsetMs = 125_000;
+    await expect.poll(() => openChangesSummary(app.page), { timeout: 15_000 }).toBe(BLINK_TEXT.midTurnStopped);
+
+    // Next turn edits Badge.jsx and finishes with Stop -> compares both turns together from turn 1 start
+    app.before('src/Badge.jsx');
+    app.save('src/Badge.jsx', 'New', 'Newest');
+    await expect.poll(() => text(app.page, '#badge')).toBe('Newest');
+    app.after('src/Badge.jsx');
+    app.stop();
+
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+    expect([...app.compares[0]!.editedFiles].sort()).toEqual(['src/Badge.jsx', 'src/Card.css']);
+    await expect.poll(() => app.summary()?.counts.askedFor ?? 0, { timeout: 10_000 }).toBeGreaterThan(1);
+    expect(app.summary()!.counts.sideEffects).toBe(0);
+    expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+  });
 });

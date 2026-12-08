@@ -20,7 +20,12 @@ describe('readBlinkTurn with a Stop hook', () => {
     expect(turn([])).toEqual({ status: 'none' });
     expect(turn([stop(20_000)])).toEqual({ status: 'none' });
     expect(turn([pre(20_000)])).toEqual({ status: 'open' });
-    expect(turn([pre(20_000), post(20_100)], { serverNow: 20_000 + 3_600_000 })).toEqual({ status: 'open' });
+    expect(turn([pre(20_000), post(20_100)], { serverNow: 20_100 + 119_999 })).toEqual({ status: 'open' });
+    expect(turn([pre(20_000), post(20_100)], { serverNow: 20_000 + 3_600_000 })).toEqual({
+      status: 'stalled',
+      through: 20_100,
+      edited: true
+    });
     expect(turn([pre(20_000), post(20_100), pre(30_000, 'b'), post(30_100, 'b'), stop(31_000)]))
       .toEqual({ status: 'closed', through: 31_000, edited: true });
     // A declined edit: closed, with nothing edited
@@ -40,11 +45,18 @@ describe('readBlinkTurn with a Stop hook', () => {
     // Once that edit finishes and Stop arrives, the whole turn closes with edited: true
     expect(turn([...second, post(30_100, 'b'), stop(31_000)], { serverNow: 150_500 }))
       .toEqual({ status: 'closed', through: 31_000, edited: true });
-    // Every started edit finished (Esc after an edit, or a long test run): only a Stop ends it
-    expect(turn([pre(20_000), post(20_100)], { serverNow: 20_100 + 3_600_000 })).toEqual({ status: 'open' });
-    // Another session's unfinished edit doesn't end this one
-    expect(turn([pre(20_000, 'a', 'gone'), pre(30_000, 'b', 'two'), post(30_100, 'b', 'two')], { serverNow: 500_000 }))
+    // Every started edit finished, no Stop for 120s (Esc during a later step): stalled when edited, open before 120s
+    expect(turn([pre(20_000), post(20_100)], { serverNow: 20_100 + 119_999 })).toEqual({ status: 'open' });
+    expect(turn([pre(20_000), post(20_100)], { serverNow: 20_100 + 3_600_000 })).toEqual({
+      status: 'stalled',
+      through: 20_100,
+      edited: true
+    });
+    // Another session's unfinished edit doesn't end this one (stays open past gone's 120s wait, then stalls on its own inactivity)
+    expect(turn([pre(20_000, 'a', 'gone'), pre(30_000, 'b', 'two'), post(30_100, 'b', 'two')], { serverNow: 145_000 }))
       .toEqual({ status: 'open' });
+    expect(turn([pre(20_000, 'a', 'gone'), pre(30_000, 'b', 'two'), post(30_100, 'b', 'two')], { serverNow: 500_000 }))
+      .toEqual({ status: 'stalled', through: 30_100, edited: true });
   });
 
   it('ignores records from before the baseline', () => {
@@ -74,6 +86,23 @@ describe('readBlinkTurn with a Stop hook', () => {
     // Shell record from another session does not extend this session's 120s wait
     expect(turn([pre(20_000), post(20_100), pre(30_000, 'b'), shellPre(140_000, 'PowerShell', 'other')], { serverNow: 150_000 }))
       .toEqual({ status: 'preview', through: 140_000, edited: true });
+  });
+
+  it('B8: returns stalled after 120s of inactivity only when a file edit finished, with shell PreToolUse resetting the 120s timer', () => {
+    const withShell = [pre(20_000), post(20_100), shellPre(30_000, 'PowerShell')];
+    expect(turn(withShell, { serverNow: 149_999 })).toEqual({ status: 'open' });
+    expect(turn(withShell, { serverNow: 150_000 })).toEqual({ status: 'stalled', through: 30_000, edited: true });
+
+    // A later Stop closes the stalled turn
+    expect(turn([...withShell, stop(160_000)], { serverNow: 160_100 })).toEqual({
+      status: 'closed',
+      through: 160_000,
+      edited: true
+    });
+
+    // Shell-only turn past 120s stays none (never stalled); denied edit without post closes with edited: false
+    expect(turn([shellPre(20_000, 'Bash')], { serverNow: 500_000 })).toEqual({ status: 'none' });
+    expect(turn([pre(20_000)], { serverNow: 500_000 })).toEqual({ status: 'closed', through: 20_000, edited: false });
   });
 
   it('with the On spec gate, waits for its decision and stays open while it sends the agent back', () => {

@@ -1936,6 +1936,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   let holdUntil: number | null = null;
   let hotReloadDeadline: number | null = null;
   let previewedThrough: number | null = null;
+  let stalledThrough: number | null = null;
   let reloadedDuringTurn = false;
   let reloadedSinceBaseline = false;
   let baselineLostInTurn = false;
@@ -3150,6 +3151,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     holdUntil = null;
     hotReloadDeadline = null;
     previewedThrough = null;
+    stalledThrough = null;
     reloadedDuringTurn = false;
     reloadedSinceBaseline = false;
     baselineLostInTurn = false;
@@ -3287,7 +3289,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     return next;
   };
 
-  const emitReloadedDuringTurn = (
+  const emitTurnNoticeState = (
+    notice: { reloadedDuringTurn?: boolean; midTurnStopped?: boolean },
     elements: readonly BlinkElementState[],
     eligibleCount: number,
     storageBytes: number,
@@ -3296,7 +3299,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   ): BlinkWatcherState => {
     const result = classifyBlinkCollateral({
       supportedDevServer: true,
-      reloadedDuringTurn: true,
+      ...notice,
       hooksInstalled: editTrackingActive,
       editedFiles: [],
       before: [],
@@ -3320,6 +3323,21 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     emitState(next);
     return next;
   };
+
+  const emitReloadedDuringTurn = (
+    elements: readonly BlinkElementState[],
+    eligibleCount: number,
+    storageBytes: number,
+    coverage?: BlinkStoredBaseline['coverage'],
+    metrics?: BlinkPerfMetrics
+  ): BlinkWatcherState => emitTurnNoticeState(
+    { reloadedDuringTurn: true },
+    elements,
+    eligibleCount,
+    storageBytes,
+    coverage,
+    metrics
+  );
 
   /** The one compare: an ended turn, or a change on disk that no record explains. */
   const compareAgainstBaseline = async (turn: BlinkTurn, isStaleRun: () => boolean): Promise<BlinkWatcherState> => {
@@ -3542,6 +3560,22 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       await refreshShadow(isStaleRun);
       return state;
     }
+    if (turn.status === 'stalled') {
+      freeze();
+      if (stalledThrough === turn.through) {
+        await refreshShadow(isStaleRun);
+        return state;
+      }
+      stalledThrough = turn.through;
+      if (isStaleRun() || !currentBaseline) return state;
+      return emitTurnNoticeState(
+        reloadedDuringTurn ? { reloadedDuringTurn: true } : { midTurnStopped: true },
+        currentBaseline.elements,
+        state.eligibleCount || currentBaseline.elements.length,
+        state.storageBytes,
+        currentBaseline.coverage
+      );
+    }
     if (turn.status === 'preview') {
       if (previewedThrough === turn.through) {
         freeze();
@@ -3720,7 +3754,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           ? readBlinkTurn({ records, serverNow, baselineAt: candidateBaselineAt, turnEnd, gateStop })
           : null;
         const openTurnBaselineAt = candidateBaselineAt !== null
-          ? (candidateTurn && (candidateTurn.status === 'open' || candidateTurn.status === 'preview') ? candidateBaselineAt : null)
+          ? (candidateTurn && (candidateTurn.status === 'open' || candidateTurn.status === 'preview' || candidateTurn.status === 'stalled') ? candidateBaselineAt : null)
           : (isReload ? findOpenTurnBaselineAt({ records, serverNow, turnEnd, gateStop }) : null);
         const turnClosedAfterLostInTurn = Boolean(
           unpackedSurvived?.lostInTurn
@@ -3898,6 +3932,9 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       if (previewedThrough !== null && records.some(r => r.serverAt > previewedThrough!)) {
         previewedThrough = null;
       }
+      if (stalledThrough !== null && records.some(r => r.serverAt > stalledThrough!)) {
+        stalledThrough = null;
+      }
       if (unupdatedTurnThrough !== null && records.some(r => r.serverAt > unupdatedTurnThrough!)) {
         unupdatedTurnThrough = null;
         pendingUnupdatedFiles = [];
@@ -3944,7 +3981,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         await delayMs(0);
         if (isStaleRun()) return state;
 
-        const inOpenTurn = turn.status === 'open' || turn.status === 'preview' || (turn.status === 'closed' && reloadedDuringTurn);
+        const inOpenTurn = turn.status === 'open' || turn.status === 'preview' || turn.status === 'stalled' || (turn.status === 'closed' && reloadedDuringTurn);
         if (inOpenTurn) {
           const turnStartAt = currentBaseline.serverBaselineAt;
           serverBaselineAt = turnStartAt;
@@ -4138,6 +4175,9 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     if (previewedThrough !== null && records.some(r => r.serverAt > previewedThrough!)) {
       previewedThrough = null;
     }
+    if (stalledThrough !== null && records.some(r => r.serverAt > stalledThrough!)) {
+      stalledThrough = null;
+    }
     if (unupdatedTurnThrough !== null && records.some(r => r.serverAt > unupdatedTurnThrough!)) {
       unupdatedTurnThrough = null;
       pendingUnupdatedFiles = [];
@@ -4146,6 +4186,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     if (
       turn.status === 'open'
       || (turn.status === 'preview' && previewedThrough === turn.through)
+      || (turn.status === 'stalled' && stalledThrough === turn.through)
       || (unupdatedTurnThrough !== null && (turn.status === 'closed' || turn.status === 'preview') && unupdatedTurnThrough === turn.through)
     ) {
       freeze();
@@ -4153,10 +4194,10 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     }
     if (running) return;
     if (holdUntil !== null) {
-      if (turn.status === 'closed' || turn.status === 'preview') scheduleEvaluation();
+      if (turn.status === 'closed' || turn.status === 'preview' || turn.status === 'stalled') scheduleEvaluation();
       return;
     }
-    if (!debounceTimer && (turn.status === 'closed' || turn.status === 'preview' || frozen)) scheduleEvaluation();
+    if (!debounceTimer && (turn.status === 'closed' || turn.status === 'preview' || turn.status === 'stalled' || frozen)) scheduleEvaluation();
   };
 
   const schedulePoll = (waitMs: number = recordPollMs) => {

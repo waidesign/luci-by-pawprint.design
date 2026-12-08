@@ -2895,4 +2895,122 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
       (globalThis as { MutationObserver?: unknown }).MutationObserver = prevMO;
     }
   });
+
+  it('B8: emits mid-turn stopped line after 120s only when an edit finished, keeps turn-start baseline frozen, and recovers on Keep changes or next turn', async () => {
+    const { doc, primaryEl, cardEl } = installDomHarness({ viteSupported: true });
+    let records: BlinkEditRecord[] = [];
+    let serverNow = 1_000;
+    const compareCalls: { baselineAt: number; until?: number }[] = [];
+    const updates: (string | null)[] = [];
+
+    const watcher = startBlinkWatcher({
+      doc,
+      skipSettleWait: true,
+      hotReloadWaitMs: 0,
+      recordPollMs: 60_000,
+      now: () => serverNow,
+      projectDir: 'E:/app',
+      getFrameworkDetails: async (el) => {
+        const isPrimary = el.id === 'primary-card';
+        return {
+          components: [isPrimary ? 'PrimaryCard' : 'SideCard'],
+          source: { file: isPrimary ? 'E:/app/src/PrimaryCard.tsx' : 'E:/app/src/SideCard.tsx', line: 5 },
+          componentFiles: [isPrimary ? 'E:/app/src/PrimaryCard.tsx' : 'E:/app/src/SideCard.tsx']
+        };
+      },
+      getAnnotations: () => ({ annotatedSelectors: ['#primary-card'], annotatedName: 'Primary Card' }),
+      bridge: {
+        getBlinkContext: async () => ({
+          supported: true,
+          framework: 'react',
+          buildSystem: 'vite',
+          editTracking: { active: true, agents: ['claude'], turnEnd: true },
+          serverBaselineAt: serverNow
+        }),
+        getBlinkRecords: async () => ({ serverNow, records }),
+        postBlinkContext: async (req) => {
+          if (req.mode !== 'quiet') {
+            compareCalls.push({ baselineAt: req.baselineAt, ...(req.until !== undefined ? { until: req.until } : {}) });
+          }
+          return {
+            editedFiles: req.mode === 'quiet' ? [] : ['src/PrimaryCard.tsx', 'src/SideCard.tsx'],
+            externalEditedFiles: [],
+            sharedFileEdited: null,
+            singleComponentStylesheets: [],
+            noRecords: false,
+            guardError: false,
+            editTrackingActive: true,
+            ...(req.mode === 'quiet' ? { serverNow, records } : {})
+          };
+        },
+        postBlinkSummary: async () => ({ ok: true })
+      },
+      onUpdate: (s) => updates.push(s.classification?.summaryLine ?? null)
+    });
+
+    await watcher.run();
+
+    // 1. Shell-only turn past 120s must NOT emit mid-turn stopped
+    records = [{ phase: 'pre', serverAt: 5_000, agent: 'claude', tool: 'PowerShell', session: 's' }];
+    serverNow = 130_000;
+    const shellOnlyState = await watcher.run();
+    expect(shellOnlyState.classification?.status).toBe('no-change');
+    expect(compareCalls).toHaveLength(0);
+
+    // 2. Edit finishes, then PowerShell pre arrives, then user presses Esc -> 120s wait expires
+    records = [
+      ...records,
+      { phase: 'pre', file: 'src/PrimaryCard.tsx', serverAt: 131_000, toolUseId: 'p1', session: 's' },
+      { phase: 'post', file: 'src/PrimaryCard.tsx', serverAt: 131_100, toolUseId: 'p1', session: 's' },
+      { phase: 'pre', serverAt: 132_000, agent: 'claude', tool: 'PowerShell', session: 's' }
+    ];
+    primaryEl.setComputed('background-color', 'rgb(219, 234, 254)');
+    serverNow = 251_999;
+    const beforeWait = await watcher.run();
+    expect(beforeWait.classification?.status).toBe('no-change');
+
+    updates.length = 0;
+    serverNow = 252_000;
+    const stalled = await watcher.run();
+    expect(stalled.classification?.status).toBe('not-checked');
+    expect(stalled.classification?.changesNotChecked).toBe(true);
+    expect(stalled.classification?.summaryLine).toBe(BLINK_TEXT.midTurnStopped);
+    expect(stalled.serverBaselineAt).toBe(130_000);
+    expect(compareCalls).toHaveLength(0);
+
+    // Repeated polls while stalled do not re-emit
+    await watcher.run();
+    expect(updates).toHaveLength(1);
+
+    // 3. Starting a next turn and finishing with Stop compares both turns from the turn-start baseline (130_000)
+    records = [
+      ...records,
+      { phase: 'pre', file: 'src/SideCard.tsx', serverAt: 260_000, toolUseId: 's1', session: 's' },
+      { phase: 'post', file: 'src/SideCard.tsx', serverAt: 260_100, toolUseId: 's1', session: 's' },
+      { phase: 'stop', serverAt: 260_200, session: 's' }
+    ];
+    cardEl.setComputed('background-color', 'rgb(220, 252, 231)');
+    serverNow = 260_300;
+    const finalState = await watcher.run();
+    expect(compareCalls).toEqual([{ baselineAt: 130_000, until: 260_200 }]);
+    expect(finalState.classification?.status).toBe('clean');
+    expect(finalState.classification?.askedFor.map(a => a.selector).sort()).toEqual(['#primary-card', '#side-card']);
+
+    // 4. Stalled again, then Keep changes clears to no-change without re-freezing
+    records = [
+      ...records,
+      { phase: 'pre', file: 'src/PrimaryCard.tsx', serverAt: 300_000, toolUseId: 'p2', session: 's' },
+      { phase: 'post', file: 'src/PrimaryCard.tsx', serverAt: 300_100, toolUseId: 'p2', session: 's' }
+    ];
+    serverNow = 420_200;
+    const stalled2 = await watcher.run();
+    expect(stalled2.classification?.summaryLine).toBe(BLINK_TEXT.midTurnStopped);
+
+    const kept = await watcher.keepChanges();
+    expect(kept.classification?.status).toBe('no-change');
+    expect(kept.classification?.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+    await watcher.run();
+    expect(watcher.getState().classification?.status).toBe('no-change');
+    watcher.stop();
+  });
 });

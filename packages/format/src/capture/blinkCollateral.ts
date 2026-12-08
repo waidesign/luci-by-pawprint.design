@@ -108,6 +108,7 @@ export const BLINK_TEXT = {
   sharedFileEdited: (file: string): string => `Changes not checked: a shared file was edited (${file})`,
   pageReloaded: 'Changes not checked: the page reloaded.',
   pageReloadedDuringTurn: "Changes not checked: the page reloaded during your agent's turn.",
+  midTurnStopped: 'Your agent stopped mid-turn. Luci checks after your next turn, or press Keep changes.',
   editedPageDidNotUpdate: (file: string): string =>
     `Changes not checked: your agent edited ${file}, but the page didn't update.`,
   unsupportedDevServer: 'Changes not checked: side effects work with Vite apps for now.',
@@ -442,6 +443,7 @@ export interface BlinkClassifyBaseInput {
   supportedDevServer: boolean;
   reloadedDuringTurn?: boolean;
   baselineLostOnReload?: boolean;
+  midTurnStopped?: boolean;
   /** True when edit tracking is installed for a supported agent (false covers both "not installed" and "not supported"). */
   hooksInstalled: boolean;
   guardError?: boolean;
@@ -832,6 +834,9 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
   if (input.unupdatedEditedFile) {
     const file = normalizeProjectPath(input.unupdatedEditedFile) || input.unupdatedEditedFile;
     return emptyNotCheckedResult(BLINK_TEXT.editedPageDidNotUpdate(file), coverageLine, partlyChecked);
+  }
+  if (input.midTurnStopped) {
+    return emptyNotCheckedResult(BLINK_TEXT.midTurnStopped, coverageLine, partlyChecked);
   }
 
   const editedFiles = input.editedFiles.map(normalizeProjectPath).filter(Boolean);
