@@ -118,7 +118,7 @@ interface Compare {
   externalEditedFiles: string[];
 }
 
-async function openApp(query = '') {
+async function openApp(query = '', opts?: { now?: () => number }) {
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'luci-blink-vite-')));
   const cache = fs.mkdtempSync(path.join(os.tmpdir(), 'luci-blink-vite-cache-'));
   const modules = path.join(dir, 'node_modules');
@@ -153,7 +153,11 @@ async function openApp(query = '') {
   await vite.listen();
   cleanups.push(() => vite.close());
 
-  let bridge: Bridge = await startBridge({ projectDir: dir, port: 0 });
+  let bridge: Bridge = await startBridge({
+    projectDir: dir,
+    port: 0,
+    ...(opts?.now ? { blinkOptions: { now: opts.now } } : {})
+  });
   cleanups.push(() => bridge.close());
   await waitForLuciServer(bridge.url);
 
@@ -205,6 +209,7 @@ async function openApp(query = '') {
 
   const blinkJson = path.join(dir, '.luci', 'local', 'blink.json');
   return {
+    dir,
     page,
     compares,
     summaries,
@@ -224,7 +229,11 @@ async function openApp(query = '') {
     restartServe: async () => {
       const port = Number(new URL(bridge.url).port);
       await bridge.close();
-      bridge = await startBridge({ projectDir: dir, port });
+      bridge = await startBridge({
+        projectDir: dir,
+        port,
+        ...(opts?.now ? { blinkOptions: { now: opts.now } } : {})
+      });
       await waitForLuciServer(bridge.url);
     }
   };
@@ -459,5 +468,67 @@ describe('Blink compares at the end of the agent turn (real Vite and React)', { 
     expect(logs.filter(line => line.includes('panel reset') || line.includes('showing the result saved before the reload again'))).toHaveLength(1);
     expect(logs.some(line => line.includes('showing the result saved before the reload again'))).toBe(false);
     expect(await app.page.evaluate(() => sessionStorage.getItem('luci.blink.rollingBaseline.lastResult'))).toBeNull();
+  });
+
+  it('B3: 120s preview keeps turn-start baseline, then Stop compares all edits from turn start', async () => {
+    let offsetMs = 0;
+    const app = await openApp('', { now: () => Date.now() + offsetMs });
+    const startStored = await app.page.evaluate(() =>
+      JSON.parse(sessionStorage.getItem('luci.blink.rollingBaseline')!) as { serverBaselineAt: number }
+    );
+
+    app.before('src/Card.css');
+    app.save('src/Card.css', 'padding: 12px', 'padding: 28px');
+    await expect.poll(() => style(app.page, '#card', 'padding-top')).toBe('28px');
+    app.after('src/Card.css');
+
+    // Second edit stalls at permission prompt for > 120s
+    app.before('src/Badge.jsx');
+    offsetMs = 125_000;
+
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+    await expect.poll(() => app.summary()?.counts.askedFor ?? 0, { timeout: 10_000 }).toBeGreaterThan(0);
+    expect(app.compares[0]!.editedFiles).toEqual(['src/Card.css']);
+    const previewStored = await app.page.evaluate(() =>
+      JSON.parse(sessionStorage.getItem('luci.blink.rollingBaseline')!) as { serverBaselineAt: number }
+    );
+    expect(previewStored.serverBaselineAt).toBe(startStored.serverBaselineAt);
+
+    // Polling while still waiting for approval does not re-compare
+    await app.page.waitForTimeout(1_000);
+    expect(app.compares).toHaveLength(1);
+
+    // Approve second edit and finish turn with Stop
+    app.save('src/Badge.jsx', 'New', 'Newest');
+    await expect.poll(() => text(app.page, '#badge')).toBe('Newest');
+    app.after('src/Badge.jsx');
+    app.stop();
+
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(2);
+    expect([...app.compares[1]!.editedFiles].sort()).toEqual(['src/Badge.jsx', 'src/Card.css']);
+    await expect.poll(() => app.summary()?.counts.askedFor ?? 0, { timeout: 10_000 }).toBeGreaterThan(1);
+    expect(app.summary()!.counts.sideEffects).toBe(0);
+  });
+
+  it('B3 (hand test 7.2): denied edit past 120s with no Stop closes, then a hand save is reported', async () => {
+    let offsetMs = 0;
+    const app = await openApp('', { now: () => Date.now() + offsetMs });
+
+    app.before('src/Card.css');
+    offsetMs = 125_000;
+
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+    expect(app.compares[0]!.editedFiles).toEqual([]);
+    expect(app.summary()).toBeNull();
+
+    // Hand save outside any turn (mtime ahead of the simulated server clock)
+    app.save('src/Card.css', 'padding: 12px', 'padding: 38px');
+    const future = new Date(Date.now() + offsetMs + 2_000);
+    fs.utimesSync(path.join(app.dir, 'src/Card.css'), future, future);
+    await expect.poll(() => style(app.page, '#card', 'padding-top')).toBe('38px');
+
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(2);
+    await expect.poll(() => app.summary()?.status ?? null, { timeout: 10_000 }).toBe('not-checked');
+    expect(where(app.summary()!)).toContain('was changed outside your agent.');
   });
 });

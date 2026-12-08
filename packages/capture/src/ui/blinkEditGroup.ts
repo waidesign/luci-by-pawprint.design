@@ -24,6 +24,12 @@ export type BlinkTurn =
   | { status: 'none' }
   | { status: 'open' }
   | {
+      status: 'preview';
+      /** The newest record of the turn so far. */
+      through: number;
+      edited: true;
+    }
+  | {
       status: 'closed';
       /** The newest record of this turn. */
       through: number;
@@ -63,9 +69,14 @@ export function readBlinkTurn(input: BlinkTurnInput): BlinkTurn {
   if (input.turnEnd) {
     if (stops.length === 0) {
       // A started edit that never finished, with no edit activity since, was declined or cut short:
-      // Claude Code runs no Stop hook then. An edit that did finish never ends the turn by itself.
+      // Claude Code runs no Stop hook then. When an earlier edit finished, show a preview while waiting for Stop.
       const stuck = edits.some(r => r.phase === 'pre' && sameSession(last, r) && unfinished(r, edits));
-      return stuck && input.serverNow - last.serverAt >= BLINK_PRE_EDIT_WAIT_MS ? closed : { status: 'open' };
+      if (stuck && input.serverNow - last.serverAt >= BLINK_PRE_EDIT_WAIT_MS) {
+        return closed.edited
+          ? { status: 'preview', through: closed.through, edited: true }
+          : closed;
+      }
+      return { status: 'open' };
     }
     const decisions = afterLast.filter(r => r.phase === 'gate');
     if (!input.gateStop && decisions.length === 0) return closed;

@@ -1929,6 +1929,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   /** A file changed with no record: until this time, wait for one. */
   let holdUntil: number | null = null;
   let hotReloadDeadline: number | null = null;
+  let previewedThrough: number | null = null;
   let changedSinceBaseline = false;
   let changedSinceShadow = false;
   /** The previous snapshot taken during a frozen turn, and what the records and disk said then. */
@@ -3025,7 +3026,9 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
    */
   const baselineTimeFrom = (at: number): number => {
     const turn = readTurn();
-    const past = turn.status === 'closed' ? turn.through + BLINK_GUARD_MARGIN_MS + 1 : 0;
+    const past = turn.status === 'closed' || turn.status === 'preview'
+      ? turn.through + BLINK_GUARD_MARGIN_MS + 1
+      : 0;
     return Math.max(at, past, currentBaseline?.serverBaselineAt ?? 0);
   };
 
@@ -3037,6 +3040,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     frozen = false;
     holdUntil = null;
     hotReloadDeadline = null;
+    previewedThrough = null;
     changedSinceBaseline = false;
     changedSinceShadow = false;
     shadow = null;
@@ -3176,14 +3180,16 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
 
     let postCtx: BlinkContextPostResponse;
     let nextGetCtx: BlinkContextGetResponse | null = null;
+    const isPreview = turn.status === 'preview';
     try {
       postCtx = await postContext([...currentBaseline.elements, ...afterSnap.baseline.elements], {
         mode: 'compare',
-        ...(turn.status === 'closed' ? { until: turn.through } : {})
+        ...(turn.status === 'closed' || turn.status === 'preview' ? { until: turn.through } : {})
       });
       if (isStaleRun()) return state;
       nextGetCtx = await options.bridge.getBlinkContext().catch(() => null);
     } catch {
+      if (isPreview && previewedThrough === turn.through) previewedThrough = null;
       if (isStaleRun()) return state;
       const next: BlinkWatcherState = {
         ...state,
@@ -3215,6 +3221,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       currentBaseline.peekExtra,
       afterSnap.baseline.peekExtra
     );
+
+    // B5 (batch 3): check here whether edited used files updated the page (for closed and preview).
 
     // Only report "Luci didn't get your agent's edit list" when an actual page change occurred
     const hasPageDiff = pageDiffers(beforeWithSheets, maskedAfterEls);
@@ -3263,23 +3271,30 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           maskedAfterPeekExtra
         );
 
-    // Advance the rolling baseline to the settled post-edit state
-    let at = nextGetCtx ? nextGetCtx.serverBaselineAt : nowClock();
-    if (turn.status === 'closed') {
-      // Past this turn's records, but not past an edit already made for the next one
-      at = Math.max(at, turn.through + BLINK_GUARD_MARGIN_MS + 1);
-      const later = records.find(r => (r.phase === 'pre' || r.phase === 'post') && r.serverAt > turn.through);
-      if (later) at = Math.min(at, later.serverAt + BLINK_GUARD_MARGIN_MS);
+    let bytes = state.storageBytes;
+    if (!isPreview) {
+      // Advance the rolling baseline to the settled post-edit state
+      let at = nextGetCtx ? nextGetCtx.serverBaselineAt : nowClock();
+      if (turn.status === 'closed') {
+        // Past this turn's records, but not past an edit already made for the next one
+        at = Math.max(at, turn.through + BLINK_GUARD_MARGIN_MS + 1);
+        const later = records.find(r => (r.phase === 'pre' || r.phase === 'post') && r.serverAt > turn.through);
+        if (later) at = Math.min(at, later.serverAt + BLINK_GUARD_MARGIN_MS);
+      }
+      await delayMs(0);
+      if (isStaleRun()) return state;
+      serverBaselineAt = at;
+      currentBaseline = { ...afterSnap.baseline, serverBaselineAt: at };
+      resetTurnState();
+      bytes = saveBaselineToStorage(currentBaseline);
+      writeStorageTab(false);
+      broadcastTab('heartbeat');
+      syncCaptureTracking(afterSnap, true);
+    } else {
+      await delayMs(0);
+      if (isStaleRun()) return state;
+      freeze();
     }
-    await delayMs(0);
-    if (isStaleRun()) return state;
-    serverBaselineAt = at;
-    currentBaseline = { ...afterSnap.baseline, serverBaselineAt: at };
-    resetTurnState();
-    const bytes = saveBaselineToStorage(currentBaseline);
-    writeStorageTab(false);
-    broadcastTab('heartbeat');
-    syncCaptureTracking(afterSnap, true);
 
     const next: BlinkWatcherState = {
       classification: keepEarlierResult ? earlier.classification : result,
@@ -3301,8 +3316,10 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     // A kept result is already saved; a restored one stays as it was
     if (!keepEarlierResult) rememberResult(next);
     else if (restoredShown) log(`showing the result saved before the reload again on ${currentRoute}`);
-    await resolveNotesForBaseline(afterSnap.lockedKeyByEl, true);
-    if (isStaleRun()) return state;
+    if (!isPreview) {
+      await resolveNotesForBaseline(afterSnap.lockedKeyByEl, true);
+      if (isStaleRun()) return state;
+    }
     return next;
   };
 
@@ -3312,6 +3329,16 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       freeze();
       await refreshShadow(isStaleRun);
       return state;
+    }
+    if (turn.status === 'preview') {
+      if (previewedThrough === turn.through) {
+        freeze();
+        await refreshShadow(isStaleRun);
+        return state;
+      }
+      previewedThrough = turn.through;
+      freeze();
+      return compareAgainstBaseline(turn, isStaleRun);
     }
     if (turn.status === 'closed' && turn.edited && !changedSinceBaseline) {
       hotReloadDeadline ??= nowClock() + hotReloadWaitMs;
@@ -3577,6 +3604,9 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         await refreshRecords();
         if (isStaleRun() || !currentBaseline) return state;
       }
+      if (previewedThrough !== null && records.some(r => r.serverAt > previewedThrough!)) {
+        previewedThrough = null;
+      }
       const turn = readTurn();
 
       // Check viewport resize & stay-quiet filters
@@ -3764,17 +3794,20 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
 
   /** Records came from the poll: freeze for an open turn, evaluate when one has ended. */
   const onRecords = () => {
+    if (previewedThrough !== null && records.some(r => r.serverAt > previewedThrough!)) {
+      previewedThrough = null;
+    }
     const turn = readTurn();
-    if (turn.status === 'open') {
+    if (turn.status === 'open' || (turn.status === 'preview' && previewedThrough === turn.through)) {
       freeze();
       return;
     }
     if (running) return;
     if (holdUntil !== null) {
-      if (turn.status === 'closed') scheduleEvaluation();
+      if (turn.status === 'closed' || turn.status === 'preview') scheduleEvaluation();
       return;
     }
-    if (!debounceTimer && (turn.status === 'closed' || frozen)) scheduleEvaluation();
+    if (!debounceTimer && (turn.status === 'closed' || turn.status === 'preview' || frozen)) scheduleEvaluation();
   };
 
   const schedulePoll = (waitMs: number = recordPollMs) => {

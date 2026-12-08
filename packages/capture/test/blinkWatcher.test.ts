@@ -2220,4 +2220,177 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     expect(events).toEqual(['emitState:clean', 'resolveNotes:start', 'resolveNotes:end']);
     watcher.stop();
   });
+
+  it('B3: 120s preview keeps turn-start baseline and note resolution, then final Stop compares all edits from turn start', async () => {
+    const { doc, primaryEl, cardEl, storage } = installDomHarness({ viteSupported: true });
+    let serverNow = 1_000;
+    let records: BlinkEditRecord[] = [];
+    let annCalls = 0;
+    const compareCalls: Array<{ baselineAt: number; until?: number }> = [];
+
+    const watcher = startBlinkWatcher({
+      doc,
+      skipSettleWait: true,
+      hotReloadWaitMs: 0,
+      recordPollMs: 60_000,
+      now: () => serverNow,
+      projectDir: 'E:/app',
+      getFrameworkDetails: async (el) => {
+        const isPrimary = el.id === 'primary-card';
+        return {
+          components: [isPrimary ? 'PrimaryCard' : 'SideCard'],
+          source: { file: isPrimary ? 'E:/app/src/PrimaryCard.tsx' : 'E:/app/src/SideCard.tsx', line: 5 },
+          componentFiles: [isPrimary ? 'E:/app/src/PrimaryCard.tsx' : 'E:/app/src/SideCard.tsx']
+        };
+      },
+      getAnnotations: () => {
+        annCalls += 1;
+        return { annotatedSelectors: ['#primary-card'], annotatedName: 'Primary Card' };
+      },
+      bridge: {
+        getBlinkContext: async () => ({
+          supported: true,
+          framework: 'react',
+          buildSystem: 'vite',
+          editTracking: { active: true, agents: ['claude'], turnEnd: true },
+          serverBaselineAt: serverNow
+        }),
+        getBlinkRecords: async () => ({ serverNow, records }),
+        postBlinkContext: async (req) => {
+          if (req.mode === 'compare') compareCalls.push({ baselineAt: req.baselineAt, until: req.until });
+          const until = req.until ?? Number.POSITIVE_INFINITY;
+          const editedFiles = [...new Set(
+            records
+              .filter(r => r.serverAt >= req.baselineAt - 5_000 && r.phase === 'post' && r.serverAt <= until)
+              .map(r => r.file!)
+          )];
+          return {
+            editedFiles,
+            externalEditedFiles: [],
+            sharedFileEdited: null,
+            singleComponentStylesheets: [],
+            noRecords: false,
+            guardError: false,
+            editTrackingActive: true,
+            ...(req.mode === 'quiet' ? { serverNow, records } : {})
+          };
+        },
+        postBlinkSummary: async () => ({ ok: true })
+      },
+      onUpdate: () => {}
+    });
+
+    await watcher.run();
+    expect(annCalls).toBe(1);
+
+    // Edit 1 finishes, then Edit 2 stalls at permission prompt >= 120s
+    records = [
+      { phase: 'pre', file: 'src/PrimaryCard.tsx', serverAt: 20_000, toolUseId: 'a', session: 's' },
+      { phase: 'post', file: 'src/PrimaryCard.tsx', serverAt: 20_100, toolUseId: 'a', session: 's' },
+      { phase: 'pre', file: 'src/SideCard.tsx', serverAt: 30_000, toolUseId: 'b', session: 's' }
+    ];
+    serverNow = 30_500;
+    await watcher.run(); // freezes at open turn before DOM mutates
+    primaryEl.setComputed('background-color', 'rgb(219, 234, 254)');
+    serverNow = 150_000;
+
+    const preview = await watcher.run();
+    expect(preview.classification?.status).toBe('clean');
+    expect(preview.classification?.askedFor.map(a => a.selector)).toEqual(['#primary-card']);
+    // Turn-start baseline and note resolution must remain untouched during preview
+    expect(preview.serverBaselineAt).toBe(1_000);
+    const storedAfterPreview = unpackRollingBaseline(storage.getItem(BLINK_ROLLING_BASELINE_KEY)!);
+    expect(storedAfterPreview && !('lost' in storedAfterPreview) ? storedAfterPreview.serverBaselineAt : null).toBe(1_000);
+    // buildAnnotationInput ran once (annCalls === 2); resolveNotesForBaseline must NOT have run (would make annCalls === 3)
+    expect(annCalls).toBe(2);
+    expect(compareCalls).toEqual([{ baselineAt: 1_000, until: 30_000 }]);
+
+    // Repeated run while still at the same preview point must stay frozen and not re-compare
+    await watcher.run();
+    expect(compareCalls).toHaveLength(1);
+
+    // User approves Edit 2 and turn ends with Stop
+    cardEl.setComputed('background-color', 'rgb(220, 252, 231)');
+    records = [
+      ...records,
+      { phase: 'post', file: 'src/SideCard.tsx', serverAt: 151_000, toolUseId: 'b', session: 's' },
+      { phase: 'stop', serverAt: 152_000, session: 's' }
+    ];
+    serverNow = 152_500;
+
+    const finalState = await watcher.run();
+    expect(compareCalls).toHaveLength(2);
+    expect(compareCalls[1]).toEqual({ baselineAt: 1_000, until: 152_000 });
+    expect(finalState.serverBaselineAt).toBeGreaterThan(152_000);
+    expect(finalState.classification?.askedFor.map(a => a.selector)).toEqual(['#primary-card', '#side-card']);
+    expect(finalState.classification?.status).toBe('clean');
+    expect(annCalls).toBe(4);
+    watcher.stop();
+  });
+
+  it('B3 (hand test 7.2): denied edit past 120s closes with edited: false, then a hand save is reported', async () => {
+    const { doc, primaryEl } = installDomHarness({ viteSupported: true });
+    let serverNow = 1_000;
+    let records: BlinkEditRecord[] = [];
+    let externalFiles: string[] = [];
+
+    const watcher = startBlinkWatcher({
+      doc,
+      skipSettleWait: true,
+      hotReloadWaitMs: 0,
+      recordPollMs: 60_000,
+      diskHoldMs: 0,
+      now: () => serverNow,
+      projectDir: 'E:/app',
+      getFrameworkDetails: async () => ({
+        components: ['PrimaryCard'],
+        source: { file: 'E:/app/src/PrimaryCard.tsx', line: 5 },
+        componentFiles: ['E:/app/src/PrimaryCard.tsx']
+      }),
+      bridge: {
+        getBlinkContext: async () => ({
+          supported: true,
+          framework: 'react',
+          buildSystem: 'vite',
+          editTracking: { active: true, agents: ['claude'], turnEnd: true },
+          serverBaselineAt: serverNow
+        }),
+        getBlinkRecords: async () => ({ serverNow, records }),
+        postBlinkContext: async (req) => ({
+          editedFiles: [],
+          externalEditedFiles: req.mode === 'quiet' || req.mode === 'compare' ? externalFiles : [],
+          sharedFileEdited: null,
+          singleComponentStylesheets: ['src/PrimaryCard.css'],
+          singleComponentSheetImporters: { 'src/PrimaryCard.css': 'src/PrimaryCard.tsx' },
+          noRecords: false,
+          guardError: false,
+          editTrackingActive: true,
+          ...(req.mode === 'quiet' ? { serverNow, records } : {})
+        }),
+        postBlinkSummary: async () => ({ ok: true })
+      },
+      onUpdate: () => {}
+    });
+
+    await watcher.run();
+
+    // Denied edit: pre only, no post, no Stop, past 120s
+    records = [{ phase: 'pre', file: 'src/PrimaryCard.css', serverAt: 20_000, toolUseId: 'a', session: 's' }];
+    serverNow = 140_500;
+    const afterDenied = await watcher.run();
+    expect(afterDenied.classification?.status).toBe('no-change');
+    expect(afterDenied.serverBaselineAt).toBeGreaterThan(20_000);
+
+    // Hand save outside any turn
+    externalFiles = ['src/PrimaryCard.css'];
+    primaryEl.setComputed('background-color', 'rgb(254, 226, 226)');
+    serverNow = 142_000;
+    await watcher.run(); // enters disk hold (0 ms)
+    const afterHandSave = await watcher.run();
+    expect(afterHandSave.classification?.status).toBe('not-checked');
+    expect(afterHandSave.classification?.externalNotChecked[0]?.message).toBe(
+      BLINK_TEXT.changedOutsideAgent(1, 'src/PrimaryCard.css')
+    );
+    watcher.stop();
+  });
 });

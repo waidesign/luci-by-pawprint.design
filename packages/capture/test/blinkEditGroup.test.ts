@@ -31,10 +31,13 @@ describe('readBlinkTurn with a Stop hook', () => {
     // Declined at a permission prompt or cut short: a before-edit record and no Stop
     expect(turn([pre(20_000)], { serverNow: 139_999 })).toEqual({ status: 'open' });
     expect(turn([pre(20_000)], { serverNow: 140_000 })).toEqual({ status: 'closed', through: 20_000, edited: false });
-    // The wait counts from the newest edit record, and an earlier finished edit still counts as edited
+    // After an earlier edit finished, an unanswered pre past the wait shows a preview without closing the turn
     const second = [pre(20_000), post(20_100), pre(30_000, 'b')];
     expect(turn(second, { serverNow: 149_999 })).toEqual({ status: 'open' });
-    expect(turn(second, { serverNow: 150_000 })).toEqual({ status: 'closed', through: 30_000, edited: true });
+    expect(turn(second, { serverNow: 150_000 })).toEqual({ status: 'preview', through: 30_000, edited: true });
+    // Once that edit finishes and Stop arrives, the whole turn closes with edited: true
+    expect(turn([...second, post(30_100, 'b'), stop(31_000)], { serverNow: 150_500 }))
+      .toEqual({ status: 'closed', through: 31_000, edited: true });
     // Every started edit finished (Esc after an edit, or a long test run): only a Stop ends it
     expect(turn([pre(20_000), post(20_100)], { serverNow: 20_100 + 3_600_000 })).toEqual({ status: 'open' });
     // Another session's unfinished edit doesn't end this one
