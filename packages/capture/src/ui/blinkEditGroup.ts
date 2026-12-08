@@ -109,6 +109,7 @@ export function findOpenTurnBaselineAt(input: Omit<BlinkTurnInput, 'baselineAt'>
   for (const baselineAt of candidates) {
     const turn = readBlinkTurn({ ...input, baselineAt });
     if (turn.status === 'open' || turn.status === 'preview') return baselineAt;
+    if (turn.status === 'closed') return null;
   }
   return null;
 }

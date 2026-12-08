@@ -133,5 +133,14 @@ describe('findOpenTurnBaselineAt', () => {
         gateStop: false
       })
     ).toBeNull();
+    // Finished turn followed by a timed-out denied edit must not fall back to the earlier turn
+    expect(
+      findOpenTurnBaselineAt({
+        records: [post(10_000), stop(11_000), pre(20_000, 'b')],
+        serverNow: 150_000,
+        turnEnd: true,
+        gateStop: false
+      })
+    ).toBeNull();
   });
 });
