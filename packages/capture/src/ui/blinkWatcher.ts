@@ -26,14 +26,17 @@ import {
   blinkContextToClassifyFields,
   buildElementIdentityKey,
   classifyBlinkCollateral,
+  classifyBlinkCollateralChunked,
   compactBlinkStyleValue,
   compareStyleMaps,
   isFlowAlignmentProperty,
   isNothingStyleValue,
   matchBaselineElements,
+  matchBaselineElementsChunked,
   normalizeFlowAlignment,
   normalizeProjectPath,
   type BlinkAnnotationInput,
+  type BlinkChunkOptions,
   type BlinkClassificationResult,
   type BlinkContextGetResponse,
   type BlinkContextPostRequest,
@@ -79,7 +82,7 @@ export const BLINK_LAST_RESULT_KEY_SUFFIX = '.lastResult';
 /** Size limit (characters) for the saved last result; over it the style peeks go first, then the result. */
 export const BLINK_LAST_RESULT_MAX_CHARS = 128 * 1024;
 export const BLINK_MAX_CHUNK_MS = 40;
-export const BLINK_DEFAULT_CHUNK_MS = 35;
+export const BLINK_DEFAULT_CHUNK_MS = 30;
 export const BLINK_VIEWPORT_RESET_PX = 2;
 export const BLINK_SETTLE_DEBOUNCE_MS = 250;
 export const BLINK_STYLESHEET_FOLLOWUP_MS = 800;
@@ -301,12 +304,26 @@ function measurePerf(name: string, startMark: string, endMark: string): number |
   return null;
 }
 
-function clearBlinkPerf(chunkCount: number): void {
+const BLINK_PHASE_MARKS = [
+  'luci:blink:start',
+  'luci:blink:end',
+  'luci:blink:mask:start',
+  'luci:blink:mask:end',
+  'luci:blink:classify:start',
+  'luci:blink:classify:end',
+  'luci:blink:peek:start',
+  'luci:blink:peek:end',
+  'luci:blink:pack:start',
+  'luci:blink:pack:end'
+] as const;
+
+function clearBlinkPerf(chunkCount = 0): void {
   try {
     if (typeof performance === 'undefined') return;
     if (typeof performance.clearMarks === 'function') {
-      performance.clearMarks('luci:blink:start');
-      performance.clearMarks('luci:blink:end');
+      for (const name of BLINK_PHASE_MARKS) {
+        performance.clearMarks(name);
+      }
       for (let i = 1; i <= chunkCount; i++) {
         performance.clearMarks(`luci:blink:chunk:${i}`);
       }
@@ -317,6 +334,18 @@ function clearBlinkPerf(chunkCount: number): void {
   } catch {
     // ignore unsupported performance clearing
   }
+}
+
+function createBlinkChunkYielder(options: BlinkChunkOptions = {}): () => Promise<void> {
+  const limitMs = Math.min(BLINK_MAX_CHUNK_MS, Math.max(1, options.chunkMs ?? BLINK_DEFAULT_CHUNK_MS));
+  const yieldFn = options.yieldFn ?? (() => new Promise<void>(resolve => setTimeout(resolve, 0)));
+  let chunkStart = nowPerf();
+  return async () => {
+    if (nowPerf() - chunkStart >= limitMs) {
+      await yieldFn();
+      chunkStart = nowPerf();
+    }
+  };
 }
 
 export function stripUrlQueryAndHash(rawUrl: string): string {
@@ -865,11 +894,7 @@ function internStyleObj(
   return idx;
 }
 
-/** Pack a rolling baseline compactly for `sessionStorage` (rule lists once per sheet, pooled styles/paths, <= 512 KB). */
-export function packRollingBaseline(
-  baseline: BlinkStoredBaseline,
-  maxBytes: number = BLINK_STORAGE_MAX_BYTES
-): { json: string; bytes: number; withinLimit: boolean } {
+function createPackerContext(baseline: BlinkStoredBaseline) {
   const strings: string[] = [];
   const strMap = new Map<string, number>();
   const sIdx = (v: string) => internString(strings, strMap, v);
@@ -887,10 +912,6 @@ export function packRollingBaseline(
   }
 
   const selectorByKey = new Map<string, string>();
-  for (const el of baseline.elements) {
-    selectorByKey.set(el.structuralKey, el.selector);
-  }
-
   const packDeclRecord = (declMap: Readonly<Record<string, BlinkDeclaredProperty>> | undefined): number => {
     if (!declMap) return -1;
     const declKeys = Object.keys(declMap).sort();
@@ -920,7 +941,7 @@ export function packRollingBaseline(
     return id;
   };
 
-  const elements = baseline.elements.map(el => {
+  const packOneElement = (el: BlinkElementState): unknown[] => {
     const declId = packDeclRecord(el.declared);
     const untracedDeclId = packDeclRecord(el.untracedDeclared);
 
@@ -970,27 +991,64 @@ export function packRollingBaseline(
       peekId,
       ...trailingSlots
     ];
-  });
-
-  const payload: PackedPayload = {
-    v: 2,
-    route: baseline.route,
-    serverBaselineAt: baseline.serverBaselineAt,
-    allReadable: baseline.allReadable,
-    viewport: baseline.viewport,
-    ...(baseline.coverage ? { coverage: baseline.coverage } : {}),
-    ...(baseline.lostInTurn ? { lostInTurn: true } : {}),
-    strings,
-    sheetRules: packedSheetRules,
-    declPool,
-    stylePool,
-    peekPool,
-    elements
   };
 
-  const json = JSON.stringify(payload);
-  const bytes = utf8ByteLength(json);
-  return { json, bytes, withinLimit: bytes <= maxBytes };
+  const finalize = (elements: unknown[], maxBytes: number): { json: string; bytes: number; withinLimit: boolean } => {
+    const payload: PackedPayload = {
+      v: 2,
+      route: baseline.route,
+      serverBaselineAt: baseline.serverBaselineAt,
+      allReadable: baseline.allReadable,
+      viewport: baseline.viewport,
+      ...(baseline.coverage ? { coverage: baseline.coverage } : {}),
+      ...(baseline.lostInTurn ? { lostInTurn: true } : {}),
+      strings,
+      sheetRules: packedSheetRules,
+      declPool,
+      stylePool,
+      peekPool,
+      elements
+    };
+    const json = JSON.stringify(payload);
+    const bytes = utf8ByteLength(json);
+    return { json, bytes, withinLimit: bytes <= maxBytes };
+  };
+
+  return { selectorByKey, packOneElement, finalize };
+}
+
+/** Pack a rolling baseline compactly for `sessionStorage` (rule lists once per sheet, pooled styles/paths, <= 512 KB). */
+export function packRollingBaseline(
+  baseline: BlinkStoredBaseline,
+  maxBytes: number = BLINK_STORAGE_MAX_BYTES
+): { json: string; bytes: number; withinLimit: boolean } {
+  const ctx = createPackerContext(baseline);
+  for (const el of baseline.elements) {
+    ctx.selectorByKey.set(el.structuralKey, el.selector);
+  }
+  const elements = baseline.elements.map(ctx.packOneElement);
+  return ctx.finalize(elements, maxBytes);
+}
+
+/** Async chunked version of `packRollingBaseline` (yields every <= 40 ms). */
+export async function packRollingBaselineChunked(
+  baseline: BlinkStoredBaseline,
+  maxBytes: number = BLINK_STORAGE_MAX_BYTES,
+  options: BlinkChunkOptions = {}
+): Promise<{ json: string; bytes: number; withinLimit: boolean }> {
+  const maybeYield = createBlinkChunkYielder(options);
+  const ctx = createPackerContext(baseline);
+  for (const el of baseline.elements) {
+    await maybeYield();
+    ctx.selectorByKey.set(el.structuralKey, el.selector);
+  }
+  const elements: unknown[] = [];
+  for (const el of baseline.elements) {
+    await maybeYield();
+    elements.push(ctx.packOneElement(el));
+  }
+  await (options.yieldFn ?? (() => new Promise<void>(resolve => setTimeout(resolve, 0))))();
+  return ctx.finalize(elements, maxBytes);
 }
 
 /** Unpack a `sessionStorage` baseline entry; returns `{ lost: true }` when reload lost it. */
@@ -1248,6 +1306,40 @@ export function buildBlinkSummaryPayload(
   };
 }
 
+function collectPeekKeys(result: BlinkClassificationResult): string[] {
+  return [
+    ...result.sideEffects.map(s => s.structuralKey),
+    ...result.askedFor.map(a => a.structuralKey),
+    ...result.movedAlong.map(m => m.structuralKey),
+    ...result.externalNotChecked.flatMap(g => g.items.map(i => i.structuralKey)),
+    ...(result.sharedPageChanges ?? []).map(c => c.structuralKey)
+  ];
+}
+
+function addPeekStyleEntry(
+  key: string,
+  beforeByKey: ReadonlyMap<string, BlinkElementState>,
+  afterByKey: ReadonlyMap<string, BlinkElementState>,
+  beforeExtra: Readonly<Record<string, Record<string, string>>> | undefined,
+  afterExtra: Readonly<Record<string, Record<string, string>>> | undefined,
+  out: Record<string, Record<string, StyleChange>>
+): void {
+  const b = beforeByKey.get(key);
+  const a = afterByKey.get(key);
+  if (!b || !a) return;
+  const mergedBefore = { ...b.styles, ...(beforeExtra?.[key] ?? {}) };
+  const mergedAfter = { ...a.styles, ...(afterExtra?.[key] ?? {}) };
+  const diffs = compareStyleMaps(mergedBefore, mergedAfter);
+  if (diffs.length === 0) return;
+  const map: Record<string, StyleChange> = {};
+  for (const d of diffs) {
+    if (d.before || d.after) {
+      map[d.property] = { before: d.before || 'initial', after: d.after || 'initial' };
+    }
+  }
+  if (Object.keys(map).length > 0) out[key] = map;
+}
+
 /** Build per-row computed before/after style maps for `Blink before/after` peek. */
 export function buildPeekStylesMap(
   result: BlinkClassificationResult,
@@ -1258,30 +1350,39 @@ export function buildPeekStylesMap(
 ): Record<string, Record<string, StyleChange>> {
   const beforeByKey = new Map(beforeEls.map(e => [e.structuralKey, e]));
   const afterByKey = new Map(afterEls.map(e => [e.structuralKey, e]));
-  const keys = [
-    ...result.sideEffects.map(s => s.structuralKey),
-    ...result.askedFor.map(a => a.structuralKey),
-    ...result.movedAlong.map(m => m.structuralKey),
-    ...result.externalNotChecked.flatMap(g => g.items.map(i => i.structuralKey)),
-    ...(result.sharedPageChanges ?? []).map(c => c.structuralKey)
-  ];
+  const keys = collectPeekKeys(result);
   const out: Record<string, Record<string, StyleChange>> = {};
   for (const key of keys) {
-    const b = beforeByKey.get(key);
-    const a = afterByKey.get(key);
-    if (!b || !a) continue;
-    const mergedBefore = { ...b.styles, ...(beforeExtra?.[key] ?? {}) };
-    const mergedAfter = { ...a.styles, ...(afterExtra?.[key] ?? {}) };
-    const diffs = compareStyleMaps(mergedBefore, mergedAfter);
-    if (diffs.length > 0) {
-      const map: Record<string, StyleChange> = {};
-      for (const d of diffs) {
-        if (d.before || d.after) {
-          map[d.property] = { before: d.before || 'initial', after: d.after || 'initial' };
-        }
-      }
-      if (Object.keys(map).length > 0) out[key] = map;
-    }
+    addPeekStyleEntry(key, beforeByKey, afterByKey, beforeExtra, afterExtra, out);
+  }
+  return out;
+}
+
+/** Async chunked version of `buildPeekStylesMap` (yields every <= 40 ms). */
+export async function buildPeekStylesMapChunked(
+  result: BlinkClassificationResult,
+  beforeEls: readonly BlinkElementState[],
+  afterEls: readonly BlinkElementState[],
+  beforeExtra?: Readonly<Record<string, Record<string, string>>>,
+  afterExtra?: Readonly<Record<string, Record<string, string>>>,
+  options: BlinkChunkOptions = {}
+): Promise<Record<string, Record<string, StyleChange>>> {
+  const maybeYield = createBlinkChunkYielder(options);
+  const beforeByKey = new Map<string, BlinkElementState>();
+  for (const e of beforeEls) {
+    await maybeYield();
+    beforeByKey.set(e.structuralKey, e);
+  }
+  const afterByKey = new Map<string, BlinkElementState>();
+  for (const e of afterEls) {
+    await maybeYield();
+    afterByKey.set(e.structuralKey, e);
+  }
+  const keys = collectPeekKeys(result);
+  const out: Record<string, Record<string, StyleChange>> = {};
+  for (const key of keys) {
+    await maybeYield();
+    addPeekStyleEntry(key, beforeByKey, afterByKey, beforeExtra, afterExtra, out);
   }
   return out;
 }
@@ -1821,81 +1922,101 @@ function hasSameDeclaredValue(
   return compareStyleMaps({ [prop]: bDecl.value }, { [prop]: aDecl.value }).length === 0;
 }
 
+function maskMatchedInteractionPair(
+  b: BlinkElementState,
+  a: BlinkElementState,
+  beforePeekExtra: Readonly<Record<string, Record<string, string>>> | undefined,
+  afterPeekExtra: Readonly<Record<string, Record<string, string>>> | undefined,
+  replacementByAfter: Map<BlinkElementState, BlinkElementState>,
+  copiedPeekExtra: Record<string, Record<string, string>> | undefined
+): void {
+  const bList = b.interactionProps;
+  const aList = a.interactionProps;
+  if ((!bList || bList.length === 0) && (!aList || aList.length === 0)) return;
+
+  const bSet = new Set(bList ?? []);
+  const aSet = new Set(aList ?? []);
+  const xorProps: string[] = [];
+  for (const p of aSet) {
+    if (!bSet.has(p)) xorProps.push(p);
+  }
+  for (const p of bSet) {
+    if (!aSet.has(p)) xorProps.push(p);
+  }
+  if (xorProps.length === 0) return;
+
+  let nextStyles: Record<string, string> | null = null;
+  let nextRect: BlinkElementState['rect'] | null = null;
+  let nextExtra: Record<string, string> | null = null;
+
+  for (const prop of xorProps) {
+    if (prop === 'rect') {
+      nextRect = { ...b.rect };
+      continue;
+    }
+    if (!hasSameDeclaredValue(prop, b.declared[prop], a.declared[prop])) continue;
+
+    if (prop in a.styles || prop in b.styles) {
+      nextStyles ??= { ...a.styles };
+      if (b.styles[prop] !== undefined) nextStyles[prop] = b.styles[prop]!;
+      else delete nextStyles[prop];
+    }
+
+    const bExtraMap = beforePeekExtra?.[b.structuralKey];
+    const aExtraMap = afterPeekExtra?.[a.structuralKey];
+    if ((bExtraMap && prop in bExtraMap) || (aExtraMap && prop in aExtraMap)) {
+      nextExtra ??= { ...(aExtraMap ?? {}) };
+      if (bExtraMap && bExtraMap[prop] !== undefined) nextExtra[prop] = bExtraMap[prop]!;
+      else delete nextExtra[prop];
+    }
+  }
+
+  if (nextStyles || nextRect) {
+    replacementByAfter.set(a, {
+      ...a,
+      ...(nextStyles ? { styles: nextStyles } : {}),
+      ...(nextRect ? { rect: nextRect } : {})
+    });
+  }
+  if (nextExtra && copiedPeekExtra) {
+    copiedPeekExtra[a.structuralKey] = nextExtra;
+  }
+}
+
 /**
  * Return a copy of `afterEls` (and `afterPeekExtra`) with interaction-only `:hover`/`:focus`/`:active`
  * changes replaced by their `before` computed values and rects when the resting declaration is identical.
  */
-function maskInteractionChanges(
+export async function maskInteractionChangesChunked(
   beforeEls: readonly BlinkElementState[],
   afterEls: readonly BlinkElementState[],
   beforePeekExtra?: Readonly<Record<string, Record<string, string>>>,
-  afterPeekExtra?: Readonly<Record<string, Record<string, string>>>
-): {
+  afterPeekExtra?: Readonly<Record<string, Record<string, string>>>,
+  options: BlinkChunkOptions = {}
+): Promise<{
   afterEls: BlinkElementState[];
   afterPeekExtra?: Record<string, Record<string, string>>;
-} {
-  const matchRes = matchBaselineElements(beforeEls, afterEls);
+}> {
+  const maybeYield = createBlinkChunkYielder(options);
+  const matchRes = await matchBaselineElementsChunked(beforeEls, afterEls, options);
   const replacementByAfter = new Map<BlinkElementState, BlinkElementState>();
   const copiedPeekExtra: Record<string, Record<string, string>> | undefined = afterPeekExtra
     ? { ...afterPeekExtra }
     : undefined;
 
   for (const { before: b, after: a } of matchRes.matched) {
-    const bList = b.interactionProps;
-    const aList = a.interactionProps;
-    if ((!bList || bList.length === 0) && (!aList || aList.length === 0)) continue;
+    await maybeYield();
+    maskMatchedInteractionPair(b, a, beforePeekExtra, afterPeekExtra, replacementByAfter, copiedPeekExtra);
+  }
 
-    const bSet = new Set(bList ?? []);
-    const aSet = new Set(aList ?? []);
-    const xorProps: string[] = [];
-    for (const p of aSet) {
-      if (!bSet.has(p)) xorProps.push(p);
-    }
-    for (const p of bSet) {
-      if (!aSet.has(p)) xorProps.push(p);
-    }
-    if (xorProps.length === 0) continue;
-
-    let nextStyles: Record<string, string> | null = null;
-    let nextRect: BlinkElementState['rect'] | null = null;
-    let nextExtra: Record<string, string> | null = null;
-
-    for (const prop of xorProps) {
-      if (prop === 'rect') {
-        nextRect = { ...b.rect };
-        continue;
-      }
-      if (!hasSameDeclaredValue(prop, b.declared[prop], a.declared[prop])) continue;
-
-      if (prop in a.styles || prop in b.styles) {
-        nextStyles ??= { ...a.styles };
-        if (b.styles[prop] !== undefined) nextStyles[prop] = b.styles[prop]!;
-        else delete nextStyles[prop];
-      }
-
-      const bExtraMap = beforePeekExtra?.[b.structuralKey];
-      const aExtraMap = afterPeekExtra?.[a.structuralKey];
-      if ((bExtraMap && prop in bExtraMap) || (aExtraMap && prop in aExtraMap)) {
-        nextExtra ??= { ...(aExtraMap ?? {}) };
-        if (bExtraMap && bExtraMap[prop] !== undefined) nextExtra[prop] = bExtraMap[prop]!;
-        else delete nextExtra[prop];
-      }
-    }
-
-    if (nextStyles || nextRect) {
-      replacementByAfter.set(a, {
-        ...a,
-        ...(nextStyles ? { styles: nextStyles } : {}),
-        ...(nextRect ? { rect: nextRect } : {})
-      });
-    }
-    if (nextExtra && copiedPeekExtra) {
-      copiedPeekExtra[a.structuralKey] = nextExtra;
-    }
+  const outAfterEls: BlinkElementState[] = [];
+  for (const el of afterEls) {
+    await maybeYield();
+    outAfterEls.push(replacementByAfter.get(el) ?? el);
   }
 
   return {
-    afterEls: afterEls.map(el => replacementByAfter.get(el) ?? el),
+    afterEls: outAfterEls,
     ...(copiedPeekExtra ? { afterPeekExtra: copiedPeekExtra } : {})
   };
 }
@@ -2122,8 +2243,10 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   };
 
   // ---- sessionStorage persistence -----------------------------------------------------------
-  const saveBaselineToStorage = (baseline: BlinkStoredBaseline): number => {
-    const packed = packRollingBaseline(baseline);
+  const writePackedBaselineToStorage = (
+    baseline: BlinkStoredBaseline,
+    packed: { json: string; bytes: number; withinLimit: boolean }
+  ): number => {
     try {
       if (packed.withinLimit) {
         win.sessionStorage?.setItem(storageKey, packed.json);
@@ -2148,6 +2271,25 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       }
     }
     return packed.bytes;
+  };
+
+  const saveBaselineToStorageChunked = async (
+    baseline: BlinkStoredBaseline,
+    isStale: () => boolean,
+    onCommitState?: () => void
+  ): Promise<{ bytes: number; aborted: boolean }> => {
+    markPerf('luci:blink:pack:start');
+    try {
+      const packed = await packRollingBaselineChunked(baseline, BLINK_STORAGE_MAX_BYTES, { chunkMs });
+      if (isStale()) return { bytes: state.storageBytes, aborted: true };
+      onCommitState?.();
+      if (isStale()) return { bytes: state.storageBytes, aborted: true };
+      const bytes = writePackedBaselineToStorage(baseline, packed);
+      return { bytes, aborted: false };
+    } finally {
+      markPerf('luci:blink:pack:end');
+      clearBlinkPerf(0);
+    }
   };
 
   // ---- the last saved result and the reset log ----------------------------------------------
@@ -2855,11 +2997,12 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     }
   };
 
-  const attachComponentStylesheets = (
+  const attachComponentStylesheetsChunked = async (
     els: BlinkElementState[],
     singleSheets: readonly string[],
     singleSheetImporters?: Readonly<Record<string, string>>
-  ): BlinkElementState[] => {
+  ): Promise<BlinkElementState[]> => {
+    const maybeYield = createBlinkChunkYielder({ chunkMs });
     const singleSet = new Set(singleSheets.map(normalizeProjectPath));
     const sheetsByImporter = new Map<string, string[]>();
     if (singleSheetImporters) {
@@ -2873,7 +3016,9 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         sheetsByImporter.set(importer, list);
       }
     }
-    return els.map(el => {
+    const out: BlinkElementState[] = [];
+    for (const el of els) {
+      await maybeYield();
       const sheets = new Set<string>();
       const owners = new Set<string>(el.ownerFiles.map(normalizeProjectPath).filter(Boolean));
       if (el.sourceFile) owners.add(normalizeProjectPath(el.sourceFile));
@@ -2882,8 +3027,9 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           sheets.add(sheet);
         }
       }
-      return sheets.size > 0 ? { ...el, componentStylesheets: [...sheets] } : el;
-    });
+      out.push(sheets.size > 0 ? { ...el, componentStylesheets: [...sheets] } : el);
+    }
+    return out;
   };
 
   const getActiveAnnotations = async (): Promise<BlinkAnnotationContext | null> =>
@@ -3116,9 +3262,12 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   };
 
   /** Count which elements changed in this quiet refresh; one that didn't starts again at zero. */
-  const countQuietChanges = (before: BlinkElementState[], after: BlinkElementState[]) => {
+  const countQuietChangesChunked = async (before: BlinkElementState[], after: BlinkElementState[]) => {
+    const maybeYield = createBlinkChunkYielder({ chunkMs });
+    const match = await matchBaselineElementsChunked(before, after, { chunkMs });
     const next = new Map<string, number>();
-    for (const { before: b, after: a } of matchBaselineElements(before, after).matched) {
+    for (const { before: b, after: a } of match.matched) {
+      await maybeYield();
       if (hasQuietElementChange(b, a)) next.set(a.structuralKey, (quietStreaks.get(a.structuralKey) ?? 0) + 1);
     }
     quietStreaks = next;
@@ -3287,18 +3436,30 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     if (isStaleRun() || !check) return;
     // Only two snapshots with no new record and no new file change between them count
     const seen = JSON.stringify([records.length, check.externalEditedFiles]);
-    if (shadow?.seen === seen) countQuietChanges(shadow.elements, snap.baseline.elements);
+    if (shadow?.seen === seen) {
+      await countQuietChangesChunked(shadow.elements, snap.baseline.elements);
+      if (isStaleRun()) return;
+    }
     shadow = { seen, elements: snap.baseline.elements };
   };
 
   /** A difference worth reporting: quiet animations don't count. */
-  const pageDiffers = (before: BlinkElementState[], after: BlinkElementState[]): boolean => {
-    const match = matchBaselineElements(before, after);
-    return match.added.length > 0
+  const pageDiffersChunked = async (before: BlinkElementState[], after: BlinkElementState[]): Promise<boolean> => {
+    const maybeYield = createBlinkChunkYielder({ chunkMs });
+    const match = await matchBaselineElementsChunked(before, after, { chunkMs });
+    if (
+      match.added.length > 0
       || match.removed.length > 0
       || match.ambiguousBefore.length > 0
       || match.ambiguousAfter.length > 0
-      || match.matched.some(({ before: b, after: a }) => !a.animatedQuiet && hasQuietElementChange(b, a));
+    ) {
+      return true;
+    }
+    for (const { before: b, after: a } of match.matched) {
+      await maybeYield();
+      if (!a.animatedQuiet && hasQuietElementChange(b, a)) return true;
+    }
+    return false;
   };
 
   /**
@@ -3310,15 +3471,15 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     isStaleRun: () => boolean
   ): Promise<BlinkWatcherState> => {
     if (!currentBaseline) return state;
-    countQuietChanges(currentBaseline.elements, after.baseline.elements);
+    await countQuietChangesChunked(currentBaseline.elements, after.baseline.elements);
+    if (isStaleRun()) return state;
     markQuietStreaks(after.baseline.elements);
     if (
       state.classification?.summaryLine === BLINK_TEXT.guardError
-      || !pageDiffers(currentBaseline.elements, after.baseline.elements)
+      || !(await pageDiffersChunked(currentBaseline.elements, after.baseline.elements))
     ) return state;
-    await delayMs(0);
     if (isStaleRun()) return state;
-    const result = classifyBlinkCollateral({
+    const result = await classifyBlinkCollateralChunked({
       supportedDevServer: true,
       guardError: true,
       hooksInstalled: editTrackingActive,
@@ -3326,7 +3487,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       before: currentBaseline.elements,
       after: after.baseline.elements,
       ...(currentBaseline.coverage ? { coverage: currentBaseline.coverage } : {})
-    });
+    }, { chunkMs });
+    if (isStaleRun()) return state;
     const summary = buildBlinkSummaryPayload(result, getPageUrl());
     try {
       await options.bridge.postBlinkSummary(summary);
@@ -3439,36 +3601,59 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     let earlier = earlierResult();
 
     if (lostTurnReload) {
-      result = classifyBlinkCollateral({
-        supportedDevServer: true,
-        reloadedDuringTurn: true,
-        hooksInstalled: editTrackingActive,
-        editedFiles: [],
-        before: [],
-        after: afterSnap.baseline.elements,
-        ...(afterSnap.baseline.coverage ? { coverage: afterSnap.baseline.coverage } : {})
-      });
+      markPerf('luci:blink:classify:start');
+      try {
+        result = await classifyBlinkCollateralChunked({
+          supportedDevServer: true,
+          reloadedDuringTurn: true,
+          hooksInstalled: editTrackingActive,
+          editedFiles: [],
+          before: [],
+          after: afterSnap.baseline.elements,
+          ...(afterSnap.baseline.coverage ? { coverage: afterSnap.baseline.coverage } : {})
+        }, { chunkMs });
+      } finally {
+        markPerf('luci:blink:classify:end');
+        clearBlinkPerf(0);
+      }
+      if (isStaleRun()) return state;
       peekStylesByKey = {};
     } else {
-      const beforeWithSheets = attachComponentStylesheets(
+      const beforeWithSheets = await attachComponentStylesheetsChunked(
         currentBaseline.elements,
         postCtx.singleComponentStylesheets,
         postCtx.singleComponentSheetImporters
       );
-      const afterWithSheets = attachComponentStylesheets(
+      if (isStaleRun()) return state;
+      const afterWithSheets = await attachComponentStylesheetsChunked(
         afterSnap.baseline.elements,
         postCtx.singleComponentStylesheets,
         postCtx.singleComponentSheetImporters
       );
+      if (isStaleRun()) return state;
       const annInput = await buildAnnotationInput(afterSnap.lockedKeyByEl);
       if (isStaleRun()) return state;
 
-      const { afterEls: maskedAfterEls, afterPeekExtra: maskedAfterPeekExtra } = maskInteractionChanges(
-        beforeWithSheets,
-        afterWithSheets,
-        currentBaseline.peekExtra,
-        afterSnap.baseline.peekExtra
-      );
+      await delayMs(0);
+      if (isStaleRun()) return state;
+      let maskedAfterEls: BlinkElementState[];
+      let maskedAfterPeekExtra: Record<string, Record<string, string>> | undefined;
+      markPerf('luci:blink:mask:start');
+      try {
+        const masked = await maskInteractionChangesChunked(
+          beforeWithSheets,
+          afterWithSheets,
+          currentBaseline.peekExtra,
+          afterSnap.baseline.peekExtra,
+          { chunkMs }
+        );
+        maskedAfterEls = masked.afterEls;
+        maskedAfterPeekExtra = masked.afterPeekExtra;
+      } finally {
+        markPerf('luci:blink:mask:end');
+        clearBlinkPerf(0);
+      }
+      if (isStaleRun()) return state;
 
       // B5: check whether edited used files updated the page (for both closed and 120s preview).
       if (hasPageUpdateSignal() && !reloadedDuringTurn && !reloadedSinceBaseline && 'edited' in turn && turn.edited) {
@@ -3484,26 +3669,37 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       }
       const unupdatedEditedFile = unupdatedEditedFiles[0];
 
-      // Only report "Luci didn't get your agent's edit list" when an actual page change occurred
-      const hasPageDiff = pageDiffers(beforeWithSheets, maskedAfterEls);
       const classifyFields = blinkContextToClassifyFields(postCtx);
-      await delayMs(0);
+      // Only report "Luci didn't get your agent's edit list" when an actual page change occurred
+      const hasPageDiff = classifyFields.missingAgentEditList
+        ? await pageDiffersChunked(beforeWithSheets, maskedAfterEls)
+        : false;
       if (isStaleRun()) return state;
 
-      result = classifyBlinkCollateral({
-        supportedDevServer: true,
-        ...classifyFields,
-        ...(unupdatedEditedFile ? { unupdatedEditedFile } : {}),
-        missingAgentEditList: Boolean(classifyFields.missingAgentEditList && hasPageDiff),
-        ...annInput,
-        before: beforeWithSheets,
-        after: maskedAfterEls,
-        stylesheetRules: {
-          before: currentBaseline.sheetRules,
-          after: afterSnap.baseline.sheetRules
-        },
-        ...(currentBaseline.coverage ? { coverage: currentBaseline.coverage } : {})
-      });
+      await delayMs(0);
+      if (isStaleRun()) return state;
+      markPerf('luci:blink:classify:start');
+      try {
+        result = await classifyBlinkCollateralChunked({
+          supportedDevServer: true,
+          ...classifyFields,
+          ...(unupdatedEditedFile ? { unupdatedEditedFile } : {}),
+          missingAgentEditList: Boolean(classifyFields.missingAgentEditList && hasPageDiff),
+          ...annInput,
+          before: beforeWithSheets,
+          after: maskedAfterEls,
+          stylesheetRules: {
+            before: currentBaseline.sheetRules,
+            after: afterSnap.baseline.sheetRules
+          },
+          ...(currentBaseline.coverage ? { coverage: currentBaseline.coverage } : {})
+        }, { chunkMs });
+      } finally {
+        markPerf('luci:blink:classify:end');
+        clearBlinkPerf(0);
+      }
+      if (isStaleRun()) return state;
+
       waitingForLateUpdate = Boolean(
         unupdatedEditedFile
         && !classifyFields.guardError
@@ -3515,15 +3711,27 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       const hasNewEditRecord = postCtx.editedFiles.length > 0;
       const declined = turn.status === 'closed' && !turn.edited;
       keepEarlierResult = result.status === 'no-change' && !hasNewEditRecord && (hasEarlierResult || declined);
-      peekStylesByKey = keepEarlierResult
-        ? earlier.peekStylesByKey
-        : buildPeekStylesMap(
+      if (keepEarlierResult) {
+        peekStylesByKey = earlier.peekStylesByKey;
+      } else {
+        await delayMs(0);
+        if (isStaleRun()) return state;
+        markPerf('luci:blink:peek:start');
+        try {
+          peekStylesByKey = await buildPeekStylesMapChunked(
             result,
             beforeWithSheets,
             maskedAfterEls,
             currentBaseline.peekExtra,
-            maskedAfterPeekExtra
+            maskedAfterPeekExtra,
+            { chunkMs }
           );
+        } finally {
+          markPerf('luci:blink:peek:end');
+          clearBlinkPerf(0);
+        }
+        if (isStaleRun()) return state;
+      }
     }
 
     const summary = keepEarlierResult ? earlier.summary : buildBlinkSummaryPayload(result, getPageUrl());
@@ -3546,12 +3754,14 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         const later = records.find(r => (r.phase === 'pre' || r.phase === 'post') && r.serverAt > turn.through);
         if (later) at = Math.min(at, later.serverAt + BLINK_GUARD_MARGIN_MS);
       }
-      await delayMs(0);
-      if (isStaleRun()) return state;
-      serverBaselineAt = at;
-      currentBaseline = { ...afterSnap.baseline, serverBaselineAt: at };
-      resetTurnState();
-      bytes = saveBaselineToStorage(currentBaseline);
+      const nextBaseline: BlinkStoredBaseline = { ...afterSnap.baseline, serverBaselineAt: at };
+      const saved = await saveBaselineToStorageChunked(nextBaseline, isStaleRun, () => {
+        serverBaselineAt = at;
+        currentBaseline = nextBaseline;
+        resetTurnState();
+      });
+      if (saved.aborted) return state;
+      bytes = saved.bytes;
       writeStorageTab(false);
       broadcastTab('heartbeat');
       syncCaptureTracking(afterSnap, true);
@@ -3722,12 +3932,14 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
 
         const snap = await captureSnapshot();
         if (isStaleRun()) return state;
-        await delayMs(0);
-        if (isStaleRun()) return state;
 
-        currentBaseline = { ...snap.baseline, serverBaselineAt };
-        resetTurnState();
-        const bytes = saveBaselineToStorage(currentBaseline);
+        const nextBaseline: BlinkStoredBaseline = { ...snap.baseline, serverBaselineAt };
+        const saved = await saveBaselineToStorageChunked(nextBaseline, isStaleRun, () => {
+          currentBaseline = nextBaseline;
+          resetTurnState();
+        });
+        if (saved.aborted) return state;
+        const bytes = saved.bytes;
         writeStorageTab(false);
         broadcastTab('heartbeat');
         syncCaptureTracking(snap, true);
@@ -3825,25 +4037,25 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         if (openTurnBaselineAt !== null && (unpackedLost || storageError || !unpacked || Boolean(unpackedSurvived?.lostInTurn))) {
           const snap = await captureSnapshot();
           if (isStaleRun()) return state;
-          await delayMs(0);
-          if (isStaleRun()) return state;
-          clearSavedResult();
-          restoredPending = false;
-          restoredSaved = null;
-          resetTurnState();
-          serverBaselineAt = openTurnBaselineAt;
-          currentBaseline = { ...snap.baseline, serverBaselineAt, lostInTurn: true };
-          frozen = true;
-          reloadedDuringTurn = true;
-          baselineLostInTurn = true;
-          changedSinceBaseline = true;
-          const bytes = saveBaselineToStorage(currentBaseline);
+          const nextBaseline: BlinkStoredBaseline = { ...snap.baseline, serverBaselineAt: openTurnBaselineAt, lostInTurn: true };
+          const saved = await saveBaselineToStorageChunked(nextBaseline, isStaleRun, () => {
+            clearSavedResult();
+            restoredPending = false;
+            restoredSaved = null;
+            resetTurnState();
+            serverBaselineAt = openTurnBaselineAt;
+            currentBaseline = nextBaseline;
+            frozen = true;
+            reloadedDuringTurn = true;
+            baselineLostInTurn = true;
+            changedSinceBaseline = true;
+          });
+          if (saved.aborted) return state;
+          const bytes = saved.bytes;
           writeStorageTab(false);
           broadcastTab('heartbeat');
           syncCaptureTracking(snap, true);
           await resolveNotesForBaseline(snap.lockedKeyByEl, true);
-          if (isStaleRun()) return state;
-          await delayMs(0);
           if (isStaleRun()) return state;
           return emitReloadedDuringTurn(
             snap.baseline.elements,
@@ -3857,24 +4069,24 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         if (unpackedLost || (storageError && isReload)) {
           const snap = await captureSnapshot();
           if (isStaleRun()) return state;
-          await delayMs(0);
-          if (isStaleRun()) return state;
-          clearSavedResult();
-          logReset(
-            storageError
-              ? 'the page reloaded and sessionStorage could not be read, so there is no baseline to compare with'
-              : 'the page reloaded and the saved baseline was too large or could not be saved, so there is no baseline to compare with'
-          );
-          currentBaseline = { ...snap.baseline, serverBaselineAt: ctx.serverBaselineAt };
-          resetTurnState();
-          const bytes = saveBaselineToStorage(currentBaseline);
+          const nextBaseline: BlinkStoredBaseline = { ...snap.baseline, serverBaselineAt: ctx.serverBaselineAt };
+          const saved = await saveBaselineToStorageChunked(nextBaseline, isStaleRun, () => {
+            clearSavedResult();
+            logReset(
+              storageError
+                ? 'the page reloaded and sessionStorage could not be read, so there is no baseline to compare with'
+                : 'the page reloaded and the saved baseline was too large or could not be saved, so there is no baseline to compare with'
+            );
+            currentBaseline = nextBaseline;
+            resetTurnState();
+          });
+          if (saved.aborted) return state;
+          const bytes = saved.bytes;
           syncCaptureTracking(snap, true);
           await resolveNotesForBaseline(snap.lockedKeyByEl, true);
           if (isStaleRun()) return state;
-          await delayMs(0);
-          if (isStaleRun()) return state;
 
-          const result = classifyBlinkCollateral({
+          const result = await classifyBlinkCollateralChunked({
             supportedDevServer: true,
             baselineLostOnReload: true,
             hooksInstalled: editTrackingActive,
@@ -3882,7 +4094,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
             before: [],
             after: snap.baseline.elements,
             ...(snap.baseline.coverage ? { coverage: snap.baseline.coverage } : {})
-          });
+          }, { chunkMs });
+          if (isStaleRun()) return state;
           const summary = buildBlinkSummaryPayload(result, getPageUrl());
           try { await options.bridge.postBlinkSummary(summary); } catch { /* best-effort */ }
           if (isStaleRun()) return state;
@@ -3934,32 +4147,33 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           // Fresh baseline settle
           const snap = await captureSnapshot();
           if (isStaleRun()) return state;
-          await delayMs(0);
-          if (isStaleRun()) return state;
-          clearSavedResult();
-          logReset(
-            !storedRaw
-              ? 'no saved baseline in this tab (a new tab, or the first load), so it starts fresh'
-              : 'the saved baseline was for another page or could not be read, so it starts fresh'
-          );
-          currentBaseline = { ...snap.baseline, serverBaselineAt: ctx.serverBaselineAt };
-          resetTurnState();
-          const bytes = saveBaselineToStorage(currentBaseline);
+          const nextBaseline: BlinkStoredBaseline = { ...snap.baseline, serverBaselineAt: ctx.serverBaselineAt };
+          const saved = await saveBaselineToStorageChunked(nextBaseline, isStaleRun, () => {
+            clearSavedResult();
+            logReset(
+              !storedRaw
+                ? 'no saved baseline in this tab (a new tab, or the first load), so it starts fresh'
+                : 'the saved baseline was for another page or could not be read, so it starts fresh'
+            );
+            currentBaseline = nextBaseline;
+            resetTurnState();
+          });
+          if (saved.aborted) return state;
+          const bytes = saved.bytes;
           syncCaptureTracking(snap, true);
           await resolveNotesForBaseline(snap.lockedKeyByEl, true);
           if (isStaleRun()) return state;
-          await delayMs(0);
-          if (isStaleRun()) return state;
 
-          const result = classifyBlinkCollateral({
+          const result = await classifyBlinkCollateralChunked({
             supportedDevServer: true,
             hooksInstalled: editTrackingActive,
             editedFiles: [],
-            before: currentBaseline.elements,
-            after: currentBaseline.elements,
-            stylesheetRules: { before: currentBaseline.sheetRules, after: currentBaseline.sheetRules },
-            ...(currentBaseline.coverage ? { coverage: currentBaseline.coverage } : {})
-          });
+            before: currentBaseline!.elements,
+            after: currentBaseline!.elements,
+            stylesheetRules: { before: currentBaseline!.sheetRules, after: currentBaseline!.sheetRules },
+            ...(currentBaseline!.coverage ? { coverage: currentBaseline!.coverage } : {})
+          }, { chunkMs });
+          if (isStaleRun()) return state;
           const summary = buildBlinkSummaryPayload(result, getPageUrl());
           const next: BlinkWatcherState = {
             classification: result,
@@ -4044,11 +4258,15 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         const inOpenTurn = turn.status === 'open' || turn.status === 'preview' || turn.status === 'stalled' || (turn.status === 'closed' && reloadedDuringTurn);
         if (inOpenTurn) {
           const turnStartAt = currentBaseline.serverBaselineAt;
-          serverBaselineAt = turnStartAt;
-          baselineLostInTurn = true;
-          frozen = true;
-          currentBaseline = { ...snap.baseline, serverBaselineAt: turnStartAt, lostInTurn: true };
-          const bytes = saveBaselineToStorage(currentBaseline);
+          const nextBaseline: BlinkStoredBaseline = { ...snap.baseline, serverBaselineAt: turnStartAt, lostInTurn: true };
+          const saved = await saveBaselineToStorageChunked(nextBaseline, isStaleRun, () => {
+            serverBaselineAt = turnStartAt;
+            baselineLostInTurn = true;
+            frozen = true;
+            currentBaseline = nextBaseline;
+          });
+          if (saved.aborted) return state;
+          const bytes = saved.bytes;
           writeStorageTab(false);
           broadcastTab('heartbeat');
           syncCaptureTracking(snap, false);
@@ -4085,10 +4303,15 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           return next;
         }
 
-        serverBaselineAt = baselineTimeFrom(ctx.serverBaselineAt);
-        currentBaseline = { ...snap.baseline, serverBaselineAt: serverBaselineAt ?? nowClock() };
-        resetTurnState();
-        const bytes = saveBaselineToStorage(currentBaseline);
+        const nextAt = baselineTimeFrom(ctx.serverBaselineAt);
+        const nextBaseline: BlinkStoredBaseline = { ...snap.baseline, serverBaselineAt: nextAt ?? nowClock() };
+        const saved = await saveBaselineToStorageChunked(nextBaseline, isStaleRun, () => {
+          serverBaselineAt = nextAt;
+          currentBaseline = nextBaseline;
+          resetTurnState();
+        });
+        if (saved.aborted) return state;
+        const bytes = saved.bytes;
         writeStorageTab(false);
         broadcastTab('heartbeat');
         syncCaptureTracking(snap, false);
@@ -4169,15 +4392,19 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
 
       if (check.guardError) return await reportUncheckedChange(quietSnap, isStaleRun);
 
-      countQuietChanges(currentBaseline.elements, quietSnap.baseline.elements);
+      await countQuietChangesChunked(currentBaseline.elements, quietSnap.baseline.elements);
+      if (isStaleRun()) return state;
       markQuietStreaks(quietSnap.baseline.elements);
 
-      await delayMs(0);
-      if (isStaleRun()) return state;
-      serverBaselineAt = baselineTimeFrom(check.serverNow ?? 0);
-      currentBaseline = { ...quietSnap.baseline, serverBaselineAt };
-      resetTurnState();
-      const bytes = saveBaselineToStorage(currentBaseline);
+      const nextAt = baselineTimeFrom(check.serverNow ?? 0);
+      const nextBaseline: BlinkStoredBaseline = { ...quietSnap.baseline, serverBaselineAt: nextAt };
+      const saved = await saveBaselineToStorageChunked(nextBaseline, isStaleRun, () => {
+        serverBaselineAt = nextAt;
+        currentBaseline = nextBaseline;
+        resetTurnState();
+      });
+      if (saved.aborted) return state;
+      const bytes = saved.bytes;
       writeStorageTab(false);
       syncCaptureTracking(quietSnap, false);
       await resolveNotesForBaseline(quietSnap.lockedKeyByEl, true);
@@ -4195,16 +4422,17 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         log(`showing the result saved before the reload again on ${currentRoute}`);
       } else if (afterReload) {
         reloadFields = {
-          classification: classifyBlinkCollateral({
+          classification: await classifyBlinkCollateralChunked({
             supportedDevServer: true,
             hooksInstalled: editTrackingActive,
             editedFiles: [],
-            before: currentBaseline.elements,
-            after: currentBaseline.elements,
-            stylesheetRules: { before: currentBaseline.sheetRules, after: currentBaseline.sheetRules },
-            ...(currentBaseline.coverage ? { coverage: currentBaseline.coverage } : {})
-          })
+            before: currentBaseline!.elements,
+            after: currentBaseline!.elements,
+            stylesheetRules: { before: currentBaseline!.sheetRules, after: currentBaseline!.sheetRules },
+            ...(currentBaseline!.coverage ? { coverage: currentBaseline!.coverage } : {})
+          }, { chunkMs })
         };
+        if (isStaleRun()) return state;
         logReset('the page reloaded or the toolbar restarted and no result was saved for this page, so it shows what a fresh load shows');
       }
       restoredPending = false;
@@ -4539,18 +4767,21 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       unsupportedEditSeen = false;
 
       const snap = await captureSnapshot();
-      if (stopped || myResetSeq !== resetSeq) return state;
-      await delayMs(0);
-      if (stopped || myResetSeq !== resetSeq) return state;
+      const isKeepStale = () => stopped || myResetSeq !== resetSeq;
+      if (isKeepStale()) return state;
 
-      currentBaseline = { ...snap.baseline, serverBaselineAt };
-      resetTurnState();
-      const bytes = saveBaselineToStorage(currentBaseline);
+      const nextBaseline: BlinkStoredBaseline = { ...snap.baseline, serverBaselineAt };
+      const saved = await saveBaselineToStorageChunked(nextBaseline, isKeepStale, () => {
+        currentBaseline = nextBaseline;
+        resetTurnState();
+      });
+      if (saved.aborted) return state;
+      const bytes = saved.bytes;
       writeStorageTab(false);
       broadcastTab('heartbeat');
       syncCaptureTracking(snap, true);
       await resolveNotesForBaseline(snap.lockedKeyByEl, true);
-      if (stopped || myResetSeq !== resetSeq) return state;
+      if (isKeepStale()) return state;
 
       const emptyResult: BlinkClassificationResult = {
         status: 'no-change',

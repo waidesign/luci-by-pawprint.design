@@ -10,6 +10,7 @@ import {
   BLINK_TAB_STALE_MS,
   buildBlinkSummaryPayload,
   buildPeekStylesMap,
+  buildPeekStylesMapChunked,
   blinkLoadedModulePath,
   collectLoadedStylesheets,
   computeOldestTabBaselineAt,
@@ -19,6 +20,7 @@ import {
   isUnsupportedHotReloadResourceUrl,
   normalizeBlinkSheetFile,
   packRollingBaseline,
+  packRollingBaselineChunked,
   selectCappedElements,
   startBlinkWatcher,
   stripUrlQueryAndHash,
@@ -2709,8 +2711,10 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     poCallback!({
       getEntries: () => [{ name: 'http://localhost:5173/src/PrimaryCard.tsx?t=99999', startTime: performance.now() + 10 }]
     });
-    await new Promise(resolve => setTimeout(resolve, 60));
-    expect(compareCalls).toHaveLength(2);
+    await vi.waitFor(() => {
+      expect(compareCalls).toHaveLength(2);
+      expect(watcher.getState().classification?.status).toBe('clean');
+    });
     expect(compareCalls[1]).toEqual({ baselineAt: 1_000, until: 20_200 });
     const afterLate = watcher.getState();
     expect(afterLate.classification?.status).toBe('clean');
@@ -3226,5 +3230,143 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     expect(restored.interactionProps).toEqual(['opacity']);
     expect(restored.untracedDeclared).toEqual(base.untracedDeclared);
     expect(Object.keys(restored.untracedDeclared ?? {}).sort()).toEqual(['::before::content', 'filter']);
+  });
+
+  it('A2: packRollingBaselineChunked and buildPeekStylesMapChunked match synchronous outputs across yields', async () => {
+    const beforeEls: BlinkElementState[] = [];
+    const afterEls: BlinkElementState[] = [];
+    for (let i = 0; i < 2000; i++) {
+      const k = `k-${i}`;
+      const b = makeElementState({
+        structuralKey: k,
+        selector: `#item-${i}`,
+        domOrder: i,
+        styles: { color: 'rgb(17, 24, 39)', 'background-color': 'rgb(255, 255, 255)' }
+      });
+      beforeEls.push(b);
+      afterEls.push(i % 20 === 0 ? { ...b, styles: { ...b.styles, color: 'rgb(37, 99, 235)' } } : b);
+    }
+
+    const baseline: BlinkStoredBaseline = {
+      version: 1,
+      route: '/',
+      serverBaselineAt: 1000,
+      allReadable: true,
+      viewport: { width: 1280, height: 800 },
+      sheetRules: { 'src/Card.css': ['.card { color: rgb(17, 24, 39); }'] },
+      elements: afterEls
+    };
+    const syncPack = packRollingBaseline(baseline, 10_000_000);
+    let packYields = 0;
+    const asyncPack = await packRollingBaselineChunked(baseline, 10_000_000, {
+      chunkMs: 1,
+      yieldFn: async () => {
+        packYields += 1;
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
+    });
+    expect(asyncPack).toEqual(syncPack);
+    expect(packYields).toBeGreaterThanOrEqual(1);
+
+    const mockResult: BlinkClassificationResult = {
+      status: 'clean',
+      summaryLine: BLINK_TEXT.cleanSummary,
+      changesNotChecked: false,
+      partlyChecked: false,
+      canShowCleanLine: true,
+      sideEffects: [],
+      askedFor: afterEls.filter((_, i) => i % 20 === 0).map(e => ({
+        name: e.name,
+        selector: e.selector,
+        sourceFile: e.sourceFile,
+        structuralKey: e.structuralKey
+      })),
+      movedAlong: [],
+      externalNotChecked: [],
+      unattributedNotChecked: []
+    };
+    const syncPeek = buildPeekStylesMap(mockResult, beforeEls, afterEls);
+    let peekYields = 0;
+    const asyncPeek = await buildPeekStylesMapChunked(mockResult, beforeEls, afterEls, undefined, undefined, {
+      chunkMs: 1,
+      yieldFn: async () => {
+        peekYields += 1;
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
+    });
+    expect(asyncPeek).toEqual(syncPeek);
+    expect(peekYields).toBeGreaterThanOrEqual(1);
+  });
+
+  it('A2: aborts sessionStorage write when resetSeq changes during packRollingBaselineChunked', async () => {
+    const { doc, storage } = installDomHarness({ viteSupported: true });
+    let records: BlinkEditRecord[] = [];
+    let watcherRef: ReturnType<typeof startBlinkWatcher> | null = null;
+    const setItemSpy = vi.spyOn(storage, 'setItem');
+    let interruptDuringNextPack = false;
+
+    let contextServerBaselineAt = 1_000;
+    const watcher = startBlinkWatcher({
+      doc,
+      skipSettleWait: true,
+      hotReloadWaitMs: 0,
+      recordPollMs: 60_000,
+      chunkMs: 1,
+      now: () => 20_000,
+      projectDir: 'E:/app',
+      bridge: {
+        getBlinkContext: async () => ({
+          supported: true,
+          framework: 'react',
+          buildSystem: 'vite',
+          editTracking: { active: true, agents: ['claude'], turnEnd: true },
+          serverBaselineAt: contextServerBaselineAt
+        }),
+        getBlinkRecords: async () => ({ serverNow: 20_000, records }),
+        postBlinkContext: async () => ({
+          editedFiles: ['src/PrimaryCard.tsx'],
+          externalEditedFiles: [],
+          sharedFileEdited: null,
+          singleComponentStylesheets: [],
+          noRecords: false,
+          guardError: false,
+          editTrackingActive: true,
+          serverNow: 20_000,
+          records
+        }),
+        postBlinkSummary: async () => {
+          if (interruptDuringNextPack) {
+            interruptDuringNextPack = false;
+            contextServerBaselineAt = 30_000;
+            setItemSpy.mockClear();
+            setTimeout(() => {
+              void watcherRef?.keepChanges();
+            }, 0);
+          }
+          return { ok: true };
+        }
+      },
+      onUpdate: () => {}
+    });
+    watcherRef = watcher;
+
+    await watcher.run();
+    const initialBaselineRaw = storage.getItem(BLINK_ROLLING_BASELINE_KEY);
+    expect(initialBaselineRaw).not.toBeNull();
+
+    contextServerBaselineAt = 20_000;
+    records = [
+      { phase: 'pre', file: 'src/PrimaryCard.tsx', serverAt: 10_000, toolUseId: 'p1', session: 's' },
+      { phase: 'post', file: 'src/PrimaryCard.tsx', serverAt: 10_100, toolUseId: 'p1', session: 's' },
+      { phase: 'stop', serverAt: 10_200, session: 's' }
+    ];
+    interruptDuringNextPack = true;
+    await watcher.run();
+    // Stale compare was aborted before writing to sessionStorage; wait a tick for keepChanges to settle
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(setItemSpy).toHaveBeenCalledTimes(1);
+    const afterKeep = unpackRollingBaseline(storage.getItem(BLINK_ROLLING_BASELINE_KEY)!, '/');
+    expect(afterKeep && !('lost' in afterKeep) && afterKeep.serverBaselineAt).toBe(30_000);
+    watcher.stop();
   });
 });

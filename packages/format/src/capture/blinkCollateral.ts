@@ -393,6 +393,85 @@ function pairByTiebreaker<T extends Pick<BlinkElementState, 'liveId' | 'structur
   };
 }
 
+export interface BlinkChunkOptions {
+  chunkMs?: number;
+  yieldFn?: () => Promise<void>;
+}
+
+const nowChunkMs = (): number =>
+  typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
+const defaultChunkYield = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
+
+function createChunkYielder(options?: BlinkChunkOptions): () => Promise<void> {
+  const chunkMs = Math.min(40, Math.max(1, options?.chunkMs ?? 28));
+  const yieldFn = options?.yieldFn ?? defaultChunkYield;
+  let chunkStart = nowChunkMs();
+  return async () => {
+    if (nowChunkMs() - chunkStart >= chunkMs) {
+      await yieldFn();
+      chunkStart = nowChunkMs();
+    }
+  };
+}
+
+function pushToMapList<T>(map: Map<string, T[]>, key: string, item: T): void {
+  const g = map.get(key);
+  if (g) g.push(item);
+  else map.set(key, [item]);
+}
+
+function matchLiveBeforeItem<T extends Pick<BlinkElementState, 'liveId' | 'structuralKey' | 'textFingerprint' | 'sourceLine'>>(
+  b: T,
+  liveBeforeCounts: ReadonlyMap<string, number>,
+  liveAfter: ReadonlyMap<string, T[]>,
+  matched: MatchedElementPair<T>[],
+  usedB: Set<T>,
+  usedA: Set<T>
+): void {
+  if (!b.liveId || liveBeforeCounts.get(b.liveId) !== 1) return;
+  const ag = liveAfter.get(b.liveId);
+  if (ag && ag.length === 1) {
+    matched.push({ before: b, after: ag[0]!, remounted: false });
+    usedB.add(b);
+    usedA.add(ag[0]!);
+  }
+}
+
+function resolveStructuralKeyGroup<T extends Pick<BlinkElementState, 'liveId' | 'structuralKey' | 'textFingerprint' | 'sourceLine'>>(
+  key: string,
+  bg: T[],
+  aByKey: ReadonlyMap<string, T[]>,
+  matched: MatchedElementPair<T>[],
+  removed: T[],
+  ambiguousBefore: T[],
+  ambiguousAfter: T[]
+): void {
+  const ag = aByKey.get(key) ?? [];
+  if (ag.length === 0) {
+    removed.push(...bg);
+    return;
+  }
+  if (bg.length === 1 && ag.length === 1) {
+    matched.push({ before: bg[0]!, after: ag[0]!, remounted: true });
+    return;
+  }
+  // Collision: tiebreak by leaf textFingerprint, then sourceLine
+  const t1 = pairByTiebreaker(bg, ag, el => (el.textFingerprint ? el.textFingerprint : null));
+  for (const [b, a] of t1.paired) matched.push({ before: b, after: a, remounted: true });
+  if (t1.remBefore.length === 1 && t1.remAfter.length === 1) {
+    matched.push({ before: t1.remBefore[0]!, after: t1.remAfter[0]!, remounted: true });
+    return;
+  }
+  const t2 = pairByTiebreaker(t1.remBefore, t1.remAfter, el => (typeof el.sourceLine === 'number' ? String(el.sourceLine) : null));
+  for (const [b, a] of t2.paired) matched.push({ before: b, after: a, remounted: true });
+  if (t2.remBefore.length === 1 && t2.remAfter.length === 1) {
+    matched.push({ before: t2.remBefore[0]!, after: t2.remAfter[0]!, remounted: true });
+  } else {
+    ambiguousBefore.push(...t2.remBefore);
+    ambiguousAfter.push(...t2.remAfter);
+  }
+}
+
 /**
  * Match elements between before and after using `liveId` (same DOM node via WeakMap) first,
  * then class-free `structuralKey`, breaking collisions only via `textFingerprint` and `sourceLine`.
@@ -406,42 +485,25 @@ export function matchBaselineElements<T extends Pick<BlinkElementState, 'liveId'
   const usedB = new Set<T>();
   const usedA = new Set<T>();
 
-  // 1. Live WeakMap node identity
   const liveAfter = new Map<string, T[]>();
   for (const a of after) {
-    if (!a.liveId) continue;
-    const g = liveAfter.get(a.liveId) ?? [];
-    g.push(a);
-    liveAfter.set(a.liveId, g);
+    if (a.liveId) pushToMapList(liveAfter, a.liveId, a);
   }
   const liveBeforeCounts = new Map<string, number>();
   for (const b of before) {
     if (b.liveId) liveBeforeCounts.set(b.liveId, (liveBeforeCounts.get(b.liveId) ?? 0) + 1);
   }
   for (const b of before) {
-    if (!b.liveId || liveBeforeCounts.get(b.liveId) !== 1) continue;
-    const ag = liveAfter.get(b.liveId);
-    if (ag && ag.length === 1) {
-      matched.push({ before: b, after: ag[0]!, remounted: false });
-      usedB.add(b);
-      usedA.add(ag[0]!);
-    }
+    matchLiveBeforeItem(b, liveBeforeCounts, liveAfter, matched, usedB, usedA);
   }
 
-  // 2. Group remaining by structuralKey (class-free, excludes textFingerprint and sourceLine)
   const bByKey = new Map<string, T[]>();
   const aByKey = new Map<string, T[]>();
   for (const b of before) {
-    if (usedB.has(b)) continue;
-    const g = bByKey.get(b.structuralKey) ?? [];
-    g.push(b);
-    bByKey.set(b.structuralKey, g);
+    if (!usedB.has(b)) pushToMapList(bByKey, b.structuralKey, b);
   }
   for (const a of after) {
-    if (usedA.has(a)) continue;
-    const g = aByKey.get(a.structuralKey) ?? [];
-    g.push(a);
-    aByKey.set(a.structuralKey, g);
+    if (!usedA.has(a)) pushToMapList(aByKey, a.structuralKey, a);
   }
 
   const ambiguousBefore: T[] = [];
@@ -450,33 +512,63 @@ export function matchBaselineElements<T extends Pick<BlinkElementState, 'liveId'
   const added: T[] = [];
 
   for (const [key, bg] of bByKey) {
-    const ag = aByKey.get(key) ?? [];
-    if (ag.length === 0) {
-      removed.push(...bg);
-      continue;
-    }
-    if (bg.length === 1 && ag.length === 1) {
-      matched.push({ before: bg[0]!, after: ag[0]!, remounted: true });
-      continue;
-    }
-    // Collision: tiebreak by leaf textFingerprint, then sourceLine
-    const t1 = pairByTiebreaker(bg, ag, el => (el.textFingerprint ? el.textFingerprint : null));
-    for (const [b, a] of t1.paired) matched.push({ before: b, after: a, remounted: true });
-    if (t1.remBefore.length === 1 && t1.remAfter.length === 1) {
-      matched.push({ before: t1.remBefore[0]!, after: t1.remAfter[0]!, remounted: true });
-      continue;
-    }
-    const t2 = pairByTiebreaker(t1.remBefore, t1.remAfter, el => (typeof el.sourceLine === 'number' ? String(el.sourceLine) : null));
-    for (const [b, a] of t2.paired) matched.push({ before: b, after: a, remounted: true });
-    if (t2.remBefore.length === 1 && t2.remAfter.length === 1) {
-      matched.push({ before: t2.remBefore[0]!, after: t2.remAfter[0]!, remounted: true });
-    } else {
-      ambiguousBefore.push(...t2.remBefore);
-      ambiguousAfter.push(...t2.remAfter);
-    }
+    resolveStructuralKeyGroup(key, bg, aByKey, matched, removed, ambiguousBefore, ambiguousAfter);
+  }
+  for (const [key, ag] of aByKey) {
+    if (!bByKey.has(key)) added.push(...ag);
   }
 
+  return { matched, ambiguousBefore, ambiguousAfter, removed, added };
+}
+
+/** Async chunked version of `matchBaselineElements` (yields every <= 40 ms). */
+export async function matchBaselineElementsChunked<T extends Pick<BlinkElementState, 'liveId' | 'structuralKey' | 'textFingerprint' | 'sourceLine'>>(
+  before: readonly T[],
+  after: readonly T[],
+  options: BlinkChunkOptions = {}
+): Promise<ElementMatchResult<T>> {
+  const maybeYield = createChunkYielder(options);
+  const matched: MatchedElementPair<T>[] = [];
+  const usedB = new Set<T>();
+  const usedA = new Set<T>();
+
+  const liveAfter = new Map<string, T[]>();
+  for (const a of after) {
+    await maybeYield();
+    if (a.liveId) pushToMapList(liveAfter, a.liveId, a);
+  }
+  const liveBeforeCounts = new Map<string, number>();
+  for (const b of before) {
+    await maybeYield();
+    if (b.liveId) liveBeforeCounts.set(b.liveId, (liveBeforeCounts.get(b.liveId) ?? 0) + 1);
+  }
+  for (const b of before) {
+    await maybeYield();
+    matchLiveBeforeItem(b, liveBeforeCounts, liveAfter, matched, usedB, usedA);
+  }
+
+  const bByKey = new Map<string, T[]>();
+  const aByKey = new Map<string, T[]>();
+  for (const b of before) {
+    await maybeYield();
+    if (!usedB.has(b)) pushToMapList(bByKey, b.structuralKey, b);
+  }
+  for (const a of after) {
+    await maybeYield();
+    if (!usedA.has(a)) pushToMapList(aByKey, a.structuralKey, a);
+  }
+
+  const ambiguousBefore: T[] = [];
+  const ambiguousAfter: T[] = [];
+  const removed: T[] = [];
+  const added: T[] = [];
+
+  for (const [key, bg] of bByKey) {
+    await maybeYield();
+    resolveStructuralKeyGroup(key, bg, aByKey, matched, removed, ambiguousBefore, ambiguousAfter);
+  }
   for (const [key, ag] of aByKey) {
+    await maybeYield();
     if (!bByKey.has(key)) added.push(...ag);
   }
 
@@ -1016,36 +1108,110 @@ function hasEditedRootOrBodyRuleChange(
   return false;
 }
 
-/**
- * Pure Blink collateral classifier (plan §3.1 B, §3.2, §3.5, §3.6 step 3).
- * Ensures every visible change (including own `text`) lands in `Asked for`, `Moved along`,
- * `Side effect` (or grouped under an ancestor `Side effect`), or `not checked`.
- */
-export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassificationResult {
+type NormalizedElementPaths = ReturnType<typeof normalizeElementPaths>;
+
+function toSharedNotCheckedItem(el: BlinkElementState): BlinkNotCheckedItem {
+  const sourceFile = el.sourceFile ? normalizeProjectPath(el.sourceFile) : null;
+  return {
+    name: el.name,
+    selector: el.selector,
+    structuralKey: el.structuralKey,
+    ...(sourceFile ? { sourceFile } : {})
+  };
+}
+
+function finalizeSharedFileClassification(
+  sharedFileHit: string,
+  sharedMatch: ElementMatchResult<BlinkElementState>,
+  collected: { item: BlinkNotCheckedItem; domOrder: number }[],
+  coverageLine: string | undefined,
+  partlyChecked: boolean
+): BlinkClassificationResult {
+  for (const el of sharedMatch.added) {
+    if (!el.animatedQuiet) collected.push({ item: toSharedNotCheckedItem(el), domOrder: el.domOrder });
+  }
+  for (const el of sharedMatch.removed) {
+    if (!el.animatedQuiet) collected.push({ item: toSharedNotCheckedItem(el), domOrder: el.domOrder });
+  }
+  for (const el of sharedMatch.ambiguousAfter) {
+    if (!el.animatedQuiet) collected.push({ item: toSharedNotCheckedItem(el), domOrder: el.domOrder });
+  }
+  for (const el of sharedMatch.ambiguousBefore) {
+    if (!el.animatedQuiet && !sharedMatch.ambiguousAfter.some(a => a.structuralKey === el.structuralKey)) {
+      collected.push({ item: toSharedNotCheckedItem(el), domOrder: el.domOrder });
+    }
+  }
+  collected.sort((a, b) => a.domOrder - b.domOrder);
+  return {
+    ...emptyNotCheckedResult(BLINK_TEXT.sharedFileEdited(sharedFileHit), coverageLine, partlyChecked),
+    sharedPageChanges: collected.map(c => c.item)
+  };
+}
+
+interface ClassifySetup {
+  earlyResult?: BlinkClassificationResult;
+  sharedFileHit: string | null;
+  coverageLine: string | undefined;
+  partlyChecked: boolean;
+  editedFiles: string[];
+  externalFiles: string[];
+  editedSet: Set<string>;
+  externalSet: Set<string>;
+  hasAnnotation: boolean;
+  annotatedSelectors: Set<string>;
+  ownSheetsFor: (paths: { sourceFile: string | null; componentStylesheets: string[] }) => string[];
+  ownerChainSheetsFor: (paths: { sourceFile: string | null; ownerFiles: string[]; componentStylesheets: string[] }) => string[];
+  getNormalizedPaths: (el: BlinkElementState) => NormalizedElementPaths;
+}
+
+function prepareClassifySetup(input: BlinkClassifyInput): ClassifySetup {
   const coverageLine = input.coverage && input.coverage.checked < input.coverage.total
     ? BLINK_TEXT.coverageLine(input.coverage.checked, input.coverage.total, input.coverage.reason)
     : undefined;
   const partlyChecked = Boolean(input.coverage && input.coverage.checked < input.coverage.total);
 
+  const empty: Omit<ClassifySetup, 'earlyResult'> = {
+    sharedFileHit: null,
+    coverageLine,
+    partlyChecked,
+    editedFiles: [],
+    externalFiles: [],
+    editedSet: new Set(),
+    externalSet: new Set(),
+    hasAnnotation: false,
+    annotatedSelectors: new Set(),
+    ownSheetsFor: () => [],
+    ownerChainSheetsFor: () => [],
+    getNormalizedPaths: normalizeElementPaths
+  };
+
   // 1. Gate checks (priority order from plan §3.2 & §5.1)
   if (!input.supportedDevServer) {
-    return emptyNotCheckedResult(BLINK_TEXT.unsupportedDevServer, coverageLine, partlyChecked);
+    return { ...empty, earlyResult: emptyNotCheckedResult(BLINK_TEXT.unsupportedDevServer, coverageLine, partlyChecked) };
   }
   if (input.reloadedDuringTurn) {
-    return emptyNotCheckedResult(BLINK_TEXT.pageReloadedDuringTurn, coverageLine, partlyChecked);
+    return { ...empty, earlyResult: emptyNotCheckedResult(BLINK_TEXT.pageReloadedDuringTurn, coverageLine, partlyChecked) };
   }
   if (input.baselineLostOnReload) {
-    return emptyNotCheckedResult(BLINK_TEXT.pageReloaded, coverageLine, partlyChecked);
+    return { ...empty, earlyResult: emptyNotCheckedResult(BLINK_TEXT.pageReloaded, coverageLine, partlyChecked) };
   }
   if (input.guardError) {
-    return emptyNotCheckedResult(BLINK_TEXT.guardError, coverageLine, partlyChecked);
+    return { ...empty, earlyResult: emptyNotCheckedResult(BLINK_TEXT.guardError, coverageLine, partlyChecked) };
   }
   if (input.unupdatedEditedFile) {
     const file = normalizeProjectPath(input.unupdatedEditedFile) || input.unupdatedEditedFile;
-    return emptyNotCheckedResult(BLINK_TEXT.editedPageDidNotUpdate(file), coverageLine, partlyChecked);
+    return { ...empty, earlyResult: emptyNotCheckedResult(BLINK_TEXT.editedPageDidNotUpdate(file), coverageLine, partlyChecked) };
   }
   if (input.midTurnStopped) {
-    return emptyNotCheckedResult(BLINK_TEXT.midTurnStopped, coverageLine, partlyChecked);
+    return { ...empty, earlyResult: emptyNotCheckedResult(BLINK_TEXT.midTurnStopped, coverageLine, partlyChecked) };
+  }
+
+  // No edit tracking wins over the shared-file check (4 Dec check answers)
+  if (!input.hooksInstalled) {
+    return {
+      ...empty,
+      earlyResult: emptyNotCheckedResult(BLINK_TEXT.hooksMissingLead, coverageLine, partlyChecked, BLINK_TEXT.hooksMissingHint)
+    };
   }
 
   const editedFiles = input.editedFiles.map(normalizeProjectPath).filter(Boolean);
@@ -1081,30 +1247,35 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     }
     return [...out];
   };
+  const pathCache = new WeakMap<BlinkElementState, NormalizedElementPaths>();
+  const getNormalizedPaths = (el: BlinkElementState): NormalizedElementPaths => {
+    let cached = pathCache.get(el);
+    if (!cached) {
+      cached = normalizeElementPaths(el);
+      pathCache.set(el, cached);
+    }
+    return cached;
+  };
   const annotatedSelectors = new Set(input.annotatedSelectors ?? []);
   const hasAnnotation = annotatedSelectors.size > 0;
 
-  // Build trackedOwnerFiles from all elements on this page
-  const trackedOwnerFiles = new Set<string>();
-  for (const el of [...input.before, ...input.after]) {
-    for (const f of el.ownerFiles) {
-      const norm = normalizeProjectPath(f);
-      if (norm) trackedOwnerFiles.add(norm);
-    }
-  }
-
-  // No edit tracking wins over the shared-file check (4 Dec check answers)
-  if (!input.hooksInstalled) {
-    return emptyNotCheckedResult(BLINK_TEXT.hooksMissingLead, coverageLine, partlyChecked, BLINK_TEXT.hooksMissingHint);
-  }
-
-  // Shared-file rule takes priority over missing edit list (plan §3.2.2)
   let sharedFileHit: string | null = null;
   if (input.sharedFileEdited !== undefined) {
     if (input.sharedFileEdited) {
       sharedFileHit = normalizeProjectPath(input.sharedFileEdited);
     }
   } else {
+    const trackedOwnerFiles = new Set<string>();
+    const addTrackedOwners = (els: readonly BlinkElementState[]) => {
+      for (const el of els) {
+        for (const f of el.ownerFiles) {
+          const norm = normalizeProjectPath(f);
+          if (norm) trackedOwnerFiles.add(norm);
+        }
+      }
+    };
+    addTrackedOwners(input.before);
+    addTrackedOwners(input.after);
     for (const file of [...editedFiles, ...externalFiles]) {
       if (isSharedFile(file, { trackedOwnerFiles, singleComponentStylesheets: singleSheets })) {
         sharedFileHit = file;
@@ -1112,59 +1283,83 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
       }
     }
   }
-  if (sharedFileHit) {
-    const sharedMatch = matchBaselineElements(input.before, input.after);
-    const collected: { item: BlinkNotCheckedItem; domOrder: number }[] = [];
-    const toSharedItem = (el: BlinkElementState): BlinkNotCheckedItem => {
-      const sourceFile = el.sourceFile ? normalizeProjectPath(el.sourceFile) : null;
-      return {
-        name: el.name,
-        selector: el.selector,
-        structuralKey: el.structuralKey,
-        ...(sourceFile ? { sourceFile } : {})
-      };
-    };
-    for (const pair of sharedMatch.matched) {
-      if (pair.before.animatedQuiet || pair.after.animatedQuiet) continue;
-      const diff = computeMatchedPairDiff(pair.before, pair.after, input.compareOptions);
-      if (diff.hasVisibleChange) {
-        collected.push({ item: toSharedItem(pair.after), domOrder: pair.after.domOrder });
-      }
-    }
-    for (const el of sharedMatch.added) {
-      if (!el.animatedQuiet) collected.push({ item: toSharedItem(el), domOrder: el.domOrder });
-    }
-    for (const el of sharedMatch.removed) {
-      if (!el.animatedQuiet) collected.push({ item: toSharedItem(el), domOrder: el.domOrder });
-    }
-    for (const el of sharedMatch.ambiguousAfter) {
-      if (!el.animatedQuiet) collected.push({ item: toSharedItem(el), domOrder: el.domOrder });
-    }
-    for (const el of sharedMatch.ambiguousBefore) {
-      if (!el.animatedQuiet && !sharedMatch.ambiguousAfter.some(a => a.structuralKey === el.structuralKey)) {
-        collected.push({ item: toSharedItem(el), domOrder: el.domOrder });
-      }
-    }
-    collected.sort((a, b) => a.domOrder - b.domOrder);
+
+  if (!sharedFileHit && input.missingAgentEditList && !hasAnnotation) {
     return {
-      ...emptyNotCheckedResult(BLINK_TEXT.sharedFileEdited(sharedFileHit), coverageLine, partlyChecked),
-      sharedPageChanges: collected.map(c => c.item)
+      ...empty,
+      earlyResult: emptyNotCheckedResult(BLINK_TEXT.missingEditList, coverageLine, partlyChecked)
     };
   }
 
-  if (input.missingAgentEditList && !hasAnnotation) {
-    return emptyNotCheckedResult(BLINK_TEXT.missingEditList, coverageLine, partlyChecked);
-  }
+  return {
+    sharedFileHit,
+    coverageLine,
+    partlyChecked,
+    editedFiles,
+    externalFiles,
+    editedSet,
+    externalSet,
+    hasAnnotation,
+    annotatedSelectors,
+    ownSheetsFor,
+    ownerChainSheetsFor,
+    getNormalizedPaths
+  };
+}
 
+interface AnalyzedPair {
+  before: BlinkElementState;
+  after: BlinkElementState;
+  remounted: boolean;
+  askedFor: boolean;
+  insideAnnotated: boolean;
+  declaredChangedProps: string[];
+  unreadableProps: string[];
+  untracedDiffs: UntracedDiffEntry[];
+  visualDiffProps: string[];
+  dx: number;
+  dy: number;
+  dw: number;
+  dh: number;
+  moved: boolean;
+  resized: boolean;
+  markup: MarkupSnapshotDiff;
+  hasVisibleChange: boolean;
+  hasAnyChange: boolean;
+  animatedQuiet: boolean;
+}
+
+interface MirrorSignature {
+  addedClasses: Set<string>;
+  removedClasses: Set<string>;
+  attrTransitions: { name: string; from: string | undefined; to: string | undefined }[];
+  inlineStyleTransitions: { from: string; to: string }[];
+  ownTextTransitions: { from: string; to: string }[];
+}
+
+function createClassifyRuntime(
+  input: BlinkClassifyInput,
+  setup: ClassifySetup,
+  matchRes: ElementMatchResult<BlinkElementState>
+) {
   const beforeSheetRules = normalizeSheetRulesMap(input.stylesheetRules?.before);
   const afterSheetRules = normalizeSheetRulesMap(input.stylesheetRules?.after);
-
-  // 2. Match before/after elements using liveId + class-free structuralKey
-  const matchRes = matchBaselineElements(input.before, input.after);
   const afterAncestors = buildAncestorLookup(input.after);
   const beforeAncestors = buildAncestorLookup(input.before);
+  const {
+    coverageLine,
+    partlyChecked,
+    externalFiles,
+    editedFiles,
+    editedSet,
+    externalSet,
+    hasAnnotation,
+    annotatedSelectors,
+    ownSheetsFor,
+    ownerChainSheetsFor,
+    getNormalizedPaths
+  } = setup;
 
-  // Determine annotated elements and their own component files (for annotation vs mixed cycle)
   const directAnnotatedBeforeEls = new Set<BlinkElementState>();
   const directAnnotatedAfterEls = new Set<BlinkElementState>();
 
@@ -1198,7 +1393,6 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     }
   }
 
-  // Mark both sides of every matched pair as annotated instead of comparing selector strings
   if (hasAnnotation) {
     for (const pair of matchRes.matched) {
       if (directAnnotatedBeforeEls.has(pair.before) || directAnnotatedAfterEls.has(pair.after)) {
@@ -1216,7 +1410,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
 
   for (const el of directAnnotatedAfterEls) {
     directAnnotatedAfter.add(el.structuralKey);
-    const paths = normalizeElementPaths(el);
+    const paths = getNormalizedPaths(el);
     if (paths.sourceFile) {
       annotatedOwnFiles.add(paths.sourceFile);
       annotatedSourceFiles.add(paths.sourceFile);
@@ -1226,7 +1420,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
   }
   for (const el of directAnnotatedBeforeEls) {
     directAnnotatedBefore.add(el.structuralKey);
-    const paths = normalizeElementPaths(el);
+    const paths = getNormalizedPaths(el);
     if (paths.sourceFile) {
       annotatedOwnFiles.add(paths.sourceFile);
       annotatedSourceFiles.add(paths.sourceFile);
@@ -1246,16 +1440,13 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     || beforeAncestors(el).some(a => directAnnotatedBefore.has(a.structuralKey));
 
   const isAskedForElement = (el: BlinkElementState, isBefore = false): boolean => {
-    const paths = normalizeElementPaths(el);
+    const paths = getNormalizedPaths(el);
     if (!hasAnnotation) {
-      // Chat-only edit: ownerFiles chain or single-component stylesheet imported in owner chain
       return paths.ownerFiles.some(f => editedSet.has(f))
         || ownerChainSheetsFor(paths).some(f => editedSet.has(f));
     }
-    // Annotation edit (or mixed cycle)
     const insideAnnotated = isBefore ? isInsideAnnotatedBefore(el) : isInsideAnnotatedAfter(el);
     if (insideAnnotated) return true;
-    // Mixed cycle: other instances of the annotated component are checked under Kind (a)/(b) first
     if (paths.sourceFile && annotatedSourceFiles.has(paths.sourceFile)) return false;
     if (otherEditedFiles.size > 0) {
       return paths.ownerFiles.some(f => otherEditedFiles.has(f))
@@ -1264,34 +1455,11 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     return false;
   };
 
-  interface AnalyzedPair {
-    before: BlinkElementState;
-    after: BlinkElementState;
-    remounted: boolean;
-    askedFor: boolean;
-    insideAnnotated: boolean;
-    declaredChangedProps: string[];
-    unreadableProps: string[];
-    untracedDiffs: UntracedDiffEntry[];
-    visualDiffProps: string[];
-    dx: number;
-    dy: number;
-    dw: number;
-    dh: number;
-    moved: boolean;
-    resized: boolean;
-    markup: MarkupSnapshotDiff;
-    hasVisibleChange: boolean;
-    hasAnyChange: boolean;
-    animatedQuiet: boolean;
-  }
-
   const analyzed: AnalyzedPair[] = [];
-  for (const pair of matchRes.matched) {
+  const analyzePairItem = (pair: MatchedElementPair<BlinkElementState>) => {
     const { before, after, remounted } = pair;
     const animatedQuiet = Boolean(before.animatedQuiet || after.animatedQuiet);
     const diff = computeMatchedPairDiff(before, after, input.compareOptions);
-
     analyzed.push({
       before,
       after,
@@ -1301,19 +1469,8 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
       ...diff,
       animatedQuiet
     });
-  }
+  };
 
-  // Sort analyzed pairs in DOM order for deterministic parent/flow propagation
-  analyzed.sort((a, b) => a.after.domOrder - b.after.domOrder);
-
-  // Collect annotated instance changes per sourceFile for Kind (b) mirroring
-  interface MirrorSignature {
-    addedClasses: Set<string>;
-    removedClasses: Set<string>;
-    attrTransitions: { name: string; from: string | undefined; to: string | undefined }[];
-    inlineStyleTransitions: { from: string; to: string }[];
-    ownTextTransitions: { from: string; to: string }[];
-  }
   const mirrorsByFile = new Map<string, MirrorSignature>();
   const ensureMirror = (file: string): MirrorSignature => {
     let sig = mirrorsByFile.get(file);
@@ -1323,11 +1480,11 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     }
     return sig;
   };
-
-  if (hasAnnotation) {
+  const collectMirrors = () => {
+    if (!hasAnnotation) return;
     for (const item of analyzed) {
       if (!item.insideAnnotated) continue;
-      const src = item.after.sourceFile ? normalizeProjectPath(item.after.sourceFile) : null;
+      const src = getNormalizedPaths(item.after).sourceFile;
       if (!src || !editedSet.has(src)) continue;
       const sig = ensureMirror(src);
       for (const c of item.markup.addedClasses) sig.addedClasses.add(c);
@@ -1336,7 +1493,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
       if (item.markup.inlineStyleChange) sig.inlineStyleTransitions.push(item.markup.inlineStyleChange);
       if (item.markup.ownTextChange) sig.ownTextTransitions.push(item.markup.ownTextChange);
     }
-  }
+  };
 
   const askedFor: BlinkAskedForItem[] = [];
   const sideEffects: BlinkSideEffectItem[] = [];
@@ -1363,9 +1520,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     for (const prop of propsToCheck) {
       const aDecl = item.after.declared[prop];
       const bDecl = item.before.declared[prop];
-      // Same declaration on both sides: an edit elsewhere in this rule didn't change this property
       if (aDecl && bDecl && !aDecl.unreadable && !bDecl.unreadable && aDecl.value === bDecl.value) continue;
-      // Added or changed winning rule in after
       if (aDecl?.rule) {
         const sheet = normalizeProjectPath(aDecl.rule.sheetFile);
         if (editedSet.has(sheet)) {
@@ -1378,7 +1533,6 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
           }
         }
       }
-      // Removed or changed winning rule from before
       if (bDecl?.rule) {
         const sheet = normalizeProjectPath(bDecl.rule.sheetFile);
         if (editedSet.has(sheet)) {
@@ -1395,27 +1549,22 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     return null;
   };
 
-  // 3. Bucket Asked for and direct Kind (a) / Kind (b) Side effects
-  for (const item of analyzed) {
-    if (!item.hasAnyChange) continue;
-
-    // `animatedQuiet` hides only changes Luci can't trace: Asked for and Side effects count as usual.
+  const bucketAnalyzedItem = (item: AnalyzedPair) => {
+    if (!item.hasAnyChange) return;
     if (item.askedFor) {
       askedFor.push({
         name: item.after.name,
         selector: item.after.selector,
-        sourceFile: item.after.sourceFile ? normalizeProjectPath(item.after.sourceFile) : null,
+        sourceFile: getNormalizedPaths(item.after).sourceFile,
         structuralKey: item.after.structuralKey
       });
       askedForPairs.push(item);
-      continue;
+      return;
     }
 
-    // Check Kind (a): edited stylesheet winning rule for an actually-changed property
     const kindARule = findKindARule(item);
-
     if (kindARule) {
-      const paths = normalizeElementPaths(item.after);
+      const paths = getNormalizedPaths(item.after);
       const compName = item.after.component || item.after.name;
       const isAnnotatedSheetOnSameComponent =
         hasAnnotation
@@ -1442,7 +1591,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
             structuralKey: item.after.structuralKey
           });
         }
-        continue;
+        return;
       }
 
       const se: BlinkSideEffectItem = {
@@ -1457,11 +1606,10 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
       };
       sideEffects.push(se);
       sideEffectByKey.set(item.after.structuralKey, se);
-      continue;
+      return;
     }
 
-    // Check Kind (b): mirrored markup / ownText on un-annotated instance of an edited component (annotation edits only)
-    const srcFile = item.after.sourceFile ? normalizeProjectPath(item.after.sourceFile) : null;
+    const srcFile = getNormalizedPaths(item.after).sourceFile;
     if (hasAnnotation && srcFile && editedSet.has(srcFile)) {
       const mirror = mirrorsByFile.get(srcFile);
       if (mirror) {
@@ -1492,16 +1640,15 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
           };
           sideEffects.push(se);
           sideEffectByKey.set(item.after.structuralKey, se);
-          continue;
+          return;
         }
       }
     }
 
-    if (item.animatedQuiet) continue;
+    if (item.animatedQuiet) return;
     remaining.push(item);
-  }
+  };
 
-  // 4. Classify remaining changed elements: descendant of Side effect -> Moved along -> external/unattributed not checked
   const movedAlong: BlinkMovedAlongItem[] = [];
   const causePairByKey = new Map<string, AnalyzedPair>();
   const causeByAncestorKey = new Map<string, AnalyzedPair>();
@@ -1527,12 +1674,11 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
       flowCandidates.push(cand);
     }
   };
-  for (const cand of askedForPairs) registerCause(cand);
 
   const externalBuckets = new Map<string, BlinkNotCheckedItem[]>();
 
   const hasExternalTouch = (el: BlinkElementState): string | undefined => {
-    const paths = normalizeElementPaths(el);
+    const paths = getNormalizedPaths(el);
     if (paths.sourceFile && externalSet.has(paths.sourceFile)) return paths.sourceFile;
     const ownerHit = paths.ownerFiles.find(f => externalSet.has(f));
     if (ownerHit) return ownerHit;
@@ -1551,12 +1697,10 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
       const hit = causePairByKey.get(anc.structuralKey);
       if (hit) return { cause: hit, relation: 'ancestor' };
     }
-    // 'child' may explain ONLY size ("Resized because ...")
     if (!item.moved && item.resized && item.declaredChangedProps.length === 0 && item.visualDiffProps.length === 0 && !isScriptClassSwitch) {
       const childHit = causeByAncestorKey.get(item.after.structuralKey);
       if (childHit) return { cause: childHit, relation: 'child' };
     }
-    // 'container': flex/grid sibling may explain position shift or size (never "Changed because ..." without move/resize)
     if (
       (item.moved || item.resized)
       && item.after.containerId
@@ -1567,7 +1711,6 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
       const sib = list?.find(c => c.after.structuralKey !== item.after.structuralKey);
       if (sib) return { cause: sib, relation: 'container' };
     }
-    // 'flow' may explain ONLY position shifts ("Moved because ...")
     if (item.moved && !item.resized && item.declaredChangedProps.length === 0 && item.visualDiffProps.length === 0 && !isScriptClassSwitch) {
       for (let i = flowCandidates.length - 1; i >= 0; i--) {
         const c = flowCandidates[i]!;
@@ -1596,14 +1739,13 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
   };
 
   const editedRuleTouchedKeys = new Set<string>();
-  for (const pair of analyzed) {
+  const recordEditedRuleTouched = (pair: AnalyzedPair) => {
     if (!pair.askedFor && hasChangedEditedMatchedRule(pair)) {
       editedRuleTouchedKeys.add(pair.after.structuralKey);
     }
-  }
+  };
 
-  for (const item of remaining) {
-    // External edit attribution takes priority over Moved along if touched by an external file
+  const classifyRemainingItem = (item: AnalyzedPair) => {
     const extFile = hasExternalTouch(item.after);
     if (extFile) {
       const list = externalBuckets.get(extFile) ?? [];
@@ -1614,10 +1756,9 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
         externalFile: extFile
       });
       externalBuckets.set(extFile, list);
-      continue;
+      return;
     }
 
-    // A1: untraced CSS property or pseudo-element declaration changed by an edited stylesheet -> once in not checked
     const hasUntracedEditedChange = item.untracedDiffs.some(diff => {
       const bEdited = diff.bRule ? editedSet.has(normalizeProjectPath(diff.bRule.sheetFile)) : false;
       const aEdited = diff.aRule ? editedSet.has(normalizeProjectPath(diff.aRule.sheetFile)) : false;
@@ -1630,19 +1771,19 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
         selector: item.after.selector,
         structuralKey: item.after.structuralKey
       });
-      continue;
+      return;
     }
 
-    // Group descendants caused by an ancestor Side effect under that ancestor
-    const seAncestor = afterAncestors(item.after).find(a => sideEffectByKey.has(a.structuralKey));
+    const itemAncestors = afterAncestors(item.after);
+    const seAncestor = itemAncestors.find(a => sideEffectByKey.has(a.structuralKey));
     if (seAncestor && item.unreadableProps.length === 0) {
       const parentSe = sideEffectByKey.get(seAncestor.structuralKey)!;
       parentSe.descendantCount += 1;
       parentSe.descendantMessage = BLINK_TEXT.descendantsChanged(parentSe.descendantCount);
-      continue;
+      return;
     }
 
-    const srcNorm = item.after.sourceFile ? normalizeProjectPath(item.after.sourceFile) : null;
+    const srcNorm = getNormalizedPaths(item.after).sourceFile;
     const isScriptClassSwitch =
       item.markup.addedClasses.length > 0
       || item.markup.removedClasses.length > 0
@@ -1656,7 +1797,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     const hasUnreadableChange = item.unreadableProps.length > 0 && item.hasVisibleChange;
     const touchedByEditedRule =
       editedRuleTouchedKeys.has(item.after.structuralKey)
-      || afterAncestors(item.after).some(a => editedRuleTouchedKeys.has(a.structuralKey));
+      || itemAncestors.some(a => editedRuleTouchedKeys.has(a.structuralKey));
     const hasEditedRuleStyleChange =
       (item.declaredChangedProps.length > 0 || item.visualDiffProps.length > 0 || item.moved || item.resized)
       && touchedByEditedRule;
@@ -1665,7 +1806,6 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
       ? findCause(item, isScriptClassSwitch)
       : null;
 
-    // A declared change on a remaining element is ONLY allowed in Moved along if a container/ancestor cause explains an unchanged-rule flip (@container/@media)
     const isExplainedRuleFlip =
       item.declaredChangedProps.length === 0
       || (causeMatch !== null && (causeMatch.relation === 'ancestor' || causeMatch.relation === 'container'));
@@ -1688,7 +1828,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
         structuralKey: item.after.structuralKey
       });
       registerCause(item);
-      continue;
+      return;
     }
 
     unattributedNotChecked.push({
@@ -1696,35 +1836,26 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
       selector: item.after.selector,
       structuralKey: item.after.structuralKey
     });
-  }
+  };
 
-  // 5. Handle ambiguous, added, and removed elements
-  for (const el of matchRes.ambiguousAfter) {
-    unattributedNotChecked.push({ name: el.name, selector: el.selector, structuralKey: el.structuralKey });
-  }
-  for (const el of matchRes.ambiguousBefore) {
-    // Only add if not already represented by its colliding after counterpart count? Each unmatched/ambiguous candidate counts.
-    if (!matchRes.ambiguousAfter.some(a => a.structuralKey === el.structuralKey)) {
-      unattributedNotChecked.push({ name: el.name, selector: el.selector, structuralKey: el.structuralKey });
-    }
-  }
-  for (const el of matchRes.added) {
-    if (isAskedForElement(el, false)) {
+  const classifyUnmatchedElement = (el: BlinkElementState, isRemoved: boolean) => {
+    if (isAskedForElement(el, isRemoved)) {
       askedFor.push({
         name: el.name,
         selector: el.selector,
-        sourceFile: el.sourceFile ? normalizeProjectPath(el.sourceFile) : null,
+        sourceFile: getNormalizedPaths(el).sourceFile,
         structuralKey: el.structuralKey
       });
-      continue;
+      return;
     }
-    if (el.animatedQuiet) continue;
-    const seAnc = afterAncestors(el).find(a => sideEffectByKey.has(a.structuralKey));
+    if (el.animatedQuiet) return;
+    const ancestors = isRemoved ? beforeAncestors(el) : afterAncestors(el);
+    const seAnc = ancestors.find(a => sideEffectByKey.has(a.structuralKey));
     if (seAnc) {
       const parentSe = sideEffectByKey.get(seAnc.structuralKey)!;
       parentSe.descendantCount += 1;
       parentSe.descendantMessage = BLINK_TEXT.descendantsChanged(parentSe.descendantCount);
-      continue;
+      return;
     }
     const extFile = hasExternalTouch(el);
     if (extFile) {
@@ -1734,101 +1865,194 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
     } else {
       unattributedNotChecked.push({ name: el.name, selector: el.selector, structuralKey: el.structuralKey });
     }
-  }
-  for (const el of matchRes.removed) {
-    if (isAskedForElement(el, true)) {
-      askedFor.push({
-        name: el.name,
-        selector: el.selector,
-        sourceFile: el.sourceFile ? normalizeProjectPath(el.sourceFile) : null,
-        structuralKey: el.structuralKey
-      });
-      continue;
-    }
-    if (el.animatedQuiet) continue;
-    const seAnc = beforeAncestors(el).find(a => sideEffectByKey.has(a.structuralKey));
-    if (seAnc) {
-      const parentSe = sideEffectByKey.get(seAnc.structuralKey)!;
-      parentSe.descendantCount += 1;
-      parentSe.descendantMessage = BLINK_TEXT.descendantsChanged(parentSe.descendantCount);
-      continue;
-    }
-    const extFile = hasExternalTouch(el);
-    if (extFile) {
-      const list = externalBuckets.get(extFile) ?? [];
-      list.push({ name: el.name, selector: el.selector, structuralKey: el.structuralKey, externalFile: extFile });
-      externalBuckets.set(extFile, list);
-    } else {
+  };
+
+  const finalize = (): BlinkClassificationResult => {
+    for (const el of matchRes.ambiguousAfter) {
       unattributedNotChecked.push({ name: el.name, selector: el.selector, structuralKey: el.structuralKey });
     }
-  }
+    for (const el of matchRes.ambiguousBefore) {
+      if (!matchRes.ambiguousAfter.some(a => a.structuralKey === el.structuralKey)) {
+        unattributedNotChecked.push({ name: el.name, selector: el.selector, structuralKey: el.structuralKey });
+      }
+    }
 
-  // Rules targeting html, body, or :root aren't captured on elements (SKIP_ELEMENT_TAGS); add one body not-checked item
-  if (
-    hasEditedRootOrBodyRuleChange(editedSet, beforeSheetRules, afterSheetRules)
-    && !unattributedNotChecked.some(u => u.selector === 'body')
-  ) {
-    unattributedNotChecked.push({ name: 'body', selector: 'body', structuralKey: 'body' });
-  }
+    if (
+      hasEditedRootOrBodyRuleChange(editedSet, beforeSheetRules, afterSheetRules)
+      && !unattributedNotChecked.some(u => u.selector === 'body')
+    ) {
+      unattributedNotChecked.push({ name: 'body', selector: 'body', structuralKey: 'body' });
+    }
 
-  const commandSet = new Set((input.commandEditedFiles ?? []).map(normalizeProjectPath).filter(Boolean));
-  const externalNotChecked: BlinkExternalNotCheckedGroup[] = [...externalBuckets.entries()]
-    .filter(([, items]) => items.length > 0)
-    .map(([file, items]) => ({
-      file,
-      count: items.length,
-      message: commandSet.has(file)
-        ? BLINK_TEXT.changedByCommand(items.length, file)
-        : BLINK_TEXT.changedOutsideAgent(items.length, file),
-      items
-    }));
+    const commandSet = new Set((input.commandEditedFiles ?? []).map(normalizeProjectPath).filter(Boolean));
+    const externalNotChecked: BlinkExternalNotCheckedGroup[] = [...externalBuckets.entries()]
+      .filter(([, items]) => items.length > 0)
+      .map(([file, items]) => ({
+        file,
+        count: items.length,
+        message: commandSet.has(file)
+          ? BLINK_TEXT.changedByCommand(items.length, file)
+          : BLINK_TEXT.changedOutsideAgent(items.length, file),
+        items
+      }));
 
-  const hasExternalEdits = externalFiles.length > 0;
-  const notCheckedCount = unattributedNotChecked.length + externalNotChecked.reduce((sum, g) => sum + g.count, 0);
-  const canShowCleanLine = sideEffects.length === 0 && notCheckedCount === 0 && !hasExternalEdits;
-  const unattributedMessage = unattributedNotChecked.length > 0
-    ? BLINK_TEXT.unattributedNotChecked(unattributedNotChecked.length)
-    : undefined;
+    const hasExternalEdits = externalFiles.length > 0;
+    const notCheckedCount = unattributedNotChecked.length + externalNotChecked.reduce((sum, g) => sum + g.count, 0);
+    const canShowCleanLine = sideEffects.length === 0 && notCheckedCount === 0 && !hasExternalEdits;
+    const unattributedMessage = unattributedNotChecked.length > 0
+      ? BLINK_TEXT.unattributedNotChecked(unattributedNotChecked.length)
+      : undefined;
 
-  const annotatedMissing = hasAnnotation && directAnnotatedAfterEls.size === 0;
-  let status: BlinkClassificationResult['status'];
-  let summaryLine: string | null;
+    const annotatedMissing = hasAnnotation && directAnnotatedAfterEls.size === 0;
+    let status: BlinkClassificationResult['status'];
+    let summaryLine: string | null;
 
-  if (sideEffects.length > 0) {
-    status = 'side-effects';
-    summaryLine = null;
-  } else if (notCheckedCount > 0) {
-    status = 'not-checked';
-    summaryLine = null;
-  } else if (annotatedMissing) {
-    status = 'missing-annotated';
-    summaryLine = BLINK_TEXT.missingAnnotated(input.annotatedName ?? '');
-  } else if (askedFor.length === 0 && movedAlong.length === 0) {
-    status = 'no-change';
-    summaryLine = BLINK_TEXT.noVisibleChange;
-  } else if (!canShowCleanLine) {
-    status = 'not-checked';
-    summaryLine = null;
-  } else {
-    status = 'clean';
-    summaryLine = BLINK_TEXT.cleanSummary;
-  }
+    if (sideEffects.length > 0) {
+      status = 'side-effects';
+      summaryLine = null;
+    } else if (notCheckedCount > 0) {
+      status = 'not-checked';
+      summaryLine = null;
+    } else if (annotatedMissing) {
+      status = 'missing-annotated';
+      summaryLine = BLINK_TEXT.missingAnnotated(input.annotatedName ?? '');
+    } else if (askedFor.length === 0 && movedAlong.length === 0) {
+      status = 'no-change';
+      summaryLine = BLINK_TEXT.noVisibleChange;
+    } else if (!canShowCleanLine) {
+      status = 'not-checked';
+      summaryLine = null;
+    } else {
+      status = 'clean';
+      summaryLine = BLINK_TEXT.cleanSummary;
+    }
+
+    return {
+      status,
+      summaryLine,
+      ...(coverageLine ? { coverageLine } : {}),
+      changesNotChecked: notCheckedCount > 0 || (hasExternalEdits && status !== 'no-change'),
+      partlyChecked,
+      canShowCleanLine: status === 'clean',
+      sideEffects,
+      askedFor,
+      movedAlong,
+      externalNotChecked,
+      unattributedNotChecked,
+      ...(unattributedMessage ? { unattributedMessage } : {}),
+      sharedPageChanges: []
+    };
+  };
 
   return {
-    status,
-    summaryLine,
-    ...(coverageLine ? { coverageLine } : {}),
-    changesNotChecked: notCheckedCount > 0 || (hasExternalEdits && status !== 'no-change'),
-    partlyChecked,
-    canShowCleanLine: status === 'clean',
-    sideEffects,
-    askedFor,
-    movedAlong,
-    externalNotChecked,
-    unattributedNotChecked,
-    ...(unattributedMessage ? { unattributedMessage } : {}),
-    sharedPageChanges: []
+    analyzed,
+    askedForPairs,
+    remaining,
+    analyzePairItem,
+    collectMirrors,
+    bucketAnalyzedItem,
+    registerCause,
+    recordEditedRuleTouched,
+    classifyRemainingItem,
+    classifyUnmatchedElement,
+    finalize
   };
+}
+
+/**
+ * Pure Blink collateral classifier (plan §3.1 B, §3.2, §3.5, §3.6 step 3).
+ * Ensures every visible change (including own `text`) lands in `Asked for`, `Moved along`,
+ * `Side effect` (or grouped under an ancestor `Side effect`), or `not checked`.
+ */
+export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassificationResult {
+  const setup = prepareClassifySetup(input);
+  if (setup.earlyResult) return setup.earlyResult;
+
+  if (setup.sharedFileHit) {
+    const sharedMatch = matchBaselineElements(input.before, input.after);
+    const collected: { item: BlinkNotCheckedItem; domOrder: number }[] = [];
+    for (const pair of sharedMatch.matched) {
+      if (pair.before.animatedQuiet || pair.after.animatedQuiet) continue;
+      if (computeMatchedPairDiff(pair.before, pair.after, input.compareOptions).hasVisibleChange) {
+        collected.push({ item: toSharedNotCheckedItem(pair.after), domOrder: pair.after.domOrder });
+      }
+    }
+    return finalizeSharedFileClassification(setup.sharedFileHit, sharedMatch, collected, setup.coverageLine, setup.partlyChecked);
+  }
+
+  const matchRes = matchBaselineElements(input.before, input.after);
+  const rt = createClassifyRuntime(input, setup, matchRes);
+
+  for (const pair of matchRes.matched) rt.analyzePairItem(pair);
+  rt.analyzed.sort((a, b) => a.after.domOrder - b.after.domOrder);
+  rt.collectMirrors();
+  for (const item of rt.analyzed) rt.bucketAnalyzedItem(item);
+  for (const cand of rt.askedForPairs) rt.registerCause(cand);
+  for (const pair of rt.analyzed) rt.recordEditedRuleTouched(pair);
+  for (const item of rt.remaining) rt.classifyRemainingItem(item);
+  for (const el of matchRes.added) rt.classifyUnmatchedElement(el, false);
+  for (const el of matchRes.removed) rt.classifyUnmatchedElement(el, true);
+  return rt.finalize();
+}
+
+/** Async chunked version of `classifyBlinkCollateral` (yields every <= 40 ms). */
+export async function classifyBlinkCollateralChunked(
+  input: BlinkClassifyInput,
+  options: BlinkChunkOptions = {}
+): Promise<BlinkClassificationResult> {
+  const maybeYield = createChunkYielder(options);
+  const setup = prepareClassifySetup(input);
+  if (setup.earlyResult) return setup.earlyResult;
+
+  if (setup.sharedFileHit) {
+    const sharedMatch = await matchBaselineElementsChunked(input.before, input.after, options);
+    const collected: { item: BlinkNotCheckedItem; domOrder: number }[] = [];
+    for (const pair of sharedMatch.matched) {
+      await maybeYield();
+      if (pair.before.animatedQuiet || pair.after.animatedQuiet) continue;
+      if (computeMatchedPairDiff(pair.before, pair.after, input.compareOptions).hasVisibleChange) {
+        collected.push({ item: toSharedNotCheckedItem(pair.after), domOrder: pair.after.domOrder });
+      }
+    }
+    return finalizeSharedFileClassification(setup.sharedFileHit, sharedMatch, collected, setup.coverageLine, setup.partlyChecked);
+  }
+
+  const matchRes = await matchBaselineElementsChunked(input.before, input.after, options);
+  await maybeYield();
+  const rt = createClassifyRuntime(input, setup, matchRes);
+
+  for (const pair of matchRes.matched) {
+    await maybeYield();
+    rt.analyzePairItem(pair);
+  }
+  rt.analyzed.sort((a, b) => a.after.domOrder - b.after.domOrder);
+  await maybeYield();
+  rt.collectMirrors();
+  for (const item of rt.analyzed) {
+    await maybeYield();
+    rt.bucketAnalyzedItem(item);
+  }
+  for (const cand of rt.askedForPairs) {
+    await maybeYield();
+    rt.registerCause(cand);
+  }
+  for (const pair of rt.analyzed) {
+    await maybeYield();
+    rt.recordEditedRuleTouched(pair);
+  }
+  for (const item of rt.remaining) {
+    await maybeYield();
+    rt.classifyRemainingItem(item);
+  }
+  for (const el of matchRes.added) {
+    await maybeYield();
+    rt.classifyUnmatchedElement(el, false);
+  }
+  for (const el of matchRes.removed) {
+    await maybeYield();
+    rt.classifyUnmatchedElement(el, true);
+  }
+  return rt.finalize();
 }
 
 export const blinkContextGetResponseSchema = z.object({

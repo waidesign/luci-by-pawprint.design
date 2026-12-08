@@ -123,6 +123,13 @@ describe('Blink 0.9 Milestone 1 performance suite', { timeout: 240_000 }, () => 
     await app.page.evaluate(() => sessionStorage.clear());
     await app.page.reload();
     await app.settled();
+    // Wait until On spec (specWatcher) finishes its initial check before clearing perf marks
+    await app.page.waitForFunction(
+      () => sessionStorage.getItem(`luci.onSpec.baselines:${location.pathname}`) !== null,
+      null,
+      { timeout: 30_000 }
+    );
+    await app.page.waitForTimeout(300);
 
     // Clear initial-load marks, then run a real agent turn to measure from settle + first recalc
     await app.page.evaluate(() => {
@@ -136,12 +143,34 @@ describe('Blink 0.9 Milestone 1 performance suite', { timeout: 240_000 }, () => 
     resolveCalls.length = 0;
 
     const prevCompares = app.compares.length;
+    const prevServerAt = await app.page.evaluate(() => {
+      try {
+        return (JSON.parse(sessionStorage.getItem('luci.blink.rollingBaseline') ?? 'null') as { serverBaselineAt?: number } | null)?.serverBaselineAt ?? 0;
+      } catch {
+        return 0;
+      }
+    });
     app.before('src/PerfCard.css');
     app.save('src/PerfCard.css', 'color: #222;', 'color: #1f4e5f;');
     app.after('src/PerfCard.css');
     app.stop();
     await expect.poll(() => app.compares.length, { timeout: 120_000 }).toBe(prevCompares + 1);
     await expect.poll(() => app.summary()?.status ?? null, { timeout: 30_000 }).not.toBeNull();
+    // Wait for packRollingBaselineChunked / sessionStorage write to finish too
+    await app.page.waitForFunction(
+      (prevAt) => {
+        try {
+          const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+          if (!raw) return false;
+          const parsed = JSON.parse(raw) as { serverBaselineAt?: number };
+          return (parsed.serverBaselineAt ?? 0) > prevAt;
+        } catch {
+          return false;
+        }
+      },
+      prevServerAt,
+      { timeout: 30_000 }
+    );
 
     const perfData = await app.page.evaluate(() => {
       const w = window as unknown as {
@@ -160,6 +189,30 @@ describe('Blink 0.9 Milestone 1 performance suite', { timeout: 240_000 }, () => 
           lastStart = m.startTime;
         }
       }
+      const pairWindows = (startName: string, endName: string): Array<{ phase: string; start: number; end: number }> => {
+        const out: Array<{ phase: string; start: number; end: number }> = [];
+        let openStart: number | null = null;
+        for (const m of obs.marks) {
+          if (m.name === startName) {
+            openStart = m.startTime;
+          } else if (m.name === endName && openStart !== null) {
+            out.push({ phase: startName, start: openStart, end: m.startTime });
+            openStart = null;
+          }
+        }
+        return out;
+      };
+      const blinkWindows = [
+        ...pairWindows('luci:blink:start', 'luci:blink:end'),
+        ...pairWindows('luci:blink:mask:start', 'luci:blink:mask:end'),
+        ...pairWindows('luci:blink:classify:start', 'luci:blink:classify:end'),
+        ...pairWindows('luci:blink:peek:start', 'luci:blink:peek:end'),
+        ...pairWindows('luci:blink:pack:start', 'luci:blink:pack:end')
+      ];
+      const overlappingBlinkLongtasks = obs.longtasks.filter(t =>
+        t.duration > 50
+        && blinkWindows.some(win => t.startTime + t.duration > win.start && t.startTime < win.end)
+      );
       const totalMeasure = obs.measures.find(m => m.name === 'luci:blink:check')?.duration ?? 0;
       const rawBaseline = sessionStorage.getItem('luci.blink.rollingBaseline') ?? '';
       return {
@@ -169,6 +222,8 @@ describe('Blink 0.9 Milestone 1 performance suite', { timeout: 240_000 }, () => 
         firstChunkMs: chunkDurations[0] ?? 0,
         totalMs: Math.round(totalMeasure * 10) / 10,
         longtasks: obs.longtasks,
+        blinkWindows,
+        overlappingBlinkLongtasks,
         storageBytes: new TextEncoder().encode(rawBaseline).length,
         domElements: document.body.querySelectorAll('*').length
       };
@@ -180,6 +235,8 @@ describe('Blink 0.9 Milestone 1 performance suite', { timeout: 240_000 }, () => 
     }));
 
     expect(perfData.domElements).toBeGreaterThanOrEqual(4500);
+    expect(perfData.blinkWindows.length).toBeGreaterThanOrEqual(4);
+    expect(perfData.overlappingBlinkLongtasks).toEqual([]);
     expect(perfData.maxChunkMs).toBeLessThanOrEqual(50);
     expect(perfData.totalMs).toBeLessThanOrEqual(2000);
     // Owner-chain cache: at most a handful of /resolve calls across ~5,000 elements

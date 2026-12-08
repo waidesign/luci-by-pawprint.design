@@ -5,6 +5,7 @@ import {
   buildElementIdentityKey,
   buildStructuralKey,
   classifyBlinkCollateral,
+  classifyBlinkCollateralChunked,
   compactBlinkStyleValue,
   compareStyleMaps,
   formatUrgentPill,
@@ -12,6 +13,7 @@ import {
   isIgnoredStateAttribute,
   isSharedFile,
   matchBaselineElements,
+  matchBaselineElementsChunked,
   matchesSharedResourceConvention,
   type BlinkElementState
 } from '../src/capture/index.js';
@@ -2660,5 +2662,93 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     expect(initialOverrideRes.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
     expect(initialOverrideRes.movedAlong).toEqual([]);
     expect(initialOverrideRes.unattributedNotChecked.map(u => u.selector)).toEqual(['#btn']);
+  });
+
+  it('A2: classifyBlinkCollateralChunked and matchBaselineElementsChunked match synchronous outputs across yields', async () => {
+    const before: BlinkElementState[] = [];
+    const after: BlinkElementState[] = [];
+    for (let i = 0; i < 2000; i++) {
+      const k = `k-${i}`;
+      const baseEl = el({
+        liveId: `live-${i}`,
+        name: `Card ${i}`,
+        component: i === 0 ? 'Hero' : 'Card',
+        selector: `#el-${i}`,
+        structuralKey: k,
+        sourceFile: i === 0 ? 'src/Hero.tsx' : 'src/Card.tsx',
+        ownerFiles: [i === 0 ? 'src/Hero.tsx' : 'src/Card.tsx', 'src/App.tsx'],
+        componentStylesheets: [i === 0 ? 'src/Hero.css' : 'src/Card.css'],
+        domOrder: i,
+        rect: { left: 0, top: i * 40, width: 200, height: 32 },
+        declared: {
+          color: { value: 'rgb(17, 24, 39)', rule: { sheetFile: 'src/Card.css', ruleText: '.card { color: rgb(17, 24, 39); }' } }
+        },
+        styles: { color: 'rgb(17, 24, 39)' }
+      });
+      before.push(baseEl);
+      if (i === 0) {
+        after.push({ ...baseEl, styles: { color: 'rgb(37, 99, 235)' } });
+      } else if (i % 200 === 0) {
+        after.push({
+          ...baseEl,
+          declared: {
+            color: { value: 'rgb(185, 28, 28)', rule: { sheetFile: 'src/Hero.css', ruleText: '.hero-leak { color: rgb(185, 28, 28); }' } }
+          },
+          styles: { color: 'rgb(185, 28, 28)' }
+        });
+      } else if (i % 250 === 0) {
+        after.push({
+          ...baseEl,
+          untracedDeclared: {
+            outline: { value: '2px solid red', rule: { sheetFile: 'src/Hero.css', ruleText: '.card { outline: 2px solid red; }' } }
+          }
+        });
+      } else if (i === 5) {
+        after.push({ ...baseEl, rect: { left: 0, top: i * 40 + 16, width: 200, height: 32 } });
+      } else {
+        after.push(baseEl);
+      }
+    }
+
+    const input = {
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/Hero.css'],
+      singleComponentStylesheets: ['src/Hero.css', 'src/Card.css'],
+      singleComponentSheetImporters: { 'src/Hero.css': 'src/Hero.tsx', 'src/Card.css': 'src/Card.tsx' },
+      stylesheetRules: {
+        before: { 'src/Hero.css': ['.hero { color: rgb(17, 24, 39); }'], 'src/Card.css': ['.card { color: rgb(17, 24, 39); }'] },
+        after: {
+          'src/Hero.css': ['.hero { color: rgb(37, 99, 235); }', '.hero-leak { color: rgb(185, 28, 28); }', '.card { outline: 2px solid red; }'],
+          'src/Card.css': ['.card { color: rgb(17, 24, 39); }']
+        }
+      },
+      before,
+      after
+    };
+
+    const syncMatch = matchBaselineElements(before, after);
+    let matchYields = 0;
+    const asyncMatch = await matchBaselineElementsChunked(before, after, {
+      chunkMs: 1,
+      yieldFn: async () => {
+        matchYields += 1;
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
+    });
+    expect(asyncMatch).toEqual(syncMatch);
+    expect(matchYields).toBeGreaterThanOrEqual(1);
+
+    const syncClassify = classifyBlinkCollateral(input);
+    let classifyYields = 0;
+    const asyncClassify = await classifyBlinkCollateralChunked(input, {
+      chunkMs: 1,
+      yieldFn: async () => {
+        classifyYields += 1;
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
+    });
+    expect(asyncClassify).toEqual(syncClassify);
+    expect(classifyYields).toBeGreaterThanOrEqual(1);
   });
 });
