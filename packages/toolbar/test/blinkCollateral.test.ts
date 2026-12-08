@@ -197,6 +197,199 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(text).not.toContain('which your agent didn\'t edit.');
     });
 
+    it('8b. traces border shorthand with var() in Card.css + Button.css (open note on h3 vs no note)', async () => {
+      const studioFiles = {
+        'package.json': JSON.stringify({
+          name: 'studio-cards-app',
+          type: 'module',
+          dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+          devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+        }),
+        'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+        'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Studio Cards</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+        'src/tokens.css': [
+          '*, *::before, *::after { box-sizing: border-box; }',
+          ':root { --border: #cbd5e1; --card-surface: #ffffff; --accent: #24577a; --accent-contrast: #ffffff; --muted: #64748b; --ink: #0f172a; }',
+          ''
+        ].join('\n'),
+        'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport './tokens.css';\nimport App from './App.jsx';\ncreateRoot(document.getElementById('root')).render(<App />);\n",
+        'src/components/Card.css': [
+          '.studio-card {',
+          '  border: 1px solid var(--border);',
+          '  border-radius: 10px;',
+          '  padding: 16px;',
+          '  background-color: var(--card-surface);',
+          '  display: flex;',
+          '  flex-direction: column;',
+          '  gap: 10px;',
+          '}',
+          '.studio-card-title { margin: 0; font-size: 16px; font-weight: 600; }',
+          '.studio-card-desc { margin: 0; font-size: 14px; color: var(--muted); }',
+          '.studio-card-fixed-btn { width: 148px; padding: 8px 12px; border: 1px solid var(--accent); background-color: var(--accent); color: var(--accent-contrast); }',
+          '.studio-card-accordion { border-top: 1px solid var(--border); padding-top: 8px; }',
+          '.studio-card-accordion-toggle { background: transparent; border: none; padding: 4px 0; color: var(--ink); }',
+          '.studio-card-accordion-body { margin: 6px 0 0; font-size: 13px; color: var(--muted); }',
+          ''
+        ].join('\n'),
+        'src/components/Card.jsx': [
+          "import { useState } from 'react';",
+          "import './Card.css';",
+          'export function Card({ id, title, description, defaultOpen = false }) {',
+          '  const [open, setOpen] = useState(defaultOpen);',
+          '  return (',
+          '    <article id={id} className="studio-card" data-card-id={id}>',
+          '      <h3 className="studio-card-title">{title}</h3>',
+          '      <p className="studio-card-desc">{description}</p>',
+          '      <button type="button" className="studio-card-fixed-btn">Reserve bench</button>',
+          '      <div className="studio-card-accordion">',
+          '        <button type="button" className="studio-card-accordion-toggle" aria-expanded={open} onClick={() => setOpen(p => !p)}>Included studio hours</button>',
+          '        {open && <p className="studio-card-accordion-body">Access from 08:00 to 20:00.</p>}',
+          '      </div>',
+          '    </article>',
+          '  );',
+          '}',
+          ''
+        ].join('\n'),
+        'src/components/Button.css': [
+          '.accent-button {',
+          '  padding: 8px 14px;',
+          '  border-radius: 6px;',
+          '  border: none;',
+          '  background-color: var(--accent);',
+          '  color: var(--accent-contrast);',
+          '}',
+          ''
+        ].join('\n'),
+        'src/components/Button.jsx': [
+          "import './Button.css';",
+          'export function Button({ id, children }) {',
+          '  return <button id={id} type="button" className="accent-button">{children}</button>;',
+          '}',
+          ''
+        ].join('\n'),
+        'src/App.jsx': [
+          "import { Card } from './components/Card.jsx';",
+          "import { Button } from './components/Button.jsx';",
+          'export default function App() {',
+          '  return (',
+          '    <main id="studio-main">',
+          '      <section>',
+          '        <Card id="featured-clay" title="Clay & Wheel Bench" description="Wheel station" defaultOpen />',
+          '        <Card id="featured-print" title="Etching Press Bench" description="Intaglio press" />',
+          '      </section>',
+          '      <section>',
+          '        <Card id="popular-desk" title="Drafting Desk Pass" description="Drawing table" />',
+          '        <Card id="popular-bindery" title="Bookbinding Bench" description="Board shear" />',
+          '      </section>',
+          '      <section>',
+          '        {[0, 1, 2, 3, 4, 5, 6].map(i => <Button key={i} id={`studio-btn-${i}`}>Action {i}</Button>)}',
+          '      </section>',
+          '    </main>',
+          '  );',
+          '}',
+          ''
+        ].join('\n')
+      };
+
+      // Case 1: open note on Clay & Wheel Bench h3 -> 8 Asked for, 4 Side effects, 0 not checked
+      const notedApp = await openFixtureApp({ browser, bundle, cleanups, files: studioFiles });
+      await notedApp.annotate('[data-card-id="featured-clay"] .studio-card-title', 'Check heading');
+      await runAgentTurn(notedApp, [
+        {
+          file: 'src/components/Card.css',
+          apply: async () => {
+            notedApp.save('src/components/Card.css', 'border: 1px solid var(--border);', 'border: 2px solid var(--border);');
+            await expect.poll(() => styleOf(notedApp.page, '[data-card-id="featured-print"]', 'border-top-width')).toBe('2px');
+          }
+        },
+        {
+          file: 'src/components/Button.css',
+          apply: async () => {
+            notedApp.save('src/components/Button.css', 'background-color: var(--accent);', 'background-color: rgb(15, 118, 110);');
+            await expect.poll(() => styleOf(notedApp.page, '#studio-btn-0', 'background-color')).toBe('rgb(15, 118, 110)');
+          }
+        }
+      ]);
+
+      const notedSummary = notedApp.summary()!;
+      expect(notedSummary.counts.askedFor).toBe(8);
+      expect(notedSummary.counts.sideEffects).toBe(4);
+      expect(notedSummary.counts.notChecked).toBe(0);
+      expect(findingsText(notedSummary)).toContain(BLINK_TEXT.sharedComponentM1('Card'));
+
+      // Case 2: no open note -> all 4 Cards and all 7 Buttons Asked for (one turn, and two interleaved sessions)
+      const noNoteApp = await openFixtureApp({ browser, bundle, cleanups, files: studioFiles });
+      await runAgentTurn(noNoteApp, [
+        {
+          file: 'src/components/Card.css',
+          apply: async () => {
+            noNoteApp.save('src/components/Card.css', 'border: 1px solid var(--border);', 'border: 2px solid var(--border);');
+            await expect.poll(() => styleOf(noNoteApp.page, '[data-card-id="popular-bindery"]', 'border-top-width')).toBe('2px');
+          }
+        },
+        {
+          file: 'src/components/Button.css',
+          apply: async () => {
+            noNoteApp.save('src/components/Button.css', 'background-color: var(--accent);', 'background-color: rgb(15, 118, 110);');
+            await expect.poll(() => styleOf(noNoteApp.page, '#studio-btn-6', 'background-color')).toBe('rgb(15, 118, 110)');
+          }
+        }
+      ]);
+
+      const expectedCards = ['#featured-clay', '#featured-print', '#popular-desk', '#popular-bindery'];
+      const expectedButtons = [1, 2, 3, 4, 5, 6, 7].map(n => `#studio-main > section:nth-of-type(3) > button:nth-of-type(${n})`);
+      const readAllAsked = async (app: Awaited<ReturnType<typeof openFixtureApp>>) => {
+        return await app.page.evaluate(() => {
+          const raw = sessionStorage.getItem('luci.blink.rollingBaseline.lastResult');
+          if (!raw) return [] as { selector: string; sourceFile: string | null }[];
+          const parsed = JSON.parse(raw) as { classification?: { askedFor?: { selector: string; sourceFile: string | null }[] } };
+          return parsed.classification?.askedFor ?? [];
+        });
+      };
+
+      const oneTurn = noNoteApp.summary()!;
+      const oneTurnAsked = await readAllAsked(noNoteApp);
+      expect(oneTurnAsked.map(a => a.selector)).toEqual(expect.arrayContaining(expectedCards));
+      expect(oneTurnAsked.filter(a => a.sourceFile === 'src/components/Button.jsx')).toHaveLength(7);
+      expect(oneTurnAsked.map(a => a.selector)).toEqual(expect.arrayContaining(expectedButtons));
+      expect(oneTurn.counts.sideEffects).toBe(0);
+      expect(oneTurn.counts.notChecked).toBe(0);
+      expect(oneTurn.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+
+      // Interleaved second turn across two sessions
+      const prevCompares = noNoteApp.compares.length;
+      await spawnBlinkHook(noNoteApp.dir, 'pre-tool-use-edit.json', ['--phase', 'pre'], 'session-a', payload => {
+        payload['tool_use_id'] = 'toolu_a_1';
+        (payload['tool_input'] as Record<string, unknown>)['file_path'] = path.join(noNoteApp.dir, 'src/components/Card.css');
+      });
+      await spawnBlinkHook(noNoteApp.dir, 'pre-tool-use-edit.json', ['--phase', 'pre'], 'session-b', payload => {
+        payload['tool_use_id'] = 'toolu_b_1';
+        (payload['tool_input'] as Record<string, unknown>)['file_path'] = path.join(noNoteApp.dir, 'src/components/Button.css');
+      });
+      noNoteApp.save('src/components/Card.css', 'border: 2px solid var(--border);', 'border: 3px solid var(--border);');
+      noNoteApp.save('src/components/Button.css', 'background-color: rgb(15, 118, 110);', 'background-color: rgb(30, 64, 175);');
+      await expect.poll(() => styleOf(noNoteApp.page, '[data-card-id="popular-bindery"]', 'border-top-width')).toBe('3px');
+      await expect.poll(() => styleOf(noNoteApp.page, '#studio-btn-6', 'background-color')).toBe('rgb(30, 64, 175)');
+      await spawnBlinkHook(noNoteApp.dir, 'post-tool-use-edit.json', [], 'session-a', payload => {
+        payload['tool_use_id'] = 'toolu_a_1';
+        (payload['tool_input'] as Record<string, unknown>)['file_path'] = path.join(noNoteApp.dir, 'src/components/Card.css');
+      });
+      await spawnBlinkHook(noNoteApp.dir, 'post-tool-use-edit.json', [], 'session-b', payload => {
+        payload['tool_use_id'] = 'toolu_b_1';
+        (payload['tool_input'] as Record<string, unknown>)['file_path'] = path.join(noNoteApp.dir, 'src/components/Button.css');
+      });
+      noNoteApp.stop('session-a');
+      noNoteApp.stop('session-b');
+      await expect.poll(() => noNoteApp.compares.length, { timeout: 20_000 }).toBe(prevCompares + 1);
+      await expect.poll(() => noNoteApp.summary()?.counts.askedFor ?? 0, { timeout: 10_000 }).toBeGreaterThanOrEqual(11);
+      const twoSessionAsked = await readAllAsked(noNoteApp);
+      expect(twoSessionAsked.map(a => a.selector)).toEqual(expect.arrayContaining(expectedCards));
+      expect(twoSessionAsked.filter(a => a.sourceFile === 'src/components/Button.jsx')).toHaveLength(7);
+      expect(twoSessionAsked.map(a => a.selector)).toEqual(expect.arrayContaining(expectedButtons));
+      expect(noNoteApp.summary()!.counts.sideEffects).toBe(0);
+      expect(noNoteApp.summary()!.counts.notChecked).toBe(0);
+    });
+
     it('9a. flags a leaked rule in Leaker.css that wins for an actually-changed property on Card', async () => {
       const app = await openFixtureApp({ browser, bundle, cleanups });
       await runAgentTurn(app, [{

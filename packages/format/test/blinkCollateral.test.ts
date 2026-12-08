@@ -2172,4 +2172,142 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     expect(diffDeclRes.sideEffects[0]?.selector).toBe('#card-2');
     expect(diffDeclRes.unattributedNotChecked).toHaveLength(0);
   });
+
+  it('traces border-*-width changes from border shorthand with var() for Card.css + Button.css (with and without open note)', () => {
+    const cards = [0, 1, 2, 3].map(i => {
+      const cardKey = `section|Card||src/components/Card.tsx|${i}`;
+      const cardBefore = el({
+        liveId: `card-${i}`,
+        name: 'Card',
+        selector: `#card-${i}`,
+        structuralKey: cardKey,
+        sourceFile: 'src/components/Card.tsx',
+        ownerFiles: ['src/components/Card.tsx', 'src/App.tsx'],
+        componentStylesheets: ['src/components/Card.css'],
+        domOrder: i * 5,
+        declared: {
+          'border-top-width': { value: '1px', rule: { sheetFile: 'src/components/Card.css', ruleText: '.studio-card { border: 1px solid var(--border); }' } },
+          'border-right-width': { value: '1px', rule: { sheetFile: 'src/components/Card.css', ruleText: '.studio-card { border: 1px solid var(--border); }' } },
+          'border-bottom-width': { value: '1px', rule: { sheetFile: 'src/components/Card.css', ruleText: '.studio-card { border: 1px solid var(--border); }' } },
+          'border-left-width': { value: '1px', rule: { sheetFile: 'src/components/Card.css', ruleText: '.studio-card { border: 1px solid var(--border); }' } }
+        },
+        styles: {
+          'border-top-width': '1px',
+          'border-right-width': '1px',
+          'border-bottom-width': '1px',
+          'border-left-width': '1px'
+        }
+      });
+      const h3Before = el({
+        liveId: `card-${i}-h3`,
+        name: 'Heading',
+        component: 'Card',
+        selector: `#card-${i} .studio-card-title`,
+        parentKey: cardKey,
+        structuralKey: `${cardKey}|h3||src/components/Card.tsx|0`,
+        sourceFile: 'src/components/Card.tsx',
+        ownerFiles: ['src/components/Card.tsx', 'src/App.tsx'],
+        domOrder: i * 5 + 1,
+        rect: { left: 17, top: 17, width: 200, height: 24 }
+      });
+      const pBefore = el({
+        liveId: `card-${i}-p`,
+        name: 'Text',
+        component: 'Card',
+        selector: `#card-${i} .studio-card-desc`,
+        parentKey: cardKey,
+        structuralKey: `${cardKey}|p||src/components/Card.tsx|0`,
+        sourceFile: 'src/components/Card.tsx',
+        ownerFiles: ['src/components/Card.tsx', 'src/App.tsx'],
+        domOrder: i * 5 + 2,
+        rect: { left: 17, top: 51, width: 200, height: 20 }
+      });
+      return { cardBefore, h3Before, pBefore };
+    });
+
+    const buttons = [0, 1, 2, 3, 4, 5, 6].map(i => el({
+      liveId: `btn-${i}`,
+      name: 'Button',
+      selector: `#btn-${i}`,
+      structuralKey: `section|Button||src/components/Button.tsx|${i}`,
+      sourceFile: 'src/components/Button.tsx',
+      ownerFiles: ['src/components/Button.tsx', 'src/App.tsx'],
+      componentStylesheets: ['src/components/Button.css'],
+      domOrder: 30 + i,
+      declared: {
+        'background-color': { value: 'var(--accent)', rule: { sheetFile: 'src/components/Button.css', ruleText: '.accent-button { background-color: var(--accent); }' } }
+      },
+      styles: { 'background-color': 'rgb(36, 87, 122)' }
+    }));
+
+    const before = [...cards.flatMap(c => [c.cardBefore, c.h3Before, c.pBefore]), ...buttons];
+    const after = [
+      ...cards.flatMap(c => [
+        {
+          ...c.cardBefore,
+          declared: {
+            'border-top-width': { value: '2px', rule: { sheetFile: 'src/components/Card.css', ruleText: '.studio-card { border: 2px solid var(--border); }' } },
+            'border-right-width': { value: '2px', rule: { sheetFile: 'src/components/Card.css', ruleText: '.studio-card { border: 2px solid var(--border); }' } },
+            'border-bottom-width': { value: '2px', rule: { sheetFile: 'src/components/Card.css', ruleText: '.studio-card { border: 2px solid var(--border); }' } },
+            'border-left-width': { value: '2px', rule: { sheetFile: 'src/components/Card.css', ruleText: '.studio-card { border: 2px solid var(--border); }' } }
+          },
+          styles: {
+            'border-top-width': '2px',
+            'border-right-width': '2px',
+            'border-bottom-width': '2px',
+            'border-left-width': '2px'
+          }
+        },
+        { ...c.h3Before, rect: { left: 18, top: 18, width: 200, height: 24 } },
+        { ...c.pBefore, rect: { left: 18, top: 52, width: 200, height: 20 } }
+      ]),
+      ...buttons.map(b => ({
+        ...b,
+        declared: {
+          'background-color': { value: 'rgb(15, 118, 110)', rule: { sheetFile: 'src/components/Button.css', ruleText: '.accent-button { background-color: rgb(15, 118, 110); }' } }
+        },
+        styles: { 'background-color': 'rgb(15, 118, 110)' }
+      }))
+    ];
+
+    const sharedOpts = {
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/components/Card.css', 'src/components/Button.css'],
+      singleComponentStylesheets: ['src/components/Card.css', 'src/components/Button.css'],
+      singleComponentSheetImporters: {
+        'src/components/Card.css': 'src/components/Card.tsx',
+        'src/components/Button.css': 'src/components/Button.tsx'
+      },
+      stylesheetRules: {
+        before: {
+          'src/components/Card.css': ['.studio-card { border: 1px solid var(--border); }'],
+          'src/components/Button.css': ['.accent-button { background-color: var(--accent); }']
+        },
+        after: {
+          'src/components/Card.css': ['.studio-card { border: 2px solid var(--border); }'],
+          'src/components/Button.css': ['.accent-button { background-color: rgb(15, 118, 110); }']
+        }
+      },
+      before,
+      after
+    };
+
+    const withNote = classifyBlinkCollateral({
+      ...sharedOpts,
+      annotatedSelectors: ['#card-0 .studio-card-title'],
+      annotatedName: 'Heading'
+    });
+    expect(withNote.askedFor).toHaveLength(8);
+    expect(withNote.sideEffects).toHaveLength(4);
+    expect(withNote.sideEffects.every(se => se.reason === BLINK_TEXT.sharedComponentM1('Card'))).toBe(true);
+    expect(withNote.unattributedNotChecked).toHaveLength(0);
+
+    const withoutNote = classifyBlinkCollateral(sharedOpts);
+    expect(withoutNote.askedFor.filter(a => a.name === 'Card')).toHaveLength(4);
+    expect(withoutNote.askedFor.filter(a => a.name === 'Button')).toHaveLength(7);
+    expect(withoutNote.sideEffects).toHaveLength(0);
+    expect(withoutNote.unattributedNotChecked).toHaveLength(0);
+    expect(withoutNote.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+  });
 });

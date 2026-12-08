@@ -323,4 +323,84 @@ describe('cascade reader (dom.ts / cascade.ts)', () => {
     expect(cross.widthResult).toEqual({ status: 'unreadable' });
     await crossPage.close();
   });
+
+  it('unpacks border-*-width and border-*-style from border shorthands with var(), returning null when inseparable', async () => {
+    const page = await openPage(`
+      <style>
+        .card-border { border: 2px solid var(--border); }
+        .top-border { border-top: 3px dashed var(--accent); }
+        .longhand-shorthands { border-width: var(--bw) 4px; border-style: solid dotted; }
+        .ambig-all { border: var(--x); }
+        .ambig-style { border: 1px var(--x); }
+        .ambig-width { border: solid var(--x); }
+      </style>
+      <div id="card" class="card-border"></div>
+      <div id="top" class="top-border"></div>
+      <div id="lh" class="longhand-shorthands"></div>
+      <div id="aa" class="ambig-all"></div>
+      <div id="as" class="ambig-style"></div>
+      <div id="aw" class="ambig-width"></div>
+    `);
+
+    const res = await page.evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const L = (window as any).LuciCapture;
+      const state: { allReadable: boolean; order: number; sheetRules?: Record<string, string[]> } = { allReadable: true, order: 0 };
+      const matches = L.matchRules(document, state);
+      const detail = (id: string, prop: string) => {
+        const el = document.getElementById(id)!;
+        const m = matches.get(el) ?? [];
+        return m.length > 0 ? L.declaredDetailed(m[0]!.style, prop) : null;
+      };
+      const authored = (id: string, prop: string) => {
+        const el = document.getElementById(id)!;
+        return L.resolveAuthoredValue(el, prop, matches.get(el) ?? [], { allReadable: state.allReadable });
+      };
+      return {
+        cardTopW: detail('card', 'border-top-width'),
+        cardRightW: detail('card', 'border-right-width'),
+        cardBottomS: detail('card', 'border-bottom-style'),
+        cardLeftS: detail('card', 'border-left-style'),
+        cardTopC: detail('card', 'border-top-color'),
+        authoredCardW: authored('card', 'border-top-width'),
+        authoredCardS: authored('card', 'border-top-style'),
+        topW: detail('top', 'border-top-width'),
+        topS: detail('top', 'border-top-style'),
+        lhTopW: detail('lh', 'border-top-width'),
+        lhRightW: detail('lh', 'border-right-width'),
+        lhTopS: detail('lh', 'border-top-style'),
+        lhRightS: detail('lh', 'border-right-style'),
+        aaW: detail('aa', 'border-top-width'),
+        aaS: detail('aa', 'border-top-style'),
+        asW: detail('as', 'border-top-width'),
+        asS: detail('as', 'border-top-style'),
+        awW: detail('aw', 'border-top-width'),
+        awS: detail('aw', 'border-top-style')
+      };
+    });
+
+    expect(res.cardTopW).toEqual({ status: 'declared', value: '2px', important: false });
+    expect(res.cardRightW).toEqual({ status: 'declared', value: '2px', important: false });
+    expect(res.cardBottomS).toEqual({ status: 'declared', value: 'solid', important: false });
+    expect(res.cardLeftS).toEqual({ status: 'declared', value: 'solid', important: false });
+    expect(res.cardTopC).toEqual({ status: 'declared', value: 'var(--border)', important: false });
+    expect(res.authoredCardW).toMatchObject({ status: 'declared', value: '2px' });
+    expect(res.authoredCardS).toMatchObject({ status: 'declared', value: 'solid' });
+
+    expect(res.topW).toEqual({ status: 'declared', value: '3px', important: false });
+    expect(res.topS).toEqual({ status: 'declared', value: 'dashed', important: false });
+
+    expect(res.lhTopW).toEqual({ status: 'declared', value: 'var(--bw)', important: false });
+    expect(res.lhRightW).toEqual({ status: 'declared', value: '4px', important: false });
+    expect(res.lhTopS).toEqual({ status: 'declared', value: 'solid', important: false });
+    expect(res.lhRightS).toEqual({ status: 'declared', value: 'dotted', important: false });
+
+    expect(res.aaW).toBeNull();
+    expect(res.aaS).toBeNull();
+    expect(res.asW).toEqual({ status: 'declared', value: '1px', important: false });
+    expect(res.asS).toBeNull();
+    expect(res.awW).toBeNull();
+    expect(res.awS).toEqual({ status: 'declared', value: 'solid', important: false });
+    await page.close();
+  });
 });

@@ -27,6 +27,8 @@ const SHORTHANDS: Partial<Record<string, [string, number]>> = {
   'margin-top': ['margin', 0], 'margin-right': ['margin', 1], 'margin-bottom': ['margin', 2], 'margin-left': ['margin', 3],
   'top': ['inset', 0], 'right': ['inset', 1], 'bottom': ['inset', 2], 'left': ['inset', 3],
   'border-top-color': ['border-color', 0], 'border-right-color': ['border-color', 1], 'border-bottom-color': ['border-color', 2], 'border-left-color': ['border-color', 3],
+  'border-top-width': ['border-width', 0], 'border-right-width': ['border-width', 1], 'border-bottom-width': ['border-width', 2], 'border-left-width': ['border-width', 3],
+  'border-top-style': ['border-style', 0], 'border-right-style': ['border-style', 1], 'border-bottom-style': ['border-style', 2], 'border-left-style': ['border-style', 3],
   'row-gap': ['gap', 0], 'column-gap': ['gap', 1]
 };
 
@@ -104,6 +106,16 @@ const LENGTH = /^-?\d*\.?\d+[a-z%]*$|^(thin|medium|thick)$|^calc\(/;
 /** The color part of a border shorthand ("1px solid var(--line)" -> "var(--line)"). */
 function borderColorPart(value: string): string | undefined {
   return topLevelParts(value).find(p => !BORDER_STYLES.test(p) && !LENGTH.test(p));
+}
+
+/** The width part of a border shorthand ("2px solid var(--border)" -> "2px"). */
+function borderWidthPart(value: string): string | undefined {
+  return topLevelParts(value).find(p => LENGTH.test(p));
+}
+
+/** The style part of a border shorthand ("2px solid var(--border)" -> "solid"). */
+function borderStylePart(value: string): string | undefined {
+  return topLevelParts(value).find(p => BORDER_STYLES.test(p));
 }
 
 const BACKGROUND_WORDS = /^(none|repeat|repeat-x|repeat-y|no-repeat|space|round|scroll|fixed|local|border-box|padding-box|content-box|text|left|right|top|bottom|center|auto|cover|contain|\/)$/i;
@@ -292,13 +304,15 @@ export function declaredDetailed(style: CSSStyleDeclaration, prop: string): Decl
     }
   }
 
-  // A border color can also come from "border-top: 1px solid x" or "border: 1px solid x"
-  const side = /^border-(top|right|bottom|left)-color$/.exec(prop)?.[1];
-  if (side) {
+  // A border color, width, or style can also come from "border-top: 1px solid x" or "border: 1px solid x"
+  const borderMatch = /^border-(top|right|bottom|left)-(color|width|style)$/.exec(prop);
+  if (borderMatch) {
+    const [, side, kind] = borderMatch;
+    const extract = kind === 'color' ? borderColorPart : kind === 'width' ? borderWidthPart : borderStylePart;
     for (const shorthand of [`border-${side}`, 'border']) {
       const v = style.getPropertyValue(shorthand).trim();
-      const color = v ? borderColorPart(v) : undefined;
-      if (color) return { status: 'declared', value: color, important: style.getPropertyPriority(shorthand) === 'important' };
+      const part = v ? extract(v) : undefined;
+      if (part) return { status: 'declared', value: part, important: style.getPropertyPriority(shorthand) === 'important' };
     }
   }
   return null;
