@@ -1120,6 +1120,20 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     expect(reloaded.canShowCleanLine).toBe(false);
   });
 
+  it('returns approved message when page reloads during an agent turn', () => {
+    const reloaded = classifyBlinkCollateral({
+      supportedDevServer: true,
+      reloadedDuringTurn: true,
+      hooksInstalled: true,
+      editedFiles: [],
+      before: [],
+      after: []
+    });
+    expect(reloaded.status).toBe('not-checked');
+    expect(reloaded.summaryLine).toBe("Changes not checked: the page reloaded during your agent's turn.");
+    expect(reloaded.canShowCleanLine).toBe(false);
+  });
+
   it('returns approved message on guard error', () => {
     const guardErr = classifyBlinkCollateral({
       supportedDevServer: true,

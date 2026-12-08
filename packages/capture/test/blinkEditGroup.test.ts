@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { BlinkEditRecord } from '@luci-dev/format/capture';
-import { readBlinkTurn, type BlinkTurnInput } from '../src/ui/blinkEditGroup.js';
+import { BLINK_GUARD_MARGIN_MS, type BlinkEditRecord } from '@luci-dev/format/capture';
+import { findOpenTurnBaselineAt, readBlinkTurn, type BlinkTurnInput } from '../src/ui/blinkEditGroup.js';
 
 const pre = (serverAt: number, toolUseId = 'a', session = 's'): BlinkEditRecord =>
   ({ phase: 'pre', file: 'src/A.tsx', serverAt, toolUseId, session });
@@ -86,5 +86,52 @@ describe('readBlinkTurn without a Stop hook', () => {
     expect(noStop([pre(20_000)], 140_000)).toEqual({ status: 'closed', through: 20_000, edited: false });
     // Post-only records, as from an agent with no before-edit hook
     expect(noStop([{ phase: 'post', file: 'src/A.tsx', serverAt: 20_000 }], 30_000)).toMatchObject({ status: 'closed' });
+  });
+});
+
+describe('findOpenTurnBaselineAt', () => {
+  it('finds the open turn start after the latest closed stop, or returns null when no turn is open', () => {
+    expect(findOpenTurnBaselineAt({ records: [], serverNow: 100_000, turnEnd: true, gateStop: false })).toBeNull();
+    expect(
+      findOpenTurnBaselineAt({
+        records: [pre(10_000), post(10_100), stop(11_000)],
+        serverNow: 100_000,
+        turnEnd: true,
+        gateStop: false
+      })
+    ).toBeNull();
+    expect(
+      findOpenTurnBaselineAt({
+        records: [pre(20_000), post(20_100)],
+        serverNow: 100_000,
+        turnEnd: true,
+        gateStop: false
+      })
+    ).toBe(20_000);
+    expect(
+      findOpenTurnBaselineAt({
+        records: [pre(10_000), post(10_100), stop(11_000), pre(20_000, 'b')],
+        serverNow: 100_000,
+        turnEnd: true,
+        gateStop: false
+      })
+    ).toBe(11_000 + BLINK_GUARD_MARGIN_MS + 1);
+    expect(
+      findOpenTurnBaselineAt({
+        records: [pre(10_000), post(10_100), stop(11_000), gate(11_200, true)],
+        serverNow: 100_000,
+        turnEnd: true,
+        gateStop: true
+      })
+    ).toBe(10_000);
+    // Timed-out denied edit is closed, not open
+    expect(
+      findOpenTurnBaselineAt({
+        records: [pre(10_000)],
+        serverNow: 130_000,
+        turnEnd: true,
+        gateStop: false
+      })
+    ).toBeNull();
   });
 });

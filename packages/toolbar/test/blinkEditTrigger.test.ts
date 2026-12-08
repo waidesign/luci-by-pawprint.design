@@ -531,4 +531,119 @@ describe('Blink compares at the end of the agent turn (real Vite and React)', { 
     await expect.poll(() => app.summary()?.status ?? null, { timeout: 10_000 }).toBe('not-checked');
     expect(where(app.summary()!)).toContain('was changed outside your agent.');
   });
+
+  async function openChangesSummary(page: Page): Promise<string> {
+    const changesTab = page.locator('[data-tab="changes"]');
+    if ((await changesTab.count()) === 0) {
+      await page.locator('[data-part="on-spec-pill"]').evaluate(el => (el as HTMLElement).click());
+    }
+    await changesTab.click();
+    return (await page.locator('[data-part="changes-summary"]').innerText()).trim();
+  }
+
+  it('B4 (1/4): same-size reload mid-turn shows reload line while open, then compares as usual at Stop', async () => {
+    const app = await openApp();
+    app.before('src/Card.css');
+    app.save('src/Card.css', 'padding: 12px', 'padding: 34px');
+    await expect.poll(() => style(app.page, '#card', 'padding-top')).toBe('34px');
+    app.after('src/Card.css');
+
+    await app.page.reload();
+    await app.page.locator('#card').waitFor({ timeout: 30_000 });
+    await expect.poll(() => openChangesSummary(app.page), { timeout: 15_000 }).toBe(BLINK_TEXT.pageReloadedDuringTurn);
+    expect(app.compares).toHaveLength(0);
+
+    app.stop();
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+    await expect.poll(() => app.summary()?.counts.askedFor ?? 0, { timeout: 10_000 }).toBeGreaterThan(0);
+    expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+    await expect.poll(() => openChangesSummary(app.page), { timeout: 10_000 }).toBe(BLINK_TEXT.cleanSummary);
+  });
+
+  it('B4 (2/4): window size changed before mid-turn reload shows reload line while open and after Stop', async () => {
+    const app = await openApp();
+    app.before('src/Card.css');
+    app.save('src/Card.css', 'padding: 12px', 'padding: 34px');
+    await expect.poll(() => style(app.page, '#card', 'padding-top')).toBe('34px');
+    app.after('src/Card.css');
+
+    // Resize before reload and wait for baseline to record lostInTurn at the new size
+    await app.page.setViewportSize({ width: 640, height: 900 });
+    await expect.poll(() => app.page.evaluate(() => {
+      const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+      return raw ? Boolean((JSON.parse(raw) as { lostInTurn?: boolean }).lostInTurn) : false;
+    }), { timeout: 10_000 }).toBe(true);
+
+    await app.page.reload();
+    await app.page.locator('#card').waitFor({ timeout: 30_000 });
+    await expect.poll(() => openChangesSummary(app.page), { timeout: 15_000 }).toBe(BLINK_TEXT.pageReloadedDuringTurn);
+
+    app.stop();
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+    await expect.poll(() => app.summary()?.summaryLine ?? null, { timeout: 10_000 }).toBe(BLINK_TEXT.pageReloadedDuringTurn);
+    await expect.poll(() => openChangesSummary(app.page), { timeout: 10_000 }).toBe(BLINK_TEXT.pageReloadedDuringTurn);
+  });
+
+  it('B4 (3/4): window size changed with mid-turn reload shows reload line while open and after Stop', async () => {
+    const app = await openApp();
+    app.before('src/Card.css');
+    app.save('src/Card.css', 'padding: 12px', 'padding: 34px');
+    await expect.poll(() => style(app.page, '#card', 'padding-top')).toBe('34px');
+    app.after('src/Card.css');
+
+    await app.page.setViewportSize({ width: 640, height: 900 });
+    await app.page.reload();
+    await app.page.locator('#card').waitFor({ timeout: 30_000 });
+    await expect.poll(() => openChangesSummary(app.page), { timeout: 15_000 }).toBe(BLINK_TEXT.pageReloadedDuringTurn);
+
+    app.stop();
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+    await expect.poll(() => app.summary()?.summaryLine ?? null, { timeout: 10_000 }).toBe(BLINK_TEXT.pageReloadedDuringTurn);
+    await expect.poll(() => openChangesSummary(app.page), { timeout: 10_000 }).toBe(BLINK_TEXT.pageReloadedDuringTurn);
+  });
+
+  it('B4 (4/4): stored baseline missing or lost: true on mid-turn reload shows reload line while open and after Stop', async () => {
+    // Missing stored baseline on mid-turn reload
+    const appMissing = await openApp();
+    appMissing.before('src/Card.css');
+    appMissing.save('src/Card.css', 'padding: 12px', 'padding: 34px');
+    await expect.poll(() => style(appMissing.page, '#card', 'padding-top')).toBe('34px');
+    appMissing.after('src/Card.css');
+
+    await appMissing.page.evaluate(() => sessionStorage.removeItem('luci.blink.rollingBaseline'));
+    await appMissing.page.reload();
+    await appMissing.page.locator('#card').waitFor({ timeout: 30_000 });
+    await expect.poll(() => openChangesSummary(appMissing.page), { timeout: 15_000 }).toBe(BLINK_TEXT.pageReloadedDuringTurn);
+
+    appMissing.stop();
+    await expect.poll(() => appMissing.compares.length, { timeout: 15_000 }).toBe(1);
+    await expect.poll(() => appMissing.summary()?.summaryLine ?? null, { timeout: 10_000 }).toBe(BLINK_TEXT.pageReloadedDuringTurn);
+    await expect.poll(() => openChangesSummary(appMissing.page), { timeout: 10_000 }).toBe(BLINK_TEXT.pageReloadedDuringTurn);
+
+    // Stored baseline marked lost: true on mid-turn reload
+    const appLost = await openApp();
+    appLost.before('src/Card.css');
+    appLost.save('src/Card.css', 'padding: 12px', 'padding: 34px');
+    await expect.poll(() => style(appLost.page, '#card', 'padding-top')).toBe('34px');
+    appLost.after('src/Card.css');
+
+    await appLost.page.evaluate(() => {
+      const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+      const parsed = JSON.parse(raw!) as { serverBaselineAt: number; route: string };
+      sessionStorage.setItem('luci.blink.rollingBaseline', JSON.stringify({
+        v: 2,
+        lost: true,
+        route: parsed.route,
+        serverBaselineAt: parsed.serverBaselineAt
+      }));
+    });
+    await appLost.page.reload();
+    await appLost.page.locator('#card').waitFor({ timeout: 30_000 });
+    await expect.poll(() => openChangesSummary(appLost.page), { timeout: 15_000 }).toBe(BLINK_TEXT.pageReloadedDuringTurn);
+
+    appLost.stop();
+    await expect.poll(() => appLost.compares.length, { timeout: 15_000 }).toBe(1);
+    await expect.poll(() => appLost.summary()?.summaryLine ?? null, { timeout: 10_000 }).toBe(BLINK_TEXT.pageReloadedDuringTurn);
+    await expect.poll(() => openChangesSummary(appLost.page), { timeout: 10_000 }).toBe(BLINK_TEXT.pageReloadedDuringTurn);
+  });
 });

@@ -107,6 +107,7 @@ export const BLINK_TEXT = {
     `Checked ${checked} of ${total} elements (${reason}).`,
   sharedFileEdited: (file: string): string => `Changes not checked: a shared file was edited (${file})`,
   pageReloaded: 'Changes not checked: the page reloaded.',
+  pageReloadedDuringTurn: "Changes not checked: the page reloaded during your agent's turn.",
   unsupportedDevServer: 'Changes not checked: side effects work with Vite apps for now.',
   guardError: "Changes not checked: Luci couldn't check your project's files.",
   missingEditList: "Changes not checked: Luci didn't get your agent's edit list.",
@@ -433,6 +434,7 @@ export function isIgnoredStateAttribute(name: string): boolean {
 
 export interface BlinkClassifyBaseInput {
   supportedDevServer: boolean;
+  reloadedDuringTurn?: boolean;
   baselineLostOnReload?: boolean;
   /** True when edit tracking is installed for a supported agent (false covers both "not installed" and "not supported"). */
   hooksInstalled: boolean;
@@ -809,6 +811,9 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
   // 1. Gate checks (priority order from plan §3.2 & §5.1)
   if (!input.supportedDevServer) {
     return emptyNotCheckedResult(BLINK_TEXT.unsupportedDevServer, coverageLine, partlyChecked);
+  }
+  if (input.reloadedDuringTurn) {
+    return emptyNotCheckedResult(BLINK_TEXT.pageReloadedDuringTurn, coverageLine, partlyChecked);
   }
   if (input.baselineLostOnReload) {
     return emptyNotCheckedResult(BLINK_TEXT.pageReloaded, coverageLine, partlyChecked);

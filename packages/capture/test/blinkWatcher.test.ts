@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BLINK_TEXT, type BlinkContextGetResponse, type BlinkContextPostRequest, type BlinkContextPostResponse, type BlinkEditRecord, type BlinkElementState, type BlinkSummary } from '@luci-dev/format/capture';
+import { BLINK_GUARD_MARGIN_MS, BLINK_TEXT, type BlinkContextGetResponse, type BlinkContextPostRequest, type BlinkContextPostResponse, type BlinkEditRecord, type BlinkElementState, type BlinkSummary } from '@luci-dev/format/capture';
 import {
   BLINK_ELEMENT_CAP,
   BLINK_LAST_RESULT_KEY_SUFFIX,
@@ -2392,5 +2392,215 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
       BLINK_TEXT.changedOutsideAgent(1, 'src/PrimaryCard.css')
     );
     watcher.stop();
+  });
+
+  it('B4: same-size mid-turn reload shows reload line while open, then compares normally at Stop without no-change fallback', async () => {
+    const { doc, win, primaryEl, storage } = installDomHarness({ viteSupported: true });
+    let serverNow = 1_000;
+    let records: BlinkEditRecord[] = [];
+    const bridge = {
+      getBlinkContext: async () => ({
+        supported: true,
+        framework: 'react',
+        buildSystem: 'vite',
+        editTracking: { active: true, agents: ['claude'], turnEnd: true },
+        serverBaselineAt: serverNow
+      }),
+      getBlinkRecords: async () => ({ serverNow, records }),
+      postBlinkContext: async (req: BlinkContextPostRequest) => ({
+        editedFiles: req.mode === 'compare' && records.some(r => r.phase === 'post') ? ['src/PrimaryCard.tsx'] : [],
+        externalEditedFiles: [],
+        sharedFileEdited: null,
+        singleComponentStylesheets: [],
+        noRecords: false,
+        guardError: false,
+        editTrackingActive: true,
+        ...(req.mode === 'quiet' ? { serverNow, records } : {})
+      }),
+      postBlinkSummary: async () => ({ ok: true })
+    };
+
+    const first = startBlinkWatcher({
+      doc,
+      skipSettleWait: true,
+      hotReloadWaitMs: 0,
+      recordPollMs: 60_000,
+      projectDir: 'E:/app',
+      getFrameworkDetails: async () => ({
+        components: ['PrimaryCard'],
+        source: { file: 'E:/app/src/PrimaryCard.tsx', line: 5 },
+        componentFiles: ['E:/app/src/PrimaryCard.tsx']
+      }),
+      bridge,
+      onUpdate: () => {}
+    });
+    await first.run();
+    first.stop();
+
+    // Reload mid-turn at same viewport (1280x800), with no visual diff at Stop (tests no fallback)
+    records = [
+      { phase: 'pre', file: 'src/PrimaryCard.tsx', serverAt: 20_000, toolUseId: 'a', session: 's' },
+      { phase: 'post', file: 'src/PrimaryCard.tsx', serverAt: 20_100, toolUseId: 'a', session: 's' }
+    ];
+    serverNow = 21_000;
+    (win as Record<string, unknown>).performance = { getEntriesByType: () => [{ type: 'reload' }] };
+
+    const second = startBlinkWatcher({
+      doc,
+      skipSettleWait: true,
+      hotReloadWaitMs: 0,
+      recordPollMs: 60_000,
+      projectDir: 'E:/app',
+      getFrameworkDetails: async () => ({
+        components: ['PrimaryCard'],
+        source: { file: 'E:/app/src/PrimaryCard.tsx', line: 5 },
+        componentFiles: ['E:/app/src/PrimaryCard.tsx']
+      }),
+      bridge,
+      onUpdate: () => {}
+    });
+
+    const whileOpen = await second.run();
+    expect(whileOpen.classification?.summaryLine).toBe(BLINK_TEXT.pageReloadedDuringTurn);
+
+    // Stop arrives with no page change: no-change result must show, NOT the reload fallback
+    records = [...records, { phase: 'stop', serverAt: 22_000, session: 's' }];
+    serverNow = 22_500;
+    const afterStopNoDiff = await second.run();
+    expect(afterStopNoDiff.classification?.status).toBe('no-change');
+    expect(afterStopNoDiff.classification?.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+    second.stop();
+
+    // Repeat with an actual DOM diff surviving across reload -> compares normally and shows Asked for
+    const third = startBlinkWatcher({
+      doc,
+      skipSettleWait: true,
+      hotReloadWaitMs: 0,
+      recordPollMs: 60_000,
+      projectDir: 'E:/app',
+      getFrameworkDetails: async () => ({
+        components: ['PrimaryCard'],
+        source: { file: 'E:/app/src/PrimaryCard.tsx', line: 5 },
+        componentFiles: ['E:/app/src/PrimaryCard.tsx']
+      }),
+      bridge,
+      onUpdate: () => {}
+    });
+    records = [
+      { phase: 'pre', file: 'src/PrimaryCard.tsx', serverAt: 30_000, toolUseId: 'b', session: 's' },
+      { phase: 'post', file: 'src/PrimaryCard.tsx', serverAt: 30_100, toolUseId: 'b', session: 's' }
+    ];
+    serverNow = 30_500;
+    await third.run(); // reload while open
+    primaryEl.setComputed('background-color', 'rgb(219, 234, 254)');
+    records = [...records, { phase: 'stop', serverAt: 31_000, session: 's' }];
+    serverNow = 31_500;
+    const afterStopWithDiff = await third.run();
+    expect(afterStopWithDiff.classification?.status).toBe('clean');
+    expect(afterStopWithDiff.classification?.askedFor.map(a => a.selector)).toEqual(['#primary-card']);
+    expect(storage.getItem(BLINK_ROLLING_BASELINE_KEY)).not.toBeNull();
+    third.stop();
+  });
+
+  it('B4: lost baseline on mid-turn reload (missing, lost: true, or resize) shows reload line while open and after Stop, while resize without reload keeps today behaviour', async () => {
+    const { doc, win, storage } = installDomHarness({ viteSupported: true });
+    let serverNow = 1_000;
+    let records: BlinkEditRecord[] = [];
+    const bridge = {
+      getBlinkContext: async () => ({
+        supported: true,
+        framework: 'react',
+        buildSystem: 'vite',
+        editTracking: { active: true, agents: ['claude'], turnEnd: true },
+        serverBaselineAt: serverNow
+      }),
+      getBlinkRecords: async () => ({ serverNow, records }),
+      postBlinkContext: async () => ({
+        editedFiles: ['src/PrimaryCard.tsx'],
+        externalEditedFiles: [],
+        sharedFileEdited: null,
+        singleComponentStylesheets: [],
+        noRecords: false,
+        guardError: false,
+        editTrackingActive: true,
+        serverNow,
+        records
+      }),
+      postBlinkSummary: async () => ({ ok: true })
+    };
+
+    const start = () => startBlinkWatcher({
+      doc,
+      skipSettleWait: true,
+      hotReloadWaitMs: 0,
+      recordPollMs: 60_000,
+      projectDir: 'E:/app',
+      getFrameworkDetails: async () => ({
+        components: ['PrimaryCard'],
+        source: { file: 'E:/app/src/PrimaryCard.tsx', line: 5 },
+        componentFiles: ['E:/app/src/PrimaryCard.tsx']
+      }),
+      bridge,
+      onUpdate: () => {}
+    });
+
+    // 1. Resize with NO reload keeps today's behaviour (no reload line while open or after Stop)
+    const w1 = start();
+    await w1.run();
+    records = [
+      { phase: 'pre', file: 'src/PrimaryCard.tsx', serverAt: 10_000, toolUseId: 'a', session: 's' },
+      { phase: 'post', file: 'src/PrimaryCard.tsx', serverAt: 10_100, toolUseId: 'a', session: 's' }
+    ];
+    serverNow = 10_500;
+    await w1.run(); // freezes turn
+    (win as unknown as { innerWidth: number }).innerWidth = 640;
+    const resizedOpen = await w1.run();
+    expect(resizedOpen.classification?.summaryLine).not.toBe(BLINK_TEXT.pageReloadedDuringTurn);
+    expect(resizedOpen.serverBaselineAt).toBe(1_000);
+    records = [...records, { phase: 'stop', serverAt: 11_000, session: 's' }];
+    serverNow = 11_500;
+    const resizedStopped = await w1.run();
+    expect(resizedStopped.classification?.summaryLine).not.toBe(BLINK_TEXT.pageReloadedDuringTurn);
+    w1.stop();
+
+    // 2. Missing stored baseline on mid-turn reload (navigation type reload)
+    (win as unknown as { innerWidth: number }).innerWidth = 1280;
+    (win as Record<string, unknown>).performance = { getEntriesByType: () => [{ type: 'reload' }] };
+    storage.removeItem(BLINK_ROLLING_BASELINE_KEY);
+    records = [
+      ...records,
+      { phase: 'pre', file: 'src/PrimaryCard.tsx', serverAt: 20_000, toolUseId: 'b', session: 's' },
+      { phase: 'post', file: 'src/PrimaryCard.tsx', serverAt: 20_100, toolUseId: 'b', session: 's' }
+    ];
+    serverNow = 20_500;
+    const w2 = start();
+    const missingOpen = await w2.run();
+    expect(missingOpen.classification?.summaryLine).toBe(BLINK_TEXT.pageReloadedDuringTurn);
+    expect(missingOpen.serverBaselineAt).toBe(11_000 + BLINK_GUARD_MARGIN_MS + 1);
+    records = [...records, { phase: 'stop', serverAt: 21_000, session: 's' }];
+    serverNow = 21_500;
+    const missingStop = await w2.run();
+    expect(missingStop.classification?.summaryLine).toBe(BLINK_TEXT.pageReloadedDuringTurn);
+    w2.stop();
+
+    // 3. Stored baseline has { lost: true } on mid-turn reload
+    storage.setItem(BLINK_ROLLING_BASELINE_KEY, JSON.stringify({ v: 2, lost: true, route: '/', serverBaselineAt: 26_001 }));
+    records = [
+      ...records,
+      { phase: 'pre', file: 'src/PrimaryCard.tsx', serverAt: 30_000, toolUseId: 'c', session: 's' }
+    ];
+    serverNow = 30_500;
+    const w3 = start();
+    const lostOpen = await w3.run();
+    expect(lostOpen.classification?.summaryLine).toBe(BLINK_TEXT.pageReloadedDuringTurn);
+    records = [
+      ...records,
+      { phase: 'post', file: 'src/PrimaryCard.tsx', serverAt: 30_800, toolUseId: 'c', session: 's' },
+      { phase: 'stop', serverAt: 31_000, session: 's' }
+    ];
+    serverNow = 31_500;
+    const lostStop = await w3.run();
+    expect(lostStop.classification?.summaryLine).toBe(BLINK_TEXT.pageReloadedDuringTurn);
+    w3.stop();
   });
 });

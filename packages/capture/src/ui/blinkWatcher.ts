@@ -63,7 +63,7 @@ import {
 } from '../realm.js';
 import { LUCI_UI_ATTRIBUTE, querySelectorDeep } from '../dom.js';
 import { LUCI_FRAME_NAME } from '../responsive.js';
-import { readBlinkTurn, type BlinkTurn } from './blinkEditGroup.js';
+import { findOpenTurnBaselineAt, readBlinkTurn, type BlinkTurn } from './blinkEditGroup.js';
 import { BLINK_PEEK_ATTR, type StyleChange } from './blinkPeek.js';
 
 export const BLINK_ELEMENT_CAP = 5000;
@@ -186,6 +186,7 @@ export interface BlinkStoredBaseline {
   allReadable: boolean;
   viewport: { width: number; height: number };
   coverage?: { checked: number; total: number; reason: BlinkCoverageReason };
+  lostInTurn?: boolean;
   sheetRules: Record<string, string[]>;
   elements: BlinkElementState[];
   peekExtra?: Record<string, Record<string, string>>;
@@ -816,6 +817,7 @@ function utf8ByteLength(str: string): number {
 interface PackedPayload {
   v: 2;
   lost?: boolean;
+  lostInTurn?: boolean;
   route: string;
   serverBaselineAt: number;
   allReadable?: boolean;
@@ -965,6 +967,7 @@ export function packRollingBaseline(
     allReadable: baseline.allReadable,
     viewport: baseline.viewport,
     ...(baseline.coverage ? { coverage: baseline.coverage } : {}),
+    ...(baseline.lostInTurn ? { lostInTurn: true } : {}),
     strings,
     sheetRules: packedSheetRules,
     declPool,
@@ -1119,6 +1122,7 @@ export function unpackRollingBaseline(
       allReadable,
       viewport: parsed.viewport ?? { width: 0, height: 0 },
       ...(parsed.coverage ? { coverage: parsed.coverage } : {}),
+      ...(parsed.lostInTurn ? { lostInTurn: true } : {}),
       sheetRules,
       elements,
       peekExtra
@@ -1930,6 +1934,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   let holdUntil: number | null = null;
   let hotReloadDeadline: number | null = null;
   let previewedThrough: number | null = null;
+  let reloadedDuringTurn = false;
+  let baselineLostInTurn = false;
   let changedSinceBaseline = false;
   let changedSinceShadow = false;
   /** The previous snapshot taken during a frozen turn, and what the records and disk said then. */
@@ -3041,6 +3047,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     holdUntil = null;
     hotReloadDeadline = null;
     previewedThrough = null;
+    reloadedDuringTurn = false;
+    baselineLostInTurn = false;
     changedSinceBaseline = false;
     changedSinceShadow = false;
     shadow = null;
@@ -3171,6 +3179,40 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     return next;
   };
 
+  const emitReloadedDuringTurn = (
+    elements: readonly BlinkElementState[],
+    eligibleCount: number,
+    storageBytes: number,
+    coverage?: BlinkStoredBaseline['coverage'],
+    metrics?: BlinkPerfMetrics
+  ): BlinkWatcherState => {
+    const result = classifyBlinkCollateral({
+      supportedDevServer: true,
+      reloadedDuringTurn: true,
+      hooksInstalled: editTrackingActive,
+      editedFiles: [],
+      before: [],
+      after: elements,
+      ...(coverage ? { coverage } : {})
+    });
+    const summary = buildBlinkSummaryPayload(result, getPageUrl());
+    const next: BlinkWatcherState = {
+      classification: result,
+      summary,
+      peekStylesByKey: {},
+      eligibleCount,
+      cap,
+      storageBytes,
+      serverBaselineAt,
+      editTrackingActive,
+      supported: true,
+      disconnected: false,
+      ...(metrics ? { metrics } : {})
+    };
+    emitState(next);
+    return next;
+  };
+
   /** The one compare: an ended turn, or a change on disk that no record explains. */
   const compareAgainstBaseline = async (turn: BlinkTurn, isStaleRun: () => boolean): Promise<BlinkWatcherState> => {
     if (!currentBaseline) return state;
@@ -3202,54 +3244,81 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
 
     if (nextGetCtx) applyContext(nextGetCtx);
     editTrackingActive = postCtx.editTrackingActive;
-    const beforeWithSheets = attachComponentStylesheets(
-      currentBaseline.elements,
-      postCtx.singleComponentStylesheets,
-      postCtx.singleComponentSheetImporters
-    );
-    const afterWithSheets = attachComponentStylesheets(
-      afterSnap.baseline.elements,
-      postCtx.singleComponentStylesheets,
-      postCtx.singleComponentSheetImporters
-    );
-    const annInput = await buildAnnotationInput(afterSnap.lockedKeyByEl);
-    if (isStaleRun()) return state;
+    const lostTurnReload = baselineLostInTurn && reloadedDuringTurn;
+    let result: BlinkClassificationResult;
+    let peekStylesByKey: Record<string, Record<string, StyleChange>>;
+    let keepEarlierResult = false;
+    let earlier = earlierResult();
 
-    const { afterEls: maskedAfterEls, afterPeekExtra: maskedAfterPeekExtra } = maskInteractionChanges(
-      beforeWithSheets,
-      afterWithSheets,
-      currentBaseline.peekExtra,
-      afterSnap.baseline.peekExtra
-    );
+    if (lostTurnReload) {
+      result = classifyBlinkCollateral({
+        supportedDevServer: true,
+        reloadedDuringTurn: true,
+        hooksInstalled: editTrackingActive,
+        editedFiles: [],
+        before: [],
+        after: afterSnap.baseline.elements,
+        ...(afterSnap.baseline.coverage ? { coverage: afterSnap.baseline.coverage } : {})
+      });
+      peekStylesByKey = {};
+    } else {
+      const beforeWithSheets = attachComponentStylesheets(
+        currentBaseline.elements,
+        postCtx.singleComponentStylesheets,
+        postCtx.singleComponentSheetImporters
+      );
+      const afterWithSheets = attachComponentStylesheets(
+        afterSnap.baseline.elements,
+        postCtx.singleComponentStylesheets,
+        postCtx.singleComponentSheetImporters
+      );
+      const annInput = await buildAnnotationInput(afterSnap.lockedKeyByEl);
+      if (isStaleRun()) return state;
 
-    // B5 (batch 3): check here whether edited used files updated the page (for closed and preview).
+      const { afterEls: maskedAfterEls, afterPeekExtra: maskedAfterPeekExtra } = maskInteractionChanges(
+        beforeWithSheets,
+        afterWithSheets,
+        currentBaseline.peekExtra,
+        afterSnap.baseline.peekExtra
+      );
 
-    // Only report "Luci didn't get your agent's edit list" when an actual page change occurred
-    const hasPageDiff = pageDiffers(beforeWithSheets, maskedAfterEls);
-    const classifyFields = blinkContextToClassifyFields(postCtx);
-    await delayMs(0);
-    if (isStaleRun()) return state;
+      // B5 (batch 3): check here whether edited used files updated the page (for closed and preview).
 
-    const result = classifyBlinkCollateral({
-      supportedDevServer: true,
-      ...classifyFields,
-      missingAgentEditList: Boolean(classifyFields.missingAgentEditList && hasPageDiff),
-      ...annInput,
-      before: beforeWithSheets,
-      after: maskedAfterEls,
-      stylesheetRules: {
-        before: currentBaseline.sheetRules,
-        after: afterSnap.baseline.sheetRules
-      },
-      ...(currentBaseline.coverage ? { coverage: currentBaseline.coverage } : {})
-    });
+      // Only report "Luci didn't get your agent's edit list" when an actual page change occurred
+      const hasPageDiff = pageDiffers(beforeWithSheets, maskedAfterEls);
+      const classifyFields = blinkContextToClassifyFields(postCtx);
+      await delayMs(0);
+      if (isStaleRun()) return state;
 
-    // A turn with only declined edits, or a saved file that shows nothing, leaves the result alone
-    const earlier = earlierResult();
-    const hasEarlierResult = Boolean(earlier.classification && earlier.classification.status !== 'no-change');
-    const hasNewEditRecord = postCtx.editedFiles.length > 0;
-    const declined = turn.status === 'closed' && !turn.edited;
-    const keepEarlierResult = result.status === 'no-change' && !hasNewEditRecord && (hasEarlierResult || declined);
+      result = classifyBlinkCollateral({
+        supportedDevServer: true,
+        ...classifyFields,
+        missingAgentEditList: Boolean(classifyFields.missingAgentEditList && hasPageDiff),
+        ...annInput,
+        before: beforeWithSheets,
+        after: maskedAfterEls,
+        stylesheetRules: {
+          before: currentBaseline.sheetRules,
+          after: afterSnap.baseline.sheetRules
+        },
+        ...(currentBaseline.coverage ? { coverage: currentBaseline.coverage } : {})
+      });
+
+      // A turn with only declined edits, or a saved file that shows nothing, leaves the result alone
+      const hasEarlierResult = Boolean(earlier.classification && earlier.classification.status !== 'no-change');
+      const hasNewEditRecord = postCtx.editedFiles.length > 0;
+      const declined = turn.status === 'closed' && !turn.edited;
+      keepEarlierResult = result.status === 'no-change' && !hasNewEditRecord && (hasEarlierResult || declined);
+      peekStylesByKey = keepEarlierResult
+        ? earlier.peekStylesByKey
+        : buildPeekStylesMap(
+            result,
+            beforeWithSheets,
+            maskedAfterEls,
+            currentBaseline.peekExtra,
+            maskedAfterPeekExtra
+          );
+    }
 
     const summary = keepEarlierResult ? earlier.summary : buildBlinkSummaryPayload(result, getPageUrl());
     if (!keepEarlierResult && summary) {
@@ -3260,16 +3329,6 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       }
       if (isStaleRun()) return state;
     }
-
-    const peekStylesByKey = keepEarlierResult
-      ? earlier.peekStylesByKey
-      : buildPeekStylesMap(
-          result,
-          beforeWithSheets,
-          maskedAfterEls,
-          currentBaseline.peekExtra,
-          maskedAfterPeekExtra
-        );
 
     let bytes = state.storageBytes;
     if (!isPreview) {
@@ -3328,6 +3387,15 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     if (turn.status === 'open') {
       freeze();
       await refreshShadow(isStaleRun);
+      if (isStaleRun() || !currentBaseline) return state;
+      if (reloadedDuringTurn && state.classification?.summaryLine !== BLINK_TEXT.pageReloadedDuringTurn) {
+        return emitReloadedDuringTurn(
+          currentBaseline.elements,
+          state.eligibleCount || currentBaseline.elements.length,
+          state.storageBytes,
+          currentBaseline.coverage
+        );
+      }
       return state;
     }
     if (turn.status === 'preview') {
@@ -3478,12 +3546,66 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           storageError = true;
         }
         const unpacked = storedRaw ? unpackRollingBaseline(storedRaw, currentRoute) : null;
-        const navEntry = typeof performance !== 'undefined' && typeof performance.getEntriesByType === 'function'
-          ? (performance.getEntriesByType('navigation')[0] as { type?: string } | undefined)
+        const perfObj = (win as { performance?: { getEntriesByType?: (t: string) => unknown[] } }).performance
+          ?? (typeof performance !== 'undefined' ? performance : undefined);
+        const navEntry = perfObj && typeof perfObj.getEntriesByType === 'function'
+          ? (perfObj.getEntriesByType('navigation')[0] as { type?: string } | undefined)
           : undefined;
         const isReload = navEntry?.type === 'reload';
 
-        if ((unpacked && 'lost' in unpacked && unpacked.lost) || (storageError && isReload)) {
+        if (isReload || Boolean(unpacked)) {
+          await refreshRecords();
+          if (isStaleRun()) return state;
+        }
+
+        const unpackedLost = Boolean(unpacked && 'lost' in unpacked && unpacked.lost);
+        const unpackedSurvived = unpacked && !('lost' in unpacked) ? unpacked : null;
+        const candidateBaselineAt = unpacked ? unpacked.serverBaselineAt : null;
+        const candidateTurn = candidateBaselineAt !== null
+          ? readBlinkTurn({ records, serverNow, baselineAt: candidateBaselineAt, turnEnd, gateStop })
+          : null;
+        const openTurnBaselineAt = candidateBaselineAt !== null
+          ? (candidateTurn && (candidateTurn.status === 'open' || candidateTurn.status === 'preview') ? candidateBaselineAt : null)
+          : (isReload ? findOpenTurnBaselineAt({ records, serverNow, turnEnd, gateStop }) : null);
+        const turnClosedAfterLostInTurn = Boolean(
+          unpackedSurvived?.lostInTurn
+          && candidateTurn?.status === 'closed'
+          && candidateTurn.edited
+        );
+
+        if (openTurnBaselineAt !== null && (unpackedLost || storageError || !unpacked || Boolean(unpackedSurvived?.lostInTurn))) {
+          const snap = await captureSnapshot();
+          if (isStaleRun()) return state;
+          await delayMs(0);
+          if (isStaleRun()) return state;
+          clearSavedResult();
+          restoredPending = false;
+          restoredSaved = null;
+          resetTurnState();
+          serverBaselineAt = openTurnBaselineAt;
+          currentBaseline = { ...snap.baseline, serverBaselineAt, lostInTurn: true };
+          frozen = true;
+          reloadedDuringTurn = true;
+          baselineLostInTurn = true;
+          changedSinceBaseline = true;
+          const bytes = saveBaselineToStorage(currentBaseline);
+          writeStorageTab(false);
+          broadcastTab('heartbeat');
+          syncCaptureTracking(snap, true);
+          await resolveNotesForBaseline(snap.lockedKeyByEl, true);
+          if (isStaleRun()) return state;
+          await delayMs(0);
+          if (isStaleRun()) return state;
+          return emitReloadedDuringTurn(
+            snap.baseline.elements,
+            snap.eligibleCount,
+            bytes,
+            snap.baseline.coverage,
+            snap.metrics
+          );
+        }
+
+        if (unpackedLost || (storageError && isReload)) {
           const snap = await captureSnapshot();
           if (isStaleRun()) return state;
           await delayMs(0);
@@ -3532,12 +3654,10 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           return next;
         }
 
-        if (unpacked && !('lost' in unpacked)) {
+        if (unpackedSurvived) {
           // Reloaded: keep the stored baseline; the records and the disk say what to do with it
-          currentBaseline = unpacked;
-          serverBaselineAt = unpacked.serverBaselineAt;
-          restoredPending = true;
-          restoredSaved = readSavedResult();
+          currentBaseline = unpackedSurvived;
+          serverBaselineAt = unpackedSurvived.serverBaselineAt;
           // Reloaded baseline has no in-memory DOM references; fall back to note selectors until refreshed
           resolvedNoteEls.clear();
           currentBaselineNoteIds = undefined;
@@ -3545,6 +3665,17 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           changedSinceBaseline = true;
           writeStorageTab(false);
           broadcastTab('heartbeat');
+          if (openTurnBaselineAt !== null || turnClosedAfterLostInTurn) {
+            reloadedDuringTurn = true;
+            if (turnClosedAfterLostInTurn) baselineLostInTurn = true;
+            frozen = true;
+            restoredPending = false;
+            restoredSaved = null;
+            clearSavedResult();
+          } else {
+            restoredPending = true;
+            restoredSaved = readSavedResult();
+          }
         } else {
           // Fresh baseline settle
           const snap = await captureSnapshot();
@@ -3629,10 +3760,10 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       if (filterDecision.action === 'reset-quiet') {
         const snap = await captureSnapshot();
         if (isStaleRun()) return state;
+        let ctx: BlinkContextGetResponse;
         try {
-          const ctx = await options.bridge.getBlinkContext();
+          ctx = await options.bridge.getBlinkContext();
           if (isStaleRun()) return state;
-          serverBaselineAt = baselineTimeFrom(ctx.serverBaselineAt);
           applyContext(ctx);
           serverSupported = ctx.supported && detectPageReactViteMarkers(doc).supported;
         } catch {
@@ -3648,6 +3779,52 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         }
         await delayMs(0);
         if (isStaleRun()) return state;
+
+        const inOpenTurn = turn.status === 'open' || turn.status === 'preview' || (turn.status === 'closed' && reloadedDuringTurn);
+        if (inOpenTurn) {
+          const turnStartAt = currentBaseline.serverBaselineAt;
+          serverBaselineAt = turnStartAt;
+          baselineLostInTurn = true;
+          frozen = true;
+          currentBaseline = { ...snap.baseline, serverBaselineAt: turnStartAt, lostInTurn: true };
+          const bytes = saveBaselineToStorage(currentBaseline);
+          writeStorageTab(false);
+          broadcastTab('heartbeat');
+          syncCaptureTracking(snap, false);
+          await resolveNotesForBaseline(snap.lockedKeyByEl, true);
+          if (isStaleRun()) return state;
+          if (restoredPending) {
+            restoredPending = false;
+            restoredSaved = null;
+            clearSavedResult();
+          }
+          if (turn.status === 'closed') {
+            return await followTurn(turn, isStaleRun);
+          }
+          if (reloadedDuringTurn) {
+            return emitReloadedDuringTurn(
+              snap.baseline.elements,
+              snap.eligibleCount,
+              bytes,
+              snap.baseline.coverage,
+              snap.metrics
+            );
+          }
+          const next: BlinkWatcherState = {
+            ...state,
+            eligibleCount: snap.eligibleCount,
+            storageBytes: bytes,
+            serverBaselineAt,
+            editTrackingActive,
+            supported: true,
+            disconnected: false,
+            metrics: snap.metrics
+          };
+          emitState(next);
+          return next;
+        }
+
+        serverBaselineAt = baselineTimeFrom(ctx.serverBaselineAt);
         currentBaseline = { ...snap.baseline, serverBaselineAt: serverBaselineAt ?? nowClock() };
         resetTurnState();
         const bytes = saveBaselineToStorage(currentBaseline);

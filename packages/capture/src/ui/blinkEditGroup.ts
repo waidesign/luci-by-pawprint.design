@@ -97,3 +97,18 @@ export function readBlinkTurn(input: BlinkTurnInput): BlinkTurn {
   if (waiting || input.serverNow - last.serverAt < BLINK_TURN_GAP_FALLBACK_MS) return { status: 'open' };
   return closed;
 }
+
+/** Find the baseline timestamp of an unclosed turn in `records` when stored baseline was missing on reload. */
+export function findOpenTurnBaselineAt(input: Omit<BlinkTurnInput, 'baselineAt'>): number | null {
+  const stops = input.records
+    .filter(r => r.phase === 'stop')
+    .sort((a, b) => b.serverAt - a.serverAt);
+  const candidates: number[] = stops.map(s => s.serverAt + BLINK_GUARD_MARGIN_MS + 1);
+  const firstRecord = input.records.reduce((min, r) => Math.min(min, r.serverAt), Number.POSITIVE_INFINITY);
+  if (Number.isFinite(firstRecord)) candidates.push(firstRecord);
+  for (const baselineAt of candidates) {
+    const turn = readBlinkTurn({ ...input, baselineAt });
+    if (turn.status === 'open' || turn.status === 'preview') return baselineAt;
+  }
+  return null;
+}
