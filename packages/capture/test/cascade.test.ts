@@ -720,4 +720,47 @@ describe('cascade reader (dom.ts / cascade.ts)', () => {
     expect(res.listDiv).toContain('::marker::color');
     await page.close();
   });
+
+  it('skips reset-only border-image-* defaults expanded from border shorthand unless overriding a real border-image', async () => {
+    const page = await openPage(`
+      <style data-vite-dev-id="/src/Card.css">
+        .b-single { border: 2px solid rgb(0, 0, 0); }
+        .b-two { border: 1px solid rgb(200, 200, 200); }
+        .b-img { border-image-source: url("data:image/gif;base64,R0lGODlhAQABAAAAACw="); border-image-slice: 10; }
+        .b-img.b-reset { border: 2px solid rgb(0, 0, 0); }
+      </style>
+      <div id="b-single" class="b-single">Single</div>
+      <div id="b-stacked" class="b-two b-single">Stacked</div>
+      <div id="b-img" class="b-img">Image</div>
+      <div id="b-reset" class="b-img b-reset">Reset</div>
+    `);
+
+    const res = await page.evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const L = (window as any).LuciCapture;
+      const state = { allReadable: true, order: 0 };
+      const matches = L.matchRules(document, state);
+      const skipBorder = new Set([
+        'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width',
+        'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style',
+        'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color'
+      ]);
+      const read = (id: string) => {
+        const el = document.getElementById(id)!;
+        return L.collectUntracedProperties(el, matches.get(el) ?? [], { skipProps: skipBorder, allReadable: state.allReadable });
+      };
+      return {
+        single: read('b-single'),
+        stacked: read('b-stacked'),
+        img: read('b-img'),
+        reset: read('b-reset')
+      };
+    });
+
+    expect(Object.keys(res.single)).toEqual([]);
+    expect(Object.keys(res.stacked)).toEqual([]);
+    expect(Object.keys(res.img)).toContain('border-image-source');
+    expect(Object.keys(res.reset)).toContain('border-image-source');
+    await page.close();
+  });
 });

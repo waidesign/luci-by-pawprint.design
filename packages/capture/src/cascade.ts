@@ -1166,6 +1166,19 @@ interface ResolvedAuthoredDetailed {
   overridesAnother: boolean;
 }
 
+const BORDER_IMAGE_INITIAL_VALUES: Readonly<Record<string, string>> = {
+  'border-image-source': 'none',
+  'border-image-slice': '100%',
+  'border-image-width': '1',
+  'border-image-outset': '0',
+  'border-image-repeat': 'stretch'
+};
+
+function isImplicitResetValue(prop: string, value: string): boolean {
+  const lower = value.trim().toLowerCase();
+  return lower === 'initial' || BORDER_IMAGE_INITIAL_VALUES[prop] === lower;
+}
+
 function resolveAuthoredValueDetailed(
   el: Element | null,
   prop: string,
@@ -1218,12 +1231,13 @@ function resolveAuthoredValueDetailed(
 
   candidates.sort((a, b) => compareCascadeCandidates(b, a));
   const winner = candidates[0]!;
-  // A winning `initial` is kept only when it overrides a non-initial declaration from another rule or inline style.
+  // A winning `initial` (or `border` shorthand's reset-only `border-image-*` default) is kept only
+  // when it overrides a non-initial declaration from another rule or inline style.
   const overridesAnother = candidates.some(
     c =>
       c !== winner
       && (c.inline !== winner.inline || c.match?.style !== winner.match?.style)
-      && (c.ambiguous || c.unsupportedContainer || c.value.trim().toLowerCase() !== 'initial')
+      && (c.ambiguous || c.unsupportedContainer || !isImplicitResetValue(prop, c.value))
   );
   if (winner.ambiguous || winner.unsupportedContainer) {
     return { result: { status: 'unreadable' }, candidateCount: candidates.length, overridesAnother };
@@ -1351,7 +1365,7 @@ export function collectUntracedProperties(
   for (const prop of [...candidates].sort()) {
     const { result: res, overridesAnother } = resolveAuthoredValueDetailed(el, prop, matches, resolveOpts);
     if (res.status === 'none') continue;
-    if (res.status === 'declared' && res.value.toLowerCase() === 'initial' && !overridesAnother) continue;
+    if (res.status === 'declared' && isImplicitResetValue(prop, res.value) && !overridesAnother) continue;
     out[prop] = res;
   }
   return out;
