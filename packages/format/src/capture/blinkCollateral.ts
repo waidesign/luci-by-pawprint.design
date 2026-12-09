@@ -1591,9 +1591,62 @@ function createClassifyRuntime(
     return null;
   };
 
+  const changedEditedMatchedSheet = (item: AnalyzedPair): string | null => {
+    for (const r of item.after.matchedRules ?? []) {
+      const sheet = normalizeProjectPath(r.sheetFile);
+      if (!editedSet.has(sheet)) continue;
+      if (isRuleAddedOrChanged(r, beforeSheetRules, afterSheetRules) !== 'unchanged') {
+        return sheet;
+      }
+    }
+    for (const r of item.before.matchedRules ?? []) {
+      const sheet = normalizeProjectPath(r.sheetFile);
+      if (!editedSet.has(sheet)) continue;
+      if (isRuleRemovedOrChanged(r, beforeSheetRules, afterSheetRules) !== 'unchanged') {
+        return sheet;
+      }
+    }
+    return null;
+  };
+
+  const editedRuleTouchedKeys = new Set<string>();
+  const editedRuleTouchedSheets = new Map<string, string>();
+  const recordEditedRuleTouched = (pair: AnalyzedPair) => {
+    const editedSheet = !pair.askedFor ? changedEditedMatchedSheet(pair) : null;
+    if (editedSheet) {
+      editedRuleTouchedKeys.add(pair.after.structuralKey);
+      editedRuleTouchedSheets.set(pair.after.structuralKey, editedSheet);
+    }
+  };
+
+  const findUntracedEditedFile = (item: AnalyzedPair): string | null => {
+    for (const diff of item.untracedDiffs) {
+      const aFile = diff.aRule ? normalizeProjectPath(diff.aRule.sheetFile) : '';
+      if (aFile && editedSet.has(aFile)) return aFile;
+      const bFile = diff.bRule ? normalizeProjectPath(diff.bRule.sheetFile) : '';
+      if (bFile && editedSet.has(bFile)) return bFile;
+      if (diff.unreadableChanged) {
+        const touchedFile = editedRuleTouchedSheets.get(item.after.structuralKey) ?? changedEditedMatchedSheet(item);
+        if (touchedFile) return touchedFile;
+      }
+    }
+    return null;
+  };
+
   const bucketAnalyzedItem = (item: AnalyzedPair) => {
     if (!item.hasAnyChange) return;
     if (item.askedFor) {
+      const untracedEditedFile = findUntracedEditedFile(item);
+      if (untracedEditedFile) {
+        unattributedNotChecked.push({
+          name: item.after.name,
+          selector: item.after.selector,
+          structuralKey: item.after.structuralKey,
+          untracedFile: untracedEditedFile,
+          reason: BLINK_TEXT.untracedStyleChangeReason(untracedEditedFile)
+        });
+        return;
+      }
       askedFor.push({
         name: item.after.name,
         selector: item.after.selector,
@@ -1762,34 +1815,6 @@ function createClassifyRuntime(
     return null;
   };
 
-  const changedEditedMatchedSheet = (item: AnalyzedPair): string | null => {
-    for (const r of item.after.matchedRules ?? []) {
-      const sheet = normalizeProjectPath(r.sheetFile);
-      if (!editedSet.has(sheet)) continue;
-      if (isRuleAddedOrChanged(r, beforeSheetRules, afterSheetRules) !== 'unchanged') {
-        return sheet;
-      }
-    }
-    for (const r of item.before.matchedRules ?? []) {
-      const sheet = normalizeProjectPath(r.sheetFile);
-      if (!editedSet.has(sheet)) continue;
-      if (isRuleRemovedOrChanged(r, beforeSheetRules, afterSheetRules) !== 'unchanged') {
-        return sheet;
-      }
-    }
-    return null;
-  };
-
-  const editedRuleTouchedKeys = new Set<string>();
-  const editedRuleTouchedSheets = new Map<string, string>();
-  const recordEditedRuleTouched = (pair: AnalyzedPair) => {
-    const editedSheet = !pair.askedFor ? changedEditedMatchedSheet(pair) : null;
-    if (editedSheet) {
-      editedRuleTouchedKeys.add(pair.after.structuralKey);
-      editedRuleTouchedSheets.set(pair.after.structuralKey, editedSheet);
-    }
-  };
-
   const classifyRemainingItem = (item: AnalyzedPair) => {
     const extFile = hasExternalTouch(item.after);
     if (extFile) {
@@ -1804,26 +1829,7 @@ function createClassifyRuntime(
       return;
     }
 
-    let untracedEditedFile: string | null = null;
-    for (const diff of item.untracedDiffs) {
-      const aFile = diff.aRule ? normalizeProjectPath(diff.aRule.sheetFile) : '';
-      if (aFile && editedSet.has(aFile)) {
-        untracedEditedFile = aFile;
-        break;
-      }
-      const bFile = diff.bRule ? normalizeProjectPath(diff.bRule.sheetFile) : '';
-      if (bFile && editedSet.has(bFile)) {
-        untracedEditedFile = bFile;
-        break;
-      }
-      if (diff.unreadableChanged) {
-        const touchedFile = editedRuleTouchedSheets.get(item.after.structuralKey);
-        if (touchedFile) {
-          untracedEditedFile = touchedFile;
-          break;
-        }
-      }
-    }
+    const untracedEditedFile = findUntracedEditedFile(item);
     if (untracedEditedFile) {
       unattributedNotChecked.push({
         name: item.after.name,

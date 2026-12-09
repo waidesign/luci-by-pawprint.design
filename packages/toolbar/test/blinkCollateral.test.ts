@@ -4155,8 +4155,10 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(summary.status).toBe('not-checked');
       expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
       expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.askedFor).toBe(0);
       expect(summary.counts.movedAlong).toBe(0);
-      expect(summary.counts.notChecked).toBe(1);
+      expect(summary.counts.notChecked).toBe(2);
+      expect(summary.findings.filter(f => f.bucket === 'not-checked' && f.selector === '#c1')).toHaveLength(1);
       expect(summary.findings.filter(f => f.bucket === 'not-checked' && f.selector === '#c2')).toHaveLength(1);
     });
 
@@ -4254,7 +4256,9 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(summary.status).toBe('not-checked');
       expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
       expect(summary.counts.sideEffects).toBe(0);
-      expect(summary.counts.notChecked).toBe(1);
+      expect(summary.counts.askedFor).toBe(0);
+      expect(summary.counts.notChecked).toBe(2);
+      expect(summary.findings.some(f => f.bucket === 'not-checked' && f.selector === '#c1')).toBe(true);
       expect(summary.findings.some(f => f.bucket === 'not-checked' && f.selector === '#c2')).toBe(true);
     });
 
@@ -4296,7 +4300,9 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(summary.status).toBe('not-checked');
       expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
       expect(summary.counts.sideEffects).toBe(0);
-      expect(summary.counts.notChecked).toBe(1);
+      expect(summary.counts.askedFor).toBe(0);
+      expect(summary.counts.notChecked).toBe(2);
+      expect(summary.findings.some(f => f.bucket === 'not-checked' && f.selector === '#c1')).toBe(true);
       expect(summary.findings.some(f => f.bucket === 'not-checked' && f.selector === '#c2')).toBe(true);
       expect(summary.findings.some(f => f.selector === '#plain')).toBe(false);
     });
@@ -4376,20 +4382,26 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       ]);
 
       const pluralSummary = app.summary()!;
-      expect(pluralSummary.counts.notChecked).toBe(3);
+      expect(pluralSummary.counts.askedFor).toBe(0);
+      expect(pluralSummary.counts.notChecked).toBe(5);
+      expect(pluralSummary.findings.find(f => f.selector === '#c1')?.reason).toBe(
+        "Luci can't check this style change from src/Card.css yet."
+      );
       expect(pluralSummary.findings.find(f => f.selector === '#c2')?.reason).toBe(
         "Luci can't check this style change from src/Card.css yet."
       );
       expect(pluralSummary.findings.find(f => f.selector === '#c3')?.reason).toBe(
         "Luci can't check this style change from src/Card.css yet."
       );
+      expect(pluralSummary.findings.find(f => f.selector === '#b1')?.reason).toBe(
+        "Luci can't check this style change from src/Badge.css yet."
+      );
       expect(pluralSummary.findings.find(f => f.selector === '#b2')?.reason).toBe(
         "Luci can't check this style change from src/Badge.css yet."
       );
       await expect.poll(() => panel.locator('.os-changes-heading').allInnerTexts()).toEqual([
-        'Asked for (2)',
-        "2 changes not checked. Luci can't check these style changes from src/Card.css yet.",
-        "1 change not checked. Luci can't check this style change from src/Badge.css yet."
+        "3 changes not checked. Luci can't check these style changes from src/Card.css yet.",
+        "2 changes not checked. Luci can't check these style changes from src/Badge.css yet."
       ]);
       expect(await panel.innerText()).not.toContain("couldn't tell which file");
     });
@@ -4519,6 +4531,134 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(summary.status).toBe('not-checked');
       expect(summary.summaryLine).toBe(BLINK_TEXT.sharedFileEdited('src/partial.css'));
       expect(summary.counts.notChecked).toBeGreaterThan(0);
+    });
+
+    it('re-test B-7: flags Card.css ::before content edit with no note as not checked (never clean)', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+
+      await runAgentTurn(app, [{
+        file: 'src/components/Card.css',
+        apply: async () => {
+          app.save(
+            'src/components/Card.css',
+            '.card-box {\n  padding: 12px;\n  background-color: #ffffff;\n  border: 1px solid var(--border);\n}',
+            '.card-box {\n  padding: 12px;\n  background-color: #ffffff;\n  border: 1px solid var(--border);\n}\n.card-box::before {\n  content: "★";\n  display: block;\n}'
+          );
+          await expect.poll(() => app.page.evaluate(() => getComputedStyle(document.querySelector('#card-1')!, '::before').content)).toBe('"★"');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.status).toBe('not-checked');
+      expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(2);
+
+      const panel = await app.openChangesTab();
+      const headings = await panel.locator('.os-changes-heading').allInnerTexts();
+      expect(headings).toContain("2 changes not checked. Luci can't check these style changes from src/components/Card.css yet.");
+    });
+
+    it('re-test B-9: filter on .accent-button in a chat edit follows the D-1 rule', async () => {
+      const app = await openFixtureApp({
+        browser,
+        bundle,
+        cleanups,
+        files: {
+          'package.json': JSON.stringify({
+            name: 'retest-b9-app',
+            type: 'module',
+            dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+            devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+          }),
+          'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+          'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Re-test B-9</title></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>\n',
+          'src/main.tsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.tsx';\ncreateRoot(document.getElementById('root')!).render(<App />);\n",
+          'src/components/Button.css': '.accent-button { padding: 8px 14px; background-color: rgb(37, 99, 235); color: rgb(255, 255, 255); }\n',
+          'src/components/Button.tsx': [
+            "import './Button.css';",
+            'export function Button({ id, label }: { id: string; label: string }) {',
+            '  return <button id={id} type="button" className="accent-button">{label}</button>;',
+            '}',
+            ''
+          ].join('\n'),
+          'src/components/Card.css': '.studio-card { padding: 12px; border: 1px solid rgb(203, 213, 225); }\n',
+          'src/components/Card.tsx': [
+            "import './Card.css';",
+            'export function Card({ id, title }: { id: string; title: string }) {',
+            '  return <article id={id} className="studio-card"><h3>{title}</h3></article>;',
+            '}',
+            ''
+          ].join('\n'),
+          'src/App.tsx': [
+            "import { Button } from './components/Button.tsx';",
+            "import { Card } from './components/Card.tsx';",
+            'export default function App() {',
+            '  return (',
+            '    <main>',
+            '      <div className="buttons">',
+            '        <Button id="btn-1" label="One" />',
+            '        <Button id="btn-2" label="Two" />',
+            '        <Button id="btn-3" label="Three" />',
+            '        <Button id="btn-4" label="Four" />',
+            '        <Button id="btn-5" label="Five" />',
+            '        <Button id="btn-6" label="Six" />',
+            '        <Button id="btn-7" label="Seven" />',
+            '      </div>',
+            '      <Card id="card-1" title="Clay" />',
+            '      <Card id="card-2" title="Print" />',
+            '    </main>',
+            '  );',
+            '}',
+            ''
+          ].join('\n')
+        }
+      });
+
+      await runAgentTurn(app, [
+        {
+          file: 'src/components/Button.css',
+          apply: async () => {
+            app.save(
+              'src/components/Button.css',
+              '.accent-button { padding: 8px 14px; background-color: rgb(37, 99, 235); color: rgb(255, 255, 255); }',
+              '.accent-button { padding: 8px 14px; background-color: rgb(37, 99, 235); color: rgb(255, 255, 255); filter: brightness(1.2); }'
+            );
+            await expect.poll(() => styleOf(app.page, '#btn-1', 'filter')).toBe('brightness(1.2)');
+          }
+        },
+        {
+          file: 'src/components/Card.css',
+          apply: async () => {
+            app.save(
+              'src/components/Card.css',
+              '.studio-card { padding: 12px; border: 1px solid rgb(203, 213, 225); }',
+              '.studio-card { padding: 12px; border: 1px solid rgb(203, 213, 225); }\n.studio-card .accent-button { filter: initial; }'
+            );
+            await expect.poll(() => app.page.evaluate(() => {
+              for (const s of Array.from(document.querySelectorAll('style'))) {
+                if (s.textContent?.includes('.studio-card .accent-button')) return true;
+              }
+              return false;
+            })).toBe(true);
+          }
+        }
+      ]);
+
+      const summary = app.summary()!;
+      expect(summary.status).toBe('not-checked');
+      expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.askedFor).toBe(0);
+      expect(summary.counts.notChecked).toBe(7);
+      const notCheckedSelectors = summary.findings.filter(f => f.bucket === 'not-checked').map(f => f.selector);
+      expect(notCheckedSelectors).toEqual(['#btn-1', '#btn-2', '#btn-3', '#btn-4', '#btn-5', '#btn-6', '#btn-7']);
+      expect(summary.findings.every(f => f.reason === "Luci can't check this style change from src/components/Button.css yet.")).toBe(true);
+
+      const panel = await app.openChangesTab();
+      expect(await panel.locator('.os-changes-heading').allInnerTexts()).toEqual([
+        "7 changes not checked. Luci can't check these style changes from src/components/Button.css yet."
+      ]);
     });
   });
 });

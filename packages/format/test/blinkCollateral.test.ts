@@ -2495,7 +2495,7 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     ]);
   });
 
-  it('A1: flags untraced stylesheet changes (filter, outline, text-shadow, text-decoration-color, margin-block, ::before) as not checked, skips excluded/flex/overridden/renamed, lists moved+untraced once, and keeps Asked for clean', () => {
+  it('A1: flags untraced stylesheet changes (filter, outline, text-shadow, text-decoration-color, margin-block, ::before) as not checked, skips excluded/flex/overridden/renamed, lists moved+untraced once, and routes Asked for untraced edits to not checked (D-1)', () => {
     const card1 = el({
       liveId: 'c1',
       name: 'Card',
@@ -2613,7 +2613,7 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     expect(movedPlusUntraced.unattributedNotChecked.map(u => u.selector)).toEqual(['#card-2']);
     expect(movedPlusUntraced.canShowCleanLine).toBe(false);
 
-    // 4. Untraced edit on an Asked for element only -> 0 unattributedNotChecked and clean
+    // 4. Untraced edit on an Asked for element -> not checked under D-1 (never clean)
     const askedOnly = classifyBlinkCollateral({
       supportedDevServer: true,
       hooksInstalled: true,
@@ -2632,10 +2632,18 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
         }
       ]
     });
-    expect(askedOnly.askedFor.map(a => a.selector)).toEqual(['#card-1']);
-    expect(askedOnly.unattributedNotChecked).toEqual([]);
-    expect(askedOnly.status).toBe('clean');
-    expect(askedOnly.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+    expect(askedOnly.askedFor).toEqual([]);
+    expect(askedOnly.unattributedNotChecked).toEqual([{
+      name: 'Card',
+      selector: '#card-1',
+      structuralKey: 'k-card-1',
+      untracedFile: 'src/Card.css',
+      reason: BLINK_TEXT.untracedStyleChangeReason('src/Card.css')
+    }]);
+    expect(askedOnly.status).toBe('not-checked');
+    expect(askedOnly.canShowCleanLine).toBe(false);
+    expect(askedOnly.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+    expect(askedOnly.summaryLine).toBeNull();
 
     // 5. Winning initial that overrides another rule (filter: blur(2px) -> filter: initial) is not checked, never clean
     const btnBefore = el({
