@@ -15,7 +15,7 @@ import { build } from 'esbuild';
 import type { Browser, BrowserContext, Page } from 'playwright';
 import react from '@vitejs/plugin-react';
 import { createServer, type ViteDevServer } from 'vite';
-import { BLINK_SHIM_REL, initProject, installAgentHooks } from '@luci-dev/brain';
+import { BLINK_SHIM_REL, SpecStore, initProject, installAgentHooks } from '@luci-dev/brain';
 import { SkillRegistry } from '@luci-dev/skills';
 import { BLINK_TEXT, type BlinkSummary } from '@luci-dev/format/capture';
 import { startBridge, type Bridge } from '../../cli/src/serve/bridge.js';
@@ -894,5 +894,70 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 90_000 }, () => {
     const previewCountAfterWarmup = previewApp.quietContexts.length;
     await previewApp.page.waitForTimeout(3_000);
     expect(previewApp.quietContexts.length - previewCountAfterWarmup).toBe(0);
+  });
+
+  it('re-test B-3: an interrupted turn with a finished edit and no Stop does not give the reload line on a fresh load', async () => {
+    const app = await openApp();
+    // Seed one on-spec verdict so the On spec pill is rendered on a clean fresh load and Changes can be opened
+    new SpecStore(app.dir).saveVerdicts({
+      components: [{
+        id: 'spec-item::/',
+        name: 'card',
+        selector: '#card-title',
+        page: '/',
+        ruleFile: '.luci/design/card.design.md',
+        state: 'on-spec',
+        checkedAt: '2026-12-06T00:00:00.000Z',
+        widthsChecked: [1280],
+        matches: 1,
+        differences: [],
+        fixRounds: 0,
+        needsHuman: false
+      }]
+    });
+    const now = Date.now();
+    const t2 = now - 6 * 60_000;
+    const t1 = t2 - 60_000;
+    const t0 = t1 - 60_000;
+    const editedPath = path.join(app.dir, '.luci', 'local', 'edited-files.jsonl');
+    fs.mkdirSync(path.dirname(editedPath), { recursive: true });
+    const lines = [
+      { phase: 'stop', serverAt: t0, agent: 'claude', session: SESSION },
+      { phase: 'pre', serverAt: t1, file: 'src/Button.css', agent: 'claude', tool: 'Edit', toolUseId: 'toolu_button', session: SESSION },
+      { phase: 'post', serverAt: t1 + 500, file: 'src/Button.css', agent: 'claude', tool: 'Edit', toolUseId: 'toolu_button', session: SESSION },
+      { phase: 'pre', serverAt: t1 + 2_000, file: 'src/Card.css', agent: 'claude', tool: 'Edit', toolUseId: 'toolu_card_denied', session: SESSION },
+      { phase: 'pre', serverAt: t2, file: 'src/Sidebar.css', agent: 'claude', tool: 'Edit', toolUseId: 'toolu_sidebar_denied', session: SESSION }
+    ];
+    fs.writeFileSync(editedPath, `${lines.map(r => JSON.stringify(r)).join('\n')}\n`, 'utf8');
+
+    // Delete rollingBaseline key and reload with server time at T2 + 6 min
+    await app.page.evaluate(() => {
+      sessionStorage.removeItem('luci.blink.rollingBaseline');
+      sessionStorage.removeItem('luci.blink.rollingBaseline.lastResult');
+    });
+    await app.page.reload();
+    await app.settled();
+
+    // Open Changes tab: must show "No visible change on this page." and no saved result (not reload line)
+    await expect.poll(() => openChangesSummaryForRetest(app.page), { timeout: 15_000 }).toBe(BLINK_TEXT.noVisibleChange);
+    expect(await app.page.evaluate(() => sessionStorage.getItem('luci.blink.rollingBaseline.lastResult'))).toBeNull();
+    expect(app.compares).toHaveLength(0);
+
+    // Adding a Stop alone triggers no compare
+    app.stop();
+    await app.page.waitForTimeout(1_500);
+    expect(app.compares).toHaveLength(0);
+
+    // A new pre, edit, post, and Stop is reported as usual
+    app.before('src/Card.css');
+    app.save('src/Card.css', 'padding: 12px', 'padding: 28px');
+    await expect.poll(() => style(app.page, '#card', 'padding-top')).toBe('28px');
+    app.after('src/Card.css');
+    app.stop();
+
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+    expect(app.compares[0]!.editedFiles).toEqual(['src/Card.css']);
+    await expect.poll(() => app.summary()?.counts.askedFor ?? 0, { timeout: 10_000 }).toBeGreaterThan(0);
+    expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.cleanSummary);
   });
 });

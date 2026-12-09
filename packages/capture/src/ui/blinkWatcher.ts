@@ -4048,9 +4048,23 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         const candidateTurn = candidateBaselineAt !== null
           ? readBlinkTurn({ records, serverNow, baselineAt: candidateBaselineAt, turnEnd, gateStop })
           : null;
-        const openTurnBaselineAt = candidateBaselineAt !== null
-          ? (candidateTurn && (candidateTurn.status === 'open' || candidateTurn.status === 'preview' || candidateTurn.status === 'stalled') ? candidateBaselineAt : null)
-          : (isReload ? findOpenTurnBaselineAt({ records, serverNow, turnEnd, gateStop }) : null);
+        let openTurnBaselineAt: number | null = null;
+        let staleTurnPastAt = 0;
+        if (candidateBaselineAt !== null) {
+          if (candidateTurn && (candidateTurn.status === 'open' || candidateTurn.status === 'preview' || candidateTurn.status === 'stalled')) {
+            openTurnBaselineAt = candidateBaselineAt;
+          }
+        } else if (isReload) {
+          const foundBaselineAt = findOpenTurnBaselineAt({ records, serverNow, turnEnd, gateStop });
+          if (foundBaselineAt !== null) {
+            const foundTurn = readBlinkTurn({ records, serverNow, baselineAt: foundBaselineAt, turnEnd, gateStop });
+            if (foundTurn.status === 'open') {
+              openTurnBaselineAt = foundBaselineAt;
+            } else if (foundTurn.status === 'preview' || foundTurn.status === 'stalled') {
+              staleTurnPastAt = foundTurn.through + BLINK_GUARD_MARGIN_MS + 1;
+            }
+          }
+        }
         const turnClosedAfterLostInTurn = Boolean(
           unpackedSurvived?.lostInTurn
           && candidateTurn?.status === 'closed'
@@ -4174,7 +4188,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           // Fresh baseline settle
           const snap = await captureSnapshot();
           if (isStaleRun()) return state;
-          const nextBaseline: BlinkStoredBaseline = { ...snap.baseline, serverBaselineAt: ctx.serverBaselineAt };
+          const freshBaselineAt = Math.max(ctx.serverBaselineAt, staleTurnPastAt);
+          const nextBaseline: BlinkStoredBaseline = { ...snap.baseline, serverBaselineAt: freshBaselineAt };
           const saved = await saveBaselineToStorageChunked(nextBaseline, isStaleRun, () => {
             clearSavedResult();
             logReset(
@@ -4182,6 +4197,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
                 ? 'no saved baseline in this tab (a new tab, or the first load), so it starts fresh'
                 : 'the saved baseline was for another page or could not be read, so it starts fresh'
             );
+            serverBaselineAt = freshBaselineAt;
             currentBaseline = nextBaseline;
             resetTurnState();
           });
