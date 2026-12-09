@@ -1042,4 +1042,49 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 90_000 }, () => {
     await expect.poll(() => appBeforeEdit.summary()?.counts.askedFor ?? 0, { timeout: 10_000 }).toBeGreaterThan(0);
     expect(appBeforeEdit.summary()!.summaryLine).toBe(BLINK_TEXT.cleanSummary);
   });
+
+  it('re-test B-2b: after a resize before any edit, an element that starts animating is still left out at Stop', async () => {
+    const app = await openApp();
+
+    // Open a turn before any edit lands
+    app.before('src/Card.css');
+    await app.page.waitForTimeout(700);
+
+    // Resize the viewport before any edit lands
+    await app.page.setViewportSize({ width: 640, height: 900 });
+    await expect.poll(() => app.page.evaluate(() => {
+      const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { viewport?: { width: number }; lostInTurn?: boolean };
+      return parsed.viewport?.width === 640 && parsed.lostInTurn === true;
+    }), { timeout: 10_000 }).toBe(true);
+
+    // Start an animation on #clock after the resize
+    await app.page.evaluate(() => {
+      const el = document.getElementById('clock');
+      if (!el) return;
+      let tick = 1;
+      const id = window.setInterval(() => {
+        el.textContent = String(tick++);
+      }, 450);
+      (window as unknown as { __retestB2bTimer?: number }).__retestB2bTimer = id;
+    });
+    // Allow several ticks so refreshShadow can observe and mark #clock as animatedQuiet
+    await app.page.waitForTimeout(2_800);
+
+    // Save the edit and finish the turn
+    app.save('src/Card.css', 'padding: 12px;', 'padding: 28px;');
+    await expect.poll(() => style(app.page, '#card', 'padding-top')).toBe('28px');
+    app.after('src/Card.css');
+    app.stop();
+
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+    await expect.poll(() => app.summary()?.counts.askedFor ?? 0, { timeout: 10_000 }).toBeGreaterThan(0);
+
+    const summary = app.summary()!;
+    expect(summary.counts.sideEffects).toBe(0);
+    expect(where(summary)).not.toContain('clock');
+    expect(summary.counts.notChecked).toBe(0);
+    expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+  });
 });

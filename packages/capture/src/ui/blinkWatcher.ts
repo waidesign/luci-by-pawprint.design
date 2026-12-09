@@ -3440,9 +3440,15 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     }
   };
 
+  const willSkipCompareAtStop = (): boolean => {
+    if (!baselineLostInTurn) return false;
+    if (reloadedDuringTurn) return true;
+    return resizedInTurnAt !== null && postFilesInTurn(resizedInTurnAt).length > 0;
+  };
+
   /** While frozen: notice page activity without moving the baseline. */
   const refreshShadow = async (isStaleRun: () => boolean): Promise<void> => {
-    if (!changedSinceShadow || !currentBaseline || baselineLostInTurn) return;
+    if (!changedSinceShadow || !currentBaseline || willSkipCompareAtStop()) return;
     changedSinceShadow = false;
     const snap = await captureSnapshot(lockedKeysOf(currentBaseline), currentBaseline.coverage);
     if (isStaleRun()) return;
@@ -3843,7 +3849,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   const followTurn = async (turn: BlinkTurn, isStaleRun: () => boolean): Promise<BlinkWatcherState> => {
     if (turn.status === 'open') {
       freeze();
-      if (!baselineLostInTurn) {
+      if (!willSkipCompareAtStop()) {
         await refreshShadow(isStaleRun);
       }
       if (isStaleRun() || !currentBaseline) return state;
@@ -4314,6 +4320,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
             baselineLostInTurn = true;
             resizedInTurnAt = ctx.serverBaselineAt;
             frozen = true;
+            shadow = null;
             currentBaseline = nextBaseline;
           });
           if (saved.aborted) return state;
