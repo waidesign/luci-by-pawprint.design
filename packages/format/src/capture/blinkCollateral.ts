@@ -1131,12 +1131,13 @@ function toSharedNotCheckedItem(el: BlinkElementState): BlinkNotCheckedItem {
 }
 
 function finalizeSharedFileClassification(
+  input: BlinkClassifyInput,
+  setup: ClassifySetup,
   sharedFileHit: string,
   sharedMatch: ElementMatchResult<BlinkElementState>,
-  collected: { item: BlinkNotCheckedItem; domOrder: number }[],
-  coverageLine: string | undefined,
-  partlyChecked: boolean
+  collected: { item: BlinkNotCheckedItem; domOrder: number }[]
 ): BlinkClassificationResult {
+  const { coverageLine, partlyChecked } = setup;
   for (const el of sharedMatch.added) {
     if (!el.animatedQuiet) collected.push({ item: toSharedNotCheckedItem(el), domOrder: el.domOrder });
   }
@@ -1149,6 +1150,34 @@ function finalizeSharedFileClassification(
   for (const el of sharedMatch.ambiguousBefore) {
     if (!el.animatedQuiet && !sharedMatch.ambiguousAfter.some(a => a.structuralKey === el.structuralKey)) {
       collected.push({ item: toSharedNotCheckedItem(el), domOrder: el.domOrder });
+    }
+  }
+  if (
+    input.before.length > 0
+    && collected.length === 0
+    && sharedMatch.added.length === 0
+    && sharedMatch.removed.length === 0
+    && sharedMatch.ambiguousBefore.length === 0
+    && sharedMatch.ambiguousAfter.length === 0
+  ) {
+    const beforeSheetRules = normalizeSheetRulesMap(input.stylesheetRules?.before);
+    const afterSheetRules = normalizeSheetRulesMap(input.stylesheetRules?.after);
+    const allSheets = new Set<string>([...beforeSheetRules.keys(), ...afterSheetRules.keys()]);
+    if (!hasEditedRootOrBodyRuleChange(allSheets, beforeSheetRules, afterSheetRules)) {
+      return {
+        status: 'no-change',
+        summaryLine: BLINK_TEXT.noVisibleChange,
+        ...(coverageLine ? { coverageLine } : {}),
+        changesNotChecked: false,
+        partlyChecked,
+        canShowCleanLine: false,
+        sideEffects: [],
+        askedFor: [],
+        movedAlong: [],
+        externalNotChecked: [],
+        unattributedNotChecked: [],
+        sharedPageChanges: []
+      };
     }
   }
   collected.sort((a, b) => a.domOrder - b.domOrder);
@@ -2010,7 +2039,7 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
         collected.push({ item: toSharedNotCheckedItem(pair.after), domOrder: pair.after.domOrder });
       }
     }
-    return finalizeSharedFileClassification(setup.sharedFileHit, sharedMatch, collected, setup.coverageLine, setup.partlyChecked);
+    return finalizeSharedFileClassification(input, setup, setup.sharedFileHit, sharedMatch, collected);
   }
 
   const matchRes = matchBaselineElements(input.before, input.after);
@@ -2047,7 +2076,7 @@ export async function classifyBlinkCollateralChunked(
         collected.push({ item: toSharedNotCheckedItem(pair.after), domOrder: pair.after.domOrder });
       }
     }
-    return finalizeSharedFileClassification(setup.sharedFileHit, sharedMatch, collected, setup.coverageLine, setup.partlyChecked);
+    return finalizeSharedFileClassification(input, setup, setup.sharedFileHit, sharedMatch, collected);
   }
 
   const matchRes = await matchBaselineElementsChunked(input.before, input.after, options);

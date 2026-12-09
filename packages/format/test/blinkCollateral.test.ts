@@ -1439,7 +1439,7 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
       sharedFileEdited: 'src/shared.css',
       singleComponentStylesheets: [],
       before: [extItem],
-      after: [extItem]
+      after: [{ ...extItem, styles: { color: 'rgb(154, 52, 18)' } }]
     });
     expect(blocked.status).toBe('not-checked');
     expect(blocked.summaryLine).toBe('Changes not checked: a shared file was edited (src/shared.css)');
@@ -2891,5 +2891,40 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     const plainNonA1 = mixed.unattributedNotChecked.filter(u => !u.untracedFile);
     expect(plainNonA1).toHaveLength(4);
     expect(mixed.unattributedMessage).toBe("4 changes not checked. Luci couldn't tell which file they came from.");
+  });
+
+  it('re-test B-6: shared file edit with no visible page change returns no-change while visible and root/body changes keep shared-file line', async () => {
+    const unchangedInput = {
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['README.md'],
+      sharedFileEdited: 'README.md',
+      before: [extItem],
+      after: [extItem]
+    };
+    const syncRes = classifyBlinkCollateral(unchangedInput);
+    const chunkedRes = await classifyBlinkCollateralChunked(unchangedInput);
+    for (const res of [syncRes, chunkedRes]) {
+      expect(res.status).toBe('no-change');
+      expect(res.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+      expect(res.changesNotChecked).toBe(false);
+      expect(res.canShowCleanLine).toBe(false);
+      expect(res.sharedPageChanges).toEqual([]);
+    }
+
+    const rootChanged = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/partial.css'],
+      sharedFileEdited: 'src/partial.css',
+      before: [extItem],
+      after: [extItem],
+      stylesheetRules: {
+        before: { 'src/App.css': ['body { background-color: white; }'] },
+        after: { 'src/App.css': ['body { background-color: rgb(254, 243, 199); }'] }
+      }
+    });
+    expect(rootChanged.status).toBe('not-checked');
+    expect(rootChanged.summaryLine).toBe(BLINK_TEXT.sharedFileEdited('src/partial.css'));
   });
 });

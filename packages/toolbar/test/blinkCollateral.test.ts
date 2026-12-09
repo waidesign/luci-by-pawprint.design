@@ -4394,4 +4394,131 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(await panel.innerText()).not.toContain("couldn't tell which file");
     });
   });
+
+  describe('16. Hand re-test fixes (9 Dec)', () => {
+    it('re-test B-6: reports No visible change on this page. for README.md, other-route TailwindPage.tsx, and no-op index.css rebuilds', async () => {
+      const app = await openFixtureApp({
+        browser,
+        bundle,
+        cleanups,
+        files: {
+          'package.json': JSON.stringify({
+            name: 'retest-b6-app',
+            type: 'module',
+            dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+            devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+          }),
+          'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+          'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Re-test B-6</title></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>\n',
+          'README.md': '# Re-test B-6\n',
+          'src/index.css': '.tw-only-banner { padding: 8px; }\n',
+          'src/main.tsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.tsx';\ncreateRoot(document.getElementById('root')!).render(<App />);\n",
+          'src/pages/TailwindPage.tsx': [
+            "import '../index.css';",
+            'export function TailwindPage() {',
+            '  return <section id="tw-page" className="tw-only-banner">Tailwind route</section>;',
+            '}',
+            ''
+          ].join('\n'),
+          'src/components/Home.tsx': [
+            'export function Home() {',
+            '  return <main id="home-main"><h1>Home</h1><button id="home-btn" type="button">Action</button></main>;',
+            '}',
+            ''
+          ].join('\n'),
+          'src/App.tsx': [
+            "import { Home } from './components/Home.tsx';",
+            "import { TailwindPage } from './pages/TailwindPage.tsx';",
+            'export default function App() {',
+            "  return window.location.pathname === '/tailwind' ? <TailwindPage /> : <Home />;",
+            '}',
+            ''
+          ].join('\n')
+        }
+      });
+
+      // 1. README.md edit (unused on this page, nothing visible changes)
+      await runAgentTurn(app, [{
+        file: 'README.md',
+        apply: async () => {
+          app.save('README.md', '# Re-test B-6', '# Re-test B-6 updated');
+        }
+      }]);
+      const readmeSummary = app.summary()!;
+      expect(readmeSummary.status).toBe('no-change');
+      expect(readmeSummary.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+      expect(readmeSummary.counts.notChecked).toBe(0);
+
+      // 2. Other-route component statically imported by App.tsx (not rendered on /)
+      await runAgentTurn(app, [{
+        file: 'src/pages/TailwindPage.tsx',
+        apply: async () => {
+          app.save('src/pages/TailwindPage.tsx', 'Tailwind route', 'Tailwind route updated');
+        }
+      }]);
+      const routeSummary = app.summary()!;
+      expect(routeSummary.status).toBe('no-change');
+      expect(routeSummary.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+      expect(routeSummary.counts.notChecked).toBe(0);
+
+      // 3. No-op shared stylesheet rebuild (adds utility/rule matching nothing on /)
+      await runAgentTurn(app, [{
+        file: 'src/index.css',
+        apply: async () => {
+          app.save('src/index.css', '.tw-only-banner { padding: 8px; }', '.tw-only-banner { padding: 16px; }\n.tw-only-badge { color: rgb(185, 28, 28); }');
+          await expect.poll(() => app.page.evaluate(() => {
+            for (const s of Array.from(document.querySelectorAll('style'))) {
+              if (s.textContent?.includes('.tw-only-badge')) return true;
+            }
+            return false;
+          })).toBe(true);
+        }
+      }]);
+      const cssSummary = app.summary()!;
+      expect(cssSummary.status).toBe('no-change');
+      expect(cssSummary.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+      expect(cssSummary.counts.notChecked).toBe(0);
+    });
+
+    it('re-test B-6: an @import-ed CSS partial with a visible change still shows the shared-file line', async () => {
+      const app = await openFixtureApp({
+        browser,
+        bundle,
+        cleanups,
+        files: {
+          'package.json': JSON.stringify({
+            name: 'retest-b6-import-app',
+            type: 'module',
+            dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+            devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+          }),
+          'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+          'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Re-test B-6 Import</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+          'src/partial.css': '.imported-card { background-color: rgb(255, 255, 255); padding: 12px; }\n',
+          'src/App.css': "@import './partial.css';\nmain { padding: 16px; }\n",
+          'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.jsx';\ncreateRoot(document.getElementById('root')).render(<App />);\n",
+          'src/App.jsx': [
+            "import './App.css';",
+            'export default function App() {',
+            '  return <main><article id="imported-card" className="imported-card">Card</article></main>;',
+            '}',
+            ''
+          ].join('\n')
+        }
+      });
+
+      await runAgentTurn(app, [{
+        file: 'src/partial.css',
+        apply: async () => {
+          app.save('src/partial.css', 'rgb(255, 255, 255)', 'rgb(219, 234, 254)');
+          await expect.poll(() => styleOf(app.page, '#imported-card', 'background-color')).toBe('rgb(219, 234, 254)');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.status).toBe('not-checked');
+      expect(summary.summaryLine).toBe(BLINK_TEXT.sharedFileEdited('src/partial.css'));
+      expect(summary.counts.notChecked).toBeGreaterThan(0);
+    });
+  });
 });
