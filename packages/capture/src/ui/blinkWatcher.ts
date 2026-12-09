@@ -3440,7 +3440,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
 
   /** While frozen: notice page activity without moving the baseline. */
   const refreshShadow = async (isStaleRun: () => boolean): Promise<void> => {
-    if (!changedSinceShadow || !currentBaseline) return;
+    if (!changedSinceShadow || !currentBaseline || baselineLostInTurn) return;
     changedSinceShadow = false;
     const snap = await captureSnapshot(lockedKeysOf(currentBaseline), currentBaseline.coverage);
     if (isStaleRun()) return;
@@ -3451,6 +3451,16 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     if (shadow?.seen === seen) {
       await countQuietChangesChunked(shadow.elements, snap.baseline.elements);
       if (isStaleRun()) return;
+    }
+    const baselineAnimatedKeys = new Set<string>();
+    for (const el of currentBaseline.elements) {
+      if (el.animatedQuiet) baselineAnimatedKeys.add(el.structuralKey);
+    }
+    for (const el of snap.baseline.elements) {
+      if ((quietStreaks.get(el.structuralKey) ?? 0) >= 2 || baselineAnimatedKeys.has(el.structuralKey)) {
+        const domEl = snap.elByKey.get(el.structuralKey);
+        if (domEl) animatedQuietElements.add(domEl);
+      }
     }
     shadow = { seen, elements: snap.baseline.elements };
   };
@@ -3827,7 +3837,9 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   const followTurn = async (turn: BlinkTurn, isStaleRun: () => boolean): Promise<BlinkWatcherState> => {
     if (turn.status === 'open') {
       freeze();
-      await refreshShadow(isStaleRun);
+      if (!baselineLostInTurn) {
+        await refreshShadow(isStaleRun);
+      }
       if (isStaleRun() || !currentBaseline) return state;
       if (reloadedDuringTurn && state.classification?.summaryLine !== BLINK_TEXT.pageReloadedDuringTurn) {
         return emitReloadedDuringTurn(
@@ -3841,13 +3853,11 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     }
     if ((turn.status === 'closed' || turn.status === 'preview') && unupdatedTurnThrough === turn.through) {
       freeze();
-      await refreshShadow(isStaleRun);
       return state;
     }
     if (turn.status === 'stalled') {
       freeze();
       if (stalledThrough === turn.through) {
-        await refreshShadow(isStaleRun);
         return state;
       }
       stalledThrough = turn.through;
@@ -3863,7 +3873,6 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     if (turn.status === 'preview') {
       if (previewedThrough === turn.through) {
         freeze();
-        await refreshShadow(isStaleRun);
         return state;
       }
       previewedThrough = turn.through;

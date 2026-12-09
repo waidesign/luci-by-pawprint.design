@@ -78,12 +78,24 @@ const APP_FILES: Record<string, string> = {
     "import { useEffect, useState } from 'react';",
     'export default function Clock() {',
     '  const [ticks, setTicks] = useState(0);',
+    '  const [slide, setSlide] = useState(0);',
+    "  const hasCarousel = location.search.includes('carousel');",
     '  useEffect(() => {',
     "    if (!location.search.includes('clock')) return undefined;",
     '    const timer = setInterval(() => setTicks(n => n + 1), 400);',
     '    return () => clearInterval(timer);',
     '  }, []);',
-    '  return <output id="clock">{ticks}</output>;',
+    '  useEffect(() => {',
+    '    if (!hasCarousel) return undefined;',
+    '    const timer = setInterval(() => setSlide(n => (n + 1) % 3), 400);',
+    '    return () => clearInterval(timer);',
+    '  }, [hasCarousel]);',
+    '  return (',
+    '    <>',
+    '      <output id="clock">{ticks}</output>',
+    '      {hasCarousel ? <div id="carousel" style={{ transform: `translateX(-${slide * 10}px)` }}>Carousel</div> : null}',
+    '    </>',
+    '  );',
     '}',
     ''
   ].join('\n'),
@@ -168,12 +180,18 @@ async function openApp(query = '', opts?: { now?: () => number }) {
   page.setDefaultNavigationTimeout(30_000);
 
   const compares: Compare[] = [];
+  const quietContexts: number[] = [];
   const summaries: BlinkSummary[] = [];
   page.on('response', res => {
     const req = res.request();
     if (req.method() !== 'POST') return;
     if (res.url().endsWith('/blink/context')) {
-      if ((req.postDataJSON() as { mode?: string }).mode !== 'compare') return;
+      const mode = (req.postDataJSON() as { mode?: string }).mode;
+      if (mode === 'quiet') {
+        quietContexts.push(Date.now());
+        return;
+      }
+      if (mode !== 'compare') return;
       void res.json().then(body => compares.push(body as Compare)).catch(() => {});
     } else if (res.url().endsWith('/blink/summary') && res.status() >= 200 && res.status() < 300) {
       const payload = req.postDataJSON() as BlinkSummary | null;
@@ -212,6 +230,7 @@ async function openApp(query = '', opts?: { now?: () => number }) {
     dir,
     page,
     compares,
+    quietContexts,
     summaries,
     settled,
     before: (rel: string) => toolHook('pre-tool-use-edit.json', ['--phase', 'pre'], rel),
@@ -818,5 +837,62 @@ describe('Blink compares at the end of the agent turn (real Vite and React)', { 
     const keepBtn = reloadApp.page.locator('[data-action="keep-changes"]');
     expect(await keepBtn.count()).toBe(1);
     expect(await keepBtn.isVisible()).toBe(true);
+  });
+});
+
+async function openChangesSummaryForRetest(page: Page): Promise<string> {
+  const changesTab = page.locator('[data-tab="changes"]');
+  if ((await changesTab.count()) === 0) {
+    await page.locator('[data-part="on-spec-pill"]').evaluate(el => (el as HTMLElement).click());
+  }
+  await changesTab.click();
+  return (await page.locator('[data-part="changes-summary"]').innerText()).trim();
+}
+
+describe('Hand re-test fixes (9 Dec)', { timeout: 90_000 }, () => {
+  it('re-test B-2: mid-turn reload during 2-minute preview or open turn does not send repeated POST /blink/context requests on animation ticks', async () => {
+    // 1. Open turn + mid-turn reload with a style-ticking carousel element
+    const openTurnApp = await openApp('?carousel=1');
+    // Wait until the carousel is marked animatedQuiet in the rolling baseline before the turn
+    await expect.poll(() => openTurnApp.page.evaluate(() => {
+      const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+      if (!raw) return false;
+      const parsed = JSON.parse(raw) as { elements?: unknown[][] };
+      return Boolean(parsed.elements?.some(el => el[22] === 1));
+    }), { timeout: 15_000 }).toBe(true);
+
+    openTurnApp.before('src/Card.css');
+    openTurnApp.save('src/Card.css', 'padding: 12px', 'padding: 28px');
+    await expect.poll(() => style(openTurnApp.page, '#card', 'padding-top')).toBe('28px');
+    openTurnApp.after('src/Card.css');
+
+    await openTurnApp.page.reload();
+    await openTurnApp.page.locator('#carousel').waitFor({ timeout: 30_000 });
+    await expect.poll(() => openChangesSummaryForRetest(openTurnApp.page), { timeout: 15_000 }).toBe(BLINK_TEXT.pageReloadedDuringTurn);
+    // Allow at most the first post-reload tick to repopulate animatedQuietElements
+    await openTurnApp.page.waitForTimeout(1_000);
+    const openCountAfterWarmup = openTurnApp.quietContexts.length;
+    await openTurnApp.page.waitForTimeout(3_000);
+    expect(openTurnApp.quietContexts.length - openCountAfterWarmup).toBe(0);
+
+    // 2. 2-minute preview turn + mid-turn reload with both ticking clock and carousel
+    let offsetMs = 0;
+    const previewApp = await openApp('?clock=1&carousel=1', { now: () => Date.now() + offsetMs });
+    previewApp.before('src/Card.css');
+    previewApp.save('src/Card.css', 'padding: 12px', 'padding: 28px');
+    await expect.poll(() => style(previewApp.page, '#card', 'padding-top')).toBe('28px');
+    previewApp.after('src/Card.css');
+    previewApp.before('src/Badge.jsx');
+    offsetMs = 125_000;
+
+    await expect.poll(() => previewApp.compares.length, { timeout: 15_000 }).toBe(1);
+    await previewApp.page.reload();
+    await previewApp.page.locator('#carousel').waitFor({ timeout: 30_000 });
+    // Preview re-compares once after reload (or shows reload line), then stays idle without quiet POSTs
+    await expect.poll(() => previewApp.compares.length, { timeout: 15_000 }).toBe(2);
+    await previewApp.page.waitForTimeout(800);
+    const previewCountAfterWarmup = previewApp.quietContexts.length;
+    await previewApp.page.waitForTimeout(3_000);
+    expect(previewApp.quietContexts.length - previewCountAfterWarmup).toBe(0);
   });
 });
