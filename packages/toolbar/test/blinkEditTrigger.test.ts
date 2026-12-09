@@ -80,6 +80,7 @@ const APP_FILES: Record<string, string> = {
     '  const [ticks, setTicks] = useState(0);',
     '  const [slide, setSlide] = useState(0);',
     "  const hasCarousel = location.search.includes('carousel');",
+    "  const carouselMs = location.search.includes('carousel=slow') ? 2500 : 400;",
     '  useEffect(() => {',
     "    if (!location.search.includes('clock')) return undefined;",
     '    const timer = setInterval(() => setTicks(n => n + 1), 400);',
@@ -87,7 +88,7 @@ const APP_FILES: Record<string, string> = {
     '  }, []);',
     '  useEffect(() => {',
     '    if (!hasCarousel) return undefined;',
-    '    const timer = setInterval(() => setSlide(n => (n + 1) % 3), 400);',
+    '    const timer = setInterval(() => setSlide(n => (n + 1) % 3), carouselMs);',
     '    return () => clearInterval(timer);',
     '  }, [hasCarousel]);',
     '  return (',
@@ -894,6 +895,38 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 90_000 }, () => {
     const previewCountAfterWarmup = previewApp.quietContexts.length;
     await previewApp.page.waitForTimeout(3_000);
     expect(previewApp.quietContexts.length - previewCountAfterWarmup).toBe(0);
+  });
+
+  it('re-test B-2: open turn, mid-turn reload with a slow style carousel sends no repeated POST /blink/context, and an edit after the reload is still checked', async () => {
+    const app = await openApp('?carousel=slow');
+    await expect.poll(() => app.page.evaluate(() => {
+      const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+      if (!raw) return false;
+      const parsed = JSON.parse(raw) as { elements?: unknown[][] };
+      return Boolean(parsed.elements?.some(el => el[22] === 1));
+    }), { timeout: 30_000 }).toBe(true);
+
+    app.before('src/Card.css');
+
+    await app.page.reload();
+    await app.page.locator('#carousel').waitFor({ timeout: 30_000 });
+    await expect.poll(() => openChangesSummaryForRetest(app.page), { timeout: 15_000 }).toBe(BLINK_TEXT.pageReloadedDuringTurn);
+
+    await app.page.waitForTimeout(3_000);
+    const countAfterWarmup = app.quietContexts.length;
+    await app.page.waitForTimeout(8_000);
+    expect(app.quietContexts.length - countAfterWarmup).toBe(0);
+
+    app.save('src/Card.css', 'padding: 12px', 'padding: 28px');
+    await expect.poll(() => style(app.page, '#card', 'padding-top')).toBe('28px');
+    app.after('src/Card.css');
+    app.stop();
+
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+    await expect.poll(() => app.summary()?.counts.askedFor ?? 0, { timeout: 10_000 }).toBeGreaterThan(0);
+    expect(app.compares).toHaveLength(1);
+    expect(app.compares[0]!.editedFiles).toEqual(['src/Card.css']);
+    expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.cleanSummary);
   });
 
   it('re-test B-3: an interrupted turn with a finished edit and no Stop does not give the reload line on a fresh load', async () => {
