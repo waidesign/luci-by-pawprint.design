@@ -158,6 +158,7 @@ export const BLINK_TEXT = {
   sharedFileEdited: (file: string): string => `Changes not checked: a shared file was edited (${file})`,
   pageReloaded: 'Changes not checked: the page reloaded.',
   pageReloadedDuringTurn: "Changes not checked: the page reloaded during your agent's turn.",
+  windowResizedDuringTurn: "Changes not checked: the window size changed during your agent's turn.",
   midTurnStopped: 'Your agent stopped mid-turn. Luci checks after your next turn, or press Keep changes.',
   editedPageDidNotUpdate: (file: string): string =>
     `Changes not checked: your agent edited ${file}, but the page didn't update.`,
@@ -592,6 +593,7 @@ export function isIgnoredStateAttribute(name: string): boolean {
 export interface BlinkClassifyBaseInput {
   supportedDevServer: boolean;
   reloadedDuringTurn?: boolean;
+  windowResizedDuringTurn?: boolean;
   baselineLostOnReload?: boolean;
   midTurnStopped?: boolean;
   /** True when edit tracking is installed for a supported agent (false covers both "not installed" and "not supported"). */
@@ -1199,6 +1201,9 @@ function prepareClassifySetup(input: BlinkClassifyInput): ClassifySetup {
   }
   if (input.reloadedDuringTurn) {
     return { ...empty, earlyResult: emptyNotCheckedResult(BLINK_TEXT.pageReloadedDuringTurn, coverageLine, partlyChecked) };
+  }
+  if (input.windowResizedDuringTurn) {
+    return { ...empty, earlyResult: emptyNotCheckedResult(BLINK_TEXT.windowResizedDuringTurn, coverageLine, partlyChecked) };
   }
   if (input.baselineLostOnReload) {
     return { ...empty, earlyResult: emptyNotCheckedResult(BLINK_TEXT.pageReloaded, coverageLine, partlyChecked) };

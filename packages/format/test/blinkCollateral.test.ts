@@ -1136,6 +1136,20 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     expect(reloaded.canShowCleanLine).toBe(false);
   });
 
+  it('returns approved message when window size changes during an agent turn', () => {
+    const resized = classifyBlinkCollateral({
+      supportedDevServer: true,
+      windowResizedDuringTurn: true,
+      hooksInstalled: true,
+      editedFiles: [],
+      before: [],
+      after: []
+    });
+    expect(resized.status).toBe('not-checked');
+    expect(resized.summaryLine).toBe("Changes not checked: the window size changed during your agent's turn.");
+    expect(resized.canShowCleanLine).toBe(false);
+  });
+
   it('returns approved message on guard error', () => {
     const guardErr = classifyBlinkCollateral({
       supportedDevServer: true,

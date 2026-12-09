@@ -960,4 +960,53 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 90_000 }, () => {
     await expect.poll(() => app.summary()?.counts.askedFor ?? 0, { timeout: 10_000 }).toBeGreaterThan(0);
     expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.cleanSummary);
   });
+
+  it('re-test B-4: mid-turn viewport resize after a Card.css border edit never reports a false No visible change at Stop', async () => {
+    const expectedResizeLine = "Changes not checked: the window size changed during your agent's turn.";
+
+    // 1. Edit lands BEFORE mid-turn viewport resize (no reload) -> shows resize not-checked line at Stop
+    const appAfterEdit = await openApp();
+    appAfterEdit.before('src/Card.css');
+    appAfterEdit.save('src/Card.css', 'padding: 12px;', 'padding: 12px; border: 2px solid rgb(0, 0, 0);');
+    await expect.poll(() => style(appAfterEdit.page, '#card', 'border-top-width')).toBe('2px');
+    appAfterEdit.after('src/Card.css');
+    // Wait for the watcher to freeze on the open turn before resizing
+    await appAfterEdit.page.waitForTimeout(700);
+
+    await appAfterEdit.page.setViewportSize({ width: 640, height: 900 });
+    await expect.poll(() => appAfterEdit.page.evaluate(() => {
+      const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { viewport?: { width: number }; lostInTurn?: boolean };
+      return parsed.viewport?.width === 640 && parsed.lostInTurn === true;
+    }), { timeout: 10_000 }).toBe(true);
+
+    appAfterEdit.stop();
+    await expect.poll(() => appAfterEdit.compares.length, { timeout: 15_000 }).toBe(1);
+    await expect.poll(() => appAfterEdit.summary()?.summaryLine ?? null, { timeout: 10_000 }).toBe(expectedResizeLine);
+    expect(appAfterEdit.summary()!.status).toBe('not-checked');
+    await expect.poll(() => openChangesSummaryForRetest(appAfterEdit.page), { timeout: 10_000 }).toBe(expectedResizeLine);
+
+    // 2. Mid-turn viewport resize BEFORE any edit lands -> compares as usual with no resize line at Stop
+    const appBeforeEdit = await openApp();
+    appBeforeEdit.before('src/Card.css');
+    await appBeforeEdit.page.waitForTimeout(700);
+
+    await appBeforeEdit.page.setViewportSize({ width: 640, height: 900 });
+    await expect.poll(() => appBeforeEdit.page.evaluate(() => {
+      const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { viewport?: { width: number }; lostInTurn?: boolean };
+      return parsed.viewport?.width === 640 && parsed.lostInTurn === true;
+    }), { timeout: 10_000 }).toBe(true);
+
+    appBeforeEdit.save('src/Card.css', 'padding: 12px;', 'padding: 12px; border: 2px solid rgb(0, 0, 0);');
+    await expect.poll(() => style(appBeforeEdit.page, '#card', 'border-top-width')).toBe('2px');
+    appBeforeEdit.after('src/Card.css');
+    appBeforeEdit.stop();
+
+    await expect.poll(() => appBeforeEdit.compares.length, { timeout: 15_000 }).toBe(1);
+    await expect.poll(() => appBeforeEdit.summary()?.counts.askedFor ?? 0, { timeout: 10_000 }).toBeGreaterThan(0);
+    expect(appBeforeEdit.summary()!.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+  });
 });

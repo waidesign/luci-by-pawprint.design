@@ -2098,6 +2098,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   let reloadedDuringTurn = false;
   let reloadedSinceBaseline = false;
   let baselineLostInTurn = false;
+  let resizedInTurnAt: number | null = null;
   let changedSinceBaseline = false;
   let changedSinceShadow = false;
   let baselinePerf = nowPerf();
@@ -3369,6 +3370,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     reloadedDuringTurn = false;
     reloadedSinceBaseline = false;
     baselineLostInTurn = false;
+    resizedInTurnAt = null;
     changedSinceBaseline = false;
     changedSinceShadow = false;
     shadow = null;
@@ -3616,6 +3618,10 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     if (nextGetCtx) applyContext(nextGetCtx);
     editTrackingActive = postCtx.editTrackingActive;
     const lostTurnReload = baselineLostInTurn && reloadedDuringTurn;
+    const lostTurnResize = baselineLostInTurn
+      && !reloadedDuringTurn
+      && resizedInTurnAt !== null
+      && postFilesInTurn(resizedInTurnAt).length > 0;
     let result: BlinkClassificationResult;
     let peekStylesByKey: Record<string, Record<string, StyleChange>>;
     let keepEarlierResult = false;
@@ -3623,12 +3629,12 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     let waitingForLateUpdate = false;
     let earlier = earlierResult();
 
-    if (lostTurnReload) {
+    if (lostTurnReload || lostTurnResize) {
       markPerf('luci:blink:classify:start');
       try {
         result = await classifyBlinkCollateralChunked({
           supportedDevServer: true,
-          reloadedDuringTurn: true,
+          ...(lostTurnReload ? { reloadedDuringTurn: true } : { windowResizedDuringTurn: true }),
           hooksInstalled: editTrackingActive,
           editedFiles: [],
           before: [],
@@ -4306,6 +4312,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           const saved = await saveBaselineToStorageChunked(nextBaseline, isStaleRun, () => {
             serverBaselineAt = turnStartAt;
             baselineLostInTurn = true;
+            resizedInTurnAt = ctx.serverBaselineAt;
             frozen = true;
             currentBaseline = nextBaseline;
           });
