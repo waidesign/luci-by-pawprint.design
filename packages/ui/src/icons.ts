@@ -40,7 +40,8 @@ export {
   Link2Off as IconNeedsMatch,
   Pin as IconLocalOverride,
   CircleDashed as IconWaitingBuild,
-  CircleQuestionMark as IconFigmaQuestion
+  CircleQuestionMark as IconFigmaQuestion,
+  Locate as IconLocate
 } from 'lucide-preact';
 export type { LucideIcon } from 'lucide-preact';
 
@@ -85,7 +86,8 @@ export const ICON_NAMES = {
   "needs-match": "link-2-off",
   "local-override": "pin",
   "waiting-build": "circle-dashed",
-  "figma-question": "circle-question-mark"
+  "figma-question": "circle-question-mark",
+  "locate": "locate"
 } as const;
 /** Stroke, colour and sizes (px) for every icon. */
 export const ICON_STYLE = {

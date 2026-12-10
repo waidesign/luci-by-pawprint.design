@@ -55,6 +55,8 @@ Use these exact terms across the toolbar, CLI, MCP output, desktop app and docs.
 | `No visible change on this page.` | Shown when no visible page changes occurred. |
 | `Can't find <Name> on this page.` | Shown when the annotated element is missing from the page. |
 | `Show on page` | Row action to highlight and scroll to the changed element (accessible label: `Show <Name> on page`). |
+| `See more (N)` / `See less` | Expand or collapse extra elements inside a grouped component row in the `Changes` panel (`N` = hidden rows). |
+| `Changed differently from the other N <Component>s.` | Note under a grouped component's header when another group of the same component has a different change. |
 | `Blink before/after` / `Showing before · After` | Row peek action and active peek label (accessible label: `Peek before and after for <Name>`). |
 | `Keep changes` | Header action in the `Changes` tab to clear the current change summary. |
 | `Push back` | One-click revert action on `Side effect` rows only, with no tooltip (accessible label: `Push back side effect on <Name>`). States: `Sending…`, `Sent to your agent`, `Copied. Paste it to your agent.`, `Couldn't send or copy. Select the text below and copy it.`. |

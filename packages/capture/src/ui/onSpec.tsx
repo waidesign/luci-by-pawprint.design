@@ -16,6 +16,7 @@ import {
   SPEC_MATCHES_PHRASE,
   SPEC_REASON_MESSAGES,
   SPEC_STATE_LABELS,
+  formatBlinkStyleChanges,
   formatDriftDetail,
   formatRuleOrigin,
   formatSpecReport,
@@ -43,6 +44,7 @@ import {
   IconImport,
   IconInfo,
   IconLocalOverride,
+  IconLocate,
   IconOnSpec,
   IconReset,
   IconSelect,
@@ -205,6 +207,126 @@ interface OnSpecViewProps {
   callbacks: OnSpecCallbacks;
 }
 
+const CHANGES_LANDMARK_NAMES: Readonly<Record<string, string>> = {
+  header: 'Header',
+  nav: 'Navigation',
+  main: 'Main',
+  aside: 'Sidebar',
+  footer: 'Footer'
+};
+
+const CHANGES_ROLE_NAMES: Readonly<Record<string, string>> = {
+  banner: 'Header',
+  navigation: 'Navigation',
+  main: 'Main',
+  complementary: 'Sidebar',
+  contentinfo: 'Footer'
+};
+
+function truncateChangesText(text: string, max = 48): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+}
+
+function readChangesElementText(el: Element | null, fallbackName: string): string {
+  if (el) {
+    const tag = el.tagName.toLowerCase();
+    if (tag !== 'button' && tag !== 'a' && !/^h[1-6]$/.test(tag)) {
+      const heading = el.querySelector('h1, h2, h3, h4, h5, h6');
+      const hText = heading?.textContent?.replace(/\s+/g, ' ').trim();
+      if (hText) return truncateChangesText(hText);
+    }
+    const text = el.textContent?.replace(/\s+/g, ' ').trim();
+    if (text) return truncateChangesText(text);
+    const aria = el.getAttribute('aria-label')?.trim();
+    if (aria) return truncateChangesText(aria);
+  }
+  return truncateChangesText(fallbackName);
+}
+
+function readChangesSectionName(doc: Document, el: Element | null): string {
+  if (!el) return '';
+  let fallbackMain = '';
+  let cur: Element | null = el.parentElement;
+  if (!cur) {
+    const root = el.getRootNode?.();
+    if (root && 'host' in root && root.host instanceof Element) cur = root.host;
+  }
+  let steps = 0;
+  while (cur && steps++ < 40) {
+    const dataSection = cur.getAttribute('data-section')?.trim();
+    if (dataSection) return truncateChangesText(dataSection, 40);
+    const tag = cur.tagName.toLowerCase();
+    const role = (cur.getAttribute('role') ?? '').trim().toLowerCase();
+    const isLandmarkOrSection = tag === 'section' || tag in CHANGES_LANDMARK_NAMES || role === 'region' || role in CHANGES_ROLE_NAMES;
+    if (isLandmarkOrSection) {
+      const aria = cur.getAttribute('aria-label')?.trim();
+      if (aria) return truncateChangesText(aria, 40);
+      const labelledBy = cur.getAttribute('aria-labelledby')?.trim();
+      if (labelledBy) {
+        const labelText = labelledBy
+          .split(/\s+/)
+          .map(id => doc.getElementById(id)?.textContent?.trim() ?? '')
+          .filter(Boolean)
+          .join(' ');
+        if (labelText) return truncateChangesText(labelText, 40);
+      }
+      if (tag === 'section' || role === 'region') {
+        const headings = Array.from(cur.querySelectorAll('h1, h2, h3, h4, h5, h6'));
+        const sectionHeading = headings.find(h => !el.contains(h));
+        const hText = sectionHeading?.textContent?.replace(/\s+/g, ' ').trim();
+        if (hText) return truncateChangesText(hText, 40);
+      }
+      if (tag === 'main' || role === 'main') {
+        if (!fallbackMain) fallbackMain = 'Main';
+      } else if (tag in CHANGES_LANDMARK_NAMES) {
+        return CHANGES_LANDMARK_NAMES[tag]!;
+      } else if (role in CHANGES_ROLE_NAMES) {
+        return CHANGES_ROLE_NAMES[role]!;
+      }
+    }
+    if (cur.parentElement) {
+      cur = cur.parentElement;
+    } else {
+      const root = cur.getRootNode?.();
+      cur = root && 'host' in root && root.host instanceof Element ? root.host : null;
+    }
+  }
+  return fallbackMain;
+}
+
+function formatFallbackPeekChangeLine(styles: Readonly<Record<string, StyleChange>> | undefined): string {
+  if (!styles) return '';
+  const entries = Object.entries(styles);
+  if (entries.length === 0) return '';
+  const nonAutoSize = entries.filter(([k]) => k !== 'width' && k !== 'height');
+  const chosen = nonAutoSize.length > 0 ? nonAutoSize : entries;
+  return formatBlinkStyleChanges(Object.fromEntries(chosen));
+}
+
+interface ChangesGroupEntry {
+  name: string;
+  selector: string;
+  structuralKey: string;
+  text: string;
+  section: string;
+  descendantCount: number;
+  descendantMessage?: string;
+}
+
+interface ChangesGroup {
+  id: string;
+  bucket: 'side-effect' | 'asked-for' | 'not-checked';
+  component: string;
+  variant: string;
+  changeLine: string;
+  reasonLine: string;
+  changeKey: string;
+  allowPeek: boolean;
+  items: ChangesGroupEntry[];
+  differentFromOtherCount: number;
+}
+
 function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
   const win = doc.defaultView ?? window;
   const [snap, setSnap] = useState<ExternalSnapshot>(() => store.get());
@@ -217,8 +339,9 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
   const [panelTab, setPanelTab] = useState<'on-spec' | 'changes' | 'figma'>('on-spec');
   const [keepBusy, setKeepBusy] = useState(false);
   const [activePeekRowId, setActivePeekRowId] = useState<string | null>(null);
-  const peekRestoreRef = useRef<PeekRestore | null>(null);
-  const [changesHighlightSelector, setChangesHighlightSelector] = useState<string | null>(null);
+  const peekRestoreRef = useRef<PeekRestore[]>([]);
+  const [changesHighlightSelectors, setChangesHighlightSelectors] = useState<string[]>([]);
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const [side, setSide] = useState<'left' | 'right'>(() => (readUiPrefs(doc).dock === 'left' ? 'right' : 'left'));
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -360,7 +483,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
 
   // Keep pin coordinates synced with page scroll & resize while pins or highlight are active
   useEffect(() => {
-    if (!pinsVisible && !hoveredId && !selectedPinId && !changesHighlightSelector) return;
+    if (!pinsVisible && !hoveredId && !selectedPinId && changesHighlightSelectors.length === 0) return;
     let raf = 0;
     const bump = () => {
       if (raf) return;
@@ -376,7 +499,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
       win.removeEventListener('scroll', bump, true);
       win.removeEventListener('resize', bump);
     };
-  }, [win, pinsVisible, hoveredId, selectedPinId, changesHighlightSelector]);
+  }, [win, pinsVisible, hoveredId, selectedPinId, changesHighlightSelectors]);
 
   // Escape closes an open pin popover or the overview panel
   useEffect(() => {
@@ -461,15 +584,20 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
     };
   }, [doc, win, pinsVisible, components.length, livePins.length]);
   const selectedPin = selectedPinId ? pinById.get(selectedPinId) ?? null : null;
-  const changesHighlightRect = useMemo(() => {
+  const changesHighlightRects = useMemo(() => {
     void layoutTick;
-    if (!changesHighlightSelector) return null;
-    const el = findLiveElement(doc, changesHighlightSelector);
-    if (!el) return null;
-    const rect = el.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0 ? { rect } : null;
-  }, [doc, changesHighlightSelector, layoutTick]);
-  const activeHighlight = (hoveredId ? pinById.get(hoveredId) : null) ?? selectedPin ?? changesHighlightRect ?? null;
+    if (changesHighlightSelectors.length === 0) return [];
+    const rects: DOMRect[] = [];
+    for (const sel of changesHighlightSelectors) {
+      const el = findLiveElement(doc, sel);
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) rects.push(rect);
+    }
+    return rects;
+  }, [doc, changesHighlightSelectors, layoutTick]);
+  const pinHighlight = (hoveredId ? pinById.get(hoveredId) : null) ?? selectedPin ?? null;
+  const activeHighlightRects = pinHighlight ? [pinHighlight.rect] : changesHighlightRects;
 
   const prefersReducedMotion = (): boolean => {
     try {
@@ -480,31 +608,36 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
   };
 
   const clearPeek = () => {
-    if (peekRestoreRef.current) {
-      restorePeek(peekRestoreRef.current);
-      peekRestoreRef.current = null;
+    for (const handle of peekRestoreRef.current) {
+      restorePeek(handle);
     }
+    peekRestoreRef.current = [];
     setActivePeekRowId(null);
   };
 
   useEffect(() => () => clearPeek(), []);
 
   useEffect(() => {
+    setExpandedGroups({});
+  }, [blink?.classification]);
+
+  useEffect(() => {
     if (!open) {
       clearPeek();
-      setChangesHighlightSelector(null);
+      setChangesHighlightSelectors([]);
     }
   }, [open]);
 
-  const showElementOnPage = (selector: string) => {
-    if (!selector) return;
+  const showElementsOnPage = (selectors: readonly string[]) => {
+    const valid = selectors.filter(Boolean);
+    if (valid.length === 0) return;
     setHoveredId(null);
     setSelectedPinId(null);
-    setChangesHighlightSelector(selector);
-    const el = findLiveElement(doc, selector);
-    if (el) {
+    setChangesHighlightSelectors(valid);
+    const firstEl = valid.map(sel => findLiveElement(doc, sel)).find((el): el is Element => el !== null);
+    if (firstEl) {
       try {
-        (el as HTMLElement).scrollIntoView?.({
+        (firstEl as HTMLElement).scrollIntoView?.({
           behavior: prefersReducedMotion() ? 'auto' : 'smooth',
           block: 'center'
         });
@@ -515,34 +648,58 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
     }
   };
 
-  const toggleRowPeek = (rowId: string, selector: string, structuralKey: string) => {
+  const showElementOnPage = (selector: string) => {
+    if (!selector) return;
+    showElementsOnPage([selector]);
+  };
+
+  const toggleGroupPeek = (
+    rowId: string,
+    targets: ReadonlyArray<{ selector: string; structuralKey: string }>
+  ) => {
     const wasSame = activePeekRowId === rowId;
     clearPeek();
     if (wasSame) return;
-    const el = findLiveElement(doc, selector);
-    if (el) {
-      try {
-        (el as HTMLElement).scrollIntoView?.({
-          behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-          block: 'nearest'
-        });
-      } catch {
-        // ignore
+    const handles: PeekRestore[] = [];
+    const highlighted: string[] = [];
+    let scrolled = false;
+    for (const target of targets) {
+      const el = findLiveElement(doc, target.selector);
+      if (!el) continue;
+      highlighted.push(target.selector);
+      if (!scrolled) {
+        scrolled = true;
+        try {
+          (el as HTMLElement).scrollIntoView?.({
+            behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+            block: 'nearest'
+          });
+        } catch {
+          // ignore
+        }
       }
-      const styles = blink?.peekStylesByKey?.[structuralKey];
+      const styles = blink?.peekStylesByKey?.[target.structuralKey];
       if (styles && Object.keys(styles).length > 0) {
-        peekRestoreRef.current = applyBeforePeek(el, styles);
+        const handle = applyBeforePeek(el, styles);
+        if (handle) handles.push(handle);
       }
-      setChangesHighlightSelector(selector);
+    }
+    peekRestoreRef.current = handles;
+    if (highlighted.length > 0) {
+      setChangesHighlightSelectors(highlighted);
       setLayoutTick(t => t + 1);
     }
     setActivePeekRowId(rowId);
   };
 
+  const toggleRowPeek = (rowId: string, selector: string, structuralKey: string) => {
+    toggleGroupPeek(rowId, [{ selector, structuralKey }]);
+  };
+
   const handleKeepChanges = async () => {
     if (!callbacks.onKeepChanges || keepBusy) return;
     clearPeek();
-    setChangesHighlightSelector(null);
+    setChangesHighlightSelectors([]);
     setKeepBusy(true);
     setErrorMsg(null);
     try {
@@ -1640,20 +1797,21 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
 
   return (
     <div class="luci-theme" data-theme={readUiPrefs(doc).theme}>
-      {/* Subtle element highlight ring whenever hovering a pin/row or viewing a pin popover */}
-      {activeHighlight && (
+      {/* Subtle element highlight ring whenever hovering a pin/row, viewing a pin popover, or locating Changes items */}
+      {activeHighlightRects.map((rect, idx) => (
         <div
+          key={`hl:${idx}`}
           class="highlight os-highlight"
           data-part="on-spec-highlight"
           aria-hidden="true"
           style={{
-            left: `${activeHighlight.rect.left - 3}px`,
-            top: `${activeHighlight.rect.top - 3}px`,
-            width: `${activeHighlight.rect.width + 6}px`,
-            height: `${activeHighlight.rect.height + 6}px`
+            left: `${rect.left - 3}px`,
+            top: `${rect.top - 3}px`,
+            width: `${rect.width + 6}px`,
+            height: `${rect.height + 6}px`
           }}
         />
-      )}
+      ))}
 
       {/* Annotate-style on-page component pins (only while their element is inside the viewport) */}
       {pinsVisible && livePins.map(({ comp, rect, snippet }) => {
@@ -1951,235 +2109,71 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                     <p class="os-sub" data-part="changes-coverage">{blinkResult.coverageLine}</p>
                   )}
 
-                  {blinkResult.sideEffects.length > 0 && (
-                    <section class="os-changes-section" data-part="changes-section-side-effects">
-                      <h3 class="os-changes-heading">{BLINK_TEXT.headingSideEffects(blinkResult.sideEffects.length)}</h3>
-                      <ul class="os-list" data-part="changes-side-effects-list">
-                        {blinkResult.sideEffects.map((item, idx) => {
-                          const rowId = `se:${item.structuralKey}:${idx}`;
-                          const isPeeking = activePeekRowId === rowId;
-                          return (
-                            <li key={rowId} class="os-row" data-part="changes-row" data-bucket="side-effect">
-                              <div class="os-row-top">
-                                <span class="os-changes-row-title">
-                                  <span class="os-changes-row-icon"><Icon icon={IconWarning} size="compact" /></span>
-                                  <span class="os-comp-name">{item.name}</span>
-                                </span>
-                                {item.sourceFile && <span class="os-comp-sel">{item.sourceFile}</span>}
-                              </div>
-                              <p class="os-sub">{item.reason}</p>
-                              {item.descendantCount > 0 && (
-                                <p class="os-sub" data-part="changes-descendants">{BLINK_TEXT.descendantsChanged(item.descendantCount)}</p>
-                              )}
-                              <div class="os-actions">
-                                <button
-                                  type="button"
-                                  class="btn-secondary btn-sm"
-                                  data-action="blink-show-on-page"
-                                  aria-label={`Show ${item.name} on page`}
-                                  onClick={() => showElementOnPage(item.selector)}
-                                >
-                                  Show on page
-                                </button>
-                                <button
-                                  type="button"
-                                  class="btn-secondary btn-sm"
-                                  data-action="blink-peek"
-                                  aria-pressed={isPeeking}
-                                  aria-label={`Peek before and after for ${item.name}`}
-                                  onClick={() => toggleRowPeek(rowId, item.selector, item.structuralKey)}
-                                >
-                                  {isPeeking ? 'Showing before · After' : 'Blink before/after'}
-                                </button>
-                              </div>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </section>
-                  )}
+                  {(() => {
+                    const specBySelector = new Map<string, SpecComponent>();
+                    for (const c of components) {
+                      if (c.selector) specBySelector.set(c.selector, c);
+                    }
+                    const itemMetaMap = blinkResult.itemMetaByKey ?? {};
+                    const peekMap = blink?.peekStylesByKey ?? {};
 
-                  {blinkResult.askedFor.length > 0 && (
-                    <section class="os-changes-section" data-part="changes-section-asked-for">
-                      <h3 class="os-changes-heading">{BLINK_TEXT.headingAskedFor(blinkResult.askedFor.length)}</h3>
-                      <ul class="os-list" data-part="changes-asked-for-list">
-                        {blinkResult.askedFor.map((item, idx) => {
-                          const rowId = `af:${item.structuralKey}:${idx}`;
-                          const isPeeking = activePeekRowId === rowId;
-                          return (
-                            <li key={rowId} class="os-row" data-part="changes-row" data-bucket="asked-for">
-                              <div class="os-row-top">
-                                <span class="os-changes-row-title">
-                                  <span class="os-changes-row-icon"><Icon icon={IconSuccess} size="compact" /></span>
-                                  <span class="os-comp-name">{item.name}</span>
-                                </span>
-                                {item.sourceFile && <span class="os-comp-sel">{item.sourceFile}</span>}
-                              </div>
-                              {(item.descendantCount ?? 0) > 0 && (
-                                <p class="os-sub" data-part="changes-descendants">
-                                  {item.descendantMessage ?? BLINK_TEXT.descendantsChanged(item.descendantCount!)}
-                                </p>
-                              )}
-                              <div class="os-actions">
-                                <button
-                                  type="button"
-                                  class="btn-secondary btn-sm"
-                                  data-action="blink-show-on-page"
-                                  aria-label={`Show ${item.name} on page`}
-                                  onClick={() => showElementOnPage(item.selector)}
-                                >
-                                  Show on page
-                                </button>
-                                <button
-                                  type="button"
-                                  class="btn-secondary btn-sm"
-                                  data-action="blink-peek"
-                                  aria-pressed={isPeeking}
-                                  aria-label={`Peek before and after for ${item.name}`}
-                                  onClick={() => toggleRowPeek(rowId, item.selector, item.structuralKey)}
-                                >
-                                  {isPeeking ? 'Showing before · After' : 'Blink before/after'}
-                                </button>
-                              </div>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </section>
-                  )}
+                    const buildSectionGroups = (
+                      sectionId: string,
+                      bucket: 'side-effect' | 'asked-for' | 'not-checked',
+                      allowPeek: boolean,
+                      rawItems: ReadonlyArray<{
+                        name: string;
+                        component?: string;
+                        selector: string;
+                        structuralKey: string;
+                        reason?: string;
+                        descendantCount?: number;
+                        descendantMessage?: string;
+                      }>
+                    ): ChangesGroup[] => {
+                      const groups: ChangesGroup[] = [];
+                      const byKey = new Map<string, ChangesGroup>();
+                      for (const item of rawItems) {
+                        const meta = itemMetaMap[item.structuralKey];
+                        const componentName = meta?.component || item.component || item.name;
+                        const liveEl = findLiveElement(doc, item.selector);
+                        const variant = specBySelector.get(item.selector)?.variant?.trim()
+                          || liveEl?.getAttribute('data-variant')?.trim()
+                          || '';
+                        const changeLine = meta?.changeSummary || formatFallbackPeekChangeLine(peekMap[item.structuralKey]);
+                        const reasonLine = bucket === 'side-effect' && item.reason ? item.reason : '';
+                        const changeKey = `${changeLine}\0${reasonLine}`;
+                        const groupKey = `${componentName}\0${variant}\0${changeKey}`;
+                        let grp = byKey.get(groupKey);
+                        if (!grp) {
+                          grp = {
+                            id: `${sectionId}:${groups.length}:${componentName}`,
+                            bucket,
+                            component: componentName,
+                            variant,
+                            changeLine,
+                            reasonLine,
+                            changeKey,
+                            allowPeek,
+                            items: [],
+                            differentFromOtherCount: 0
+                          };
+                          byKey.set(groupKey, grp);
+                          groups.push(grp);
+                        }
+                        grp.items.push({
+                          name: item.name,
+                          selector: item.selector,
+                          structuralKey: item.structuralKey,
+                          text: readChangesElementText(liveEl, item.name),
+                          section: readChangesSectionName(doc, liveEl),
+                          descendantCount: item.descendantCount ?? 0,
+                          ...(item.descendantMessage ? { descendantMessage: item.descendantMessage } : {})
+                        });
+                      }
+                      return groups;
+                    };
 
-                  {blinkResult.movedAlong.length > 0 && (
-                    <section class="os-changes-section" data-part="changes-section-moved-along">
-                      <h3 class="os-changes-heading">{BLINK_TEXT.headingMovedAlong(blinkResult.movedAlong.length)}</h3>
-                      <ul class="os-list" data-part="changes-moved-along-list">
-                        {blinkResult.movedAlong.map((item, idx) => {
-                          const rowId = `ma:${item.structuralKey}:${idx}`;
-                          const isPeeking = activePeekRowId === rowId;
-                          return (
-                            <li key={rowId} class="os-row" data-part="changes-row" data-bucket="moved-along">
-                              <div class="os-row-top">
-                                <span class="os-changes-row-title">
-                                  <span class="os-changes-row-icon"><Icon icon={IconInfo} size="compact" /></span>
-                                  <span class="os-comp-name">{item.name}</span>
-                                </span>
-                              </div>
-                              <p class="os-sub">{item.reason}</p>
-                              <div class="os-actions">
-                                <button
-                                  type="button"
-                                  class="btn-secondary btn-sm"
-                                  data-action="blink-show-on-page"
-                                  aria-label={`Show ${item.name} on page`}
-                                  onClick={() => showElementOnPage(item.selector)}
-                                >
-                                  Show on page
-                                </button>
-                                <button
-                                  type="button"
-                                  class="btn-secondary btn-sm"
-                                  data-action="blink-peek"
-                                  aria-pressed={isPeeking}
-                                  aria-label={`Peek before and after for ${item.name}`}
-                                  onClick={() => toggleRowPeek(rowId, item.selector, item.structuralKey)}
-                                >
-                                  {isPeeking ? 'Showing before · After' : 'Blink before/after'}
-                                </button>
-                              </div>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </section>
-                  )}
-
-                  {blinkResult.externalNotChecked.map((grp, gIdx) => (
-                    <section key={`ext:${grp.file}:${gIdx}`} class="os-changes-section" data-part="changes-section-external-not-checked">
-                      <h3 class="os-changes-heading">{grp.message}</h3>
-                      <ul class="os-list" data-part="changes-not-checked-list">
-                        {grp.items.map((item, idx) => {
-                          const rowId = `ext:${gIdx}:${item.structuralKey}:${idx}`;
-                          const isPeeking = activePeekRowId === rowId;
-                          return (
-                            <li key={rowId} class="os-row" data-part="changes-row" data-bucket="not-checked">
-                              <div class="os-row-top">
-                                <span class="os-changes-row-title">
-                                  <span class="os-changes-row-icon"><Icon icon={IconInfo} size="compact" /></span>
-                                  <span class="os-comp-name">{item.name}</span>
-                                </span>
-                              </div>
-                              <div class="os-actions">
-                                <button
-                                  type="button"
-                                  class="btn-secondary btn-sm"
-                                  data-action="blink-show-on-page"
-                                  aria-label={`Show ${item.name} on page`}
-                                  onClick={() => showElementOnPage(item.selector)}
-                                >
-                                  Show on page
-                                </button>
-                                <button
-                                  type="button"
-                                  class="btn-secondary btn-sm"
-                                  data-action="blink-peek"
-                                  aria-pressed={isPeeking}
-                                  aria-label={`Peek before and after for ${item.name}`}
-                                  onClick={() => toggleRowPeek(rowId, item.selector, item.structuralKey)}
-                                >
-                                  {isPeeking ? 'Showing before · After' : 'Blink before/after'}
-                                </button>
-                              </div>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </section>
-                  ))}
-
-                  {(blinkResult.sharedPageChanges?.length ?? 0) > 0 && (
-                    <section class="os-changes-section" data-part="changes-section-shared-changes">
-                      <h3 class="os-changes-heading">{BLINK_TEXT.headingSharedChanges(blinkResult.sharedPageChanges!.length)}</h3>
-                      <ul class="os-list" data-part="changes-shared-changes-list">
-                        {blinkResult.sharedPageChanges!.map((item, idx) => {
-                          const rowId = `sh:${item.structuralKey}:${idx}`;
-                          const isPeeking = activePeekRowId === rowId;
-                          return (
-                            <li key={rowId} class="os-row" data-part="changes-row" data-bucket="not-checked">
-                              <div class="os-row-top">
-                                <span class="os-changes-row-title">
-                                  <span class="os-changes-row-icon"><Icon icon={IconInfo} size="compact" /></span>
-                                  <span class="os-comp-name">{item.name}</span>
-                                </span>
-                                {item.sourceFile && <span class="os-comp-sel">{item.sourceFile}</span>}
-                              </div>
-                              <div class="os-actions">
-                                <button
-                                  type="button"
-                                  class="btn-secondary btn-sm"
-                                  data-action="blink-show-on-page"
-                                  aria-label={`Show ${item.name} on page`}
-                                  onClick={() => showElementOnPage(item.selector)}
-                                >
-                                  Show on page
-                                </button>
-                                <button
-                                  type="button"
-                                  class="btn-secondary btn-sm"
-                                  data-action="blink-peek"
-                                  aria-pressed={isPeeking}
-                                  aria-label={`Peek before and after for ${item.name}`}
-                                  onClick={() => toggleRowPeek(rowId, item.selector, item.structuralKey)}
-                                >
-                                  {isPeeking ? 'Showing before · After' : 'Blink before/after'}
-                                </button>
-                              </div>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </section>
-                  )}
-
-                  {blinkResult.unattributedNotChecked.length > 0 && (() => {
                     const untracedByFile = new Map<string, typeof blinkResult.unattributedNotChecked>();
                     const plainUnattributed: typeof blinkResult.unattributedNotChecked = [];
                     for (const item of blinkResult.unattributedNotChecked) {
@@ -2191,44 +2185,311 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                         plainUnattributed.push(item);
                       }
                     }
-                    const renderNotCheckedRow = (item: typeof blinkResult.unattributedNotChecked[number], key: string) => (
-                      <li key={key} class="os-row" data-part="changes-row" data-bucket="not-checked">
-                        <div class="os-row-top">
-                          <span class="os-changes-row-title">
-                            <span class="os-changes-row-icon"><Icon icon={IconInfo} size="compact" /></span>
-                            <span class="os-comp-name">{item.name}</span>
-                          </span>
-                        </div>
-                        <div class="os-actions">
-                          <button
-                            type="button"
-                            class="btn-secondary btn-sm"
-                            data-action="blink-show-on-page"
-                            aria-label={`Show ${item.name} on page`}
-                            onClick={() => showElementOnPage(item.selector)}
-                          >
-                            Show on page
-                          </button>
-                        </div>
-                      </li>
-                    );
+
+                    const sideEffectGroups = buildSectionGroups('se', 'side-effect', true, blinkResult.sideEffects);
+                    const askedForGroups = buildSectionGroups('af', 'asked-for', true, blinkResult.askedFor);
+                    const externalSectionGroups = blinkResult.externalNotChecked.map((grp, gIdx) => ({
+                      grp,
+                      gIdx,
+                      groups: buildSectionGroups(`ext:${gIdx}`, 'not-checked', true, grp.items)
+                    }));
+                    const untracedSectionGroups = [...untracedByFile.entries()].map(([file, items], gIdx) => ({
+                      file,
+                      items,
+                      gIdx,
+                      groups: buildSectionGroups(`untr:${gIdx}`, 'not-checked', false, items)
+                    }));
+                    const plainUnattributedGroups = buildSectionGroups('un', 'not-checked', false, plainUnattributed);
+
+                    // Compute "Changed differently from the other N <Component>s." across groups of the same component
+                    const allGroups: ChangesGroup[] = [
+                      ...sideEffectGroups,
+                      ...askedForGroups,
+                      ...externalSectionGroups.flatMap(s => s.groups),
+                      ...untracedSectionGroups.flatMap(s => s.groups),
+                      ...plainUnattributedGroups
+                    ];
+                    const groupsByComponent = new Map<string, ChangesGroup[]>();
+                    for (const g of allGroups) {
+                      const list = groupsByComponent.get(g.component) ?? [];
+                      list.push(g);
+                      groupsByComponent.set(g.component, list);
+                    }
+                    for (const compGroups of groupsByComponent.values()) {
+                      const distinctChanges = new Set(compGroups.map(g => g.changeKey));
+                      if (distinctChanges.size <= 1) continue;
+                      let primary = compGroups[0]!;
+                      for (const g of compGroups) {
+                        if (g.items.length > primary.items.length) primary = g;
+                      }
+                      for (const g of compGroups) {
+                        if (g === primary || g.changeKey === primary.changeKey) continue;
+                        let otherCount = 0;
+                        for (const o of compGroups) {
+                          if (o.changeKey !== g.changeKey) otherCount += o.items.length;
+                        }
+                        g.differentFromOtherCount = otherCount;
+                      }
+                    }
+
+                    const renderChangesGroup = (group: ChangesGroup) => {
+                      const isPeeking = activePeekRowId === group.id;
+                      const isExpanded = Boolean(expandedGroups[group.id]);
+                      const hiddenCount = Math.max(0, group.items.length - 3);
+                      const visibleItems = isExpanded ? group.items : group.items.slice(0, 3);
+                      const bucketIcon = group.bucket === 'side-effect'
+                        ? IconWarning
+                        : group.bucket === 'asked-for'
+                          ? IconSuccess
+                          : IconInfo;
+                      const singleItem = group.items.length === 1 ? group.items[0]! : null;
+                      const showLabel = singleItem ? 'Show on page' : 'Show all on page';
+                      const showAriaLabel = singleItem
+                        ? `Show ${singleItem.name} on page`
+                        : `Show all ${group.component} on page`;
+                      const peekAriaLabel = singleItem
+                        ? `Peek before and after for ${singleItem.name}`
+                        : `Peek before and after for ${group.component}`;
+
+                      return (
+                        <li
+                          key={group.id}
+                          class="os-row os-changes-group"
+                          data-part="changes-row"
+                          data-bucket={group.bucket}
+                          data-group-component={group.component}
+                          data-group-count={group.items.length}
+                        >
+                          <div class="os-group-header" data-part="changes-group-header">
+                            <div class="os-row-top">
+                              <span class="os-changes-row-title">
+                                <span class="os-changes-row-icon"><Icon icon={bucketIcon} size="compact" /></span>
+                                <span class="os-comp-name" data-part="changes-group-name">{group.component}</span>
+                                {group.variant && (
+                                  <span class="os-group-variant" data-part="changes-group-variant">{group.variant}</span>
+                                )}
+                                <span class="os-group-count" data-part="changes-group-count">{group.items.length}</span>
+                              </span>
+                            </div>
+                            {group.changeLine && (
+                              <p class="os-sub os-group-change" data-part="changes-group-change">{group.changeLine}</p>
+                            )}
+                            {group.reasonLine && (
+                              <p class="os-sub">{group.reasonLine}</p>
+                            )}
+                            {group.differentFromOtherCount > 0 && (
+                              <p class="os-sub" data-part="changes-group-diff-note">
+                                {BLINK_TEXT.changedDifferentlyFromOthers(group.differentFromOtherCount, group.component)}
+                              </p>
+                            )}
+                          </div>
+
+                          <hr class="os-group-divider" />
+
+                          <ul class="os-group-items" data-part="changes-group-items">
+                            {visibleItems.map((entry, idx) => (
+                              <li key={`${group.id}:item:${entry.structuralKey}:${idx}`} class="os-group-item" data-part="changes-group-item">
+                                <div class="os-group-item-main">
+                                  <div class="os-group-item-label">
+                                    <span>"{entry.text}"</span>
+                                    {entry.section && (
+                                      <span class="os-group-item-section"> · {entry.section}</span>
+                                    )}
+                                  </div>
+                                  {entry.descendantCount > 0 && (
+                                    <p class="os-sub" data-part="changes-descendants">
+                                      {entry.descendantMessage ?? BLINK_TEXT.descendantsChanged(entry.descendantCount)}
+                                    </p>
+                                  )}
+                                </div>
+                                <button
+                                  type="button"
+                                  class="btn-ghost btn-sm btn-icon os-locate-btn"
+                                  data-part="blink-locate"
+                                  title="Show on page"
+                                  aria-label={`Show ${entry.text} on page`}
+                                  onClick={() => showElementOnPage(entry.selector)}
+                                >
+                                  <Icon icon={IconLocate} size="compact" />
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+
+                          {hiddenCount > 0 && (
+                            <button
+                              type="button"
+                              class="btn-link btn-sm os-group-toggle"
+                              data-action="blink-group-toggle"
+                              aria-expanded={isExpanded}
+                              onClick={() => setExpandedGroups(prev => ({ ...prev, [group.id]: !isExpanded }))}
+                            >
+                              {isExpanded ? BLINK_TEXT.seeLess : BLINK_TEXT.seeMore(hiddenCount)}
+                            </button>
+                          )}
+
+                          <hr class="os-group-divider" />
+
+                          <div class="os-group-actions">
+                            <button
+                              type="button"
+                              class="btn-secondary btn-sm"
+                              data-action="blink-show-on-page"
+                              aria-label={showAriaLabel}
+                              onClick={() => showElementsOnPage(group.items.map(i => i.selector))}
+                            >
+                              {showLabel}
+                            </button>
+                            {group.allowPeek && (
+                              <button
+                                type="button"
+                                class="btn-secondary btn-sm"
+                                data-action="blink-peek"
+                                aria-pressed={isPeeking}
+                                aria-label={peekAriaLabel}
+                                onClick={() => toggleGroupPeek(group.id, group.items)}
+                              >
+                                {isPeeking ? 'Showing before · After' : 'Blink before/after'}
+                              </button>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    };
+
                     return (
                       <>
-                        {[...untracedByFile.entries()].map(([file, items], gIdx) => (
-                          <section key={`untr:${file}:${gIdx}`} class="os-changes-section" data-part="changes-section-untraced-not-checked">
-                            <h3 class="os-changes-heading">{BLINK_TEXT.untracedStyleChangeGroup(items.length, file)}</h3>
-                            <ul class="os-list" data-part="changes-untraced-list">
-                              {items.map((item, idx) => renderNotCheckedRow(item, `untr:${gIdx}:${item.structuralKey}:${idx}`))}
+                        {sideEffectGroups.length > 0 && (
+                          <section class="os-changes-section" data-part="changes-section-side-effects">
+                            <h3 class="os-changes-heading">{BLINK_TEXT.headingSideEffects(blinkResult.sideEffects.length)}</h3>
+                            <ul class="os-list" data-part="changes-side-effects-list">
+                              {sideEffectGroups.map(renderChangesGroup)}
+                            </ul>
+                          </section>
+                        )}
+
+                        {askedForGroups.length > 0 && (
+                          <section class="os-changes-section" data-part="changes-section-asked-for">
+                            <h3 class="os-changes-heading">{BLINK_TEXT.headingAskedFor(blinkResult.askedFor.length)}</h3>
+                            <ul class="os-list" data-part="changes-asked-for-list">
+                              {askedForGroups.map(renderChangesGroup)}
+                            </ul>
+                          </section>
+                        )}
+
+                        {blinkResult.movedAlong.length > 0 && (
+                          <section class="os-changes-section" data-part="changes-section-moved-along">
+                            <h3 class="os-changes-heading">{BLINK_TEXT.headingMovedAlong(blinkResult.movedAlong.length)}</h3>
+                            <ul class="os-list" data-part="changes-moved-along-list">
+                              {blinkResult.movedAlong.map((item, idx) => {
+                                const rowId = `ma:${item.structuralKey}:${idx}`;
+                                const isPeeking = activePeekRowId === rowId;
+                                return (
+                                  <li key={rowId} class="os-row" data-part="changes-row" data-bucket="moved-along">
+                                    <div class="os-row-top">
+                                      <span class="os-changes-row-title">
+                                        <span class="os-changes-row-icon"><Icon icon={IconInfo} size="compact" /></span>
+                                        <span class="os-comp-name">{item.name}</span>
+                                      </span>
+                                    </div>
+                                    <p class="os-sub">{item.reason}</p>
+                                    <div class="os-actions">
+                                      <button
+                                        type="button"
+                                        class="btn-secondary btn-sm"
+                                        data-action="blink-show-on-page"
+                                        aria-label={`Show ${item.name} on page`}
+                                        onClick={() => showElementOnPage(item.selector)}
+                                      >
+                                        Show on page
+                                      </button>
+                                      <button
+                                        type="button"
+                                        class="btn-secondary btn-sm"
+                                        data-action="blink-peek"
+                                        aria-pressed={isPeeking}
+                                        aria-label={`Peek before and after for ${item.name}`}
+                                        onClick={() => toggleRowPeek(rowId, item.selector, item.structuralKey)}
+                                      >
+                                        {isPeeking ? 'Showing before · After' : 'Blink before/after'}
+                                      </button>
+                                    </div>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          </section>
+                        )}
+
+                        {externalSectionGroups.map(({ grp, gIdx, groups }) => (
+                          <section key={`ext:${grp.file}:${gIdx}`} class="os-changes-section" data-part="changes-section-external-not-checked">
+                            <h3 class="os-changes-heading">{grp.message}</h3>
+                            <ul class="os-list" data-part="changes-not-checked-list">
+                              {groups.map(renderChangesGroup)}
                             </ul>
                           </section>
                         ))}
-                        {plainUnattributed.length > 0 && (
+
+                        {(blinkResult.sharedPageChanges?.length ?? 0) > 0 && (
+                          <section class="os-changes-section" data-part="changes-section-shared-changes">
+                            <h3 class="os-changes-heading">{BLINK_TEXT.headingSharedChanges(blinkResult.sharedPageChanges!.length)}</h3>
+                            <ul class="os-list" data-part="changes-shared-changes-list">
+                              {blinkResult.sharedPageChanges!.map((item, idx) => {
+                                const rowId = `sh:${item.structuralKey}:${idx}`;
+                                const isPeeking = activePeekRowId === rowId;
+                                return (
+                                  <li key={rowId} class="os-row" data-part="changes-row" data-bucket="not-checked">
+                                    <div class="os-row-top">
+                                      <span class="os-changes-row-title">
+                                        <span class="os-changes-row-icon"><Icon icon={IconInfo} size="compact" /></span>
+                                        <span class="os-comp-name">{item.name}</span>
+                                      </span>
+                                      {item.sourceFile && <span class="os-comp-sel">{item.sourceFile}</span>}
+                                    </div>
+                                    <div class="os-actions">
+                                      <button
+                                        type="button"
+                                        class="btn-secondary btn-sm"
+                                        data-action="blink-show-on-page"
+                                        aria-label={`Show ${item.name} on page`}
+                                        onClick={() => showElementOnPage(item.selector)}
+                                      >
+                                        Show on page
+                                      </button>
+                                      <button
+                                        type="button"
+                                        class="btn-secondary btn-sm"
+                                        data-action="blink-peek"
+                                        aria-pressed={isPeeking}
+                                        aria-label={`Peek before and after for ${item.name}`}
+                                        onClick={() => toggleRowPeek(rowId, item.selector, item.structuralKey)}
+                                      >
+                                        {isPeeking ? 'Showing before · After' : 'Blink before/after'}
+                                      </button>
+                                    </div>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          </section>
+                        )}
+
+                        {untracedSectionGroups.map(({ file, items, gIdx, groups }) => (
+                          <section key={`untr:${file}:${gIdx}`} class="os-changes-section" data-part="changes-section-untraced-not-checked">
+                            <h3 class="os-changes-heading">{BLINK_TEXT.untracedStyleChangeGroup(items.length, file)}</h3>
+                            <ul class="os-list" data-part="changes-untraced-list">
+                              {groups.map(renderChangesGroup)}
+                            </ul>
+                          </section>
+                        ))}
+
+                        {plainUnattributedGroups.length > 0 && (
                           <section class="os-changes-section" data-part="changes-section-unattributed-not-checked">
                             <h3 class="os-changes-heading">
                               {blinkResult.unattributedMessage ?? BLINK_TEXT.unattributedNotChecked(plainUnattributed.length)}
                             </h3>
                             <ul class="os-list" data-part="changes-unattributed-list">
-                              {plainUnattributed.map((item, idx) => renderNotCheckedRow(item, `un:${item.structuralKey}:${idx}`))}
+                              {plainUnattributedGroups.map(renderChangesGroup)}
                             </ul>
                           </section>
                         )}

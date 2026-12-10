@@ -197,8 +197,69 @@ export const BLINK_TEXT = {
     n === 1 ? '1 element inside changed too.' : `${n} elements inside changed too.`,
   movedReason: (name: string, direction: string): string => `Moved because ${name} changed (${direction}).`,
   resizedReason: (name: string): string => `Resized because ${name} changed.`,
-  changedReason: (name: string): string => `Changed because ${name} changed.`
+  changedReason: (name: string): string => `Changed because ${name} changed.`,
+  seeMore: (count: number): string => `See more (${count})`,
+  seeLess: 'See less',
+  changedDifferentlyFromOthers: (count: number, component: string): string =>
+    `Changed differently from the other ${count} ${component}${count === 1 ? '' : 's'}.`
 } as const;
+
+const FOUR_SIDE_SHORTHANDS: ReadonlyArray<{ name: string; props: readonly [string, string, string, string] }> = [
+  { name: 'padding', props: ['padding-top', 'padding-right', 'padding-bottom', 'padding-left'] },
+  { name: 'margin', props: ['margin-top', 'margin-right', 'margin-bottom', 'margin-left'] },
+  { name: 'border-width', props: ['border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width'] },
+  { name: 'border-color', props: ['border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color'] },
+  { name: 'border-style', props: ['border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style'] },
+  { name: 'border-radius', props: ['border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius'] }
+];
+
+function compactFourSides(t: string, r: string, b: string, l: string): string {
+  if (t === r && r === b && b === l) return t;
+  if (t === b && r === l) return `${t} ${r}`;
+  if (r === l) return `${t} ${r} ${b}`;
+  return `${t} ${r} ${b} ${l}`;
+}
+
+/** Format a map of changed CSS properties into a concise change line (e.g. `padding 8px 14px → 10px 18px`). */
+export function formatBlinkStyleChanges(
+  changes: Readonly<Record<string, { before: string; after: string }>>,
+  beforeAll?: Readonly<Record<string, string>>,
+  afterAll?: Readonly<Record<string, string>>
+): string {
+  const keys = Object.keys(changes);
+  if (keys.length === 0) return '';
+  const consumed = new Set<string>();
+  const parts: string[] = [];
+
+  for (const grp of FOUR_SIDE_SHORTHANDS) {
+    const presentCount = grp.props.filter(p => p in changes).length;
+    if (presentCount === 0) continue;
+    const bSides = grp.props.map(p => changes[p]?.before ?? beforeAll?.[p] ?? '');
+    const aSides = grp.props.map(p => changes[p]?.after ?? afterAll?.[p] ?? '');
+    if (presentCount === 4 || (presentCount >= 2 && bSides.every(Boolean) && aSides.every(Boolean))) {
+      for (const p of grp.props) consumed.add(p);
+      const bVal = compactFourSides(bSides[0]!, bSides[1]!, bSides[2]!, bSides[3]!);
+      const aVal = compactFourSides(aSides[0]!, aSides[1]!, aSides[2]!, aSides[3]!);
+      if (bVal && aVal && bVal !== aVal) {
+        parts.push(`${grp.name} ${bVal} → ${aVal}`);
+      } else if (aVal) {
+        parts.push(`${grp.name} ${aVal}`);
+      }
+    }
+  }
+
+  for (const prop of keys.filter(k => !consumed.has(k)).sort()) {
+    const entry = changes[prop]!;
+    if (entry.before && entry.after) {
+      parts.push(`${prop} ${entry.before} → ${entry.after}`);
+    } else if (entry.after) {
+      parts.push(`${prop} ${entry.after}`);
+    } else if (entry.before) {
+      parts.push(`${prop} ${entry.before} → none`);
+    }
+  }
+  return parts.join(', ');
+}
 
 /** Normalize a project-relative path to use '/' separators without leading './' or '/'. */
 export function normalizeProjectPath(filePath: string): string {
@@ -684,6 +745,11 @@ export interface BlinkExternalNotCheckedGroup {
   items: BlinkNotCheckedItem[];
 }
 
+export interface BlinkItemMeta {
+  component?: string;
+  changeSummary?: string;
+}
+
 export interface BlinkClassificationResult {
   status: 'clean' | 'side-effects' | 'not-checked' | 'no-change' | 'missing-annotated';
   summaryLine: string | null;
@@ -700,6 +766,7 @@ export interface BlinkClassificationResult {
   unattributedMessage?: string;
   sharedPageChanges?: BlinkNotCheckedItem[];
   sharedFile?: string;
+  itemMetaByKey?: Readonly<Record<string, BlinkItemMeta>>;
 }
 
 interface MarkupSnapshotDiff {
@@ -1550,6 +1617,61 @@ function createClassifyRuntime(
   const askedForPairs: AnalyzedPair[] = [];
   const unattributedNotChecked: BlinkNotCheckedItem[] = [];
   const remaining: AnalyzedPair[] = [];
+  const itemMetaByKey: Record<string, BlinkItemMeta> = {};
+
+  const buildPairChangeSummary = (item: AnalyzedPair): string | undefined => {
+    const changes: Record<string, { before: string; after: string }> = {};
+    const beforeVals: Record<string, string> = {};
+    const afterVals: Record<string, string> = {};
+    const readVal = (prop: string): { before: string; after: string } => {
+      const bv = item.before.declared[prop]?.value ?? item.before.styles[prop] ?? '';
+      const av = item.after.declared[prop]?.value ?? item.after.styles[prop] ?? '';
+      if (bv) beforeVals[prop] = bv;
+      if (av) afterVals[prop] = av;
+      return { before: bv, after: av };
+    };
+    for (const prop of Object.keys(item.before.declared)) readVal(prop);
+    for (const prop of Object.keys(item.after.declared)) readVal(prop);
+    for (const prop of Object.keys(item.before.styles)) readVal(prop);
+    for (const prop of Object.keys(item.after.styles)) readVal(prop);
+
+    for (const prop of item.declaredChangedProps) {
+      const pair = readVal(prop);
+      if (pair.before !== pair.after) changes[prop] = pair;
+    }
+    for (const prop of item.visualDiffProps) {
+      if (changes[prop]) continue;
+      const pair = readVal(prop);
+      if (pair.before !== pair.after) changes[prop] = pair;
+    }
+    for (const u of item.untracedDiffs) {
+      const bv = item.before.untracedDeclared?.[u.prop]?.value ?? '';
+      const av = item.after.untracedDeclared?.[u.prop]?.value ?? '';
+      if (bv !== av) changes[u.prop] = { before: bv || 'none', after: av || 'none' };
+    }
+    const formatted = formatBlinkStyleChanges(changes, beforeVals, afterVals);
+    if (formatted) return formatted;
+    if (item.markup.ownTextChange) {
+      return `text "${item.markup.ownTextChange.from}" → "${item.markup.ownTextChange.to}"`;
+    }
+    if (item.markup.addedClasses.length > 0 || item.markup.removedClasses.length > 0) {
+      const parts: string[] = [];
+      if (item.markup.addedClasses.length > 0) parts.push(`+${item.markup.addedClasses.join(' ')}`);
+      if (item.markup.removedClasses.length > 0) parts.push(`-${item.markup.removedClasses.join(' ')}`);
+      return `class ${parts.join(' ')}`;
+    }
+    return undefined;
+  };
+
+  const recordItemMeta = (el: BlinkElementState, pair?: AnalyzedPair) => {
+    const changeSummary = pair ? buildPairChangeSummary(pair) : undefined;
+    if (el.component || changeSummary) {
+      itemMetaByKey[el.structuralKey] = {
+        ...(el.component ? { component: el.component } : {}),
+        ...(changeSummary ? { changeSummary } : {})
+      };
+    }
+  };
 
   const isDistinctEditedNestedComponent = (
     el: BlinkElementState,
@@ -1561,9 +1683,9 @@ function createClassifyRuntime(
     }
     const elPaths = getNormalizedPaths(el);
     const parentPaths = getNormalizedPaths(parentEl);
-    const isDifferentComponent = (elPaths.sourceFile !== null && parentPaths.sourceFile !== null)
-      ? elPaths.sourceFile !== parentPaths.sourceFile
-      : Boolean(el.component && parentEl.component && el.component !== parentEl.component);
+    const isDifferentComponent =
+      (Boolean(el.component) && Boolean(parentEl.component) && el.component !== parentEl.component)
+      || (elPaths.sourceFile !== null && parentPaths.sourceFile !== null && elPaths.sourceFile !== parentPaths.sourceFile);
     if (!isDifferentComponent) return false;
     return (elPaths.sourceFile !== null && editedSet.has(elPaths.sourceFile))
       || ownSheetsFor(elPaths).some(s => editedSet.has(s));
@@ -1704,6 +1826,7 @@ function createClassifyRuntime(
     if (item.askedFor) {
       const untracedEditedFile = findUntracedEditedFile(item);
       if (untracedEditedFile) {
+        recordItemMeta(item.after, item);
         unattributedNotChecked.push({
           name: item.after.name,
           selector: item.after.selector,
@@ -1714,7 +1837,10 @@ function createClassifyRuntime(
         return;
       }
       const addedTopLevel = recordAskedForElement(item.after, false);
-      if (addedTopLevel) askedForPairs.push(item);
+      if (addedTopLevel) {
+        recordItemMeta(item.after, item);
+        askedForPairs.push(item);
+      }
       return;
     }
 
@@ -1741,6 +1867,7 @@ function createClassifyRuntime(
 
       if (!reason) {
         if (!item.animatedQuiet) {
+          recordItemMeta(item.after, item);
           unattributedNotChecked.push({
             name: item.after.name,
             selector: item.after.selector,
@@ -1750,6 +1877,7 @@ function createClassifyRuntime(
         return;
       }
 
+      recordItemMeta(item.after, item);
       const se: BlinkSideEffectItem = {
         kind: 'rule',
         name: item.after.name,
@@ -1784,6 +1912,7 @@ function createClassifyRuntime(
           ));
 
         if (matchesKindB) {
+          recordItemMeta(item.after, item);
           const compName = item.after.component || item.after.name;
           const se: BlinkSideEffectItem = {
             kind: 'markup',
@@ -1881,6 +2010,7 @@ function createClassifyRuntime(
   const classifyRemainingItem = (item: AnalyzedPair) => {
     const extFile = hasExternalTouch(item.after);
     if (extFile) {
+      recordItemMeta(item.after, item);
       const list = externalBuckets.get(extFile) ?? [];
       list.push({
         name: item.after.name,
@@ -1894,6 +2024,7 @@ function createClassifyRuntime(
 
     const untracedEditedFile = findUntracedEditedFile(item);
     if (untracedEditedFile) {
+      recordItemMeta(item.after, item);
       unattributedNotChecked.push({
         name: item.after.name,
         selector: item.after.selector,
@@ -1961,6 +2092,7 @@ function createClassifyRuntime(
       return;
     }
 
+    recordItemMeta(item.after, item);
     unattributedNotChecked.push({
       name: item.after.name,
       selector: item.after.selector,
@@ -1970,7 +2102,7 @@ function createClassifyRuntime(
 
   const classifyUnmatchedElement = (el: BlinkElementState, isRemoved: boolean) => {
     if (isAskedForElement(el, isRemoved)) {
-      recordAskedForElement(el, isRemoved);
+      if (recordAskedForElement(el, isRemoved)) recordItemMeta(el);
       return;
     }
     if (el.animatedQuiet) return;
@@ -1984,10 +2116,12 @@ function createClassifyRuntime(
     }
     const extFile = hasExternalTouch(el);
     if (extFile) {
+      recordItemMeta(el);
       const list = externalBuckets.get(extFile) ?? [];
       list.push({ name: el.name, selector: el.selector, structuralKey: el.structuralKey, externalFile: extFile });
       externalBuckets.set(extFile, list);
     } else {
+      recordItemMeta(el);
       unattributedNotChecked.push({ name: el.name, selector: el.selector, structuralKey: el.structuralKey });
     }
   };
@@ -2066,7 +2200,8 @@ function createClassifyRuntime(
       externalNotChecked,
       unattributedNotChecked,
       ...(unattributedMessage ? { unattributedMessage } : {}),
-      sharedPageChanges: []
+      sharedPageChanges: [],
+      ...(Object.keys(itemMetaByKey).length > 0 ? { itemMetaByKey } : {})
     };
   };
 

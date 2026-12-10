@@ -5029,5 +5029,165 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(summary.status).toBe('clean');
       expect(findingsText(summary)).not.toContain('Kiln Room A');
     });
+
+    it('re-test R-5: groups repeated Buttons and Cards by change with See more/See less, diff note, and per-row locate buttons', async () => {
+      const app = await openFixtureApp({
+        browser,
+        bundle,
+        cleanups,
+        files: {
+          'package.json': JSON.stringify({
+            name: 'retest-r5-app',
+            type: 'module',
+            dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+            devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+          }),
+          'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+          'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Re-test R-5</title></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>\n',
+          'src/main.tsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.tsx';\ncreateRoot(document.getElementById('root')!).render(<App />);\n",
+          'src/components/Button.css': '.accent-button { padding: 8px 14px; background-color: rgb(37, 99, 235); color: rgb(255, 255, 255); border: 0; margin: 4px; }\n',
+          'src/components/Button.tsx': [
+            "import './Button.css';",
+            'export function Button({ id, label }: { id: string; label: string }) {',
+            '  return <button id={id} type="button" className="accent-button">{label}</button>;',
+            '}',
+            ''
+          ].join('\n'),
+          'src/components/Card.css': '.studio-card { padding: 12px; border: 1px solid rgb(203, 213, 225); margin-bottom: 16px; }\n',
+          'src/components/Card.tsx': [
+            "import './Card.css';",
+            'export function Card({ id, title, desc }: { id: string; title: string; desc: string }) {',
+            '  return <article id={id} className="studio-card"><h3>{title}</h3><p>{desc}</p></article>;',
+            '}',
+            ''
+          ].join('\n'),
+          'src/App.tsx': [
+            "import { Button } from './components/Button.tsx';",
+            "import { Card } from './components/Card.tsx';",
+            'export default function App() {',
+            '  return (',
+            '    <div>',
+            '      <header>',
+            '        <Button id="btn-1" label="Book a bench" />',
+            '        <Button id="btn-2" label="Open hours" />',
+            '      </header>',
+            '      <main>',
+            '        <section aria-label="Actions">',
+            '          <Button id="btn-3" label="Save" />',
+            '          <Button id="btn-4" label="Reserve" />',
+            '          <Button id="btn-5" label="Schedule" />',
+            '          <Button id="btn-6" label="Invite" />',
+            '          <Button id="btn-7" label="Share" />',
+            '        </section>',
+            '        <section aria-label="Studio Plans" style={{ marginTop: "640px" }}>',
+            '          <Card id="card-1" title="Clay & Wheel Bench" desc="Wheel access" />',
+            '          <Card id="card-2" title="Screenprint Press" desc="Print studio" />',
+            '          <Card id="card-3" title="Kiln Room" desc="Firing slots" />',
+            '          <Card id="card-4" title="Bindery Table" desc="Bookbinding tools" />',
+            '        </section>',
+            '      </main>',
+            '    </div>',
+            '  );',
+            '}',
+            ''
+          ].join('\n')
+        }
+      });
+
+      await runAgentTurn(app, [
+        {
+          file: 'src/components/Button.css',
+          apply: async () => {
+            app.save('src/components/Button.css', 'padding: 8px 14px;', 'padding: 10px 18px;');
+            await expect.poll(() => styleOf(app.page, '#btn-1', 'padding-top')).toBe('10px');
+          }
+        },
+        {
+          file: 'src/components/Card.css',
+          apply: async () => {
+            app.save(
+              'src/components/Card.css',
+              '.studio-card { padding: 12px; border: 1px solid rgb(203, 213, 225); margin-bottom: 16px; }',
+              '.studio-card { padding: 12px; border: 2px solid rgb(203, 213, 225); margin-bottom: 16px; }\n#card-4 { padding: 24px; }'
+            );
+            await expect.poll(() => styleOf(app.page, '#card-1', 'border-top-width')).toBe('2px');
+            await expect.poll(() => styleOf(app.page, '#card-4', 'padding-top')).toBe('24px');
+          }
+        }
+      ]);
+
+      const panel = await app.openChangesTab();
+      const askedSection = panel.locator('[data-part="changes-section-asked-for"]');
+      await askedSection.waitFor();
+
+      // 1 Button group (count 7) + 2 Card groups (counts 3 and 1) = 3 group cards total
+      expect(await askedSection.locator('[data-part="changes-row"]').count()).toBe(3);
+
+      const btnGroup = askedSection.locator('[data-part="changes-row"][data-group-component="Button"]');
+      expect(await btnGroup.count()).toBe(1);
+      expect((await btnGroup.locator('[data-part="changes-group-count"]').textContent())?.trim()).toBe('7');
+      expect((await btnGroup.locator('[data-part="changes-group-change"]').textContent())?.trim()).toBe('padding 8px 14px → 10px 18px');
+      expect(await btnGroup.locator('[data-part="changes-group-item"]').count()).toBe(3);
+      expect((await btnGroup.locator('[data-part="changes-group-item"]').first().locator('.os-group-item-label').textContent())?.trim()).toBe('"Book a bench" · Header');
+      expect((await btnGroup.locator('[data-action="blink-show-on-page"]').textContent())?.trim()).toBe('Show all on page');
+      expect((await btnGroup.locator('[data-action="blink-peek"]').textContent())?.trim()).toBe('Blink before/after');
+
+      const toggleBtn = btnGroup.locator('[data-action="blink-group-toggle"]');
+      expect((await toggleBtn.textContent())?.trim()).toBe('See more (4)');
+      await toggleBtn.click();
+      expect(await btnGroup.locator('[data-part="changes-group-item"]').count()).toBe(7);
+      expect((await toggleBtn.textContent())?.trim()).toBe('See less');
+
+      // Two Card groups: 3 and 1, with the 1-Card group showing "Changed differently from the other 3 Cards."
+      const cardGroups = askedSection.locator('[data-part="changes-row"][data-group-component="Card"]');
+      expect(await cardGroups.count()).toBe(2);
+      const cardGroup3 = askedSection.locator('[data-part="changes-row"][data-group-component="Card"][data-group-count="3"]');
+      const cardGroup1 = askedSection.locator('[data-part="changes-row"][data-group-component="Card"][data-group-count="1"]');
+      expect(await cardGroup3.count()).toBe(1);
+      expect(await cardGroup1.count()).toBe(1);
+      expect((await cardGroup3.locator('[data-action="blink-show-on-page"]').textContent())?.trim()).toBe('Show all on page');
+      expect((await cardGroup1.locator('[data-action="blink-show-on-page"]').textContent())?.trim()).toBe('Show on page');
+      expect((await cardGroup1.locator('[data-part="changes-group-diff-note"]').textContent())?.trim()).toBe(
+        'Changed differently from the other 3 Cards.'
+      );
+      expect(await cardGroup3.locator('[data-part="changes-group-diff-note"]').count()).toBe(0);
+      // R-1 descendant folding still works inside the Card group
+      expect((await cardGroup1.locator('[data-part="changes-descendants"]').textContent())?.trim()).toBe(
+        '2 elements inside changed too.'
+      );
+
+      // Each locate button scrolls to and outlines its own element
+      const locateBtn1 = btnGroup.locator('[data-part="changes-group-item"]').nth(0).locator('[data-part="blink-locate"]');
+      expect(await locateBtn1.getAttribute('title')).toBe('Show on page');
+      await locateBtn1.click();
+      await expect.poll(async () => {
+        return await app.page.evaluate(() => {
+          const host = document.querySelector('luci-on-spec');
+          const hl = host?.shadowRoot?.querySelector('[data-part="on-spec-highlight"]') as HTMLElement | null;
+          const el = document.querySelector('#btn-1');
+          if (!hl || !el) return false;
+          const hr = hl.getBoundingClientRect();
+          const er = el.getBoundingClientRect();
+          return Math.abs((hr.left + 3) - er.left) < 2 && Math.abs((hr.top + 3) - er.top) < 2;
+        });
+      }).toBe(true);
+
+      const locateCard4 = cardGroup1.locator('[data-part="changes-group-item"]').first().locator('[data-part="blink-locate"]');
+      expect(await locateCard4.getAttribute('title')).toBe('Show on page');
+      await locateCard4.click();
+      await expect.poll(async () => {
+        return await app.page.evaluate(() => {
+          const host = document.querySelector('luci-on-spec');
+          const hl = host?.shadowRoot?.querySelector('[data-part="on-spec-highlight"]') as HTMLElement | null;
+          const el = document.querySelector('#card-4');
+          if (!hl || !el) return false;
+          const hr = hl.getBoundingClientRect();
+          const er = el.getBoundingClientRect();
+          return er.top >= 0 && er.bottom <= window.innerHeight
+            && Math.abs((hr.left + 3) - er.left) < 2
+            && Math.abs((hr.top + 3) - er.top) < 2;
+        });
+      }, { timeout: 5_000 }).toBe(true);
+    });
   });
 });
