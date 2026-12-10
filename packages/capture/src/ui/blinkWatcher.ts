@@ -48,6 +48,7 @@ import {
   type BlinkRecordsResponse,
   type BlinkRuleMatch,
   type BlinkSummary,
+  type BlinkSummaryFile,
   type BlinkSummaryFinding
 } from '@luci-dev/format/capture';
 import { routeOf } from '@luci-dev/format/feedback';
@@ -1211,39 +1212,38 @@ export function unpackRollingBaseline(
   }
 }
 
-/** Build the `POST /blink/summary` payload (capped at 20 findings, `summaryLine` string or null). */
+/** Build the `POST /blink/summary` payload (capped at 20 findings with at least one per edited file, plus a `files` summary). */
 export function buildBlinkSummaryPayload(
   result: BlinkClassificationResult,
   pageUrl: string,
   updatedAt: string = new Date().toISOString()
 ): BlinkSummary {
-  const findings: BlinkSummaryFinding[] = [];
-  const pushFinding = (f: BlinkSummaryFinding) => {
-    if (findings.length < 20) findings.push(f);
-  };
+  const allFindings: BlinkSummaryFinding[] = [];
 
   for (const se of result.sideEffects) {
-    pushFinding({
+    allFindings.push({
       bucket: 'side-effect',
       name: se.name,
       selector: se.selector,
       sourceFile: se.sourceFile ?? null,
+      ...(se.editedFile ? { editedFile: se.editedFile } : {}),
       reason: se.reason,
       insideCount: se.descendantCount
     });
   }
   for (const af of result.askedFor) {
-    pushFinding({
+    allFindings.push({
       bucket: 'asked-for',
       name: af.name,
       selector: af.selector,
       sourceFile: af.sourceFile ?? null,
+      ...(af.editedFile ? { editedFile: af.editedFile } : {}),
       reason: 'Asked for',
       insideCount: af.descendantCount ?? 0
     });
   }
   for (const ma of result.movedAlong) {
-    pushFinding({
+    allFindings.push({
       bucket: 'moved-along',
       name: ma.name,
       selector: ma.selector,
@@ -1254,35 +1254,76 @@ export function buildBlinkSummaryPayload(
   }
   for (const grp of result.externalNotChecked) {
     for (const item of grp.items) {
-      pushFinding({
+      const editedFile = item.externalFile ?? grp.file ?? null;
+      allFindings.push({
         bucket: 'not-checked',
         name: item.name,
         selector: item.selector,
         sourceFile: item.externalFile ?? null,
+        ...(editedFile ? { editedFile } : {}),
         reason: grp.message,
         insideCount: 0
       });
     }
   }
   for (const item of result.unattributedNotChecked) {
-    pushFinding({
+    const editedFile = item.untracedFile ?? item.externalFile ?? null;
+    allFindings.push({
       bucket: 'not-checked',
       name: item.name,
       selector: item.selector,
       sourceFile: null,
+      ...(editedFile ? { editedFile } : {}),
       reason: item.reason ?? result.unattributedMessage ?? BLINK_TEXT.unattributedNotChecked(1),
       insideCount: 0
     });
   }
   for (const item of result.sharedPageChanges ?? []) {
-    pushFinding({
+    const editedFile = result.sharedFile ?? null;
+    allFindings.push({
       bucket: 'not-checked',
       name: item.name,
       selector: item.selector,
       sourceFile: item.sourceFile ?? null,
+      ...(editedFile ? { editedFile } : {}),
       reason: result.summaryLine ?? BLINK_TEXT.unattributedNotChecked(1),
       insideCount: 0
     });
+  }
+
+  const fileMap = new Map<string, BlinkSummaryFile>();
+  for (const f of allFindings) {
+    if (!f.editedFile) continue;
+    let entry = fileMap.get(f.editedFile);
+    if (!entry) {
+      entry = { file: f.editedFile, askedFor: 0, movedAlong: 0, sideEffects: 0, notChecked: 0 };
+      fileMap.set(f.editedFile, entry);
+    }
+    if (f.bucket === 'asked-for') entry.askedFor += 1;
+    else if (f.bucket === 'moved-along') entry.movedAlong += 1;
+    else if (f.bucket === 'side-effect') entry.sideEffects += 1;
+    else entry.notChecked += 1;
+  }
+  const files = [...fileMap.values()];
+
+  const MAX_FINDINGS = 20;
+  let findings: BlinkSummaryFinding[];
+  if (allFindings.length <= MAX_FINDINGS) {
+    findings = allFindings;
+  } else {
+    const selected = new Set<number>();
+    const representedFiles = new Set<string>();
+    for (let i = 0; i < allFindings.length && selected.size < MAX_FINDINGS; i++) {
+      const ef = allFindings[i]!.editedFile;
+      if (ef && !representedFiles.has(ef)) {
+        representedFiles.add(ef);
+        selected.add(i);
+      }
+    }
+    for (let i = 0; i < allFindings.length && selected.size < MAX_FINDINGS; i++) {
+      selected.add(i);
+    }
+    findings = allFindings.filter((_, i) => selected.has(i));
   }
 
   const notChecked =
@@ -1302,7 +1343,8 @@ export function buildBlinkSummaryPayload(
       sideEffects: result.sideEffects.length,
       notChecked
     },
-    findings
+    findings,
+    files
   };
 }
 

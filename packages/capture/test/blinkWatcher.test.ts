@@ -615,6 +615,7 @@ describe('blinkWatcher pure helpers', () => {
           name: 'Card 2',
           selector: '#card-2',
           sourceFile: null,
+          editedFile: 'src/Card.css',
           reason: "Luci can't check this style change from src/Card.css yet.",
           insideCount: 0
         },
@@ -623,6 +624,7 @@ describe('blinkWatcher pure helpers', () => {
           name: 'Badge 1',
           selector: '#badge-1',
           sourceFile: null,
+          editedFile: 'src/Badge.css',
           reason: "Luci can't check this style change from src/Badge.css yet.",
           insideCount: 0
         },
@@ -3714,5 +3716,102 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     } finally {
       (globalThis as { PerformanceObserver?: unknown }).PerformanceObserver = prevPO;
     }
+  });
+
+  describe('Hand re-test fixes (9 Dec)', () => {
+    it('re-test R-2: buildBlinkSummaryPayload keeps all 25 edited files in summary.files while capping findings at 20', () => {
+      const result: BlinkClassificationResult = {
+        status: 'side-effects',
+        summaryLine: null,
+        changesNotChecked: false,
+        partlyChecked: false,
+        canShowCleanLine: false,
+        sideEffects: Array.from({ length: 5 }, (_, i) => ({
+          kind: 'rule' as const,
+          name: `SideComp${i}`,
+          selector: `#se-${i}`,
+          sourceFile: `src/SideComp${i}.tsx`,
+          editedFile: `src/styles/se-${i}.css`,
+          reason: `This is in src/SideComp${i}.tsx, which your agent didn't edit.`,
+          descendantCount: 0,
+          structuralKey: `k-se-${i}`
+        })),
+        askedFor: Array.from({ length: 18 }, (_, i) => [
+          {
+            name: `AskedComp${i} A`,
+            selector: `#af-${i}-a`,
+            sourceFile: `src/AskedComp${i}.tsx`,
+            editedFile: `src/styles/af-${i}.css`,
+            structuralKey: `k-af-${i}-a`
+          },
+          {
+            name: `AskedComp${i} B`,
+            selector: `#af-${i}-b`,
+            sourceFile: `src/AskedComp${i}.tsx`,
+            editedFile: `src/styles/af-${i}.css`,
+            structuralKey: `k-af-${i}-b`
+          }
+        ]).flat(),
+        movedAlong: [],
+        externalNotChecked: [
+          {
+            file: 'src/styles/ext-0.css',
+            count: 2,
+            message: '2 changes not checked. src/styles/ext-0.css was changed outside your agent.',
+            items: [
+              { name: 'Ext0 A', selector: '#ext-0-a', structuralKey: 'k-ext-0-a', externalFile: 'src/styles/ext-0.css' },
+              { name: 'Ext0 B', selector: '#ext-0-b', structuralKey: 'k-ext-0-b', externalFile: 'src/styles/ext-0.css' }
+            ]
+          }
+        ],
+        unattributedNotChecked: [
+          {
+            name: 'Untraced0',
+            selector: '#un-0',
+            structuralKey: 'k-un-0',
+            untracedFile: 'src/styles/untraced-0.css',
+            reason: "Luci can't check this style change from src/styles/untraced-0.css yet."
+          }
+        ]
+      };
+
+      const summary = buildBlinkSummaryPayload(result, 'http://localhost:5173/');
+
+      expect(summary.findings).toHaveLength(20);
+      // 20 distinct files represented in the 20 finding slots (instead of duplicates filling slots)
+      const findingFiles = new Set(summary.findings.map(f => f.editedFile).filter(Boolean));
+      expect(findingFiles.size).toBe(20);
+
+      // All 25 edited files (5 side-effect + 18 asked-for + 1 external + 1 untraced) stay in summary.files
+      expect(summary.files).toHaveLength(25);
+      expect(summary.files!.find(f => f.file === 'src/styles/se-0.css')).toEqual({
+        file: 'src/styles/se-0.css',
+        askedFor: 0,
+        movedAlong: 0,
+        sideEffects: 1,
+        notChecked: 0
+      });
+      expect(summary.files!.find(f => f.file === 'src/styles/af-17.css')).toEqual({
+        file: 'src/styles/af-17.css',
+        askedFor: 2,
+        movedAlong: 0,
+        sideEffects: 0,
+        notChecked: 0
+      });
+      expect(summary.files!.find(f => f.file === 'src/styles/ext-0.css')).toEqual({
+        file: 'src/styles/ext-0.css',
+        askedFor: 0,
+        movedAlong: 0,
+        sideEffects: 0,
+        notChecked: 2
+      });
+      expect(summary.files!.find(f => f.file === 'src/styles/untraced-0.css')).toEqual({
+        file: 'src/styles/untraced-0.css',
+        askedFor: 0,
+        movedAlong: 0,
+        sideEffects: 0,
+        notChecked: 1
+      });
+    });
   });
 });

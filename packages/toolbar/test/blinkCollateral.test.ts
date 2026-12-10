@@ -4860,5 +4860,90 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(descLines).toContain('3 elements inside changed too.');
       expect(descLines).toContain('1 element inside changed too.');
     });
+
+    it('re-test R-2: blink.json keeps every edited file when Card.css and Button.css are both edited', async () => {
+      const app = await openFixtureApp({
+        browser,
+        bundle,
+        cleanups,
+        files: {
+          'package.json': JSON.stringify({
+            name: 'retest-r2-app',
+            type: 'module',
+            dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+            devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+          }),
+          'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+          'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Re-test R-2</title></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>\n',
+          'src/main.tsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.tsx';\ncreateRoot(document.getElementById('root')!).render(<App />);\n",
+          'src/components/Card.css': '.studio-card { padding: 12px; border: 1px solid rgb(203, 213, 225); margin-bottom: 4px; }\n',
+          'src/components/Card.tsx': [
+            "import './Card.css';",
+            'export function Card({ id, title }: { id: string; title: string }) {',
+            '  return <article id={id} className="studio-card"><h3>{title}</h3></article>;',
+            '}',
+            ''
+          ].join('\n'),
+          'src/components/Button.css': '.accent-button { padding: 8px 14px; background-color: rgb(37, 99, 235); color: rgb(255, 255, 255); border: 0; }\n',
+          'src/components/Button.tsx': [
+            "import './Button.css';",
+            'export function Button({ id, label }: { id: string; label: string }) {',
+            '  return <button id={id} type="button" className="accent-button">{label}</button>;',
+            '}',
+            ''
+          ].join('\n'),
+          'src/App.tsx': [
+            "import { Card } from './components/Card.tsx';",
+            "import { Button } from './components/Button.tsx';",
+            'export default function App() {',
+            '  const cards = Array.from({ length: 22 }, (_, i) => i + 1);',
+            '  return (',
+            '    <main>',
+            '      <section className="cards">',
+            '        {cards.map(n => <Card key={n} id={`card-${n}`} title={`Bench ${n}`} />)}',
+            '      </section>',
+            '      <section className="actions">',
+            '        <Button id="btn-1" label="Book" />',
+            '        <Button id="btn-2" label="Reserve" />',
+            '        <Button id="btn-3" label="Schedule" />',
+            '      </section>',
+            '    </main>',
+            '  );',
+            '}',
+            ''
+          ].join('\n')
+        }
+      });
+
+      await runAgentTurn(app, [
+        {
+          file: 'src/components/Card.css',
+          apply: async () => {
+            app.save('src/components/Card.css', 'border: 1px solid rgb(203, 213, 225);', 'border: 2px solid rgb(203, 213, 225);');
+            await expect.poll(() => styleOf(app.page, '#card-1', 'border-top-width')).toBe('2px');
+          }
+        },
+        {
+          file: 'src/components/Button.css',
+          apply: async () => {
+            app.save('src/components/Button.css', 'padding: 8px 14px;', 'padding: 10px 18px;');
+            await expect.poll(() => styleOf(app.page, '#btn-1', 'padding-top')).toBe('10px');
+          }
+        }
+      ]);
+
+      const summary = app.summary()!;
+      expect(summary.status).toBe('clean');
+      expect(summary.counts.askedFor).toBe(25);
+      expect(summary.findings).toHaveLength(20);
+      expect(summary.findings.some(f => f.sourceFile === 'src/components/Card.tsx')).toBe(true);
+      expect(summary.findings.some(f => f.sourceFile === 'src/components/Button.tsx')).toBe(true);
+      expect(summary.findings.some(f => f.editedFile === 'src/components/Card.css')).toBe(true);
+      expect(summary.findings.some(f => f.editedFile === 'src/components/Button.css')).toBe(true);
+      expect(summary.files).toEqual([
+        { file: 'src/components/Card.css', askedFor: 22, movedAlong: 0, sideEffects: 0, notChecked: 0 },
+        { file: 'src/components/Button.css', askedFor: 3, movedAlong: 0, sideEffects: 0, notChecked: 0 }
+      ]);
+    });
   });
 });

@@ -642,6 +642,7 @@ export interface BlinkSideEffectItem {
   component?: string;
   selector: string;
   sourceFile?: string | null;
+  editedFile?: string | null;
   reason: string;
   descendantCount: number;
   descendantMessage?: string;
@@ -652,6 +653,7 @@ export interface BlinkAskedForItem {
   name: string;
   selector: string;
   sourceFile?: string | null;
+  editedFile?: string | null;
   descendantCount?: number;
   descendantMessage?: string;
   structuralKey: string;
@@ -697,6 +699,7 @@ export interface BlinkClassificationResult {
   unattributedNotChecked: BlinkNotCheckedItem[];
   unattributedMessage?: string;
   sharedPageChanges?: BlinkNotCheckedItem[];
+  sharedFile?: string;
 }
 
 interface MarkupSnapshotDiff {
@@ -1185,7 +1188,8 @@ function finalizeSharedFileClassification(
   collected.sort((a, b) => a.domOrder - b.domOrder);
   return {
     ...emptyNotCheckedResult(BLINK_TEXT.sharedFileEdited(sharedFileHit), coverageLine, partlyChecked),
-    sharedPageChanges: collected.map(c => c.item)
+    sharedPageChanges: collected.map(c => c.item),
+    sharedFile: sharedFileHit
   };
 }
 
@@ -1565,6 +1569,22 @@ function createClassifyRuntime(
       || ownSheetsFor(elPaths).some(s => editedSet.has(s));
   };
 
+  const findAskedForEditedFile = (el: BlinkElementState): string | null => {
+    const paths = getNormalizedPaths(el);
+    const ownSheetHit = ownSheetsFor(paths).find(s => editedSet.has(s));
+    if (ownSheetHit) return ownSheetHit;
+    if (paths.sourceFile && editedSet.has(paths.sourceFile)) return paths.sourceFile;
+    const chainSheetHit = ownerChainSheetsFor(paths).find(s => editedSet.has(s));
+    if (chainSheetHit) return chainSheetHit;
+    const ownerHit = paths.ownerFiles.find(f => editedSet.has(f));
+    if (ownerHit) return ownerHit;
+    for (const r of el.matchedRules ?? []) {
+      const sheet = normalizeProjectPath(r.sheetFile);
+      if (sheet && editedSet.has(sheet)) return sheet;
+    }
+    return null;
+  };
+
   const recordAskedForElement = (el: BlinkElementState, isBefore: boolean): boolean => {
     const ancestors = isBefore ? beforeAncestors(el) : afterAncestors(el);
     const afAnc = ancestors.find(a => askedForByKey.has(a.structuralKey));
@@ -1577,10 +1597,12 @@ function createClassifyRuntime(
         return false;
       }
     }
+    const editedFile = findAskedForEditedFile(el);
     const afItem: BlinkAskedForItem = {
       name: el.name,
       selector: el.selector,
       sourceFile: getNormalizedPaths(el).sourceFile,
+      ...(editedFile ? { editedFile } : {}),
       structuralKey: el.structuralKey
     };
     askedFor.push(afItem);
@@ -1734,6 +1756,7 @@ function createClassifyRuntime(
         ...(item.after.component ? { component: item.after.component } : {}),
         selector: item.after.selector,
         sourceFile: paths.sourceFile,
+        editedFile: kindARule.sheetFile,
         reason,
         descendantCount: 0,
         structuralKey: item.after.structuralKey
@@ -1768,6 +1791,7 @@ function createClassifyRuntime(
             ...(item.after.component ? { component: item.after.component } : {}),
             selector: item.after.selector,
             sourceFile: srcFile,
+            editedFile: srcFile,
             reason: sharedReasonFor(compName),
             descendantCount: 0,
             structuralKey: item.after.structuralKey
@@ -2255,10 +2279,20 @@ export const blinkSummaryFindingSchema = z.object({
   name: z.string().max(300),
   selector: z.string().max(10000),
   sourceFile: z.string().max(1000).nullable(),
+  editedFile: z.string().max(1000).nullable().optional(),
   reason: z.string().max(2000),
   insideCount: z.number().int().nonnegative()
 });
 export type BlinkSummaryFinding = z.infer<typeof blinkSummaryFindingSchema>;
+
+export const blinkSummaryFileSchema = z.object({
+  file: z.string().min(1).max(1000),
+  askedFor: z.number().int().nonnegative(),
+  movedAlong: z.number().int().nonnegative(),
+  sideEffects: z.number().int().nonnegative(),
+  notChecked: z.number().int().nonnegative()
+});
+export type BlinkSummaryFile = z.infer<typeof blinkSummaryFileSchema>;
 
 export const blinkSummarySchema = z.object({
   version: z.literal(1),
@@ -2272,7 +2306,8 @@ export const blinkSummarySchema = z.object({
     sideEffects: z.number().int().nonnegative(),
     notChecked: z.number().int().nonnegative()
   }),
-  findings: z.array(blinkSummaryFindingSchema).max(20)
+  findings: z.array(blinkSummaryFindingSchema).max(20),
+  files: z.array(blinkSummaryFileSchema).max(500).optional()
 });
 export type BlinkSummary = z.infer<typeof blinkSummarySchema>;
 
