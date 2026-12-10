@@ -2414,6 +2414,8 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
       annotatedName: 'Heading'
     });
     // D-5 (9 Dec): the noted Card's own box is Asked for (its rule is in Card.css); the other Cards are Side effects
+    // re-test B-8b: the total stays 9 (the Card, the noted heading and 7 Buttons)
+    expect(withNote.askedFor).toHaveLength(9);
     expect(withNote.askedFor.map(a => a.selector)).toContain('#card-0');
     expect(withNote.askedFor.filter(a => a.name === 'Button')).toHaveLength(7);
     expect(withNote.sideEffects.map(se => se.selector)).toEqual(['#card-1', '#card-2', '#card-3']);
