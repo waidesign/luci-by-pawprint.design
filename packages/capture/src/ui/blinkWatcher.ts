@@ -1319,22 +1319,43 @@ export function buildBlinkSummaryPayload(
 
   const MAX_FINDINGS = 20;
   let findings: BlinkSummaryFinding[];
+  let leftOut: BlinkSummary['leftOut'];
   if (allFindings.length <= MAX_FINDINGS) {
     findings = allFindings;
   } else {
+    // R-7: every edited file first, then not checked, Side effects, Asked for, and Moved along only in slots left over
+    const bucketRank: Record<BlinkSummaryFinding['bucket'], number> = {
+      'not-checked': 0,
+      'side-effect': 1,
+      'asked-for': 2,
+      'moved-along': 3
+    };
+    const byRank = allFindings
+      .map((f, i) => ({ f, i }))
+      .sort((a, b) => bucketRank[a.f.bucket] - bucketRank[b.f.bucket] || a.i - b.i);
     const selected = new Set<number>();
     const representedFiles = new Set<string>();
-    for (let i = 0; i < allFindings.length && selected.size < MAX_FINDINGS; i++) {
-      const ef = allFindings[i]!.editedFile;
-      if (ef && !representedFiles.has(ef)) {
-        representedFiles.add(ef);
+    for (const { f, i } of byRank) {
+      if (selected.size >= MAX_FINDINGS) break;
+      if (f.editedFile && !representedFiles.has(f.editedFile)) {
+        representedFiles.add(f.editedFile);
         selected.add(i);
       }
     }
-    for (let i = 0; i < allFindings.length && selected.size < MAX_FINDINGS; i++) {
+    for (const { i } of byRank) {
+      if (selected.size >= MAX_FINDINGS) break;
       selected.add(i);
     }
     findings = allFindings.filter((_, i) => selected.has(i));
+    const counted = { notChecked: 0, sideEffects: 0, askedFor: 0, movedAlong: 0 };
+    allFindings.forEach((f, i) => {
+      if (selected.has(i)) return;
+      if (f.bucket === 'not-checked') counted.notChecked += 1;
+      else if (f.bucket === 'side-effect') counted.sideEffects += 1;
+      else if (f.bucket === 'asked-for') counted.askedFor += 1;
+      else counted.movedAlong += 1;
+    });
+    leftOut = counted;
   }
 
   const notChecked =
@@ -1355,7 +1376,8 @@ export function buildBlinkSummaryPayload(
       notChecked
     },
     findings,
-    files
+    files,
+    ...(leftOut ? { leftOut } : {})
   };
 }
 

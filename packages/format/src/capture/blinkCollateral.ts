@@ -2535,8 +2535,19 @@ export const blinkSummarySchema = z.object({
     sideEffects: z.number().int().nonnegative(),
     notChecked: z.number().int().nonnegative()
   }),
+  /**
+   * At most 20 findings. Kept first: one per edited file, then not checked, Side effects, Asked for, and Moved along
+   * only in slots left over. `counts` stay the true totals.
+   */
   findings: z.array(blinkSummaryFindingSchema).max(20),
-  files: z.array(blinkSummaryFileSchema).max(500).optional()
+  files: z.array(blinkSummaryFileSchema).max(500).optional(),
+  /** Present only when findings were capped: how many findings of each kind are not listed in `findings`. */
+  leftOut: z.object({
+    notChecked: z.number().int().nonnegative(),
+    sideEffects: z.number().int().nonnegative(),
+    askedFor: z.number().int().nonnegative(),
+    movedAlong: z.number().int().nonnegative()
+  }).optional()
 });
 export type BlinkSummary = z.infer<typeof blinkSummarySchema>;
 

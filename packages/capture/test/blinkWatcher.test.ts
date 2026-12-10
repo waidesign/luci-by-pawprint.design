@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BLINK_GUARD_MARGIN_MS, BLINK_TEXT, type BlinkClassificationResult, type BlinkContextGetResponse, type BlinkContextPostRequest, type BlinkContextPostResponse, type BlinkEditRecord, type BlinkElementState, type BlinkSummary } from '@luci-dev/format/capture';
+import { BLINK_GUARD_MARGIN_MS, BLINK_TEXT, blinkSummarySchema, type BlinkClassificationResult, type BlinkContextGetResponse, type BlinkContextPostRequest, type BlinkContextPostResponse, type BlinkEditRecord, type BlinkElementState, type BlinkSummary } from '@luci-dev/format/capture';
 import {
   BLINK_ELEMENT_CAP,
   BLINK_LAST_RESULT_KEY_SUFFIX,
@@ -3814,6 +3814,50 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
         sideEffects: 0,
         notChecked: 1
       });
+    });
+
+    it('re-test R-7: buildBlinkSummaryPayload keeps every not-checked and Asked for finding before Moved along, and says how many it left out', () => {
+      const result: BlinkClassificationResult = {
+        status: 'not-checked',
+        summaryLine: null,
+        changesNotChecked: true,
+        partlyChecked: false,
+        canShowCleanLine: false,
+        sideEffects: [],
+        askedFor: Array.from({ length: 4 }, (_, i) => ({
+          name: `Title ${i}`,
+          selector: `#af-${i}`,
+          sourceFile: 'src/components/Card.tsx',
+          editedFile: 'src/components/Card.css',
+          structuralKey: `k-af-${i}`
+        })),
+        movedAlong: Array.from({ length: 26 }, (_, i) => ({
+          name: `Row ${i}`,
+          selector: `#ma-${i}`,
+          reason: 'Moved because Card changed (down).',
+          causeName: 'Card',
+          structuralKey: `k-ma-${i}`
+        })),
+        externalNotChecked: [],
+        unattributedNotChecked: Array.from({ length: 4 }, (_, i) => ({
+          name: 'Card',
+          selector: `#card-${i}`,
+          structuralKey: `k-card-${i}`,
+          untracedFile: 'src/components/Card.css',
+          reason: BLINK_TEXT.untracedStyleChangeReason('src/components/Card.css')
+        }))
+      };
+
+      const summary = buildBlinkSummaryPayload(result, 'http://localhost:5173/');
+
+      expect(summary.findings).toHaveLength(20);
+      expect(summary.findings.filter(f => f.bucket === 'not-checked').map(f => f.selector)).toEqual(['#card-0', '#card-1', '#card-2', '#card-3']);
+      expect(summary.findings.filter(f => f.bucket === 'asked-for').map(f => f.selector)).toEqual(['#af-0', '#af-1', '#af-2', '#af-3']);
+      expect(summary.findings.filter(f => f.bucket === 'moved-along')).toHaveLength(12);
+      // counts stay the true totals
+      expect(summary.counts).toEqual({ askedFor: 4, movedAlong: 26, sideEffects: 0, notChecked: 4 });
+      expect(summary.leftOut).toEqual({ notChecked: 0, sideEffects: 0, askedFor: 0, movedAlong: 14 });
+      expect(blinkSummarySchema.safeParse(summary).success).toBe(true);
     });
   });
 });
