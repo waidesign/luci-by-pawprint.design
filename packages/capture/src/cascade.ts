@@ -1182,10 +1182,42 @@ const NON_INHERITED_SHORTHAND_INITIAL_VALUES: Readonly<Record<string, string>> =
   'animation-range-end': 'normal',
   'animation-range-start': 'normal',
   'animation-timeline': 'auto',
-  'animation-timing-function': 'ease'
+  'animation-timing-function': 'ease',
+  'grid-auto-flow': 'row',
+  'grid-auto-columns': 'auto',
+  'grid-auto-rows': 'auto',
+  'mask-image': 'none',
+  '-webkit-mask-position-x': '0%',
+  '-webkit-mask-position-y': '0%',
+  'mask-size': 'auto',
+  'mask-repeat': 'repeat',
+  'mask-origin': 'border-box',
+  'mask-clip': 'border-box',
+  'mask-composite': 'add',
+  'mask-mode': 'match-source',
+  'offset-position': 'normal',
+  'offset-path': 'none',
+  'offset-distance': '0px',
+  'offset-rotate': 'auto',
+  'offset-anchor': 'auto',
+  'column-width': 'auto',
+  'column-count': 'auto',
+  'column-height': 'auto',
+  'column-wrap': 'auto',
+  'scroll-timeline-name': 'none',
+  'scroll-timeline-axis': 'block',
+  'view-timeline-name': 'none',
+  'view-timeline-axis': 'block',
+  'view-timeline-inset': 'auto',
+  'position-try-order': 'normal',
+  'position-try-fallbacks': 'none',
+  'text-box-trim': 'none'
 };
 
-const INHERITED_FONT_INITIAL_VALUES: Readonly<Record<string, string>> = {
+// Inherited, so a default only changes nothing when the parent shows it too. white-space-collapse and
+// text-wrap-mode are left out: the browser's own styles set them on pre, textarea and others.
+const INHERITED_SHORTHAND_INITIAL_VALUES: Readonly<Record<string, string>> = {
+  'text-box-edge': 'auto',
   'font-feature-settings': 'normal',
   'font-kerning': 'auto',
   'font-language-override': 'normal',
@@ -1206,7 +1238,7 @@ function isImplicitResetValue(prop: string, value: string): boolean {
   const lower = value.trim().toLowerCase();
   return lower === 'initial'
     || NON_INHERITED_SHORTHAND_INITIAL_VALUES[prop] === lower
-    || INHERITED_FONT_INITIAL_VALUES[prop] === lower;
+    || INHERITED_SHORTHAND_INITIAL_VALUES[prop] === lower;
 }
 
 function shouldSkipImplicitReset(
@@ -1216,9 +1248,9 @@ function shouldSkipImplicitReset(
   getParentCS: () => CSSStyleDeclaration | null
 ): boolean {
   const lower = value.trim().toLowerCase();
-  const inheritedFontDefault = INHERITED_FONT_INITIAL_VALUES[prop];
-  if (inheritedFontDefault !== undefined) {
-    if (lower !== inheritedFontDefault && lower !== 'initial') return false;
+  const inheritedDefault = INHERITED_SHORTHAND_INITIAL_VALUES[prop];
+  if (inheritedDefault !== undefined) {
+    if (lower !== inheritedDefault && lower !== 'initial') return false;
     if (!el) return false;
     const parentCS = getParentCS();
     if (!parentCS) {
@@ -1229,7 +1261,7 @@ function shouldSkipImplicitReset(
     if (prop === 'font-stretch') {
       return inherited === 'normal' || inherited === '100%';
     }
-    return inherited === inheritedFontDefault;
+    return inherited === inheritedDefault;
   }
   return lower === 'initial' || NON_INHERITED_SHORTHAND_INITIAL_VALUES[prop] === lower;
 }
@@ -1286,8 +1318,8 @@ function resolveAuthoredValueDetailed(
 
   candidates.sort((a, b) => compareCascadeCandidates(b, a));
   const winner = candidates[0]!;
-  // A winning `initial` (or a shorthand's reset-only `border-image-*`, `animation-*`, or `font-*`
-  // default) is kept when it overrides a non-default declaration from another rule or inline style.
+  // A winning `initial` (or a shorthand's reset-only default from the tables above) is kept when it
+  // overrides a non-default declaration from another rule or inline style.
   const overridesAnother = candidates.some(
     c =>
       c !== winner

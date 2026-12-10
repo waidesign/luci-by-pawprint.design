@@ -864,4 +864,122 @@ describe('cascade reader (dom.ts / cascade.ts)', () => {
     expect(Object.keys(res.plain)).toEqual([]);
     await page.close();
   });
+
+  it('skips reset-only defaults expanded from grid, mask, offset, columns, timeline, position-try and text-box shorthands unless they change the element', async () => {
+    const page = await openPage(`
+      <style data-vite-dev-id="/src/Card.css">
+        .g { grid: 1fr / 1fr 1fr; }
+        .g-dense { grid: auto-flow dense / 1fr; }
+        .g-flow { grid-auto-flow: column; }
+        .g-flow.g-reset { grid: 1fr / 1fr; }
+        .m { mask: none; }
+        .m-real { mask: linear-gradient(red, blue); }
+        .o { offset: none; }
+        .o-real { offset: ray(45deg) 10px; }
+        .c { columns: 2; }
+        .st { scroll-timeline: none; }
+        .st-real { scroll-timeline: --strip inline; }
+        .vt { view-timeline: none; }
+        .pt { position-try: none; }
+        .pt-real { position-try: most-height flip-block; }
+        .tb { text-box: normal; }
+        .tb-edge { text-box-edge: cap alphabetic; }
+        .tb-real { text-box: trim-both cap alphabetic; }
+        .ws { white-space: nowrap; }
+        .ws-normal { white-space: normal; }
+      </style>
+      <div id="g" class="g">Grid</div>
+      <div id="g-dense" class="g-dense">Dense</div>
+      <div id="g-reset" class="g-flow g-reset">Reset</div>
+      <div id="m" class="m">Mask</div>
+      <div id="m-real" class="m-real">Mask image</div>
+      <div id="o" class="o">Offset</div>
+      <div id="o-real" class="o-real">Offset path</div>
+      <div id="c" class="c">Columns</div>
+      <div id="st" class="st">Scroll timeline</div>
+      <div id="st-real" class="st-real">Scroll timeline named</div>
+      <div id="vt" class="vt">View timeline</div>
+      <div id="pt" class="pt">Position try</div>
+      <div id="pt-real" class="pt-real">Position try fallbacks</div>
+      <div id="tb" class="tb">Text box</div>
+      <div class="tb-edge"><span id="tb-child" class="tb">Text box child</span></div>
+      <div id="tb-real" class="tb-real">Text box trim</div>
+      <div id="ws" class="ws">No wrap</div>
+      <pre id="ws-pre" class="ws-normal">Pre   text</pre>
+      <div id="fresh">Fresh</div>
+    `);
+
+    const res = await page.evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const L = (window as any).LuciCapture;
+      const state = { allReadable: true, order: 0 };
+      const matches = L.matchRules(document, state);
+      const skipTraced = new Set([
+        'grid-template-rows', 'grid-template-columns', 'grid-template-areas', 'grid'
+      ]);
+      const read = (id: string) => {
+        const el = document.getElementById(id)!;
+        return L.collectUntracedProperties(el, matches.get(el) ?? [], { skipProps: skipTraced, allReadable: state.allReadable });
+      };
+      // Every longhand a reset-only shorthand wrote must compute to the value an unstyled element has.
+      const fresh = getComputedStyle(document.getElementById('fresh')!);
+      const notInitial: string[] = [];
+      for (const id of ['m', 'o', 'st', 'vt', 'pt', 'tb']) {
+        const el = document.getElementById(id)!;
+        const cs = getComputedStyle(el);
+        const style = (matches.get(el) ?? [])[0]?.style as CSSStyleDeclaration | undefined;
+        if (!style) { notInitial.push(`${id}: no rule`); continue; }
+        for (let i = 0; i < style.length; i++) {
+          const prop = style[i]!;
+          if (cs.getPropertyValue(prop) !== fresh.getPropertyValue(prop)) notInitial.push(`${id}: ${prop}`);
+        }
+      }
+      return {
+        notInitial,
+        grid: read('g'),
+        gridDense: read('g-dense'),
+        gridReset: read('g-reset'),
+        mask: read('m'),
+        maskReal: read('m-real'),
+        offset: read('o'),
+        offsetReal: read('o-real'),
+        columns: read('c'),
+        scrollTimeline: read('st'),
+        scrollTimelineReal: read('st-real'),
+        viewTimeline: read('vt'),
+        positionTry: read('pt'),
+        positionTryReal: read('pt-real'),
+        textBox: read('tb'),
+        textBoxChild: read('tb-child'),
+        textBoxReal: read('tb-real'),
+        whiteSpace: read('ws'),
+        whiteSpacePre: read('ws-pre')
+      };
+    });
+
+    expect(res.notInitial).toEqual([]);
+    expect(Object.keys(res.grid)).toEqual([]);
+    expect(Object.keys(res.mask)).toEqual([]);
+    expect(Object.keys(res.offset)).toEqual([]);
+    expect(Object.keys(res.columns)).toEqual(['column-count']);
+    expect(Object.keys(res.scrollTimeline)).toEqual([]);
+    expect(Object.keys(res.viewTimeline)).toEqual([]);
+    expect(Object.keys(res.positionTry)).toEqual([]);
+    expect(Object.keys(res.textBox)).toEqual([]);
+
+    // Real changes through the same properties are still listed.
+    expect(res.gridDense['grid-auto-flow']).toMatchObject({ status: 'declared', value: 'dense' });
+    expect(Object.keys(res.gridReset)).toContain('grid-auto-flow');
+    expect(Object.keys(res.maskReal)).toEqual(['mask-image']);
+    expect(Object.keys(res.offsetReal)).toEqual(expect.arrayContaining(['offset-path', 'offset-distance']));
+    expect(Object.keys(res.scrollTimelineReal)).toEqual(['scroll-timeline-axis', 'scroll-timeline-name']);
+    expect(Object.keys(res.positionTryReal)).toEqual(['position-try-fallbacks', 'position-try-order']);
+    expect(Object.keys(res.textBoxChild)).toEqual(['text-box-edge']);
+    expect(Object.keys(res.textBoxReal)).toEqual(['text-box-edge', 'text-box-trim']);
+    // white-space longhands inherit and the browser's own styles set them on pre, textarea and others,
+    // so their defaults are never skipped.
+    expect(res.whiteSpace['text-wrap-mode']).toMatchObject({ status: 'declared', value: 'nowrap' });
+    expect(Object.keys(res.whiteSpacePre)).toEqual(['text-wrap-mode', 'white-space-collapse']);
+    await page.close();
+  });
 });
