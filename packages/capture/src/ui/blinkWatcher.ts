@@ -1491,11 +1491,12 @@ function readElementDisplayName(el: Element, component: string | undefined, isCo
   if (LANDMARK_NAMES[tag]) return LANDMARK_NAMES[tag]!;
   const own = readOwnText(el);
   if (own) return own.slice(0, 40);
-  // A heading names the element only when it is written in the same component, never a nested one (R-6)
+  // A heading names the element only when it is written in the same component, never a nested one (R-6).
+  // An element outside every component is named only by a heading that is outside every component too.
   const elFiber = nearestComponentFiber(el)?.fiber ?? null;
   for (const heading of Array.from(el.querySelectorAll('h1, h2, h3, h4, h5, h6'))) {
     const hFiber = nearestComponentFiber(heading)?.fiber ?? null;
-    if (hFiber !== elFiber && (hFiber === null || hFiber['alternate'] !== elFiber)) continue;
+    if (hFiber !== elFiber && (hFiber === null || elFiber === null || hFiber['alternate'] !== elFiber)) continue;
     const hText = (heading.textContent ?? '').replace(/\s+/g, ' ').trim();
     if (hText) return hText.slice(0, 40);
   }

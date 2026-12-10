@@ -5822,5 +5822,32 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       // R-1 folding: the noted Card's inner elements fold into its row
       expect((await noted.locator('[data-part="changes-descendants"]').textContent())?.trim()).toMatch(/^\d+ elements? inside changed too\.$/);
     });
+
+    it('re-test R-6: a Moved along row outside every component is never named after a heading inside a component', async () => {
+      // #root is outside every component; the headings inside it belong to FeaturedPlansSection, PopularPlansSection and Card
+      const app = await openFixtureApp({ browser, bundle, cleanups, files: studioPlansFiles('retest-r6-root-name-app') });
+      await app.annotate('[data-card-id="featured-clay"] .studio-card-title', 'Give this card more room');
+      await runAgentTurn(app, [{
+        file: 'src/components/Card.css',
+        apply: async () => {
+          app.save(
+            'src/components/Card.css',
+            '  gap: 10px;\n}',
+            '  gap: 10px;\n  outline: 2px solid red;\n}\n\n.studio-card[data-card-id="featured-clay"] {\n  padding: 28px;\n}'
+          );
+          await expect.poll(() => styleOf(app.page, '[data-card-id="featured-clay"]', 'padding-top')).toBe('28px');
+          await expect.poll(() => styleOf(app.page, '[data-card-id="popular-bindery"]', 'outline-style')).toBe('solid');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      const headings = await app.page.evaluate(() =>
+        Array.from(document.querySelectorAll('#root h1, #root h2, #root h3')).map(h => (h.textContent ?? '').replace(/\s+/g, ' ').trim())
+      );
+      expect(headings).toContain('Featured Studio Memberships');
+      const rootRow = summary.findings.find(f => f.bucket === 'moved-along' && f.selector === '#root');
+      expect(rootRow).toBeDefined();
+      expect(summary.findings.filter(f => f.bucket === 'moved-along' && headings.includes(f.name)).map(f => `${f.selector}: ${f.name}`)).toEqual([]);
+    });
   });
 });
