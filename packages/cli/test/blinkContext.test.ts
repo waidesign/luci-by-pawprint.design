@@ -1102,6 +1102,50 @@ describe('Vite human-edit guard, path matching, and /blink/* bridge endpoints (v
     }
   });
 
+  it('re-test R-7b: POST /blink/summary keeps leftOut and the findings order in blink.json when findings are capped', async () => {
+    const dir = await makeViteProject();
+    const bridge = await startBridge({ projectDir: dir, port: 0 });
+    try {
+      const finding = (bucket: 'not-checked' | 'asked-for' | 'moved-along', i: number) => ({
+        bucket,
+        name: `Item ${i}`,
+        selector: `#${bucket}-${i}`,
+        sourceFile: bucket === 'asked-for' ? 'src/Card.tsx' : null,
+        ...(bucket === 'moved-along' ? {} : { editedFile: 'src/Card.css' }),
+        reason: bucket === 'asked-for' ? 'Asked for' : 'Moved because Card changed (down).',
+        insideCount: 0
+      });
+      const cappedPayload = {
+        version: 1 as const,
+        updatedAt: '2026-12-10T12:00:00.000Z',
+        pageUrl: 'http://localhost:5173/',
+        status: 'not-checked' as const,
+        summaryLine: null,
+        counts: { askedFor: 4, movedAlong: 26, sideEffects: 0, notChecked: 4 },
+        findings: [
+          ...[0, 1, 2, 3].map(i => finding('not-checked', i)),
+          ...[0, 1, 2, 3].map(i => finding('asked-for', i)),
+          ...Array.from({ length: 12 }, (_, i) => finding('moved-along', i))
+        ],
+        files: [{ file: 'src/Card.css', askedFor: 4, movedAlong: 0, sideEffects: 0, notChecked: 4 }],
+        leftOut: { notChecked: 0, sideEffects: 0, askedFor: 0, movedAlong: 14 }
+      };
+      const res = await fetch(`${bridge.url}/blink/summary`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', [BRIDGE_HEADER]: '1' },
+        body: JSON.stringify(cappedPayload)
+      });
+      expect(res.status).toBe(200);
+      const saved = JSON.parse(fs.readFileSync(path.join(dir, '.luci', 'local', BLINK_SUMMARY_FILE), 'utf8'));
+      expect(saved.leftOut).toEqual({ notChecked: 0, sideEffects: 0, askedFor: 0, movedAlong: 14 });
+      expect(saved.counts).toEqual({ askedFor: 4, movedAlong: 26, sideEffects: 0, notChecked: 4 });
+      expect(saved.findings.map((f: { selector: string }) => f.selector)).toEqual(cappedPayload.findings.map(f => f.selector));
+      expect(blinkSummarySchema.parse(saved)).toEqual(cappedPayload);
+    } finally {
+      await bridge.close();
+    }
+  });
+
   it('B7: attributes external edits to a command only when mtimeMs is after a shell PreToolUse with no same-session Stop in between, and keeps shell records from crowding the 100-record poll', async () => {
     const dir = await makeViteProject({
       'src/Sidebar.tsx': "import './Sidebar.css';\nexport function Sidebar() { return null; }\n",

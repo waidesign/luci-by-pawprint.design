@@ -1318,35 +1318,39 @@ export function buildBlinkSummaryPayload(
   const files = [...fileMap.values()];
 
   const MAX_FINDINGS = 20;
-  let findings: BlinkSummaryFinding[];
+  // R-7: every edited file first, then not checked, Side effects, Asked for, and Moved along only in slots left over.
+  // R-7b: findings are written in the order they are kept.
+  const bucketRank: Record<BlinkSummaryFinding['bucket'], number> = {
+    'not-checked': 0,
+    'side-effect': 1,
+    'asked-for': 2,
+    'moved-along': 3
+  };
+  const byRank = allFindings
+    .map((f, i) => ({ f, i }))
+    .sort((a, b) => bucketRank[a.f.bucket] - bucketRank[b.f.bucket] || a.i - b.i);
+  const selected = new Set<number>();
+  const keptOrder: number[] = [];
+  const keep = (i: number) => {
+    if (selected.has(i)) return;
+    selected.add(i);
+    keptOrder.push(i);
+  };
+  const representedFiles = new Set<string>();
+  for (const { f, i } of byRank) {
+    if (selected.size >= MAX_FINDINGS) break;
+    if (f.editedFile && !representedFiles.has(f.editedFile)) {
+      representedFiles.add(f.editedFile);
+      keep(i);
+    }
+  }
+  for (const { i } of byRank) {
+    if (selected.size >= MAX_FINDINGS) break;
+    keep(i);
+  }
+  const findings: BlinkSummaryFinding[] = keptOrder.map(i => allFindings[i]!);
   let leftOut: BlinkSummary['leftOut'];
-  if (allFindings.length <= MAX_FINDINGS) {
-    findings = allFindings;
-  } else {
-    // R-7: every edited file first, then not checked, Side effects, Asked for, and Moved along only in slots left over
-    const bucketRank: Record<BlinkSummaryFinding['bucket'], number> = {
-      'not-checked': 0,
-      'side-effect': 1,
-      'asked-for': 2,
-      'moved-along': 3
-    };
-    const byRank = allFindings
-      .map((f, i) => ({ f, i }))
-      .sort((a, b) => bucketRank[a.f.bucket] - bucketRank[b.f.bucket] || a.i - b.i);
-    const selected = new Set<number>();
-    const representedFiles = new Set<string>();
-    for (const { f, i } of byRank) {
-      if (selected.size >= MAX_FINDINGS) break;
-      if (f.editedFile && !representedFiles.has(f.editedFile)) {
-        representedFiles.add(f.editedFile);
-        selected.add(i);
-      }
-    }
-    for (const { i } of byRank) {
-      if (selected.size >= MAX_FINDINGS) break;
-      selected.add(i);
-    }
-    findings = allFindings.filter((_, i) => selected.has(i));
+  if (allFindings.length > MAX_FINDINGS) {
     const counted = { notChecked: 0, sideEffects: 0, askedFor: 0, movedAlong: 0 };
     allFindings.forEach((f, i) => {
       if (selected.has(i)) return;

@@ -2542,8 +2542,8 @@ export const blinkSummarySchema = z.object({
     notChecked: z.number().int().nonnegative()
   }),
   /**
-   * At most 20 findings. Kept first: one per edited file, then not checked, Side effects, Asked for, and Moved along
-   * only in slots left over. `counts` stay the true totals.
+   * At most 20 findings, written in the order they are kept: one per edited file, then not checked, Side effects,
+   * Asked for, and Moved along only in slots left over. `counts` stay the true totals.
    */
   findings: z.array(blinkSummaryFindingSchema).max(20),
   files: z.array(blinkSummaryFileSchema).max(500).optional(),

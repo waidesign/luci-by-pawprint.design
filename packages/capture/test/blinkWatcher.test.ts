@@ -3858,6 +3858,85 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
       expect(summary.counts).toEqual({ askedFor: 4, movedAlong: 26, sideEffects: 0, notChecked: 4 });
       expect(summary.leftOut).toEqual({ notChecked: 0, sideEffects: 0, askedFor: 0, movedAlong: 14 });
       expect(blinkSummarySchema.safeParse(summary).success).toBe(true);
+      // re-test R-7b: findings are written in the order they are kept (the edited file's finding, then not checked,
+      // Side effects, Asked for, Moved along), and leftOut survives the schema
+      expect(summary.findings.map(f => f.selector)).toEqual([
+        '#card-0', '#card-1', '#card-2', '#card-3',
+        '#af-0', '#af-1', '#af-2', '#af-3',
+        ...Array.from({ length: 12 }, (_, i) => `#ma-${i}`)
+      ]);
+      expect(blinkSummarySchema.parse(summary).leftOut).toEqual({ notChecked: 0, sideEffects: 0, askedFor: 0, movedAlong: 14 });
+    });
+
+    it('re-test R-7b: blink.json findings start with one finding per edited file, then not checked, Side effects, Asked for and Moved along', () => {
+      const result: BlinkClassificationResult = {
+        status: 'side-effects',
+        summaryLine: null,
+        changesNotChecked: true,
+        partlyChecked: false,
+        canShowCleanLine: false,
+        sideEffects: Array.from({ length: 3 }, (_, i) => ({
+          kind: 'rule' as const,
+          name: `Badge ${i}`,
+          selector: `#se-${i}`,
+          sourceFile: 'src/components/Badge.tsx',
+          editedFile: 'src/components/Card.css',
+          reason: 'This changed because Badge is used in other places too.',
+          descendantCount: 0,
+          structuralKey: `k-se-${i}`
+        })),
+        askedFor: [
+          ...Array.from({ length: 3 }, (_, i) => ({
+            name: `Title ${i}`,
+            selector: `#af-card-${i}`,
+            sourceFile: 'src/components/Card.tsx',
+            editedFile: 'src/components/Card.css',
+            structuralKey: `k-af-card-${i}`
+          })),
+          ...Array.from({ length: 2 }, (_, i) => ({
+            name: 'Button',
+            selector: `#af-btn-${i}`,
+            sourceFile: 'src/components/Button.tsx',
+            editedFile: 'src/components/Button.css',
+            structuralKey: `k-af-btn-${i}`
+          }))
+        ],
+        movedAlong: Array.from({ length: 20 }, (_, i) => ({
+          name: `Row ${i}`,
+          selector: `#ma-${i}`,
+          reason: 'Moved because Card changed (down).',
+          causeName: 'Card',
+          structuralKey: `k-ma-${i}`
+        })),
+        externalNotChecked: [],
+        unattributedNotChecked: Array.from({ length: 2 }, (_, i) => ({
+          name: 'Card',
+          selector: `#nc-${i}`,
+          structuralKey: `k-nc-${i}`,
+          untracedFile: 'src/components/Card.css',
+          reason: BLINK_TEXT.untracedStyleChangeReason('src/components/Card.css')
+        }))
+      };
+
+      const summary = buildBlinkSummaryPayload(result, 'http://localhost:5173/');
+
+      // Button.css is represented first (R-2) right after Card.css, then the rest by bucket, Moved along in the slots left over
+      expect(summary.findings.map(f => f.selector)).toEqual([
+        '#nc-0', '#af-btn-0',
+        '#nc-1',
+        '#se-0', '#se-1', '#se-2',
+        '#af-card-0', '#af-card-1', '#af-card-2', '#af-btn-1',
+        ...Array.from({ length: 10 }, (_, i) => `#ma-${i}`)
+      ]);
+      expect(summary.counts).toEqual({ askedFor: 5, movedAlong: 20, sideEffects: 3, notChecked: 2 });
+      expect(blinkSummarySchema.parse(summary).leftOut).toEqual({ notChecked: 0, sideEffects: 0, askedFor: 0, movedAlong: 10 });
+
+      // Not capped: the same order, and no leftOut
+      const small = buildBlinkSummaryPayload({ ...result, movedAlong: result.movedAlong.slice(0, 2) }, 'http://localhost:5173/');
+      expect(small.findings.map(f => f.selector)).toEqual([
+        '#nc-0', '#af-btn-0', '#nc-1', '#se-0', '#se-1', '#se-2', '#af-card-0', '#af-card-1', '#af-card-2', '#af-btn-1', '#ma-0', '#ma-1'
+      ]);
+      expect(small.leftOut).toBeUndefined();
     });
   });
 });
