@@ -1087,4 +1087,36 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 90_000 }, () => {
     expect(summary.counts.notChecked).toBe(0);
     expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
   });
+
+  it('re-test B-1: an update signal that leaves Card.css unchanged keeps the missed-update line', async () => {
+    const app = await openApp();
+    // Load the second stylesheet (Extra.css) and let the baseline take it in before the turn
+    await app.page.click('#more');
+    await app.page.locator('#extra').waitFor({ timeout: 10_000 });
+    await expect.poll(() => app.page.evaluate(() => (sessionStorage.getItem('luci.blink.rollingBaseline') ?? '').includes('#extra')), { timeout: 15_000 }).toBe(true);
+    await app.page.waitForTimeout(1_200);
+
+    app.before('src/Card.css');
+    app.before('src/Extra.css');
+    // Card.css: an update signal that carries no new CSS (same style text and a Card.css?t= request)
+    await app.page.evaluate(async () => {
+      const tag = Array.from(document.querySelectorAll('style[data-vite-dev-id]'))
+        .find(s => (s.getAttribute('data-vite-dev-id') ?? '').endsWith('/src/Card.css'))!;
+      tag.textContent = tag.textContent;
+      await fetch(`/src/Card.css?t=${Date.now()}`);
+    });
+    // Extra.css: a real update
+    app.save('src/Extra.css', 'margin-top: 8px;', 'margin-top: 20px;');
+    await expect.poll(() => style(app.page, '#extra', 'margin-top')).toBe('20px');
+    app.after('src/Card.css');
+    app.after('src/Extra.css');
+    app.stop();
+
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+    await expect.poll(() => app.summary()?.summaryLine ?? null, { timeout: 10_000 })
+      .toBe(BLINK_TEXT.editedPageDidNotUpdate('src/Card.css'));
+    expect(app.summary()!.status).toBe('not-checked');
+    await expect.poll(() => openChangesSummaryForRetest(app.page), { timeout: 10_000 })
+      .toBe(BLINK_TEXT.editedPageDidNotUpdate('src/Card.css'));
+  });
 });

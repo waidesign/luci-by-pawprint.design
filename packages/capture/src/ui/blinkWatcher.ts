@@ -2145,6 +2145,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   let changedSinceShadow = false;
   let baselinePerf = nowPerf();
   const updatedFilesSinceBaseline = new Map<string, number>();
+  /** The CSS text of each `style[data-vite-dev-id]` file when last counted (or at the baseline). */
+  const styleTextByFile = new Map<string, string>();
   let pendingUnupdatedFiles: string[] = [];
   let unupdatedTurnThrough: number | null = null;
   /** The previous snapshot taken during a frozen turn, and what the records and disk said then. */
@@ -3248,18 +3250,51 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     emitUnsupportedState(true);
   };
 
+  /** The joined text of the file's `style[data-vite-dev-id]` tags, or null when it has none on the page. */
+  const readStyleTagText = (norm: string): string | null => {
+    let found = false;
+    let text = '';
+    for (const tag of Array.from(doc.querySelectorAll('style[data-vite-dev-id]'))) {
+      const devId = tag.getAttribute('data-vite-dev-id')?.trim();
+      if (!devId || normalizeBlinkSheetFile(devId, { origin, projectDir: options.projectDir }) !== norm) continue;
+      found = true;
+      text += `${tag.textContent ?? ''}\n`;
+    }
+    return found ? text : null;
+  };
+
+  const rememberStyleTexts = () => {
+    styleTextByFile.clear();
+    for (const tag of Array.from(doc.querySelectorAll('style[data-vite-dev-id]'))) {
+      const devId = tag.getAttribute('data-vite-dev-id')?.trim();
+      const norm = devId ? normalizeBlinkSheetFile(devId, { origin, projectDir: options.projectDir }) : '';
+      if (norm && !styleTextByFile.has(norm)) styleTextByFile.set(norm, readStyleTagText(norm) ?? '');
+    }
+  };
+
   const markUpdatedFile = (raw: string, updatedAtPerf: number = nowPerf()) => {
     if (!raw) return;
     const norm = normalizeBlinkSheetFile(raw, { origin, projectDir: options.projectDir });
     if (!norm) return;
+    // A stylesheet only updated the page when its CSS text changed (B-1): a `?t=` request or a
+    // rewrite with the same text carries no edit.
+    const styleText = readStyleTagText(norm);
+    if (styleText !== null) {
+      if (styleTextByFile.get(norm) === styleText) return;
+      styleTextByFile.set(norm, styleText);
+    }
     const prev = updatedFilesSinceBaseline.get(norm);
     if (prev === undefined || updatedAtPerf > prev) updatedFilesSinceBaseline.set(norm, updatedAtPerf);
     if (pendingUnupdatedFiles.includes(norm)) {
-      pendingUnupdatedFiles = [];
-      unupdatedTurnThrough = null;
-      previewedThrough = null;
-      hotReloadDeadline = null;
-      scheduleEvaluation();
+      // Only this file updated; compare again once none is left, or when the line names this file
+      const namedInLine = pendingUnupdatedFiles[0] === norm;
+      pendingUnupdatedFiles = pendingUnupdatedFiles.filter(f => f !== norm);
+      if (pendingUnupdatedFiles.length === 0 || namedInLine) {
+        unupdatedTurnThrough = null;
+        previewedThrough = null;
+        hotReloadDeadline = null;
+        scheduleEvaluation();
+      }
     } else if (hotReloadDeadline !== null) {
       scheduleEvaluation();
     }
@@ -3476,6 +3511,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       baselinePerf = nowPerf();
       updatedFilesSinceBaseline.clear();
     }
+    rememberStyleTexts();
     pendingUnupdatedFiles = [];
     unupdatedTurnThrough = null;
   };

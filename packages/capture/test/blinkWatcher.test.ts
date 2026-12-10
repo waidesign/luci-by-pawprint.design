@@ -2879,9 +2879,11 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
       await watcher.run();
       expect(compareCalls).toHaveLength(1);
 
-      // Late style[data-vite-dev-id] update triggers one preview compare against turn-start baseline
+      // Late style[data-vite-dev-id] update (new CSS text, as Vite writes it) triggers one preview compare
+      // against turn-start baseline
       cardEl.setComputed('background-color', 'rgb(220, 252, 231)');
       const styleEl = doc.querySelector('style[data-vite-dev-id]')!;
+      styleEl.textContent = '.side-card { background-color: rgb(220, 252, 231); }';
       moCallback!([{
         type: 'childList',
         target: styleEl,
