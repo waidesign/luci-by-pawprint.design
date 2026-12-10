@@ -1286,7 +1286,7 @@ export function buildBlinkSummaryPayload(
       sourceFile: null,
       ...(editedFile ? { editedFile } : {}),
       reason: item.reason ?? result.unattributedMessage ?? BLINK_TEXT.unattributedNotChecked(1),
-      insideCount: 0
+      insideCount: item.descendantCount ?? 0
     });
   }
   for (const item of result.sharedPageChanges ?? []) {
@@ -1469,9 +1469,14 @@ function readElementDisplayName(el: Element, component: string | undefined, isCo
   if (LANDMARK_NAMES[tag]) return LANDMARK_NAMES[tag]!;
   const own = readOwnText(el);
   if (own) return own.slice(0, 40);
-  const heading = el.querySelector('h1, h2, h3, h4, h5, h6');
-  const hText = (heading?.textContent ?? '').replace(/\s+/g, ' ').trim();
-  if (hText) return hText.slice(0, 40);
+  // A heading names the element only when it is written in the same component, never a nested one (R-6)
+  const elFiber = nearestComponentFiber(el)?.fiber ?? null;
+  for (const heading of Array.from(el.querySelectorAll('h1, h2, h3, h4, h5, h6'))) {
+    const hFiber = nearestComponentFiber(heading)?.fiber ?? null;
+    if (hFiber !== elFiber && (hFiber === null || hFiber['alternate'] !== elFiber)) continue;
+    const hText = (heading.textContent ?? '').replace(/\s+/g, ' ').trim();
+    if (hText) return hText.slice(0, 40);
+  }
   return component || tag;
 }
 

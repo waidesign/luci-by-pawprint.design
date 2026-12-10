@@ -3163,4 +3163,9 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     ]);
     expect(res.unattributedNotChecked.every(u => u.untracedFile === 'src/components/Card.css')).toBe(true);
   });
+
+  it('re-test R-6: the different-change line names one other Card in the singular', () => {
+    expect(BLINK_TEXT.changedDifferentlyFromOthers(1, 'Card')).toBe('Changed differently from the other Card.');
+    expect(BLINK_TEXT.changedDifferentlyFromOthers(3, 'Card')).toBe('Changed differently from the other 3 Cards.');
+  });
 });

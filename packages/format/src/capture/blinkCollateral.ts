@@ -201,7 +201,9 @@ export const BLINK_TEXT = {
   seeMore: (count: number): string => `See more (${count})`,
   seeLess: 'See less',
   changedDifferentlyFromOthers: (count: number, component: string): string =>
-    `Changed differently from the other ${count} ${component}${count === 1 ? '' : 's'}.`
+    count === 1
+      ? `Changed differently from the other ${component}.`
+      : `Changed differently from the other ${count} ${component}s.`
 } as const;
 
 const FOUR_SIDE_SHORTHANDS: ReadonlyArray<{ name: string; props: readonly [string, string, string, string] }> = [
@@ -738,6 +740,9 @@ export interface BlinkNotCheckedItem {
   sourceFile?: string | null;
   untracedFile?: string;
   reason?: string;
+  /** Inner elements of this component root folded into its row (R-6). */
+  descendantCount?: number;
+  descendantMessage?: string;
 }
 
 export interface BlinkExternalNotCheckedGroup {
@@ -749,6 +754,8 @@ export interface BlinkExternalNotCheckedGroup {
 
 export interface BlinkItemMeta {
   component?: string;
+  /** The element is its component's root (its parent belongs to another component), not an inner element. */
+  componentRoot?: boolean;
   changeSummary?: string;
 }
 
@@ -1652,8 +1659,38 @@ function createClassifyRuntime(
   const sideEffectByKey = new Map<string, BlinkSideEffectItem>();
   const askedForPairs: AnalyzedPair[] = [];
   const unattributedNotChecked: BlinkNotCheckedItem[] = [];
+  /** Not-checked rows of component roots: inner elements of the same component fold into them (R-6). */
+  const notCheckedRootByKey = new Map<string, { item: BlinkNotCheckedItem; el: BlinkElementState }>();
   const remaining: AnalyzedPair[] = [];
   const itemMetaByKey: Record<string, BlinkItemMeta> = {};
+
+  const isComponentRoot = (el: BlinkElementState, isBefore = false): boolean => {
+    if (!el.component) return false;
+    const parent = (isBefore ? beforeAncestors(el) : afterAncestors(el))[0];
+    return !parent || parent.component !== el.component;
+  };
+
+  const pushNotChecked = (item: BlinkNotCheckedItem, el: BlinkElementState, isBefore = false) => {
+    unattributedNotChecked.push(item);
+    if (isComponentRoot(el, isBefore)) notCheckedRootByKey.set(el.structuralKey, { item, el });
+  };
+
+  const countFolded = (target: { descendantCount?: number; descendantMessage?: string }) => {
+    const nextCount = (target.descendantCount ?? 0) + 1;
+    target.descendantCount = nextCount;
+    target.descendantMessage = BLINK_TEXT.descendantsChanged(nextCount);
+  };
+
+  /** Fold an inner element into the not-checked row of its component root (R-6); true when it folded. */
+  const foldIntoNotCheckedRoot = (el: BlinkElementState, isBefore: boolean): boolean => {
+    const ancestors = isBefore ? beforeAncestors(el) : afterAncestors(el);
+    const rootAnc = ancestors.find(a => notCheckedRootByKey.has(a.structuralKey));
+    if (!rootAnc) return false;
+    const root = notCheckedRootByKey.get(rootAnc.structuralKey)!;
+    if (isDistinctEditedNestedComponent(el, root.el, isBefore)) return false;
+    countFolded(root.item);
+    return true;
+  };
 
   const buildPairChangeSummary = (item: AnalyzedPair): string | undefined => {
     const changes: Record<string, { before: string; after: string }> = {};
@@ -1699,11 +1736,12 @@ function createClassifyRuntime(
     return undefined;
   };
 
-  const recordItemMeta = (el: BlinkElementState, pair?: AnalyzedPair) => {
+  const recordItemMeta = (el: BlinkElementState, pair?: AnalyzedPair, isBefore = false) => {
     const changeSummary = pair ? buildPairChangeSummary(pair) : undefined;
     if (el.component || changeSummary) {
       itemMetaByKey[el.structuralKey] = {
         ...(el.component ? { component: el.component } : {}),
+        ...(isComponentRoot(el, isBefore) ? { componentRoot: true } : {}),
         ...(changeSummary ? { changeSummary } : {})
       };
     }
@@ -1745,16 +1783,17 @@ function createClassifyRuntime(
     return null;
   };
 
-  const recordAskedForElement = (el: BlinkElementState, isBefore: boolean): boolean => {
+  /** 'row' when the element got its own Asked for row; 'folded' into an Asked for row; 'folded-not-checked' into a not-checked component root (R-6). */
+  const recordAskedForElement = (el: BlinkElementState, isBefore: boolean): 'row' | 'folded' | 'folded-not-checked' => {
     const ancestors = isBefore ? beforeAncestors(el) : afterAncestors(el);
-    const afAnc = ancestors.find(a => askedForByKey.has(a.structuralKey));
-    if (afAnc) {
+    const afAnc = ancestors.find(a => askedForByKey.has(a.structuralKey) || notCheckedRootByKey.has(a.structuralKey));
+    if (afAnc && !askedForByKey.has(afAnc.structuralKey)) {
+      if (foldIntoNotCheckedRoot(el, isBefore)) return 'folded-not-checked';
+    } else if (afAnc) {
       const parentEntry = askedForByKey.get(afAnc.structuralKey)!;
       if (!isDistinctEditedNestedComponent(el, parentEntry.el, isBefore)) {
-        const nextCount = (parentEntry.item.descendantCount ?? 0) + 1;
-        parentEntry.item.descendantCount = nextCount;
-        parentEntry.item.descendantMessage = BLINK_TEXT.descendantsChanged(nextCount);
-        return false;
+        countFolded(parentEntry.item);
+        return 'folded';
       }
     }
     const editedFile = findAskedForEditedFile(el);
@@ -1767,7 +1806,7 @@ function createClassifyRuntime(
     };
     askedFor.push(afItem);
     askedForByKey.set(el.structuralKey, { item: afItem, el });
-    return true;
+    return 'row';
   };
 
   const sharedReasonFor = (component: string): string => {
@@ -1865,20 +1904,19 @@ function createClassifyRuntime(
       const untracedEditedFile = findUntracedEditedFile(item);
       if (untracedEditedFile) {
         recordItemMeta(item.after, item);
-        unattributedNotChecked.push({
+        pushNotChecked({
           name: item.after.name,
           selector: item.after.selector,
           structuralKey: item.after.structuralKey,
           untracedFile: untracedEditedFile,
           reason: BLINK_TEXT.untracedStyleChangeReason(untracedEditedFile)
-        });
+        }, item.after);
         return;
       }
-      const addedTopLevel = recordAskedForElement(item.after, false);
-      if (addedTopLevel) {
-        recordItemMeta(item.after, item);
-        askedForPairs.push(item);
-      }
+      const recorded = recordAskedForElement(item.after, false);
+      if (recorded === 'row') recordItemMeta(item.after, item);
+      // A row, or folded into a not-checked root: it still explains what moved along with it
+      if (recorded !== 'folded') askedForPairs.push(item);
       return;
     }
 
@@ -1906,11 +1944,11 @@ function createClassifyRuntime(
       if (!reason) {
         if (!item.animatedQuiet) {
           recordItemMeta(item.after, item);
-          unattributedNotChecked.push({
+          pushNotChecked({
             name: item.after.name,
             selector: item.after.selector,
             structuralKey: item.after.structuralKey
-          });
+          }, item.after);
         }
         return;
       }
@@ -2063,13 +2101,13 @@ function createClassifyRuntime(
     const untracedEditedFile = findUntracedEditedFile(item);
     if (untracedEditedFile) {
       recordItemMeta(item.after, item);
-      unattributedNotChecked.push({
+      pushNotChecked({
         name: item.after.name,
         selector: item.after.selector,
         structuralKey: item.after.structuralKey,
         untracedFile: untracedEditedFile,
         reason: BLINK_TEXT.untracedStyleChangeReason(untracedEditedFile)
-      });
+      }, item.after);
       return;
     }
 
@@ -2110,6 +2148,11 @@ function createClassifyRuntime(
       || (causeMatch !== null && (causeMatch.relation === 'ancestor' || causeMatch.relation === 'container'));
 
     if (causeMatch && isExplainedRuleFlip) {
+      // Inside a not-checked component root: fold into its row (R-6), still a cause for what moved with it
+      if (foldIntoNotCheckedRoot(item.after, false)) {
+        registerCause(item);
+        return;
+      }
       const causeName = causeMatch.cause.after.name;
       let reason: string;
       if (item.resized) {
@@ -2130,17 +2173,18 @@ function createClassifyRuntime(
       return;
     }
 
+    if (foldIntoNotCheckedRoot(item.after, false)) return;
     recordItemMeta(item.after, item);
-    unattributedNotChecked.push({
+    pushNotChecked({
       name: item.after.name,
       selector: item.after.selector,
       structuralKey: item.after.structuralKey
-    });
+    }, item.after);
   };
 
   const classifyUnmatchedElement = (el: BlinkElementState, isRemoved: boolean) => {
     if (isAskedForElement(el, isRemoved)) {
-      if (recordAskedForElement(el, isRemoved)) recordItemMeta(el);
+      if (recordAskedForElement(el, isRemoved) === 'row') recordItemMeta(el, undefined, isRemoved);
       return;
     }
     if (el.animatedQuiet) return;
@@ -2154,13 +2198,13 @@ function createClassifyRuntime(
     }
     const extFile = hasExternalTouch(el);
     if (extFile) {
-      recordItemMeta(el);
+      recordItemMeta(el, undefined, isRemoved);
       const list = externalBuckets.get(extFile) ?? [];
       list.push({ name: el.name, selector: el.selector, structuralKey: el.structuralKey, externalFile: extFile });
       externalBuckets.set(extFile, list);
-    } else {
-      recordItemMeta(el);
-      unattributedNotChecked.push({ name: el.name, selector: el.selector, structuralKey: el.structuralKey });
+    } else if (!foldIntoNotCheckedRoot(el, isRemoved)) {
+      recordItemMeta(el, undefined, isRemoved);
+      pushNotChecked({ name: el.name, selector: el.selector, structuralKey: el.structuralKey }, el, isRemoved);
     }
   };
 
@@ -2180,6 +2224,18 @@ function createClassifyRuntime(
     ) {
       unattributedNotChecked.push({ name: 'body', selector: 'body', structuralKey: 'body' });
     }
+
+    // R-6: an element is listed in one bucket only: not checked, then Side effects, then Asked for, then Moved along
+    const listedKeys = new Set<string>(unattributedNotChecked.map(u => u.structuralKey));
+    for (const items of externalBuckets.values()) for (const u of items) listedKeys.add(u.structuralKey);
+    const keepUnlisted = <T extends { structuralKey: string }>(list: T[]): void => {
+      const kept = list.filter(x => !listedKeys.has(x.structuralKey));
+      for (const x of kept) listedKeys.add(x.structuralKey);
+      list.splice(0, list.length, ...kept);
+    };
+    keepUnlisted(sideEffects);
+    keepUnlisted(askedFor);
+    keepUnlisted(movedAlong);
 
     const commandSet = new Set((input.commandEditedFiles ?? []).map(normalizeProjectPath).filter(Boolean));
     const externalNotChecked: BlinkExternalNotCheckedGroup[] = [...externalBuckets.entries()]

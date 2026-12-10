@@ -2201,7 +2201,8 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                     }));
                     const plainUnattributedGroups = buildSectionGroups('un', 'not-checked', false, plainUnattributed);
 
-                    // Compute "Changed differently from the other N <Component>s." across groups of the same component
+                    // "Changed differently from the other N <Component>s.": per bucket, counting only component roots
+                    // (not inner elements) in the other groups of the same component (R-6)
                     const allGroups: ChangesGroup[] = [
                       ...sideEffectGroups,
                       ...askedForGroups,
@@ -2211,10 +2212,13 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                     ];
                     const groupsByComponent = new Map<string, ChangesGroup[]>();
                     for (const g of allGroups) {
-                      const list = groupsByComponent.get(g.component) ?? [];
+                      const compKey = `${g.bucket}\0${g.component}`;
+                      const list = groupsByComponent.get(compKey) ?? [];
                       list.push(g);
-                      groupsByComponent.set(g.component, list);
+                      groupsByComponent.set(compKey, list);
                     }
+                    const rootCount = (g: ChangesGroup): number =>
+                      g.items.filter(i => itemMetaMap[i.structuralKey]?.componentRoot).length;
                     for (const compGroups of groupsByComponent.values()) {
                       const distinctChanges = new Set(compGroups.map(g => g.changeKey));
                       if (distinctChanges.size <= 1) continue;
@@ -2226,7 +2230,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                         if (g === primary || g.changeKey === primary.changeKey) continue;
                         let otherCount = 0;
                         for (const o of compGroups) {
-                          if (o.changeKey !== g.changeKey) otherCount += o.items.length;
+                          if (o.changeKey !== g.changeKey) otherCount += rootCount(o);
                         }
                         g.differentFromOtherCount = otherCount;
                       }

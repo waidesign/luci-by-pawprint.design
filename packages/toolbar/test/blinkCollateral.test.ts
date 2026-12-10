@@ -5767,5 +5767,60 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(summary.findings.filter(f => f.bucket === 'not-checked').map(f => f.selector)).toEqual(['#note-balanced']);
       expect(summary.findings.find(f => f.selector === '#note-balanced')?.reason).toBe(BLINK_TEXT.untracedStyleChangeReason('src/components/Card.css'));
     });
+
+    it('re-test R-6: a noted Card with padding and an outline is listed once under not checked, its inner elements fold into it, and the note counts Card roots only', async () => {
+      // Rerun J3: note on the first Card, padding on that Card only, an outline on every Card
+      const app = await openFixtureApp({ browser, bundle, cleanups, files: studioPlansFiles('retest-r6-app') });
+      await app.annotate('[data-card-id="featured-clay"]', 'Give this card more room');
+      await runAgentTurn(app, [{
+        file: 'src/components/Card.css',
+        apply: async () => {
+          app.save(
+            'src/components/Card.css',
+            '  gap: 10px;\n}',
+            '  gap: 10px;\n  outline: 2px solid red;\n}\n\n.studio-card[data-card-id="featured-clay"] {\n  padding: 24px;\n}'
+          );
+          await expect.poll(() => styleOf(app.page, '[data-card-id="featured-clay"]', 'padding-top')).toBe('24px');
+          await expect.poll(() => styleOf(app.page, '[data-card-id="popular-bindery"]', 'outline-style')).toBe('solid');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      const titles = ['Clay & Wheel Bench', 'Etching Press Bench', 'Drafting Desk Pass', 'Bookbinding Bench'];
+      const insideCard = (selectors: readonly string[]) => app.page.evaluate(sels => sels.filter(s => {
+        const el = document.querySelector(s);
+        return Boolean(el?.closest('.studio-card'));
+      }), [...selectors]);
+      // Every element in one bucket only; no Card and no inner element of a Card under Asked for or Moved along
+      expect(await insideCard(summary.findings.filter(f => f.bucket === 'asked-for').map(f => f.selector))).toEqual([]);
+      expect(await insideCard(summary.findings.filter(f => f.bucket === 'moved-along').map(f => f.selector))).toEqual([]);
+      // A Moved along row is named after the element that moved, never after a Card title inside it
+      expect(summary.findings.filter(f => f.bucket === 'moved-along' && titles.includes(f.name))).toEqual([]);
+      const notCheckedCards = await cardIdsOf(app.page, summary.findings.filter(f => f.bucket === 'not-checked').map(f => f.selector));
+      expect(notCheckedCards.filter(Boolean).sort()).toEqual(['featured-clay', 'featured-print', 'popular-bindery', 'popular-desk']);
+
+      const panel = await app.openChangesTab();
+      await panel.locator('[data-part="changes-section-untraced-not-checked"]').waitFor();
+      expect(await panel.locator('[data-part="changes-section-side-effects"]').count()).toBe(0);
+      expect(await panel.locator('[data-part="changes-section-asked-for"] [data-group-component="Card"]').count()).toBe(0);
+      const maNames = await panel.locator('[data-part="changes-section-moved-along"] .os-comp-name').allTextContents();
+      expect(maNames.map(n => n.trim()).filter(n => titles.includes(n) || n === 'Card')).toEqual([]);
+
+      // Two not-checked Card groups: the noted Card (padding + outline) and the other 3 Cards (outline)
+      const cardGroups = panel.locator('[data-part="changes-row"][data-bucket="not-checked"][data-group-component="Card"]');
+      expect(await cardGroups.count()).toBe(2);
+      const noted = panel.locator('[data-part="changes-row"][data-bucket="not-checked"][data-group-component="Card"][data-group-count="1"]');
+      const others = panel.locator('[data-part="changes-row"][data-bucket="not-checked"][data-group-component="Card"][data-group-count="3"]');
+      expect(await noted.count()).toBe(1);
+      expect(await others.count()).toBe(1);
+      expect((await noted.locator('[data-part="changes-group-diff-note"]').textContent())?.trim()).toBe(
+        'Changed differently from the other 3 Cards.'
+      );
+      // Lucas, 10 Dec: the biggest group stays quiet
+      expect(await others.locator('[data-part="changes-group-diff-note"]').count()).toBe(0);
+      // R-1 folding: the noted Card's inner elements fold into its row
+      expect((await noted.locator('[data-part="changes-descendants"]').textContent())?.trim()).toMatch(/^\d+ elements? inside changed too\.$/);
+    });
   });
 });
