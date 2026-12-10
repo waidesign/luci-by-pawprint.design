@@ -2413,8 +2413,10 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
       annotatedSelectors: ['#card-0 .studio-card-title'],
       annotatedName: 'Heading'
     });
-    expect(withNote.askedFor).toHaveLength(8);
-    expect(withNote.sideEffects).toHaveLength(4);
+    // D-5 (9 Dec): the noted Card's own box is Asked for (its rule is in Card.css); the other Cards are Side effects
+    expect(withNote.askedFor.map(a => a.selector)).toContain('#card-0');
+    expect(withNote.askedFor.filter(a => a.name === 'Button')).toHaveLength(7);
+    expect(withNote.sideEffects.map(se => se.selector)).toEqual(['#card-1', '#card-2', '#card-3']);
     expect(withNote.sideEffects.every(se => se.reason === BLINK_TEXT.sharedComponentM1('Card'))).toBe(true);
     expect(withNote.unattributedNotChecked).toHaveLength(0);
 

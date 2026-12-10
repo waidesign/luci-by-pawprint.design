@@ -1570,12 +1570,38 @@ function createClassifyRuntime(
     return false;
   };
 
+  // D-5: the root of the component a note sits in (the noted element's outermost ancestor in the same
+  // component). It counts as Asked for when its change comes from that component's own stylesheet.
+  const notedComponentRootKeys = new Set<string>();
+  for (const el of directAnnotatedAfterEls) {
+    if (!el.component) continue;
+    let root = el;
+    for (const anc of afterAncestors(el)) {
+      if (anc.component !== el.component) break;
+      root = anc;
+    }
+    if (root !== el && !isInsideAnnotatedAfter(root)) notedComponentRootKeys.add(root.structuralKey);
+  }
+
+  const isChangedByOwnEditedSheet = (item: AnalyzedPair): boolean => {
+    const ownEdited = new Set(ownSheetsFor(getNormalizedPaths(item.after)).filter(s => editedSet.has(s)));
+    if (ownEdited.size === 0) return false;
+    const rule = findKindARule(item);
+    if (rule && ownEdited.has(rule.sheetFile)) return true;
+    for (const diff of item.untracedDiffs) {
+      if (diff.aRule && ownEdited.has(normalizeProjectPath(diff.aRule.sheetFile))) return true;
+      if (diff.bRule && ownEdited.has(normalizeProjectPath(diff.bRule.sheetFile))) return true;
+    }
+    const touched = changedEditedMatchedSheet(item);
+    return touched !== null && ownEdited.has(touched);
+  };
+
   const analyzed: AnalyzedPair[] = [];
   const analyzePairItem = (pair: MatchedElementPair<BlinkElementState>) => {
     const { before, after, remounted } = pair;
     const animatedQuiet = Boolean(before.animatedQuiet || after.animatedQuiet);
     const diff = computeMatchedPairDiff(before, after, input.compareOptions);
-    analyzed.push({
+    const item: AnalyzedPair = {
       before,
       after,
       remounted,
@@ -1583,7 +1609,11 @@ function createClassifyRuntime(
       insideAnnotated: isInsideAnnotatedAfter(after),
       ...diff,
       animatedQuiet
-    });
+    };
+    if (!item.askedFor && notedComponentRootKeys.has(after.structuralKey) && isChangedByOwnEditedSheet(item)) {
+      item.askedFor = true;
+    }
+    analyzed.push(item);
   };
 
   const mirrorsByFile = new Map<string, MirrorSignature>();

@@ -55,6 +55,115 @@ async function countSkeletonWaits(page: Page): Promise<void> {
   });
 }
 
+/**
+ * The hand-test app's studio plans: a Card (title, text, a button and an accordion, all in Card.tsx)
+ * shown twice in Featured and twice in Popular, each in a two-column card grid.
+ */
+function studioPlansFiles(name: string): Record<string, string> {
+  return {
+    'package.json': JSON.stringify({
+      name,
+      type: 'module',
+      dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+      devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+    }),
+    'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+    'index.html': `<!doctype html><html><head><meta charset="utf-8"><title>${name}</title></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>\n`,
+    'src/main.tsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.tsx';\ncreateRoot(document.getElementById('root')!).render(<App />);\n",
+    'src/App.css': '.section-block { margin-bottom: 24px; }\n.card-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }\n',
+    'src/App.tsx': [
+      "import './App.css';",
+      "import { FeaturedPlansSection } from './sections/FeaturedPlansSection.tsx';",
+      "import { PopularPlansSection } from './sections/PopularPlansSection.tsx';",
+      'export default function App() {',
+      '  return (',
+      '    <main>',
+      '      <FeaturedPlansSection />',
+      '      <PopularPlansSection />',
+      '    </main>',
+      '  );',
+      '}',
+      ''
+    ].join('\n'),
+    'src/components/Card.css': [
+      '.studio-card {',
+      '  border: 1px solid rgb(203, 213, 225);',
+      '  border-radius: 10px;',
+      '  padding: 16px;',
+      '  background-color: rgb(255, 255, 255);',
+      '  display: flex;',
+      '  flex-direction: column;',
+      '  gap: 10px;',
+      '}',
+      '',
+      '.studio-card-title { margin: 0; font-size: 16px; font-weight: 600; }',
+      '.studio-card-desc { margin: 0; font-size: 14px; color: rgb(100, 116, 139); }',
+      '.studio-card-fixed-btn { width: 148px; padding: 8px 12px; border-radius: 6px; border: 1px solid rgb(37, 99, 235); background-color: rgb(37, 99, 235); color: rgb(255, 255, 255); font-size: 13px; }',
+      '.studio-card-accordion { border-top: 1px solid rgb(203, 213, 225); padding-top: 8px; }',
+      '.studio-card-accordion-toggle { background: transparent; border: none; padding: 4px 0; font-size: 13px; font-weight: 600; }',
+      '.studio-card-accordion-body { margin: 6px 0 0; font-size: 13px; color: rgb(100, 116, 139); }',
+      ''
+    ].join('\n'),
+    'src/components/Card.tsx': [
+      "import { useState } from 'react';",
+      "import './Card.css';",
+      'export function Card({ id, title, description, actionLabel = "Reserve bench", defaultOpen = false }: { id: string; title: string; description: string; actionLabel?: string; defaultOpen?: boolean }) {',
+      '  const [open, setOpen] = useState(defaultOpen);',
+      '  return (',
+      '    <article className="studio-card" data-card-id={id}>',
+      '      <h3 className="studio-card-title">{title}</h3>',
+      '      <p className="studio-card-desc">{description}</p>',
+      '      <button type="button" className="studio-card-fixed-btn">{actionLabel}</button>',
+      '      <div className="studio-card-accordion">',
+      '        <button type="button" className="studio-card-accordion-toggle" aria-expanded={open} onClick={() => setOpen(prev => !prev)}>Included studio hours</button>',
+      '        {open && <p className="studio-card-accordion-body">Access from 08:00 to 20:00 on weekdays with locker storage.</p>}',
+      '      </div>',
+      '    </article>',
+      '  );',
+      '}',
+      ''
+    ].join('\n'),
+    'src/sections/FeaturedPlansSection.tsx': [
+      "import { Card } from '../components/Card.tsx';",
+      'export function FeaturedPlansSection() {',
+      '  return (',
+      '    <section className="section-block" aria-labelledby="featured-plans-heading">',
+      '      <h2 id="featured-plans-heading">Featured Studio Memberships</h2>',
+      '      <div className="card-grid">',
+      '        <Card id="featured-clay" title="Clay & Wheel Bench" description="Dedicated wheel station with firing shelf space." defaultOpen />',
+      '        <Card id="featured-print" title="Etching Press Bench" description="Shared intaglio press access and drying rack slot." actionLabel="Reserve press" />',
+      '      </div>',
+      '    </section>',
+      '  );',
+      '}',
+      ''
+    ].join('\n'),
+    'src/sections/PopularPlansSection.tsx': [
+      "import { Card } from '../components/Card.tsx';",
+      'export function PopularPlansSection() {',
+      '  return (',
+      '    <section className="section-block" aria-labelledby="popular-plans-heading">',
+      '      <h2 id="popular-plans-heading">Popular Passes</h2>',
+      '      <div className="card-grid">',
+      '        <Card id="popular-desk" title="Drafting Desk Pass" description="North-facing drawing table with flat-file storage." actionLabel="Reserve desk" />',
+      '        <Card id="popular-bindery" title="Bookbinding Bench" description="Board shear, nipping press, and linen thread kit." />',
+      '      </div>',
+      '    </section>',
+      '  );',
+      '}',
+      ''
+    ].join('\n')
+  };
+}
+
+/** The `data-card-id` of the Card each finding's selector points at, or null when it isn't a Card. */
+async function cardIdsOf(page: Page, selectors: readonly string[]): Promise<(string | null)[]> {
+  return page.evaluate(sels => sels.map(s => {
+    const el = document.querySelector(s);
+    return el && el.classList.contains('studio-card') ? el.getAttribute('data-card-id') : null;
+  }), [...selectors]);
+}
+
 describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120_000 }, () => {
   describe('1. Trace rule and normal-flow (14 cases)', () => {
     it('1. flags Layout as a Side effect with nested Button descendants when Sidebar.css sets --accent', async () => {
@@ -307,7 +416,8 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
         ].join('\n')
       };
 
-      // Case 1: open note on Clay & Wheel Bench h3 -> 8 Asked for, 4 Side effects, 0 not checked
+      // Case 1: open note on Clay & Wheel Bench h3 -> the noted Card, its noted heading and 7 Buttons Asked for
+      // (D-5, 9 Dec: the noted Card's own box counts as Asked for), the other 3 Cards Side effects, 0 not checked
       const notedApp = await openFixtureApp({ browser, bundle, cleanups, files: studioFiles });
       await notedApp.annotate('[data-card-id="featured-clay"] .studio-card-title', 'Check heading');
       await runAgentTurn(notedApp, [
@@ -328,10 +438,13 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       ]);
 
       const notedSummary = notedApp.summary()!;
-      expect(notedSummary.counts.askedFor).toBe(8);
-      expect(notedSummary.counts.sideEffects).toBe(4);
+      expect(notedSummary.counts.askedFor).toBe(9);
+      expect(notedSummary.counts.sideEffects).toBe(3);
       expect(notedSummary.counts.notChecked).toBe(0);
       expect(findingsText(notedSummary)).toContain(BLINK_TEXT.sharedComponentM1('Card'));
+      expect(notedSummary.findings.filter(f => f.bucket === 'side-effect').map(f => f.selector).sort())
+        .toEqual(['#featured-print', '#popular-bindery', '#popular-desk']);
+      expect(notedSummary.findings.some(f => f.bucket === 'asked-for' && f.selector === '#featured-clay')).toBe(true);
 
       // Case 2: no open note -> all 4 Cards and all 7 Buttons Asked for (one turn, and two interleaved sessions)
       const noNoteApp = await openFixtureApp({ browser, bundle, cleanups, files: studioFiles });
@@ -5497,6 +5610,48 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       const aside = summary.findings.find(f => f.selector === '#studio-aside');
       expect(aside).toMatchObject({ bucket: 'moved-along', name: 'Sidebar' });
       expect(findingsText(summary)).not.toContain('"Aside"');
+    });
+
+    it('re-test B-8: a padding rule for the noted Card only, plus an outline on all Cards, never lists the noted Card as used in other places', async () => {
+      // Padding and outline in one edit: the noted Card is Asked for (D-5), and its outline sends it to not checked (D-1)
+      const app = await openFixtureApp({ browser, bundle, cleanups, files: studioPlansFiles('retest-b8-app') });
+      await app.annotate('[data-card-id="featured-clay"] .studio-card-title', 'Give this card more room');
+      await runAgentTurn(app, [{
+        file: 'src/components/Card.css',
+        apply: async () => {
+          app.save(
+            'src/components/Card.css',
+            '  gap: 10px;\n}',
+            '  gap: 10px;\n  outline: 2px solid red;\n}\n\n.studio-card[data-card-id="featured-clay"] {\n  padding: 28px;\n}'
+          );
+          await expect.poll(() => styleOf(app.page, '[data-card-id="featured-clay"]', 'padding-top')).toBe('28px');
+          await expect.poll(() => styleOf(app.page, '[data-card-id="popular-bindery"]', 'outline-style')).toBe('solid');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(findingsText(summary)).not.toContain(BLINK_TEXT.sharedComponentM1('Card'));
+      const notCheckedCards = await cardIdsOf(app.page, summary.findings.filter(f => f.bucket === 'not-checked').map(f => f.selector));
+      expect(notCheckedCards.filter(Boolean).sort()).toEqual(['featured-clay', 'featured-print', 'popular-bindery', 'popular-desk']);
+
+      // Padding only: the noted Card is Asked for, never a Side effect
+      const app2 = await openFixtureApp({ browser, bundle, cleanups, files: studioPlansFiles('retest-b8-padding-app') });
+      await app2.annotate('[data-card-id="featured-clay"] .studio-card-title', 'Give this card more room');
+      await runAgentTurn(app2, [{
+        file: 'src/components/Card.css',
+        apply: async () => {
+          app2.save('src/components/Card.css', '  gap: 10px;\n}', '  gap: 10px;\n}\n\n.studio-card[data-card-id="featured-clay"] {\n  padding: 28px;\n}');
+          await expect.poll(() => styleOf(app2.page, '[data-card-id="featured-clay"]', 'padding-top')).toBe('28px');
+        }
+      }]);
+
+      const summary2 = app2.summary()!;
+      expect(summary2.counts.sideEffects).toBe(0);
+      expect(summary2.counts.notChecked).toBe(0);
+      expect(findingsText(summary2)).not.toContain(BLINK_TEXT.sharedComponentM1('Card'));
+      const askedCards = await cardIdsOf(app2.page, summary2.findings.filter(f => f.bucket === 'asked-for').map(f => f.selector));
+      expect(askedCards.filter(Boolean)).toEqual(['featured-clay']);
     });
   });
 });
