@@ -763,4 +763,68 @@ describe('cascade reader (dom.ts / cascade.ts)', () => {
     expect(Object.keys(res.reset)).toContain('border-image-source');
     await page.close();
   });
+
+  it('skips reset-only font-* and animation-* defaults expanded from font and animation shorthands unless they change the element', async () => {
+    const page = await openPage(`
+      <style data-vite-dev-id="/src/Card.css">
+        .f-only { font: 16px serif; }
+        .a-none { animation: none; }
+        .a-real { animation: spin 1s; }
+        .parent-caps { font-variant-caps: small-caps; }
+        .child-font { font: 16px serif; }
+        .f-feat { font-feature-settings: "liga" 0; }
+        .f-feat.f-reset { font: 16px serif; }
+        .f-pseudo::before { content: "*"; font: 16px serif; }
+      </style>
+      <div id="f-only" class="f-only">Font</div>
+      <div id="a-none" class="a-none">No anim</div>
+      <div id="a-real" class="a-real">Anim</div>
+      <div class="parent-caps"><span id="f-child" class="child-font">Child</span></div>
+      <div id="f-reset" class="f-feat f-reset">Reset</div>
+      <div id="f-pseudo" class="f-pseudo">Pseudo</div>
+    `);
+
+    const res = await page.evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const L = (window as any).LuciCapture;
+      const state: {
+        allReadable: boolean;
+        order: number;
+        collectPseudos?: boolean;
+        pseudoMatches?: Map<Element, Map<string, unknown[]>>;
+      } = { allReadable: true, order: 0, collectPseudos: true };
+      const matches = L.matchRules(document, state);
+      const skipTraced = new Set([
+        'font-family', 'font-size', 'font-weight', 'font-style', 'line-height'
+      ]);
+      const read = (id: string) => {
+        const el = document.getElementById(id)!;
+        return L.collectUntracedProperties(el, matches.get(el) ?? [], { skipProps: skipTraced, allReadable: state.allReadable });
+      };
+      const pseudoEl = document.getElementById('f-pseudo')!;
+      const pseudoMatches = state.pseudoMatches?.get(pseudoEl)?.get('::before') ?? [];
+      const pseudoFont = L.collectUntracedProperties(null, pseudoMatches, {
+        skipProps: skipTraced,
+        allReadable: state.allReadable,
+        pseudoName: '::before'
+      });
+      return {
+        fontOnly: read('f-only'),
+        animNone: read('a-none'),
+        animReal: read('a-real'),
+        fontChild: read('f-child'),
+        fontReset: read('f-reset'),
+        pseudoFont
+      };
+    });
+
+    expect(Object.keys(res.fontOnly)).toEqual([]);
+    expect(Object.keys(res.animNone)).toEqual([]);
+    expect(Object.keys(res.fontChild)).toEqual(['font-variant-caps']);
+    expect(Object.keys(res.fontReset)).toEqual(['font-feature-settings']);
+    expect(Object.keys(res.animReal)).toContain('animation-name');
+    expect(res.animReal['animation-name']).toMatchObject({ status: 'declared', value: 'spin' });
+    expect(Object.keys(res.pseudoFont)).toContain('font-variant-caps');
+    await page.close();
+  });
 });

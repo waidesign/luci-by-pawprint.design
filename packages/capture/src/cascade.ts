@@ -1166,17 +1166,72 @@ interface ResolvedAuthoredDetailed {
   overridesAnother: boolean;
 }
 
-const BORDER_IMAGE_INITIAL_VALUES: Readonly<Record<string, string>> = {
+const NON_INHERITED_SHORTHAND_INITIAL_VALUES: Readonly<Record<string, string>> = {
   'border-image-source': 'none',
   'border-image-slice': '100%',
   'border-image-width': '1',
   'border-image-outset': '0',
-  'border-image-repeat': 'stretch'
+  'border-image-repeat': 'stretch',
+  'animation-delay': '0s',
+  'animation-direction': 'normal',
+  'animation-duration': 'auto',
+  'animation-fill-mode': 'none',
+  'animation-iteration-count': '1',
+  'animation-name': 'none',
+  'animation-play-state': 'running',
+  'animation-range-end': 'normal',
+  'animation-range-start': 'normal',
+  'animation-timeline': 'auto',
+  'animation-timing-function': 'ease'
+};
+
+const INHERITED_FONT_INITIAL_VALUES: Readonly<Record<string, string>> = {
+  'font-feature-settings': 'normal',
+  'font-kerning': 'auto',
+  'font-language-override': 'normal',
+  'font-optical-sizing': 'auto',
+  'font-size-adjust': 'none',
+  'font-stretch': 'normal',
+  'font-variant-alternates': 'normal',
+  'font-variant-caps': 'normal',
+  'font-variant-east-asian': 'normal',
+  'font-variant-emoji': 'normal',
+  'font-variant-ligatures': 'normal',
+  'font-variant-numeric': 'normal',
+  'font-variant-position': 'normal',
+  'font-variation-settings': 'normal'
 };
 
 function isImplicitResetValue(prop: string, value: string): boolean {
   const lower = value.trim().toLowerCase();
-  return lower === 'initial' || BORDER_IMAGE_INITIAL_VALUES[prop] === lower;
+  return lower === 'initial'
+    || NON_INHERITED_SHORTHAND_INITIAL_VALUES[prop] === lower
+    || INHERITED_FONT_INITIAL_VALUES[prop] === lower;
+}
+
+function shouldSkipImplicitReset(
+  el: Element | null,
+  prop: string,
+  value: string,
+  getParentCS: () => CSSStyleDeclaration | null
+): boolean {
+  const lower = value.trim().toLowerCase();
+  const inheritedFontDefault = INHERITED_FONT_INITIAL_VALUES[prop];
+  if (inheritedFontDefault !== undefined) {
+    if (lower !== inheritedFontDefault && lower !== 'initial') return false;
+    if (!el) return false;
+    const parentCS = getParentCS();
+    if (!parentCS) {
+      return el === el.ownerDocument?.documentElement;
+    }
+    const inherited = parentCS.getPropertyValue(prop).trim().toLowerCase();
+    if (!inherited) return false;
+    if (prop === 'font-stretch') {
+      return inherited === 'normal' || inherited === '100%';
+    }
+    return inherited === inheritedFontDefault;
+  }
+  return lower === 'initial' || NON_INHERITED_SHORTHAND_INITIAL_VALUES[prop] === lower;
 }
 
 function resolveAuthoredValueDetailed(
@@ -1231,8 +1286,8 @@ function resolveAuthoredValueDetailed(
 
   candidates.sort((a, b) => compareCascadeCandidates(b, a));
   const winner = candidates[0]!;
-  // A winning `initial` (or `border` shorthand's reset-only `border-image-*` default) is kept only
-  // when it overrides a non-initial declaration from another rule or inline style.
+  // A winning `initial` (or a shorthand's reset-only `border-image-*`, `animation-*`, or `font-*`
+  // default) is kept when it overrides a non-default declaration from another rule or inline style.
   const overridesAnother = candidates.some(
     c =>
       c !== winner
@@ -1361,11 +1416,26 @@ export function collectUntracedProperties(
   if (inlineStyle) addFromStyle(inlineStyle);
   for (const m of matches) addFromStyle(m.style);
 
+  let parentCSLoaded = false;
+  let parentCS: CSSStyleDeclaration | null = null;
+  const getParentCS = (): CSSStyleDeclaration | null => {
+    if (parentCSLoaded) return parentCS;
+    parentCSLoaded = true;
+    if (!el) return null;
+    const rootNode = el.getRootNode();
+    const parent = el.parentElement ?? (isShadowRoot(rootNode) ? rootNode.host : null);
+    if (!parent) return null;
+    const win = parent.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+    if (!win || typeof win.getComputedStyle !== 'function') return null;
+    parentCS = win.getComputedStyle(parent);
+    return parentCS;
+  };
+
   const out: Record<string, AuthoredValueResult> = {};
   for (const prop of [...candidates].sort()) {
     const { result: res, overridesAnother } = resolveAuthoredValueDetailed(el, prop, matches, resolveOpts);
     if (res.status === 'none') continue;
-    if (res.status === 'declared' && isImplicitResetValue(prop, res.value) && !overridesAnother) continue;
+    if (res.status === 'declared' && !overridesAnother && shouldSkipImplicitReset(el, prop, res.value, getParentCS)) continue;
     out[prop] = res;
   }
   return out;

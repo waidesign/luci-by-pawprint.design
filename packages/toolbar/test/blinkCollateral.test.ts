@@ -4559,6 +4559,51 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(headings).toContain("2 changes not checked. Luci can't check these style changes from src/components/Card.css yet.");
     });
 
+    it('re-test B-7: a font shorthand on Card.css .card-box in a chat edit keeps the clean line', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+
+      await runAgentTurn(app, [{
+        file: 'src/components/Card.css',
+        apply: async () => {
+          app.save(
+            'src/components/Card.css',
+            '.card-box {\n  padding: 12px;\n  background-color: #ffffff;\n  border: 1px solid var(--border);\n}',
+            '.card-box {\n  padding: 12px;\n  background-color: #ffffff;\n  border: 1px solid var(--border);\n  font: 600 18px serif;\n}'
+          );
+          await expect.poll(() => styleOf(app.page, '#card-1', 'font-size')).toBe('18px');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.status).toBe('clean');
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.counts.sideEffects).toBe(0);
+
+      await runAgentTurn(app, [{
+        file: 'src/components/Card.css',
+        apply: async () => {
+          app.save(
+            'src/components/Card.css',
+            '.card-box {\n  padding: 12px;\n  background-color: #ffffff;\n  border: 1px solid var(--border);\n  font: 600 18px serif;\n}',
+            '.card-box {\n  padding: 12px;\n  background-color: #ffffff;\n  border: 1px solid var(--border);\n  font: 600 18px serif;\n  animation: none;\n}'
+          );
+          await expect.poll(() => app.page.evaluate(() => {
+            for (const s of Array.from(document.querySelectorAll('style'))) {
+              if (s.textContent?.includes('animation: none')) return true;
+            }
+            return false;
+          })).toBe(true);
+        }
+      }]);
+
+      const summary2 = app.summary()!;
+      expect(summary2.status).toBe('no-change');
+      expect(summary2.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+      expect(summary2.counts.notChecked).toBe(0);
+      expect(summary2.counts.sideEffects).toBe(0);
+    });
+
     it('re-test B-9: filter on .accent-button in a chat edit follows the D-1 rule', async () => {
       const app = await openFixtureApp({
         browser,
