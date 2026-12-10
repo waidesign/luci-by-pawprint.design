@@ -1687,9 +1687,9 @@ function createClassifyRuntime(
     const rootAnc = ancestors.find(a => notCheckedRootByKey.has(a.structuralKey));
     if (!rootAnc) return false;
     const root = notCheckedRootByKey.get(rootAnc.structuralKey)!;
-    // R-9: only elements written in the root's own component file fold; another file's element keeps its own row
+    // R-9: only elements written in the root's own component file fold; another file's element keeps its own row.
+    // R-8: a noted element folds too (under Asked for it keeps its own row, R-1).
     if (isFromOtherComponentFile(el, root.el)) return false;
-    if (isDistinctEditedNestedComponent(el, root.el, isBefore)) return false;
     countFolded(root.item);
     return true;
   };

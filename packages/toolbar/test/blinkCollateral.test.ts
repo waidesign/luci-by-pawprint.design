@@ -5849,5 +5849,65 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(rootRow).toBeDefined();
       expect(summary.findings.filter(f => f.bucket === 'moved-along' && headings.includes(f.name)).map(f => `${f.selector}: ${f.name}`)).toEqual([]);
     });
+
+    it('re-test R-8: a noted heading inside a not-checked Card folds into the Card row instead of its own Asked for row', async () => {
+      const turn = (app: Awaited<ReturnType<typeof openFixtureApp>>) => runAgentTurn(app, [{
+        file: 'src/components/Card.css',
+        apply: async () => {
+          app.save(
+            'src/components/Card.css',
+            '  gap: 10px;\n}',
+            '  gap: 10px;\n  outline: 2px solid red;\n}\n\n.studio-card[data-card-id="featured-clay"] {\n  padding: 24px;\n}'
+          );
+          await expect.poll(() => styleOf(app.page, '[data-card-id="featured-clay"]', 'padding-top')).toBe('24px');
+          await expect.poll(() => styleOf(app.page, '[data-card-id="popular-bindery"]', 'outline-style')).toBe('solid');
+        }
+      }]);
+      const notedCardRow = async (app: Awaited<ReturnType<typeof openFixtureApp>>) => {
+        const notChecked = app.summary()!.findings.filter(f => f.bucket === 'not-checked');
+        const ids = await cardIdsOf(app.page, notChecked.map(f => f.selector));
+        return notChecked[ids.indexOf('featured-clay')];
+      };
+
+      // Reference: the same edit with the note on the Card itself (rerun J3); every changed inner element folds into it
+      const ref = await openFixtureApp({ browser, bundle, cleanups, files: studioPlansFiles('retest-r8-ref-app') });
+      await ref.annotate('[data-card-id="featured-clay"]', 'Give this card more room');
+      await turn(ref);
+      const refRow = await notedCardRow(ref);
+      expect(refRow).toBeDefined();
+      const refInside = refRow!.insideCount;
+      expect(refInside).toBeGreaterThan(0);
+
+      // Rerun J1 variant: the note on the "Clay & Wheel Bench" heading
+      const app = await openFixtureApp({ browser, bundle, cleanups, files: studioPlansFiles('retest-r8-app') });
+      await app.annotate('[data-card-id="featured-clay"] .studio-card-title', 'Give this card more room');
+      await turn(app);
+
+      const summary = app.summary()!;
+      expect(summary.counts.askedFor).toBe(0);
+      expect(summary.counts.sideEffects).toBe(0);
+      // The noted heading has no row of its own in any bucket
+      const headingRows = await app.page.evaluate(sels => sels.filter(s => {
+        const el = document.querySelector(s);
+        return Boolean(el?.closest('.studio-card-title'));
+      }), summary.findings.map(f => f.selector));
+      expect(headingRows).toEqual([]);
+      const notCheckedCards = await cardIdsOf(app.page, summary.findings.filter(f => f.bucket === 'not-checked').map(f => f.selector));
+      expect(notCheckedCards.filter(Boolean).sort()).toEqual(['featured-clay', 'featured-print', 'popular-bindery', 'popular-desk']);
+      // The noted heading is counted in the noted Card's row, like any other inner element
+      const row = await notedCardRow(app);
+      expect(row).toBeDefined();
+      expect(row!.insideCount).toBe(refInside);
+
+      const panel = await app.openChangesTab();
+      await panel.locator('[data-part="changes-section-untraced-not-checked"]').waitFor();
+      expect(await panel.locator('[data-part="changes-section-asked-for"]').count()).toBe(0);
+      expect(await panel.locator('[data-part="changes-section-side-effects"]').count()).toBe(0);
+      const noted = panel.locator('[data-part="changes-row"][data-bucket="not-checked"][data-group-component="Card"][data-group-count="1"]');
+      expect(await noted.count()).toBe(1);
+      expect((await noted.locator('[data-part="changes-descendants"]').textContent())?.trim()).toBe(
+        BLINK_TEXT.descendantsChanged(refInside)
+      );
+    });
   });
 });
