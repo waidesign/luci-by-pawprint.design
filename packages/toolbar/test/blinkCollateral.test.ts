@@ -39,6 +39,22 @@ async function pillText(page: Page): Promise<string> {
   return (await page.locator('[data-part="on-spec-pill"]').innerText()).trim();
 }
 
+/**
+ * From the next load on, count how often Blink's post-reload skeleton wait starts: it is the only
+ * MutationObserver that watches `data-skeleton`. Read the count from `window.__luciSkeletonWaits`.
+ */
+async function countSkeletonWaits(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __luciSkeletonWaits: number };
+    w.__luciSkeletonWaits = 0;
+    const observe = MutationObserver.prototype.observe;
+    MutationObserver.prototype.observe = function (this: MutationObserver, target: Node, options?: MutationObserverInit) {
+      if (options?.attributeFilter?.includes('data-skeleton')) w.__luciSkeletonWaits += 1;
+      return observe.call(this, target, options);
+    };
+  });
+}
+
 describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120_000 }, () => {
   describe('1. Trace rule and normal-flow (14 cases)', () => {
     it('1. flags Layout as a Side effect with nested Button descendants when Sidebar.css sets --accent', async () => {
@@ -5158,17 +5174,103 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       app.after('src/sections/SkeletonSection.tsx', 'toolu_r3_removal');
       app.stop();
 
+      await countSkeletonWaits(app.page);
       await app.page.reload({ waitUntil: 'domcontentloaded' });
       await expect.poll(() => app.compares.length, { timeout: 20_000 }).toBeGreaterThan(prevCompares);
       await expect.poll(() => app.summary() !== null, { timeout: 10_000 }).toBe(true);
 
       expect(await app.page.locator('#kiln-skeleton').count()).toBe(1);
+      // R-3b: the skeleton wait runs once per compare, not again after the settle wait timed out.
+      expect(await app.page.evaluate(() => (window as unknown as { __luciSkeletonWaits?: number }).__luciSkeletonWaits ?? 0)).toBe(1);
       const summary = app.summary()!;
       expect(summary.status).not.toBe('no-change');
       // The removed text sits inside its section's Asked for row (R-1); the skeleton itself is never listed.
       const section = summary.findings.find(f => f.selector === '#kiln-section');
       expect(section).toMatchObject({ bucket: 'asked-for', insideCount: 1 });
       expect(findingsText(summary)).not.toContain('kiln-skeleton');
+
+      // R-3b: a turn that ends right after another reload waits at most once for the skeleton, not in
+      // the settle step and again in the compare.
+      const comparesBeforeNextTurn = app.compares.length;
+      await app.page.reload({ waitUntil: 'domcontentloaded' });
+      await runAgentTurn(app, [{
+        file: 'src/App.tsx',
+        apply: async () => {
+          app.save('src/App.tsx', '<h1 id="page-title">Studio</h1>', '<h1 id="page-title">Studio hours</h1>');
+          await expect.poll(() => textOf(app.page, '#page-title')).toBe('Studio hours');
+        }
+      }]);
+      expect(app.compares.length).toBeGreaterThan(comparesBeforeNextTurn);
+      expect(await app.page.evaluate(() => (window as unknown as { __luciSkeletonWaits?: number }).__luciSkeletonWaits ?? 0)).toBe(1);
+    });
+
+    it('re-test R-3b: a page with a permanent placeholder marker gets its post-reload result without the skeleton wait', async () => {
+      const app = await openFixtureApp({
+        browser,
+        bundle,
+        cleanups,
+        files: {
+          'package.json': JSON.stringify({
+            name: 'retest-r3b-app',
+            type: 'module',
+            dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+            devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+          }),
+          'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+          'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Re-test R-3b</title></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>\n',
+          'src/main.tsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.tsx';\ncreateRoot(document.getElementById('root')!).render(<App />);\n",
+          'src/components/Card.css': '.studio-card { padding: 12px; border: 1px solid rgb(203, 213, 225); }\n',
+          'src/components/Card.tsx': [
+            "import './Card.css';",
+            'export function Card({ id, title }: { id: string; title: string }) {',
+            '  return <article id={id} className="studio-card"><h3>{title}</h3></article>;',
+            '}',
+            ''
+          ].join('\n'),
+          'src/App.tsx': [
+            "import { Card } from './components/Card.tsx';",
+            'export default function App() {',
+            '  return (',
+            '    <main>',
+            '      <Card id="card-1" title="Clay & Wheel Bench" />',
+            '      <form id="search-form">',
+            '        <input id="search" className="w-64 border placeholder:text-slate-400" placeholder="Search benches" />',
+            '      </form>',
+            '      <p id="note" data-placeholder="Add a note" style={{ minHeight: "24px" }}>Bring your own clay.</p>',
+            '    </main>',
+            '  );',
+            '}',
+            ''
+          ].join('\n')
+        }
+      });
+
+      await expect.poll(
+        () => app.page.evaluate(() => sessionStorage.getItem('luci.blink.rollingBaseline')?.includes('#card-1') ?? false),
+        { timeout: 10_000 }
+      ).toBe(true);
+
+      const prevCompares = app.compares.length;
+      app.before('src/components/Card.css', 'toolu_r3b');
+      app.save('src/components/Card.css', 'border: 1px solid rgb(203, 213, 225);', 'border: 2px solid rgb(203, 213, 225);');
+      await expect.poll(() => styleOf(app.page, '#card-1', 'border-top-width')).toBe('2px');
+      app.after('src/components/Card.css', 'toolu_r3b');
+      app.stop();
+
+      // Both markers stay on the page for good and are not aria-hidden, so the snapshot never skips them
+      // and the compare has nothing to wait for.
+      await countSkeletonWaits(app.page);
+      await app.page.reload({ waitUntil: 'domcontentloaded' });
+      await expect.poll(() => app.compares.length, { timeout: 20_000 }).toBeGreaterThan(prevCompares);
+      await expect.poll(() => app.summary() !== null, { timeout: 10_000 }).toBe(true);
+
+      expect(await app.page.locator('#search').isVisible()).toBe(true);
+      expect(await app.page.locator('#note').isVisible()).toBe(true);
+      expect(await app.page.evaluate(() => (window as unknown as { __luciSkeletonWaits?: number }).__luciSkeletonWaits ?? 0)).toBe(0);
+      const summary = app.summary()!;
+      expect(summary.status).toBe('clean');
+      expect(summary.counts.askedFor).toBe(1);
+      expect(summary.counts.notChecked).toBe(0);
     });
 
     it('re-test R-5: groups repeated Buttons and Cards by change with See more/See less, diff note, and per-row locate buttons', async () => {

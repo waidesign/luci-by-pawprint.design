@@ -2436,13 +2436,15 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     }
   };
 
+  // Only aria-hidden skeletons count: they are the only ones the snapshot skips, so only they can make
+  // loaded text look removed. A permanent placeholder marker on a visible element needs no wait.
   const hasVisibleSkeleton = (): boolean => {
     if (!doc.body) return false;
     const candidates = doc.body.querySelectorAll('*');
     for (let i = 0; i < candidates.length; i++) {
       const el = candidates[i]!;
       if (isLuciElement(el)) continue;
-      if (!isSkeletonElement(el) && !isAriaHiddenSkeleton(el)) continue;
+      if (!isAriaHiddenSkeleton(el)) continue;
       const r = el.getBoundingClientRect();
       if (r.width > 0 && r.height > 0) return true;
     }
@@ -2543,11 +2545,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       }
       if (stopped) return;
 
-      // 3b. Post-reload skeleton loaders (2000ms cap; skipped on fresh-load initial settles)
-      if (reloadedSinceBaseline || reloadedDuringTurn) {
-        await waitForPostReloadSkeletons(2_000);
-        if (stopped) return;
-      }
+      // Post-reload skeleton loaders are waited for once, in compareAgainstBaseline, right before the compare.
 
       // 4. 2-frame rAF (< 1px stability, 1800ms cap)
       if (typeof win.requestAnimationFrame === 'function') {
