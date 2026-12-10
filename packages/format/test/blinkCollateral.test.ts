@@ -3094,4 +3094,73 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
       descendantMessage: '4 elements inside changed too.'
     });
   });
+
+  it('re-test R-4: a note on a Card heading plus an outline on .studio-card lists the noted Card under not checked', () => {
+    const cardRule = '.studio-card { border: 1px solid rgb(203, 213, 225); }';
+    const outlinedRule = '.studio-card { border: 1px solid rgb(203, 213, 225); outline: 2px solid red; }';
+    const before: BlinkElementState[] = [];
+    const after: BlinkElementState[] = [];
+    for (const [i, id] of ['featured-clay', 'featured-print', 'popular-desk', 'popular-bindery'].entries()) {
+      const card = el({
+        liveId: id,
+        name: 'Card',
+        component: 'Card',
+        selector: `[data-card-id="${id}"]`,
+        structuralKey: `k-${id}`,
+        sourceFile: 'src/components/Card.tsx',
+        ownerFiles: ['src/components/Card.tsx', 'src/sections/Plans.tsx'],
+        domOrder: i * 2,
+        matchedRules: [{ sheetFile: 'src/components/Card.css', ruleText: cardRule }]
+      });
+      const heading = el({
+        liveId: `${id}-title`,
+        name: 'Heading',
+        component: 'Card',
+        selector: `[data-card-id="${id}"] .studio-card-title`,
+        structuralKey: `k-${id}-title`,
+        parentKey: `k-${id}`,
+        sourceFile: 'src/components/Card.tsx',
+        ownerFiles: ['src/components/Card.tsx', 'src/sections/Plans.tsx'],
+        domOrder: i * 2 + 1,
+        ownText: id
+      });
+      before.push(card, heading);
+      after.push({
+        ...card,
+        matchedRules: [{ sheetFile: 'src/components/Card.css', ruleText: outlinedRule }],
+        untracedDeclared: {
+          'outline-style': { value: 'solid', rule: { sheetFile: 'src/components/Card.css', ruleText: outlinedRule } },
+          'outline-width': { value: '2px', rule: { sheetFile: 'src/components/Card.css', ruleText: outlinedRule } },
+          'outline-color': { value: 'red', rule: { sheetFile: 'src/components/Card.css', ruleText: outlinedRule } }
+        }
+      }, heading);
+    }
+
+    const res = classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/components/Card.css'],
+      singleComponentStylesheets: ['src/components/Card.css'],
+      singleComponentSheetImporters: { 'src/components/Card.css': 'src/components/Card.tsx' },
+      stylesheetRules: {
+        before: { 'src/components/Card.css': [cardRule] },
+        after: { 'src/components/Card.css': [outlinedRule] }
+      },
+      annotatedSelectors: ['[data-card-id="featured-clay"] .studio-card-title'],
+      annotatedName: 'Clay & Wheel Bench',
+      before,
+      after
+    });
+
+    expect(res.status).toBe('not-checked');
+    expect(res.sideEffects).toHaveLength(0);
+    expect(res.askedFor).toHaveLength(0);
+    expect(res.unattributedNotChecked.map(u => u.selector)).toEqual([
+      '[data-card-id="featured-clay"]',
+      '[data-card-id="featured-print"]',
+      '[data-card-id="popular-desk"]',
+      '[data-card-id="popular-bindery"]'
+    ]);
+    expect(res.unattributedNotChecked.every(u => u.untracedFile === 'src/components/Card.css')).toBe(true);
+  });
 });
