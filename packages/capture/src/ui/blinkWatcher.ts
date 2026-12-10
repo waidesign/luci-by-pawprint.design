@@ -2436,6 +2436,53 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     }
   };
 
+  const hasVisibleSkeleton = (): boolean => {
+    if (!doc.body) return false;
+    const candidates = doc.body.querySelectorAll('*');
+    for (let i = 0; i < candidates.length; i++) {
+      const el = candidates[i]!;
+      if (isLuciElement(el)) continue;
+      if (!isSkeletonElement(el) && !isAriaHiddenSkeleton(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) return true;
+    }
+    return false;
+  };
+
+  const waitForPostReloadSkeletons = async (capMs = 2_000): Promise<void> => {
+    if (options.skipSettleWait || stopped || !doc.body) return;
+    if (!reloadedSinceBaseline && !reloadedDuringTurn) return;
+    if (!hasVisibleSkeleton()) return;
+    await new Promise<void>(resolve => {
+      let settled = false;
+      let mo: MutationObserver | null = null;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        mo?.disconnect();
+        resolve();
+      };
+      const timer = setTimeout(finish, capMs);
+      const check = () => {
+        if (stopped || !hasVisibleSkeleton()) finish();
+      };
+      if (typeof win.MutationObserver === 'function') {
+        mo = new win.MutationObserver(check);
+        mo.observe(doc.body!, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['class', 'aria-hidden', 'aria-busy', 'style', 'hidden', 'data-skeleton', 'data-placeholder']
+        });
+      }
+      check();
+    });
+    if (!stopped && typeof win.requestAnimationFrame === 'function') {
+      await new Promise<void>(res => win.requestAnimationFrame(() => res()));
+    }
+  };
+
   // ---- Settle pipeline (plan §3.1 E) --------------------------------------------------------
   const waitForSettle = async (): Promise<void> => {
     if (options.skipSettleWait || stopped) return;
@@ -2495,6 +2542,12 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         }
       }
       if (stopped) return;
+
+      // 3b. Post-reload skeleton loaders (2000ms cap; skipped on fresh-load initial settles)
+      if (reloadedSinceBaseline || reloadedDuringTurn) {
+        await waitForPostReloadSkeletons(2_000);
+        if (stopped) return;
+      }
 
       // 4. 2-frame rAF (< 1px stability, 1800ms cap)
       if (typeof win.requestAnimationFrame === 'function') {
@@ -3636,6 +3689,10 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   /** The one compare: an ended turn, or a change on disk that no record explains. */
   const compareAgainstBaseline = async (turn: BlinkTurn, isStaleRun: () => boolean): Promise<BlinkWatcherState> => {
     if (!currentBaseline) return state;
+    if (reloadedSinceBaseline || reloadedDuringTurn) {
+      await waitForPostReloadSkeletons(2_000);
+      if (isStaleRun()) return state;
+    }
     const afterSnapPerf = nowPerf();
     const afterSnap = await captureSnapshot(lockedKeysOf(currentBaseline), currentBaseline.coverage);
     if (isStaleRun()) return state;

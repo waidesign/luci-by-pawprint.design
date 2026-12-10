@@ -4945,5 +4945,89 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
         { file: 'src/components/Button.css', askedFor: 3, movedAlong: 0, sideEffects: 0, notChecked: 0 }
       ]);
     });
+
+    it('re-test R-3: compare right after a reload waits for a 1.5s aria-hidden skeleton loader instead of flagging resolved text as not checked', async () => {
+      const app = await openFixtureApp({
+        browser,
+        bundle,
+        cleanups,
+        files: {
+          'package.json': JSON.stringify({
+            name: 'retest-r3-app',
+            type: 'module',
+            dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+            devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+          }),
+          'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+          'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Re-test R-3</title></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>\n',
+          'src/main.tsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.tsx';\ncreateRoot(document.getElementById('root')!).render(<App />);\n",
+          'src/components/Card.css': '.studio-card { padding: 12px; border: 1px solid rgb(203, 213, 225); }\n',
+          'src/components/Card.tsx': [
+            "import './Card.css';",
+            'export function Card({ id, title }: { id: string; title: string }) {',
+            '  return <article id={id} className="studio-card"><h3>{title}</h3></article>;',
+            '}',
+            ''
+          ].join('\n'),
+          'src/sections/SkeletonSection.tsx': [
+            "import { useEffect, useState } from 'react';",
+            'export function SkeletonSection() {',
+            '  const [loaded, setLoaded] = useState(false);',
+            '  useEffect(() => {',
+            '    const t = window.setTimeout(() => setLoaded(true), 1500);',
+            '    return () => window.clearTimeout(t);',
+            '  }, []);',
+            '  return (',
+            '    <section id="kiln-section">',
+            '      {loaded',
+            '        ? <p id="kiln-status">Kiln Room A: open today 08:00 to 21:00</p>',
+            '        : <div id="kiln-skeleton" className="skeleton-placeholder" aria-hidden="true" style={{ width: "260px", height: "24px", backgroundColor: "#e2e8f0" }} />}',
+            '    </section>',
+            '  );',
+            '}',
+            ''
+          ].join('\n'),
+          'src/App.tsx': [
+            "import { Card } from './components/Card.tsx';",
+            "import { SkeletonSection } from './sections/SkeletonSection.tsx';",
+            'export default function App() {',
+            '  return (',
+            '    <main>',
+            '      <Card id="card-1" title="Clay & Wheel Bench" />',
+            '      <SkeletonSection />',
+            '    </main>',
+            '  );',
+            '}',
+            ''
+          ].join('\n')
+        }
+      });
+
+      // Wait for the 1.5s skeleton to resolve and for the rolling baseline to include the resolved text
+      await app.page.locator('#kiln-status').waitFor({ timeout: 5_000 });
+      await expect.poll(
+        () => app.page.evaluate(() => sessionStorage.getItem('luci.blink.rollingBaseline')?.includes('#kiln-status') ?? false),
+        { timeout: 10_000 }
+      ).toBe(true);
+
+      const prevCompares = app.compares.length;
+      app.before('src/components/Card.css', 'toolu_r3');
+      app.save('src/components/Card.css', 'border: 1px solid rgb(203, 213, 225);', 'border: 2px solid rgb(203, 213, 225);');
+      await expect.poll(() => styleOf(app.page, '#card-1', 'border-top-width')).toBe('2px');
+      app.after('src/components/Card.css', 'toolu_r3');
+      app.stop();
+
+      // Reload right as Stop arrives so the compare runs while the 1.5s aria-hidden skeleton is showing
+      await app.page.reload({ waitUntil: 'domcontentloaded' });
+      await expect.poll(() => app.compares.length, { timeout: 20_000 }).toBeGreaterThan(prevCompares);
+      await expect.poll(() => app.summary() !== null, { timeout: 10_000 }).toBe(true);
+
+      const summary = app.summary()!;
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.askedFor).toBe(1);
+      expect(summary.status).toBe('clean');
+      expect(findingsText(summary)).not.toContain('Kiln Room A');
+    });
   });
 });
