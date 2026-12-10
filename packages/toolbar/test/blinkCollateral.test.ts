@@ -5030,6 +5030,80 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(findingsText(summary)).not.toContain('Kiln Room A');
     });
 
+    it('re-test R-3: a reload that leaves the skeleton up for good still lists the removed text once the 2000 ms wait ends', async () => {
+      const app = await openFixtureApp({
+        browser,
+        bundle,
+        cleanups,
+        files: {
+          'package.json': JSON.stringify({
+            name: 'retest-r3-removal-app',
+            type: 'module',
+            dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+            devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+          }),
+          'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+          'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Re-test R-3 removal</title></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>\n',
+          'src/main.tsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.tsx';\ncreateRoot(document.getElementById('root')!).render(<App />);\n",
+          'src/sections/SkeletonSection.tsx': [
+            "import { useEffect, useState } from 'react';",
+            'export function SkeletonSection() {',
+            '  const [loaded, setLoaded] = useState(false);',
+            '  useEffect(() => {',
+            '    const t = window.setTimeout(() => setLoaded(true), 1500);',
+            '    return () => window.clearTimeout(t);',
+            '  }, []);',
+            '  return (',
+            '    <section id="kiln-section">',
+            '      {loaded',
+            '        ? <p id="kiln-status">Kiln Room A: open today 08:00 to 21:00</p>',
+            '        : <div id="kiln-skeleton" className="skeleton-placeholder" aria-hidden="true" style={{ width: "260px", height: "24px", backgroundColor: "#e2e8f0" }} />}',
+            '    </section>',
+            '  );',
+            '}',
+            ''
+          ].join('\n'),
+          'src/App.tsx': [
+            "import { SkeletonSection } from './sections/SkeletonSection.tsx';",
+            'export default function App() {',
+            '  return (',
+            '    <main>',
+            '      <h1 id="page-title">Studio</h1>',
+            '      <SkeletonSection />',
+            '    </main>',
+            '  );',
+            '}',
+            ''
+          ].join('\n')
+        }
+      });
+
+      await app.page.locator('#kiln-status').waitFor({ timeout: 5_000 });
+      await expect.poll(
+        () => app.page.evaluate(() => sessionStorage.getItem('luci.blink.rollingBaseline')?.includes('#kiln-status') ?? false),
+        { timeout: 10_000 }
+      ).toBe(true);
+
+      // The edit means the data never loads: after the reload the skeleton stays up, so the text is really gone.
+      const prevCompares = app.compares.length;
+      app.before('src/sections/SkeletonSection.tsx', 'toolu_r3_removal');
+      app.save('src/sections/SkeletonSection.tsx', 'setLoaded(true), 1500)', 'setLoaded(true), 600000)');
+      app.after('src/sections/SkeletonSection.tsx', 'toolu_r3_removal');
+      app.stop();
+
+      await app.page.reload({ waitUntil: 'domcontentloaded' });
+      await expect.poll(() => app.compares.length, { timeout: 20_000 }).toBeGreaterThan(prevCompares);
+      await expect.poll(() => app.summary() !== null, { timeout: 10_000 }).toBe(true);
+
+      expect(await app.page.locator('#kiln-skeleton').count()).toBe(1);
+      const summary = app.summary()!;
+      expect(summary.status).not.toBe('no-change');
+      // The removed text sits inside its section's Asked for row (R-1); the skeleton itself is never listed.
+      const section = summary.findings.find(f => f.selector === '#kiln-section');
+      expect(section).toMatchObject({ bucket: 'asked-for', insideCount: 1 });
+      expect(findingsText(summary)).not.toContain('kiln-skeleton');
+    });
+
     it('re-test R-5: groups repeated Buttons and Cards by change with See more/See less, diff note, and per-row locate buttons', async () => {
       const app = await openFixtureApp({
         browser,
