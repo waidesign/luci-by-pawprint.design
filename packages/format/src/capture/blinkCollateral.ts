@@ -652,6 +652,8 @@ export interface BlinkAskedForItem {
   name: string;
   selector: string;
   sourceFile?: string | null;
+  descendantCount?: number;
+  descendantMessage?: string;
   structuralKey: string;
 }
 
@@ -1538,11 +1540,53 @@ function createClassifyRuntime(
   };
 
   const askedFor: BlinkAskedForItem[] = [];
+  const askedForByKey = new Map<string, { item: BlinkAskedForItem; el: BlinkElementState }>();
   const sideEffects: BlinkSideEffectItem[] = [];
   const sideEffectByKey = new Map<string, BlinkSideEffectItem>();
   const askedForPairs: AnalyzedPair[] = [];
   const unattributedNotChecked: BlinkNotCheckedItem[] = [];
   const remaining: AnalyzedPair[] = [];
+
+  const isDistinctEditedNestedComponent = (
+    el: BlinkElementState,
+    parentEl: BlinkElementState,
+    isBefore: boolean
+  ): boolean => {
+    if (isBefore ? directAnnotatedBefore.has(el.structuralKey) : directAnnotatedAfter.has(el.structuralKey)) {
+      return true;
+    }
+    const elPaths = getNormalizedPaths(el);
+    const parentPaths = getNormalizedPaths(parentEl);
+    const isDifferentComponent = (elPaths.sourceFile !== null && parentPaths.sourceFile !== null)
+      ? elPaths.sourceFile !== parentPaths.sourceFile
+      : Boolean(el.component && parentEl.component && el.component !== parentEl.component);
+    if (!isDifferentComponent) return false;
+    return (elPaths.sourceFile !== null && editedSet.has(elPaths.sourceFile))
+      || ownSheetsFor(elPaths).some(s => editedSet.has(s));
+  };
+
+  const recordAskedForElement = (el: BlinkElementState, isBefore: boolean): boolean => {
+    const ancestors = isBefore ? beforeAncestors(el) : afterAncestors(el);
+    const afAnc = ancestors.find(a => askedForByKey.has(a.structuralKey));
+    if (afAnc) {
+      const parentEntry = askedForByKey.get(afAnc.structuralKey)!;
+      if (!isDistinctEditedNestedComponent(el, parentEntry.el, isBefore)) {
+        const nextCount = (parentEntry.item.descendantCount ?? 0) + 1;
+        parentEntry.item.descendantCount = nextCount;
+        parentEntry.item.descendantMessage = BLINK_TEXT.descendantsChanged(nextCount);
+        return false;
+      }
+    }
+    const afItem: BlinkAskedForItem = {
+      name: el.name,
+      selector: el.selector,
+      sourceFile: getNormalizedPaths(el).sourceFile,
+      structuralKey: el.structuralKey
+    };
+    askedFor.push(afItem);
+    askedForByKey.set(el.structuralKey, { item: afItem, el });
+    return true;
+  };
 
   const sharedReasonFor = (component: string): string => {
     const count = input.sharedComponentCounts?.[component];
@@ -1647,13 +1691,8 @@ function createClassifyRuntime(
         });
         return;
       }
-      askedFor.push({
-        name: item.after.name,
-        selector: item.after.selector,
-        sourceFile: getNormalizedPaths(item.after).sourceFile,
-        structuralKey: item.after.structuralKey
-      });
-      askedForPairs.push(item);
+      const addedTopLevel = recordAskedForElement(item.after, false);
+      if (addedTopLevel) askedForPairs.push(item);
       return;
     }
 
@@ -1907,12 +1946,7 @@ function createClassifyRuntime(
 
   const classifyUnmatchedElement = (el: BlinkElementState, isRemoved: boolean) => {
     if (isAskedForElement(el, isRemoved)) {
-      askedFor.push({
-        name: el.name,
-        selector: el.selector,
-        sourceFile: getNormalizedPaths(el).sourceFile,
-        structuralKey: el.structuralKey
-      });
+      recordAskedForElement(el, isRemoved);
       return;
     }
     if (el.animatedQuiet) return;
@@ -2058,8 +2092,10 @@ export function classifyBlinkCollateral(input: BlinkClassifyInput): BlinkClassif
   for (const cand of rt.askedForPairs) rt.registerCause(cand);
   for (const pair of rt.analyzed) rt.recordEditedRuleTouched(pair);
   for (const item of rt.remaining) rt.classifyRemainingItem(item);
-  for (const el of matchRes.added) rt.classifyUnmatchedElement(el, false);
-  for (const el of matchRes.removed) rt.classifyUnmatchedElement(el, true);
+  const addedSorted = [...matchRes.added].sort((a, b) => a.domOrder - b.domOrder);
+  const removedSorted = [...matchRes.removed].sort((a, b) => a.domOrder - b.domOrder);
+  for (const el of addedSorted) rt.classifyUnmatchedElement(el, false);
+  for (const el of removedSorted) rt.classifyUnmatchedElement(el, true);
   return rt.finalize();
 }
 
@@ -2112,11 +2148,13 @@ export async function classifyBlinkCollateralChunked(
     await maybeYield();
     rt.classifyRemainingItem(item);
   }
-  for (const el of matchRes.added) {
+  const addedSorted = [...matchRes.added].sort((a, b) => a.domOrder - b.domOrder);
+  const removedSorted = [...matchRes.removed].sort((a, b) => a.domOrder - b.domOrder);
+  for (const el of addedSorted) {
     await maybeYield();
     rt.classifyUnmatchedElement(el, false);
   }
-  for (const el of matchRes.removed) {
+  for (const el of removedSorted) {
     await maybeYield();
     rt.classifyUnmatchedElement(el, true);
   }

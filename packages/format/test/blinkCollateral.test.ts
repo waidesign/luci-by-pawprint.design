@@ -2935,4 +2935,161 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     expect(rootChanged.status).toBe('not-checked');
     expect(rootChanged.summaryLine).toBe(BLINK_TEXT.sharedFileEdited('src/partial.css'));
   });
+
+  it('re-test R-1: groups Card inner elements under Asked for while keeping separate edited nested Button components', async () => {
+    const cardBefore = el({
+      liveId: 'card-1',
+      name: 'Card',
+      component: 'Card',
+      selector: '#card-1',
+      structuralKey: 'k-card-1',
+      sourceFile: 'src/components/Card.tsx',
+      ownerFiles: ['src/components/Card.tsx', 'src/App.tsx'],
+      componentStylesheets: ['src/components/Card.css'],
+      domOrder: 1,
+      rect: { left: 10, top: 10, width: 260, height: 140 },
+      declared: {
+        'padding-top': { value: '12px', rule: { sheetFile: 'src/components/Card.css', ruleText: '.card { padding: 12px; }' } }
+      },
+      styles: { 'padding-top': '12px' }
+    });
+    const headingBefore = el({
+      liveId: 'card-1-h3',
+      name: 'Heading',
+      component: 'Card',
+      selector: '#card-1 h3',
+      structuralKey: 'k-card-1-h3',
+      parentKey: 'k-card-1',
+      sourceFile: 'src/components/Card.tsx',
+      ownerFiles: ['src/components/Card.tsx', 'src/App.tsx'],
+      componentStylesheets: ['src/components/Card.css'],
+      domOrder: 2,
+      rect: { left: 22, top: 22, width: 200, height: 24 },
+      ownText: 'Clay & Wheel Bench'
+    });
+    const bodyBefore = el({
+      liveId: 'card-1-p',
+      name: 'Paragraph',
+      component: 'Card',
+      selector: '#card-1 p',
+      structuralKey: 'k-card-1-p',
+      parentKey: 'k-card-1',
+      sourceFile: 'src/components/Card.tsx',
+      ownerFiles: ['src/components/Card.tsx', 'src/App.tsx'],
+      componentStylesheets: ['src/components/Card.css'],
+      domOrder: 3,
+      rect: { left: 22, top: 54, width: 200, height: 20 },
+      ownText: 'Open bench hours'
+    });
+    const nestedBtnBefore = el({
+      liveId: 'card-1-btn',
+      name: 'Button',
+      component: 'Button',
+      selector: '#card-1 .accent-button',
+      structuralKey: 'k-card-1-btn',
+      parentKey: 'k-card-1',
+      sourceFile: 'src/components/Button.tsx',
+      ownerFiles: ['src/components/Button.tsx', 'src/components/Card.tsx', 'src/App.tsx'],
+      componentStylesheets: ['src/components/Button.css'],
+      domOrder: 4,
+      rect: { left: 22, top: 82, width: 110, height: 34 },
+      declared: {
+        'padding-top': { value: '8px', rule: { sheetFile: 'src/components/Button.css', ruleText: '.accent-button { padding: 8px 14px; }' } }
+      },
+      styles: { 'padding-top': '8px' },
+      ownText: 'Book a bench'
+    });
+    const nestedBtnSpanBefore = el({
+      liveId: 'card-1-btn-span',
+      name: 'Label',
+      component: 'Button',
+      selector: '#card-1 .accent-button span',
+      structuralKey: 'k-card-1-btn-span',
+      parentKey: 'k-card-1-btn',
+      sourceFile: 'src/components/Button.tsx',
+      ownerFiles: ['src/components/Button.tsx', 'src/components/Card.tsx', 'src/App.tsx'],
+      componentStylesheets: ['src/components/Button.css'],
+      domOrder: 5,
+      rect: { left: 36, top: 90, width: 82, height: 18 },
+      ownText: 'Book a bench'
+    });
+
+    const cardAfter = {
+      ...cardBefore,
+      rect: { left: 10, top: 10, width: 260, height: 160 },
+      declared: {
+        'padding-top': { value: '20px', rule: { sheetFile: 'src/components/Card.css', ruleText: '.card { padding: 20px; }' } }
+      },
+      styles: { 'padding-top': '20px' }
+    };
+    const headingAfter = { ...headingBefore, rect: { left: 30, top: 30, width: 200, height: 24 } };
+    const bodyAfter = { ...bodyBefore, rect: { left: 30, top: 62, width: 200, height: 20 } };
+    const nestedBtnAfter = {
+      ...nestedBtnBefore,
+      rect: { left: 30, top: 90, width: 120, height: 38 },
+      declared: {
+        'padding-top': { value: '10px', rule: { sheetFile: 'src/components/Button.css', ruleText: '.accent-button { padding: 10px 18px; }' } }
+      },
+      styles: { 'padding-top': '10px' }
+    };
+    const nestedBtnSpanAfter = { ...nestedBtnSpanBefore, rect: { left: 48, top: 100, width: 82, height: 18 } };
+
+    // 1. Both Card.css and Button.css edited: Card folds its h3 & p (2 elements inside),
+    //    nested Button stays its own Asked for row and folds its inner span (1 element inside).
+    const bothEditedInput = {
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/components/Card.css', 'src/components/Button.css'],
+      singleComponentStylesheets: ['src/components/Card.css', 'src/components/Button.css'],
+      singleComponentSheetImporters: {
+        'src/components/Card.css': 'src/components/Card.tsx',
+        'src/components/Button.css': 'src/components/Button.tsx'
+      },
+      stylesheetRules: {
+        before: {
+          'src/components/Card.css': ['.card { padding: 12px; }'],
+          'src/components/Button.css': ['.accent-button { padding: 8px 14px; }']
+        },
+        after: {
+          'src/components/Card.css': ['.card { padding: 20px; }'],
+          'src/components/Button.css': ['.accent-button { padding: 10px 18px; }']
+        }
+      },
+      before: [cardBefore, headingBefore, bodyBefore, nestedBtnBefore, nestedBtnSpanBefore],
+      after: [cardAfter, headingAfter, bodyAfter, nestedBtnAfter, nestedBtnSpanAfter]
+    };
+
+    const syncRes = classifyBlinkCollateral(bothEditedInput);
+    const chunkedRes = await classifyBlinkCollateralChunked(bothEditedInput);
+    for (const res of [syncRes, chunkedRes]) {
+      expect(res.status).toBe('clean');
+      expect(res.askedFor.map(a => a.selector)).toEqual(['#card-1', '#card-1 .accent-button']);
+      expect(res.askedFor[0]).toMatchObject({
+        descendantCount: 2,
+        descendantMessage: '2 elements inside changed too.'
+      });
+      expect(res.askedFor[1]).toMatchObject({
+        descendantCount: 1,
+        descendantMessage: '1 element inside changed too.'
+      });
+    }
+
+    // 2. Only Card.css edited (Button.css not edited): nested Button folds into Card too.
+    const cardOnlyRes = classifyBlinkCollateral({
+      ...bothEditedInput,
+      editedFiles: ['src/components/Card.css'],
+      after: [
+        cardAfter,
+        headingAfter,
+        bodyAfter,
+        { ...nestedBtnBefore, rect: { left: 30, top: 90, width: 110, height: 34 } },
+        { ...nestedBtnSpanBefore, rect: { left: 44, top: 98, width: 82, height: 18 } }
+      ]
+    });
+    expect(cardOnlyRes.askedFor.map(a => a.selector)).toEqual(['#card-1']);
+    expect(cardOnlyRes.askedFor[0]).toMatchObject({
+      descendantCount: 4,
+      descendantMessage: '4 elements inside changed too.'
+    });
+  });
 });

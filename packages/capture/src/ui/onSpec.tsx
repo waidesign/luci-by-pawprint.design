@@ -2015,6 +2015,11 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                                 </span>
                                 {item.sourceFile && <span class="os-comp-sel">{item.sourceFile}</span>}
                               </div>
+                              {(item.descendantCount ?? 0) > 0 && (
+                                <p class="os-sub" data-part="changes-descendants">
+                                  {item.descendantMessage ?? BLINK_TEXT.descendantsChanged(item.descendantCount!)}
+                                </p>
+                              )}
                               <div class="os-actions">
                                 <button
                                   type="button"

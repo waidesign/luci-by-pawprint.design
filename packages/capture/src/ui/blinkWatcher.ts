@@ -1239,7 +1239,7 @@ export function buildBlinkSummaryPayload(
       selector: af.selector,
       sourceFile: af.sourceFile ?? null,
       reason: 'Asked for',
-      insideCount: 0
+      insideCount: af.descendantCount ?? 0
     });
   }
   for (const ma of result.movedAlong) {

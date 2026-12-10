@@ -4769,5 +4769,96 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
         "7 changes not checked. Luci can't check these style changes from src/components/Button.css yet."
       ]);
     });
+
+    it('re-test R-1: groups Card inner elements under Asked for while keeping separate edited nested Button components', async () => {
+      const app = await openFixtureApp({
+        browser,
+        bundle,
+        cleanups,
+        files: {
+          'package.json': JSON.stringify({
+            name: 'retest-r1-app',
+            type: 'module',
+            dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+            devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+          }),
+          'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+          'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Re-test R-1</title></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>\n',
+          'src/main.tsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.tsx';\ncreateRoot(document.getElementById('root')!).render(<App />);\n",
+          'src/components/Button.css': '.accent-button { padding: 8px 14px; background-color: rgb(37, 99, 235); color: rgb(255, 255, 255); border: 0; }\n',
+          'src/components/Button.tsx': [
+            "import './Button.css';",
+            'export function Button({ id, label }: { id: string; label: string }) {',
+            '  return <button id={id} type="button" className="accent-button"><span>{label}</span></button>;',
+            '}',
+            ''
+          ].join('\n'),
+          'src/components/Card.css': '.studio-card { padding: 12px; border: 1px solid rgb(203, 213, 225); margin-bottom: 12px; }\n',
+          'src/components/Card.tsx': [
+            "import './Card.css';",
+            "import { Button } from './Button.tsx';",
+            'export function Card({ id, title, desc }: { id: string; title: string; desc: string }) {',
+            '  return (',
+            '    <article id={id} className="studio-card">',
+            '      <div className="studio-card-body">',
+            '        <h3>{title}</h3>',
+            '        <p>{desc}</p>',
+            '        <Button id={`${id}-btn`} label={`Book ${title}`} />',
+            '      </div>',
+            '    </article>',
+            '  );',
+            '}',
+            ''
+          ].join('\n'),
+          'src/App.tsx': [
+            "import { Card } from './components/Card.tsx';",
+            'export default function App() {',
+            '  return (',
+            '    <main>',
+            '      <Card id="card-1" title="Clay" desc="Open wheel bench" />',
+            '      <Card id="card-2" title="Print" desc="Screenprint press" />',
+            '    </main>',
+            '  );',
+            '}',
+            ''
+          ].join('\n')
+        }
+      });
+
+      await runAgentTurn(app, [
+        {
+          file: 'src/components/Card.css',
+          apply: async () => {
+            app.save('src/components/Card.css', 'padding: 12px;', 'padding: 24px;');
+            await expect.poll(() => styleOf(app.page, '#card-1', 'padding-top')).toBe('24px');
+          }
+        },
+        {
+          file: 'src/components/Button.css',
+          apply: async () => {
+            app.save('src/components/Button.css', 'padding: 8px 14px;', 'padding: 12px 20px;');
+            await expect.poll(() => styleOf(app.page, '#card-1-btn', 'padding-top')).toBe('12px');
+          }
+        }
+      ]);
+
+      const summary = app.summary()!;
+      expect(summary.status).toBe('clean');
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      // 2 Cards + 2 separately edited nested Buttons = 4 top-level Asked for rows (inner div/h3/p/span folded)
+      expect(summary.counts.askedFor).toBe(4);
+      const cardFindings = summary.findings.filter(f => f.bucket === 'asked-for' && (f.selector === '#card-1' || f.selector === '#card-2'));
+      const btnFindings = summary.findings.filter(f => f.bucket === 'asked-for' && (f.selector === '#card-1-btn' || f.selector === '#card-2-btn'));
+      expect(cardFindings).toHaveLength(2);
+      expect(btnFindings).toHaveLength(2);
+      expect(cardFindings.every(f => f.insideCount === 3)).toBe(true);
+      expect(btnFindings.every(f => f.insideCount === 1)).toBe(true);
+
+      const panel = await app.openChangesTab();
+      const descLines = await panel.locator('[data-part="changes-section-asked-for"] [data-part="changes-descendants"]').allInnerTexts();
+      expect(descLines).toContain('3 elements inside changed too.');
+      expect(descLines).toContain('1 element inside changed too.');
+    });
   });
 });

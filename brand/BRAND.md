@@ -45,7 +45,7 @@ Use these exact terms across the toolbar, CLI, MCP output, desktop app and docs.
 | `No rule` | Element has no saved rule yet (`Add a rule?`). |
 | `Excused` | Known drift accepted with a required short reason. |
 | `Nothing changed.` | Clean no-op result in CLI commands (`luci toolbar remove`, `luci doctor`). |
-| `Asked for` | Changes the user asked the agent to make (`Asked for (N)`). |
+| `Asked for` | Changes the user asked the agent to make (`Asked for (N)`). Nested descendants: `<N> elements inside changed too.` (singular: `1 element inside changed too.`). |
 | `Moved along` | Explained knock-on shifts, resizes, or inherited / `currentColor` / `var()` changes from an `Asked for` change (`Moved along (N)`): `Moved because <Name> changed (8px down).` / `(8px up)` / `(8px left)` / `(8px right)` / `(8px down, 4px right)`, `Resized because <Name> changed.`, `Changed because <Name> changed.`. |
 | `Side effect` | Change outside `Asked for` traced to an agent-edited file (`Side effects (N)`). Shared-component reasons: `This changed because <Component> is used in other places too.` (or `This changed because <Component> is used in <N> places.`). Leaked-rule reason: `This is in <file>, which your agent didn't edit.`. Nested descendants: `<N> elements inside changed too.` (singular: `1 element inside changed too.`). |
 | `Changes` | Text-only tab label for the change list (no number). |
