@@ -55,6 +55,8 @@ Use these exact terms across the toolbar, CLI, MCP output, desktop app and docs.
 | `No visible change on this page.` | Shown when no visible page changes occurred. |
 | `Can't find <Name> on this page.` | Shown when the annotated element is missing from the page. |
 | `Show on page` | Row action to highlight and scroll to the changed element (accessible label: `Show <Name> on page`). |
+| `Show all on page` | Group action in the `Changes` panel that outlines every element in the group (accessible label: `Show all <Component> on page`). |
+| `Sidebar` | Section name for an `aside` element. |
 | `See more (N)` / `See less` | Expand or collapse extra elements inside a grouped component row in the `Changes` panel (`N` = hidden rows). |
 | `Changed differently from the other N <Component>s.` | Note under a grouped component's header when another group of the same component has a different change. |
 | `Blink before/after` / `Showing before · After` | Row peek action and active peek label (accessible label: `Peek before and after for <Name>`). |

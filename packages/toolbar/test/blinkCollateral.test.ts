@@ -5399,38 +5399,104 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
         '2 elements inside changed too.'
       );
 
-      // Each locate button scrolls to and outlines its own element
-      const locateBtn1 = btnGroup.locator('[data-part="changes-group-item"]').nth(0).locator('[data-part="blink-locate"]');
-      expect(await locateBtn1.getAttribute('title')).toBe('Show on page');
-      await locateBtn1.click();
-      await expect.poll(async () => {
-        return await app.page.evaluate(() => {
-          const host = document.querySelector('luci-on-spec');
-          const hl = host?.shadowRoot?.querySelector('[data-part="on-spec-highlight"]') as HTMLElement | null;
-          const el = document.querySelector('#btn-1');
-          if (!hl || !el) return false;
-          const hr = hl.getBoundingClientRect();
-          const er = el.getBoundingClientRect();
-          return Math.abs((hr.left + 3) - er.left) < 2 && Math.abs((hr.top + 3) - er.top) < 2;
-        });
-      }).toBe(true);
+      // Every locate button (7 Buttons after See more, 3 + 1 Cards) scrolls to and outlines its own element, and only that one
+      const elementForText: Record<string, string> = {
+        'Book a bench': '#btn-1',
+        'Open hours': '#btn-2',
+        Save: '#btn-3',
+        Reserve: '#btn-4',
+        Schedule: '#btn-5',
+        Invite: '#btn-6',
+        Share: '#btn-7',
+        'Clay & Wheel Bench': '#card-1',
+        'Screenprint Press': '#card-2',
+        'Kiln Room': '#card-3',
+        'Bindery Table': '#card-4'
+      };
+      const rows = askedSection.locator('[data-part="changes-group-item"]');
+      expect(await rows.count()).toBe(11);
+      const located: string[] = [];
+      for (let i = 0; i < 11; i++) {
+        const row = rows.nth(i);
+        const label = ((await row.locator('.os-group-item-label').textContent()) ?? '').trim();
+        const text = /^"(.*)"/.exec(label)?.[1] ?? '';
+        const selector = elementForText[text];
+        expect(selector, `row ${i}: ${label}`).toBeDefined();
+        const locate = row.locator('[data-part="blink-locate"]');
+        expect(await locate.getAttribute('title')).toBe('Show on page');
+        expect(await locate.getAttribute('aria-label')).toBe(`Show ${text} on page`);
+        await locate.click();
+        await expect.poll(async () => {
+          return await app.page.evaluate(sel => {
+            const host = document.querySelector('luci-on-spec');
+            const hls = Array.from(host?.shadowRoot?.querySelectorAll('[data-part="on-spec-highlight"]') ?? []) as HTMLElement[];
+            const el = document.querySelector(sel);
+            if (hls.length !== 1 || !el) return false;
+            const hr = hls[0]!.getBoundingClientRect();
+            const er = el.getBoundingClientRect();
+            return er.top >= 0 && er.bottom <= window.innerHeight
+              && Math.abs((hr.left + 3) - er.left) < 2
+              && Math.abs((hr.top + 3) - er.top) < 2;
+          }, selector!);
+        }, { timeout: 5_000, message: `locate on row ${i} (${label}) outlines ${selector}` }).toBe(true);
+        located.push(selector!);
+      }
+      expect([...located].sort()).toEqual(Object.values(elementForText).sort());
+    });
 
-      const locateCard4 = cardGroup1.locator('[data-part="changes-group-item"]').first().locator('[data-part="blink-locate"]');
-      expect(await locateCard4.getAttribute('title')).toBe('Show on page');
-      await locateCard4.click();
-      await expect.poll(async () => {
-        return await app.page.evaluate(() => {
-          const host = document.querySelector('luci-on-spec');
-          const hl = host?.shadowRoot?.querySelector('[data-part="on-spec-highlight"]') as HTMLElement | null;
-          const el = document.querySelector('#card-4');
-          if (!hl || !el) return false;
-          const hr = hl.getBoundingClientRect();
-          const er = el.getBoundingClientRect();
-          return er.top >= 0 && er.bottom <= window.innerHeight
-            && Math.abs((hr.left + 3) - er.left) < 2
-            && Math.abs((hr.top + 3) - er.top) < 2;
-        });
-      }, { timeout: 5_000 }).toBe(true);
+    it('re-test R-5: an aside element is named Sidebar in Changes rows', async () => {
+      const app = await openFixtureApp({
+        browser,
+        bundle,
+        cleanups,
+        files: {
+          'package.json': JSON.stringify({
+            name: 'retest-r5-sidebar-app',
+            type: 'module',
+            dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+            devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+          }),
+          'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+          'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Re-test R-5 Sidebar</title></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>\n',
+          'src/main.tsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.tsx';\ncreateRoot(document.getElementById('root')!).render(<App />);\n",
+          'src/components/Card.css': '.studio-card { padding: 12px; border: 1px solid rgb(203, 213, 225); }\n',
+          'src/components/Card.tsx': [
+            "import './Card.css';",
+            'export function Card({ id, title }: { id: string; title: string }) {',
+            '  return <article id={id} className="studio-card"><h3>{title}</h3></article>;',
+            '}',
+            ''
+          ].join('\n'),
+          'src/App.tsx': [
+            "import { Card } from './components/Card.tsx';",
+            'export default function App() {',
+            '  return (',
+            '    <main>',
+            '      <Card id="card-1" title="Clay & Wheel Bench" />',
+            '      <aside id="studio-aside">Kiln schedule</aside>',
+            '    </main>',
+            '  );',
+            '}',
+            ''
+          ].join('\n')
+        }
+      });
+
+      await runAgentTurn(app, [{
+        file: 'src/components/Card.css',
+        apply: async () => {
+          app.save('src/components/Card.css', 'padding: 12px;', 'padding: 24px;');
+          await expect.poll(() => styleOf(app.page, '#card-1', 'padding-top')).toBe('24px');
+        }
+      }]);
+
+      // The Card grew, so the aside below it moved along; it is named "Sidebar", never "Aside".
+      // (A clean result with nothing for On spec shows no pill, so this reads the name from blink.json,
+      // which holds the same name the Moved along row shows.)
+      const summary = app.summary()!;
+      const aside = summary.findings.find(f => f.selector === '#studio-aside');
+      expect(aside).toMatchObject({ bucket: 'moved-along', name: 'Sidebar' });
+      expect(findingsText(summary)).not.toContain('"Aside"');
     });
   });
 });

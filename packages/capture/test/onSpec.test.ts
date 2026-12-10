@@ -203,6 +203,7 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
       <article id="attr-card" data-component="PricingCard"><h3>Pro</h3><p>$29/mo</p></article>
       <div id="intro-content"><h2>Trusted by teams</h2><p>Built cleanly.</p></div>
       <div id="bare-div"></div>
+      <aside><p>Studio hours and the kiln schedule</p></aside>
       <footer><p>Get local-first design control experience</p><a>Privacy</a></footer>
     `);
     await page.addScriptTag({ content: bundle });
@@ -230,6 +231,7 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
         attrCard: forSel('#attr-card', 'pricing-card'),
         introRuleOverSelector: forSel('#intro-content', 'intro-content', 'section > div > div:nth-of-type(1)'),
         bareFallbackSelector: forSel('#bare-div'),
+        aside: forSel('aside'),
         footer: forSel('footer')
       };
     });
@@ -243,6 +245,7 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
       attrCard: 'PricingCard',
       introRuleOverSelector: 'intro-content',
       bareFallbackSelector: '#bare-div',
+      aside: 'Sidebar',
       footer: 'Footer'
     });
   });

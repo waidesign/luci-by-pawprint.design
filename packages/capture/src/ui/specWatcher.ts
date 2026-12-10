@@ -166,7 +166,7 @@ const LANDMARK_LABELS: Record<string, string> = {
   footer: 'Footer',
   nav: 'Navigation',
   main: 'Main',
-  aside: 'Aside'
+  aside: 'Sidebar'
 };
 
 const looksLikeSelector = (value: string): boolean => /^[.#\[]|[>+~:]|\s/.test(value.trim());

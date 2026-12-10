@@ -165,7 +165,7 @@ const LANDMARK_NAMES: Readonly<Record<string, string>> = {
   footer: 'Footer',
   nav: 'Navigation',
   main: 'Main',
-  aside: 'Aside'
+  aside: 'Sidebar'
 };
 
 export interface BlinkFrameworkDetails {
