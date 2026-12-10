@@ -827,4 +827,41 @@ describe('cascade reader (dom.ts / cascade.ts)', () => {
     expect(Object.keys(res.pseudoFont)).toContain('font-variant-caps');
     await page.close();
   });
+
+  it('keeps a font shorthand reset default on a slotted element whose slot shows another value', async () => {
+    const page = await openPage(`
+      <style data-vite-dev-id="/src/Card.css">
+        .child-font { font: 16px serif; }
+      </style>
+      <div id="host"><span id="slotted" class="child-font">Slotted</span></div>
+      <div id="plain-host"><span id="plain-slotted" class="child-font">Plain</span></div>
+    `);
+
+    const res = await page.evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const L = (window as any).LuciCapture;
+      document.getElementById('host')!.attachShadow({ mode: 'open' }).innerHTML =
+        '<div style="font-variant-caps: small-caps"><slot></slot></div>';
+      document.getElementById('plain-host')!.attachShadow({ mode: 'open' }).innerHTML = '<div><slot></slot></div>';
+      const state = { allReadable: true, order: 0 };
+      const matches = L.matchRules(document, state);
+      const skipTraced = new Set([
+        'font-family', 'font-size', 'font-weight', 'font-style', 'line-height'
+      ]);
+      const read = (id: string) => {
+        const el = document.getElementById(id)!;
+        return L.collectUntracedProperties(el, matches.get(el) ?? [], { skipProps: skipTraced, allReadable: state.allReadable });
+      };
+      return {
+        slottedCaps: getComputedStyle(document.getElementById('host')!.shadowRoot!.querySelector('div')!).fontVariantCaps,
+        slotted: read('slotted'),
+        plain: read('plain-slotted')
+      };
+    });
+
+    expect(res.slottedCaps).toBe('small-caps');
+    expect(Object.keys(res.slotted)).toEqual(['font-variant-caps']);
+    expect(Object.keys(res.plain)).toEqual([]);
+    await page.close();
+  });
 });

@@ -1422,8 +1422,9 @@ export function collectUntracedProperties(
     if (parentCSLoaded) return parentCS;
     parentCSLoaded = true;
     if (!el) return null;
+    // Inheritance follows the flat tree: a slotted element inherits from its slot, not its host.
     const rootNode = el.getRootNode();
-    const parent = el.parentElement ?? (isShadowRoot(rootNode) ? rootNode.host : null);
+    const parent = el.assignedSlot ?? el.parentElement ?? (isShadowRoot(rootNode) ? rootNode.host : null);
     if (!parent) return null;
     const win = parent.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
     if (!win || typeof win.getComputedStyle !== 'function') return null;
