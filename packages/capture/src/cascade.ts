@@ -1156,7 +1156,14 @@ function compareCascadeCandidates(a: CascadeCandidate, b: CascadeCandidate): num
 }
 
 export type AuthoredValueResult =
-  | { status: 'declared'; value: string; match?: CascadeMatch; inline?: boolean }
+  | {
+      status: 'declared';
+      value: string;
+      match?: CascadeMatch;
+      inline?: boolean;
+      /** An `initial` on an inherited property that shows another value than the parent (or slot) shows. */
+      differsFromParent?: boolean;
+    }
   | { status: 'none' }
   | { status: 'unreadable' };
 
@@ -1233,6 +1240,35 @@ const INHERITED_SHORTHAND_INITIAL_VALUES: Readonly<Record<string, string>> = {
   'font-variant-position': 'normal',
   'font-variation-settings': 'normal'
 };
+
+// Inherited properties outside the tables above. An `initial` on one of them changes nothing only when
+// the parent (or slot) shows the same value; otherwise the element stops inheriting (Lucas, 10 Dec).
+const INHERITED_PROPERTIES: ReadonlySet<string> = new Set([
+  'accent-color', 'border-collapse', 'border-spacing', 'caption-side', 'caret-color', 'caret-shape',
+  'clip-rule', 'color', 'color-interpolation', 'color-interpolation-filters', 'color-scheme', 'cursor',
+  'direction', 'dominant-baseline', 'empty-cells', 'fill', 'fill-opacity', 'fill-rule', 'font-family',
+  'font-palette', 'font-size', 'font-style', 'font-synthesis-position', 'font-synthesis-small-caps',
+  'font-synthesis-style', 'font-synthesis-weight', 'font-weight', 'forced-color-adjust', 'hyphenate-character',
+  'hyphenate-limit-chars', 'hyphens', 'image-orientation', 'image-rendering', 'letter-spacing', 'line-break',
+  'line-height', 'list-style-image', 'list-style-position', 'list-style-type', 'marker-end', 'marker-mid',
+  'marker-start', 'math-depth', 'math-shift', 'math-style', 'orphans', 'overflow-wrap', 'paint-order',
+  'pointer-events', 'print-color-adjust', 'quotes', 'ruby-align', 'ruby-position', 'shape-rendering', 'stroke',
+  'stroke-dasharray', 'stroke-dashoffset', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit',
+  'stroke-opacity', 'stroke-width', 'tab-size', 'text-align', 'text-align-last', 'text-anchor',
+  'text-autospace', 'text-combine-upright', 'text-decoration-skip-ink', 'text-emphasis-color',
+  'text-emphasis-position', 'text-emphasis-style', 'text-indent', 'text-justify', 'text-orientation',
+  'text-rendering', 'text-shadow', 'text-size-adjust', 'text-spacing-trim', 'text-transform',
+  'text-underline-offset', 'text-underline-position', 'text-wrap-mode', 'text-wrap-style', 'visibility',
+  'white-space-collapse', 'widows', 'word-break', 'word-spacing', 'writing-mode', '-webkit-text-fill-color',
+  '-webkit-text-stroke-color', '-webkit-text-stroke-width', '-webkit-text-security', '-webkit-tap-highlight-color'
+]);
+
+/** An `initial` on an inherited property outside the reset tables, which needs the parent to decide. */
+function isInheritedInitialReset(prop: string, value: string): boolean {
+  return value.trim().toLowerCase() === 'initial'
+    && INHERITED_SHORTHAND_INITIAL_VALUES[prop] === undefined
+    && INHERITED_PROPERTIES.has(prop);
+}
 
 function isImplicitResetValue(prop: string, value: string): boolean {
   const lower = value.trim().toLowerCase();
@@ -1464,10 +1500,34 @@ export function collectUntracedProperties(
     return parentCS;
   };
 
+  let ownCS: CSSStyleDeclaration | null | undefined;
+  const getOwnCS = (): CSSStyleDeclaration | null => {
+    if (ownCS !== undefined) return ownCS;
+    const win = el?.ownerDocument?.defaultView ?? null;
+    ownCS = el && win && typeof win.getComputedStyle === 'function' ? win.getComputedStyle(el) : null;
+    return ownCS;
+  };
+  /** True when the element shows another value for an inherited property than its parent (or slot) shows. */
+  const differsFromParent = (prop: string): boolean => {
+    const parent = getParentCS();
+    const own = getOwnCS();
+    if (!parent || !own) return false;
+    return own.getPropertyValue(prop).trim() !== parent.getPropertyValue(prop).trim();
+  };
+
   const out: Record<string, AuthoredValueResult> = {};
   for (const prop of [...candidates].sort()) {
     const { result: res, overridesAnother } = resolveAuthoredValueDetailed(el, prop, matches, resolveOpts);
     if (res.status === 'none') continue;
+    if (res.status === 'declared' && isInheritedInitialReset(prop, res.value)) {
+      if (differsFromParent(prop)) {
+        out[prop] = { ...res, differsFromParent: true };
+        continue;
+      }
+      if (!overridesAnother) continue;
+      out[prop] = res;
+      continue;
+    }
     if (res.status === 'declared' && !overridesAnother && shouldSkipImplicitReset(el, prop, res.value, getParentCS)) continue;
     out[prop] = res;
   }

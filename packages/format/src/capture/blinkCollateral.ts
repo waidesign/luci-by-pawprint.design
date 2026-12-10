@@ -377,6 +377,8 @@ export interface BlinkDeclaredProperty {
   unreadable?: boolean;
   rule?: BlinkRuleMatch;
   inline?: boolean;
+  /** An `initial` on an inherited property that shows another value than the parent (or slot) shows. */
+  differsFromParent?: boolean;
 }
 
 export interface BlinkElementState {
@@ -963,7 +965,11 @@ function computeMatchedPairDiff(
       }
       const bv = (bDecl?.value ?? '').trim().replace(/\s+/g, ' ');
       const av = (aDecl?.value ?? '').trim().replace(/\s+/g, ' ');
-      if ((!bDecl && av.toLowerCase() === 'initial') || (!aDecl && bv.toLowerCase() === 'initial')) {
+      // An `initial` with nothing on the other side changes nothing, unless it stops an inherited value
+      if (
+        (!bDecl && av.toLowerCase() === 'initial' && !aDecl?.differsFromParent)
+        || (!aDecl && bv.toLowerCase() === 'initial' && !bDecl?.differsFromParent)
+      ) {
         continue;
       }
       if (bv !== av) {

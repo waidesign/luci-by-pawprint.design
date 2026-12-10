@@ -156,6 +156,69 @@ function studioPlansFiles(name: string): Record<string, string> {
   };
 }
 
+/**
+ * Elements whose parent sets an inherited value (nowrap, a square list, balanced wrapping) next to the same
+ * elements under a parent that shows the default, all styled from Card.css.
+ */
+function inheritedResetFiles(name: string): Record<string, string> {
+  return {
+    'package.json': JSON.stringify({
+      name,
+      type: 'module',
+      dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+      devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+    }),
+    'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+    'index.html': `<!doctype html><html><head><meta charset="utf-8"><title>${name}</title></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>\n`,
+    'src/main.tsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.tsx';\ncreateRoot(document.getElementById('root')!).render(<App />);\n",
+    'src/App.css': [
+      '.shelf { width: 220px; margin-bottom: 12px; }',
+      '.nowrap-shelf { white-space: nowrap; }',
+      '.square-list { list-style-type: square; }',
+      '.balanced-shelf { text-wrap: balance; }',
+      ''
+    ].join('\n'),
+    'src/components/Card.css': [
+      '.studio-card { padding: 12px; border: 1px solid rgb(203, 213, 225); }',
+      '.studio-card-desc { margin: 0; }',
+      '.studio-card-note { margin: 0; text-wrap-mode: wrap; }',
+      '.plan-item { padding: 2px 0; }',
+      ''
+    ].join('\n'),
+    'src/components/Card.tsx': [
+      "import './Card.css';",
+      'const LONG = "Dedicated wheel station with firing shelf space and a locker for the glaze kit";',
+      'export function Card({ id }: { id: string }) {',
+      '  return <article id={id} className="studio-card"><p className="studio-card-desc">{LONG}</p></article>;',
+      '}',
+      'export function NoteCard({ id }: { id: string }) {',
+      '  return <article className="studio-card"><p id={id} className="studio-card-note">{LONG}</p></article>;',
+      '}',
+      'export function PlanItem({ id }: { id: string }) {',
+      '  return <li id={id} className="plan-item">Wheel bench</li>;',
+      '}',
+      ''
+    ].join('\n'),
+    'src/App.tsx': [
+      "import './App.css';",
+      "import { Card, NoteCard, PlanItem } from './components/Card.tsx';",
+      'export default function App() {',
+      '  return (',
+      '    <main>',
+      '      <div className="shelf nowrap-shelf"><Card id="card-nowrap" /></div>',
+      '      <div className="shelf"><Card id="card-wrap" /></div>',
+      '      <ul className="square-list"><PlanItem id="item-square" /></ul>',
+      '      <ul><PlanItem id="item-disc" /></ul>',
+      '      <div className="shelf balanced-shelf"><NoteCard id="note-balanced" /></div>',
+      '      <div className="shelf"><NoteCard id="note-plain" /></div>',
+      '    </main>',
+      '  );',
+      '}',
+      ''
+    ].join('\n')
+  };
+}
+
 /** The `data-card-id` of the Card each finding's selector points at, or null when it isn't a Card. */
 async function cardIdsOf(page: Page, selectors: readonly string[]): Promise<(string | null)[]> {
   return page.evaluate(sels => sels.map(s => {
@@ -5652,6 +5715,57 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(findingsText(summary2)).not.toContain(BLINK_TEXT.sharedComponentM1('Card'));
       const askedCards = await cardIdsOf(app2.page, summary2.findings.filter(f => f.bucket === 'asked-for').map(f => f.selector));
       expect(askedCards.filter(Boolean)).toEqual(['featured-clay']);
+    });
+
+    it('re-test initial: white-space: initial is not checked under a nowrap parent and skipped under a parent that wraps', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, files: inheritedResetFiles('retest-initial-ws-app') });
+      await runAgentTurn(app, [{
+        file: 'src/components/Card.css',
+        apply: async () => {
+          app.save('src/components/Card.css', '.studio-card { padding: 12px; border: 1px solid rgb(203, 213, 225); }', '.studio-card { padding: 12px; border: 1px solid rgb(203, 213, 225); white-space: initial; }');
+          await expect.poll(() => styleOf(app.page, '#card-nowrap', 'text-wrap-mode')).toBe('wrap');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.status).toBe('not-checked');
+      expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+      expect(summary.findings.filter(f => f.bucket === 'not-checked').map(f => f.selector)).toEqual(['#card-nowrap']);
+      expect(summary.findings.find(f => f.selector === '#card-nowrap')?.reason).toBe(BLINK_TEXT.untracedStyleChangeReason('src/components/Card.css'));
+    });
+
+    it('re-test initial: list-style: initial is not checked under list-style-type: square and skipped under a default list', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, files: inheritedResetFiles('retest-initial-ls-app') });
+      await runAgentTurn(app, [{
+        file: 'src/components/Card.css',
+        apply: async () => {
+          app.save('src/components/Card.css', '.plan-item { padding: 2px 0; }', '.plan-item { padding: 2px 0; list-style: initial; }');
+          await expect.poll(() => styleOf(app.page, '#item-square', 'list-style-type')).toBe('disc');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.status).toBe('not-checked');
+      expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+      expect(summary.findings.filter(f => f.bucket === 'not-checked').map(f => f.selector)).toEqual(['#item-square']);
+      expect(summary.findings.find(f => f.selector === '#item-square')?.reason).toBe(BLINK_TEXT.untracedStyleChangeReason('src/components/Card.css'));
+    });
+
+    it('re-test initial: text-wrap: wrap resetting text-wrap-style is not checked under balance and skipped under a parent that does not balance', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, files: inheritedResetFiles('retest-initial-tw-app') });
+      await runAgentTurn(app, [{
+        file: 'src/components/Card.css',
+        apply: async () => {
+          app.save('src/components/Card.css', '.studio-card-note { margin: 0; text-wrap-mode: wrap; }', '.studio-card-note { margin: 0; text-wrap: wrap; }');
+          await expect.poll(() => styleOf(app.page, '#note-balanced', 'text-wrap-style')).toBe('auto');
+        }
+      }]);
+
+      const summary = app.summary()!;
+      expect(summary.status).toBe('not-checked');
+      expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+      expect(summary.findings.filter(f => f.bucket === 'not-checked').map(f => f.selector)).toEqual(['#note-balanced']);
+      expect(summary.findings.find(f => f.selector === '#note-balanced')?.reason).toBe(BLINK_TEXT.untracedStyleChangeReason('src/components/Card.css'));
     });
   });
 });

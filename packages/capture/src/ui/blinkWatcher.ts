@@ -862,7 +862,8 @@ interface PackedPayload {
   coverage?: { checked: number; total: number; reason: BlinkCoverageReason };
   strings?: string[];
   sheetRules?: Record<string, number[]>;
-  declPool?: Record<string, [number, number?, number?, number?, number?]>[];
+  /** [unreadable, value, sheetFile, ruleText, inline, differsFromParent] as string indexes and 0/1 flags. */
+  declPool?: Record<string, [number, number?, number?, number?, number?, number?]>[];
   stylePool?: Record<string, string>[];
   peekPool?: Record<string, string>[];
   elements?: unknown[];
@@ -900,7 +901,7 @@ function createPackerContext(baseline: BlinkStoredBaseline) {
   const strMap = new Map<string, number>();
   const sIdx = (v: string) => internString(strings, strMap, v);
 
-  const declPool: Record<string, [number, number?, number?, number?, number?]>[] = [];
+  const declPool: Record<string, [number, number?, number?, number?, number?, number?]>[] = [];
   const declPoolMap = new Map<string, number>();
   const stylePool: Record<string, string>[] = [];
   const stylePoolMap = new Map<string, number>();
@@ -917,14 +918,23 @@ function createPackerContext(baseline: BlinkStoredBaseline) {
     if (!declMap) return -1;
     const declKeys = Object.keys(declMap).sort();
     if (declKeys.length === 0) return -1;
-    const packedDecl: Record<string, [number, number?, number?, number?, number?]> = {};
+    const packedDecl: Record<string, [number, number?, number?, number?, number?, number?]> = {};
     for (const prop of declKeys) {
       const d = declMap[prop]!;
       if (d.unreadable) {
         packedDecl[String(sIdx(prop))] = [1];
       } else {
         const valId = sIdx(d.value);
-        if (d.rule) {
+        if (d.differsFromParent) {
+          packedDecl[String(sIdx(prop))] = [
+            0,
+            valId,
+            d.rule ? sIdx(d.rule.sheetFile) : -1,
+            d.rule ? sIdx(d.rule.ruleText) : -1,
+            d.inline ? 1 : 0,
+            1
+          ];
+        } else if (d.rule) {
           packedDecl[String(sIdx(prop))] = [0, valId, sIdx(d.rule.sheetFile), sIdx(d.rule.ruleText), d.inline ? 1 : 0];
         } else if (d.inline) {
           packedDecl[String(sIdx(prop))] = [0, valId, -1, -1, 1];
@@ -1079,7 +1089,7 @@ export function unpackRollingBaseline(
     const peekExtra: Record<string, Record<string, string>> = {};
     const allReadable = parsed.allReadable !== false;
 
-    const unpackRawDeclObj = (rawDecl: Record<string, [number, number?, number?, number?, number?]>): Record<string, BlinkDeclaredProperty> => {
+    const unpackRawDeclObj = (rawDecl: Record<string, [number, number?, number?, number?, number?, number?]>): Record<string, BlinkDeclaredProperty> => {
       const declared: Record<string, BlinkDeclaredProperty> = {};
       for (const [propIdxStr, dv] of Object.entries(rawDecl)) {
         const prop = strAt(Number(propIdxStr));
@@ -1092,6 +1102,7 @@ export function unpackRollingBaseline(
             entry.rule = { sheetFile: strAt(dv[2]), ruleText: strAt(dv[3] ?? -1) };
           }
           if (dv[4] === 1) entry.inline = true;
+          if (dv[5] === 1) entry.differsFromParent = true;
           declared[prop] = entry;
         }
       }
@@ -2923,6 +2934,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           return {
             value: compactBlinkStyleValue(valProp, res.value),
             ...(res.inline ? { inline: true } : {}),
+            ...(res.differsFromParent ? { differsFromParent: true } : {}),
             ...(res.match
               ? {
                   rule: {
