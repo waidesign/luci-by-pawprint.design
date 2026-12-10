@@ -1687,6 +1687,8 @@ function createClassifyRuntime(
     const rootAnc = ancestors.find(a => notCheckedRootByKey.has(a.structuralKey));
     if (!rootAnc) return false;
     const root = notCheckedRootByKey.get(rootAnc.structuralKey)!;
+    // R-9: only elements written in the root's own component file fold; another file's element keeps its own row
+    if (isFromOtherComponentFile(el, root.el)) return false;
     if (isDistinctEditedNestedComponent(el, root.el, isBefore)) return false;
     countFolded(root.item);
     return true;
@@ -1747,6 +1749,16 @@ function createClassifyRuntime(
     }
   };
 
+  // A component counts as separate only when it comes from its own file; sub-components written in the
+  // same file (CardTitle inside Card.tsx) count as part of the component like any other inner element.
+  const isFromOtherComponentFile = (el: BlinkElementState, parentEl: BlinkElementState): boolean => {
+    const elPaths = getNormalizedPaths(el);
+    const parentPaths = getNormalizedPaths(parentEl);
+    return (elPaths.sourceFile !== null && parentPaths.sourceFile !== null)
+      ? elPaths.sourceFile !== parentPaths.sourceFile
+      : Boolean(el.component && parentEl.component && el.component !== parentEl.component);
+  };
+
   const isDistinctEditedNestedComponent = (
     el: BlinkElementState,
     parentEl: BlinkElementState,
@@ -1755,14 +1767,8 @@ function createClassifyRuntime(
     if (isBefore ? directAnnotatedBefore.has(el.structuralKey) : directAnnotatedAfter.has(el.structuralKey)) {
       return true;
     }
+    if (!isFromOtherComponentFile(el, parentEl)) return false;
     const elPaths = getNormalizedPaths(el);
-    const parentPaths = getNormalizedPaths(parentEl);
-    // A component counts as separate only when it comes from its own file; sub-components written in the
-    // same file (CardTitle inside Card.tsx) fold into the component's row like any other inner element.
-    const isDifferentComponent = (elPaths.sourceFile !== null && parentPaths.sourceFile !== null)
-      ? elPaths.sourceFile !== parentPaths.sourceFile
-      : Boolean(el.component && parentEl.component && el.component !== parentEl.component);
-    if (!isDifferentComponent) return false;
     return (elPaths.sourceFile !== null && editedSet.has(elPaths.sourceFile))
       || ownSheetsFor(elPaths).some(s => editedSet.has(s));
   };

@@ -3168,4 +3168,118 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     expect(BLINK_TEXT.changedDifferentlyFromOthers(1, 'Card')).toBe('Changed differently from the other Card.');
     expect(BLINK_TEXT.changedDifferentlyFromOthers(3, 'Card')).toBe('Changed differently from the other 3 Cards.');
   });
+
+  it("re-test R-9: an element rendered by another component file keeps its own row instead of folding into a not-checked Card", async () => {
+    const cardRule = '.studio-card { padding: 12px; }';
+    const cardRuleAfter = '.studio-card { padding: 20px; outline: 2px solid red; }';
+    const cardBefore = el({
+      liveId: 'card-1',
+      name: 'Card',
+      component: 'Card',
+      selector: '#card-1',
+      structuralKey: 'k-card-1',
+      sourceFile: 'src/components/Card.tsx',
+      ownerFiles: ['src/components/Card.tsx', 'src/App.tsx'],
+      componentStylesheets: ['src/components/Card.css'],
+      domOrder: 1,
+      rect: { left: 10, top: 10, width: 260, height: 140 },
+      matchedRules: [{ sheetFile: 'src/components/Card.css', ruleText: cardRule }],
+      declared: { 'padding-top': { value: '12px', rule: { sheetFile: 'src/components/Card.css', ruleText: cardRule } } },
+      styles: { 'padding-top': '12px' }
+    });
+    // Written in Card.tsx: folds into the Card's row
+    const headingBefore = el({
+      liveId: 'card-1-h3',
+      name: 'Heading',
+      component: 'Card',
+      selector: '#card-1 h3',
+      structuralKey: 'k-card-1-h3',
+      parentKey: 'k-card-1',
+      sourceFile: 'src/components/Card.tsx',
+      ownerFiles: ['src/components/Card.tsx', 'src/App.tsx'],
+      componentStylesheets: ['src/components/Card.css'],
+      domOrder: 2,
+      rect: { left: 22, top: 22, width: 200, height: 24 },
+      ownText: 'Clay & Wheel Bench'
+    });
+    // Rendered by Button.tsx (not edited): written in another file, so it never folds into the Card's row
+    const btnBefore = el({
+      liveId: 'card-1-btn',
+      name: 'Button',
+      component: 'Button',
+      selector: '#card-1 .accent-button',
+      structuralKey: 'k-card-1-btn',
+      parentKey: 'k-card-1',
+      sourceFile: 'src/components/Button.tsx',
+      ownerFiles: ['src/components/Button.tsx', 'src/components/Card.tsx', 'src/App.tsx'],
+      componentStylesheets: ['src/components/Button.css'],
+      domOrder: 3,
+      rect: { left: 22, top: 82, width: 110, height: 34 },
+      ownText: 'Book a bench'
+    });
+    const btnSpanBefore = el({
+      liveId: 'card-1-btn-span',
+      name: 'Label',
+      component: 'Button',
+      selector: '#card-1 .accent-button span',
+      structuralKey: 'k-card-1-btn-span',
+      parentKey: 'k-card-1-btn',
+      sourceFile: 'src/components/Button.tsx',
+      ownerFiles: ['src/components/Button.tsx', 'src/components/Card.tsx', 'src/App.tsx'],
+      componentStylesheets: ['src/components/Button.css'],
+      domOrder: 4,
+      rect: { left: 36, top: 90, width: 82, height: 18 },
+      ownText: 'Book a bench'
+    });
+
+    const cardAfter: BlinkElementState = {
+      ...cardBefore,
+      rect: { left: 10, top: 10, width: 260, height: 156 },
+      matchedRules: [{ sheetFile: 'src/components/Card.css', ruleText: cardRuleAfter }],
+      declared: { 'padding-top': { value: '20px', rule: { sheetFile: 'src/components/Card.css', ruleText: cardRuleAfter } } },
+      styles: { 'padding-top': '20px' },
+      untracedDeclared: {
+        'outline-style': { value: 'solid', rule: { sheetFile: 'src/components/Card.css', ruleText: cardRuleAfter } },
+        'outline-width': { value: '2px', rule: { sheetFile: 'src/components/Card.css', ruleText: cardRuleAfter } },
+        'outline-color': { value: 'red', rule: { sheetFile: 'src/components/Card.css', ruleText: cardRuleAfter } }
+      }
+    };
+
+    const input = {
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/components/Card.css'],
+      singleComponentStylesheets: ['src/components/Card.css', 'src/components/Button.css'],
+      singleComponentSheetImporters: {
+        'src/components/Card.css': 'src/components/Card.tsx',
+        'src/components/Button.css': 'src/components/Button.tsx'
+      },
+      stylesheetRules: {
+        before: { 'src/components/Card.css': [cardRule] },
+        after: { 'src/components/Card.css': [cardRuleAfter] }
+      },
+      before: [cardBefore, headingBefore, btnBefore, btnSpanBefore],
+      after: [
+        cardAfter,
+        { ...headingBefore, rect: { left: 30, top: 30, width: 200, height: 24 } },
+        { ...btnBefore, rect: { left: 30, top: 90, width: 110, height: 34 } },
+        { ...btnSpanBefore, rect: { left: 44, top: 98, width: 82, height: 18 } }
+      ]
+    };
+
+    for (const res of [classifyBlinkCollateral(input), await classifyBlinkCollateralChunked(input)]) {
+      expect(res.status).toBe('not-checked');
+      expect(res.sideEffects).toHaveLength(0);
+      // The Card folds only its own heading
+      expect(res.unattributedNotChecked.map(u => u.selector)).toEqual(['#card-1']);
+      expect(res.unattributedNotChecked[0]).toMatchObject({
+        untracedFile: 'src/components/Card.css',
+        descendantCount: 1,
+        descendantMessage: '1 element inside changed too.'
+      });
+      // The Button keeps its own row where its own change puts it (Asked for in a chat edit), and folds its own span
+      expect(res.askedFor.map(a => a.selector)).toEqual(['#card-1 .accent-button']);
+      expect(res.askedFor[0]).toMatchObject({ descendantCount: 1, descendantMessage: '1 element inside changed too.' });
+    }
+  });
 });
