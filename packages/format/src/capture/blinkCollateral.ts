@@ -1683,9 +1683,11 @@ function createClassifyRuntime(
     }
     const elPaths = getNormalizedPaths(el);
     const parentPaths = getNormalizedPaths(parentEl);
-    const isDifferentComponent =
-      (Boolean(el.component) && Boolean(parentEl.component) && el.component !== parentEl.component)
-      || (elPaths.sourceFile !== null && parentPaths.sourceFile !== null && elPaths.sourceFile !== parentPaths.sourceFile);
+    // A component counts as separate only when it comes from its own file; sub-components written in the
+    // same file (CardTitle inside Card.tsx) fold into the component's row like any other inner element.
+    const isDifferentComponent = (elPaths.sourceFile !== null && parentPaths.sourceFile !== null)
+      ? elPaths.sourceFile !== parentPaths.sourceFile
+      : Boolean(el.component && parentEl.component && el.component !== parentEl.component);
     if (!isDifferentComponent) return false;
     return (elPaths.sourceFile !== null && editedSet.has(elPaths.sourceFile))
       || ownSheetsFor(elPaths).some(s => editedSet.has(s));

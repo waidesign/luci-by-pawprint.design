@@ -778,10 +778,11 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
           fontsCapMs: 50,
           imgCapMs: 50,
           inputGuardMs: 50,
+          // #hero is a separate component from its own file (Hero.tsx), so it keeps its own row under R-1.
           getFrameworkDetails: async (el: Element) => ({
             components: [el.id || 'Item'],
-            source: { file: 'E:/proj/src/Hero.css', line: 1 },
-            componentFiles: ['E:/proj/src/Hero.css']
+            source: { file: el.id === 'hero' ? 'E:/proj/src/Hero.tsx' : 'E:/proj/src/Hero.css', line: 1 },
+            componentFiles: el.id === 'hero' ? ['E:/proj/src/Hero.tsx', 'E:/proj/src/Hero.css'] : ['E:/proj/src/Hero.css']
           }),
           getAnnotations: () => null,
           bridge: {
@@ -904,8 +905,10 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
       });
       expect(await page.evaluate(() => (window as any).__blinkSummaries.length)).toBe(2);
 
-      // 4. An element whose inline style an edit changed twice is still classified (not skipped)
+      // 4. An element whose inline style an edit changed twice is still classified (not skipped).
+      // The inline style comes from Hero.tsx, #hero's own file, so this turn edits it too.
       await page.evaluate(() => {
+        (window as any).__blinkEditedFiles = ['src/Hero.css', 'src/Hero.tsx'];
         (window as any).__agentTurn('src/Hero.css');
         const hero = document.getElementById('hero')!;
         hero.style.marginTop = '12px';
@@ -928,6 +931,9 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
       });
       expect(afterTwiceStyle.summaries).toBe(3);
       expect(afterTwiceStyle.hasHero).toBe(true);
+      await page.evaluate(() => {
+        (window as any).__blinkEditedFiles = ['src/Hero.css'];
+      });
 
       // 5. Keep changes while a compare is running: in-flight compare must not overwrite the kept result
       await page.evaluate(() => {

@@ -4861,6 +4861,73 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(descLines).toContain('1 element inside changed too.');
     });
 
+    it("re-test R-1b: sub-components defined in the component's own file fold into its Asked for row", async () => {
+      const app = await openFixtureApp({
+        browser,
+        bundle,
+        cleanups,
+        files: {
+          'package.json': JSON.stringify({
+            name: 'retest-r1b-app',
+            type: 'module',
+            dependencies: { react: '19.3.1', 'react-dom': '19.3.1' },
+            devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' }
+          }),
+          'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+          'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Re-test R-1b</title></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>\n',
+          'src/main.tsx': "import { createRoot } from 'react-dom/client';\nimport App from './App.tsx';\ncreateRoot(document.getElementById('root')!).render(<App />);\n",
+          'src/components/Card.css': '.studio-card { padding: 12px; border: 1px solid rgb(203, 213, 225); }\n.card-title { font-size: 16px; margin: 0; }\n',
+          'src/components/Card.tsx': [
+            "import './Card.css';",
+            'function CardTitle({ children }: { children: string }) {',
+            '  return <h3 className="card-title">{children}</h3>;',
+            '}',
+            'function CardBody({ children }: { children: string }) {',
+            '  return <p className="card-body">{children}</p>;',
+            '}',
+            'export function Card({ id, title, desc }: { id: string; title: string; desc: string }) {',
+            '  return (',
+            '    <article id={id} className="studio-card">',
+            '      <CardTitle>{title}</CardTitle>',
+            '      <CardBody>{desc}</CardBody>',
+            '    </article>',
+            '  );',
+            '}',
+            ''
+          ].join('\n'),
+          'src/App.tsx': [
+            "import { Card } from './components/Card.tsx';",
+            'export default function App() {',
+            '  return (',
+            '    <main>',
+            '      <Card id="card-1" title="Clay" desc="Open wheel bench" />',
+            '      <Card id="card-2" title="Print" desc="Screenprint press" />',
+            '    </main>',
+            '  );',
+            '}',
+            ''
+          ].join('\n')
+        }
+      });
+
+      await runAgentTurn(app, [{
+        file: 'src/components/Card.css',
+        apply: async () => {
+          app.save('src/components/Card.css', 'padding: 12px;', 'padding: 24px;');
+          app.save('src/components/Card.css', 'font-size: 16px;', 'font-size: 20px;');
+          await expect.poll(() => styleOf(app.page, '#card-1', 'padding-top')).toBe('24px');
+          await expect.poll(() => styleOf(app.page, '#card-1 .card-title', 'font-size')).toBe('20px');
+        }
+      }]);
+
+      // CardTitle and CardBody live in Card.tsx, so they are inner parts of each Card, not separate components.
+      const summary = app.summary()!;
+      expect(summary.counts.askedFor).toBe(2);
+      const asked = summary.findings.filter(f => f.bucket === 'asked-for');
+      expect(asked.map(f => f.selector).sort()).toEqual(['#card-1', '#card-2']);
+      expect(asked.every(f => f.insideCount === 2)).toBe(true);
+    });
+
     it('re-test R-2: blink.json keeps every edited file when Card.css and Button.css are both edited', async () => {
       const app = await openFixtureApp({
         browser,
