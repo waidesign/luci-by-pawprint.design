@@ -5924,7 +5924,7 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
         p.remove();
         return c;
       };
-      const tokens = { warning: probe('warning'), success: probe('success'), info: probe('info') };
+      const tokens = { warning: probe('warning'), success: probe('success'), info: probe('info'), ink: probe('ink') };
       const rows = Array.from(panel.querySelectorAll('[data-part="changes-row"]')).map(row => {
         const cs = getComputedStyle(row);
         const icon = row.querySelector('.os-changes-row-icon svg') ?? row.querySelector('.os-changes-row-icon')!;
@@ -5941,6 +5941,7 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
           iconColor: getComputedStyle(icon).color,
           iconRatio: lc.contrast(icon),
           titleRatio: title ? lc.contrast(title) : 0,
+          titleColor: title ? getComputedStyle(title).color : '',
           secondary
         };
       });
@@ -6002,32 +6003,8 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(failing).toEqual([]);
     });
 
-    it('re-test U-6: Moved along and not checked info icons and the Asked for icon pass 3:1 in light and dark using tokens', async () => {
-      const failing: string[] = [];
-      const check = async (page: Page, buckets: string[]) => {
-        for (const theme of ['light', 'dark'] as const) {
-          await setOnSpecTheme(page, theme);
-          const { tokens, rows } = await readChangesRows(page);
-          for (const bucket of buckets) {
-            const these = rows.filter(r => r.bucket === bucket);
-            expect(these.length, `${theme}: ${bucket} rows`).toBeGreaterThan(0);
-            const token = bucket === 'asked-for' ? tokens.success : tokens.info;
-            for (const r of these) {
-              const where = `${theme} ${bucket} row ${r.name}`;
-              if (r.iconColor !== token) failing.push(`${where}: icon ${r.iconColor}, expected the ${bucket === 'asked-for' ? 'success' : 'info'} token ${token}`);
-              if (r.iconRatio < 3) failing.push(`${where}: icon ${r.iconRatio}:1 (needs 3:1)`);
-              if (r.titleRatio < 4.5) failing.push(`${where}: title ${r.titleRatio}:1 (needs 4.5:1)`);
-              for (const s of r.secondary) if (s.ratio < 4.5) failing.push(`${where}: "${s.text}" ${s.ratio}:1 (needs 4.5:1)`);
-            }
-          }
-        }
-      };
-
-      // Asked for and Moved along: the mixed turn
-      const mixed = await openMixedChanges();
-      await check(mixed.page, ['asked-for', 'moved-along']);
-
-      // Not checked: a Card.css ::before content edit (re-test B-7)
+    /** A Card.css ::before content edit (re-test B-7): a "not checked" row. */
+    const openNotCheckedChanges = async () => {
       const app = await openFixtureApp({ browser, bundle, cleanups });
       await runAgentTurn(app, [{
         file: 'src/components/Card.css',
@@ -6043,6 +6020,73 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       const panel = await app.openChangesTab();
       await panel.locator('[data-bucket="not-checked"]').first().waitFor();
       await app.page.evaluate(CONTRAST_SCRIPT);
+      return app;
+    };
+
+    it('re-test U-6: Moved along and not checked info icons and the Asked for icon pass 3:1 in light and dark using tokens', async () => {
+      const failing: string[] = [];
+      const check = async (page: Page, buckets: string[]) => {
+        for (const theme of ['light', 'dark'] as const) {
+          await setOnSpecTheme(page, theme);
+          const { tokens, rows } = await readChangesRows(page);
+          for (const bucket of buckets) {
+            const these = rows.filter(r => r.bucket === bucket);
+            expect(these.length, `${theme}: ${bucket} rows`).toBeGreaterThan(0);
+            // Batch 7b F-2 (Lucas, 12 Dec): the info icon on Moved along and not checked rows is ink, as the row title
+            const token = bucket === 'asked-for' ? tokens.success : tokens.ink;
+            for (const r of these) {
+              const where = `${theme} ${bucket} row ${r.name}`;
+              if (r.iconColor !== token) failing.push(`${where}: icon ${r.iconColor}, expected the ${bucket === 'asked-for' ? 'success' : 'ink'} token ${token}`);
+              if (r.iconRatio < 3) failing.push(`${where}: icon ${r.iconRatio}:1 (needs 3:1)`);
+              if (r.titleRatio < 4.5) failing.push(`${where}: title ${r.titleRatio}:1 (needs 4.5:1)`);
+              for (const s of r.secondary) if (s.ratio < 4.5) failing.push(`${where}: "${s.text}" ${s.ratio}:1 (needs 4.5:1)`);
+            }
+          }
+        }
+      };
+
+      // Asked for and Moved along: the mixed turn
+      const mixed = await openMixedChanges();
+      await check(mixed.page, ['asked-for', 'moved-along']);
+
+      // Not checked: a Card.css ::before content edit (re-test B-7)
+      const app = await openNotCheckedChanges();
+      await check(app.page, ['not-checked']);
+
+      expect(failing).toEqual([]);
+    });
+
+    it('re-test 7b F-2: Moved along and not checked info icons use the row title colour (ink) and pass 3:1; Side effects stays warning and Asked for stays success, light and dark', async () => {
+      const failing: string[] = [];
+      const check = async (page: Page, buckets: string[]) => {
+        for (const theme of ['light', 'dark'] as const) {
+          await setOnSpecTheme(page, theme);
+          const { tokens, rows } = await readChangesRows(page);
+          for (const bucket of buckets) {
+            const these = rows.filter(r => r.bucket === bucket);
+            expect(these.length, `${theme}: ${bucket} rows`).toBeGreaterThan(0);
+            for (const r of these) {
+              const where = `${theme} ${bucket} row ${r.name}`;
+              if (bucket === 'side-effect') {
+                if (r.iconColor !== tokens.warning) failing.push(`${where}: icon ${r.iconColor}, expected the warning token ${tokens.warning}`);
+              } else if (bucket === 'asked-for') {
+                if (r.iconColor !== tokens.success) failing.push(`${where}: icon ${r.iconColor}, expected the success token ${tokens.success}`);
+              } else {
+                if (r.iconColor !== r.titleColor) failing.push(`${where}: icon ${r.iconColor}, row title ${r.titleColor}`);
+                if (r.iconColor !== tokens.ink) failing.push(`${where}: icon ${r.iconColor}, expected the ink token ${tokens.ink}`);
+              }
+              if (r.iconRatio < 3) failing.push(`${where}: icon ${r.iconRatio}:1 (needs 3:1)`);
+            }
+          }
+        }
+      };
+
+      // Side effects, Asked for and Moved along: the mixed turn
+      const mixed = await openMixedChanges();
+      await check(mixed.page, ['side-effect', 'asked-for', 'moved-along']);
+
+      // Not checked
+      const app = await openNotCheckedChanges();
       await check(app.page, ['not-checked']);
 
       expect(failing).toEqual([]);

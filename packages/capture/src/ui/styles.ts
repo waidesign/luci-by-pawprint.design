@@ -863,7 +863,7 @@ export const ON_SPEC_CSS = `
 .os-row[data-bucket="side-effect"] .os-changes-row-icon { color: var(--luci-color-warning); flex: none; }
 .os-row[data-bucket="asked-for"] .os-changes-row-icon { color: var(--luci-color-success); flex: none; }
 .os-row[data-bucket="moved-along"] .os-changes-row-icon,
-.os-row[data-bucket="not-checked"] .os-changes-row-icon { color: var(--luci-color-info); flex: none; }
+.os-row[data-bucket="not-checked"] .os-changes-row-icon { color: var(--luci-color-ink); flex: none; }
 .os-changes-group { gap: var(--luci-space-4); }
 .os-group-header { display: flex; flex-direction: column; gap: var(--luci-space-4); min-width: 0; }
 .os-group-variant {
