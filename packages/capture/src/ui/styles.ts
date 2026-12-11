@@ -855,9 +855,6 @@ export const ON_SPEC_CSS = `
 .os-changes-panel { display: flex; flex-direction: column; gap: var(--luci-space-12); }
 .os-changes-section { display: flex; flex-direction: column; gap: var(--luci-space-8); }
 .os-changes-heading { margin: 0; font-size: var(--luci-type-small-size); font-weight: 600; color: var(--luci-color-ink); }
-.os-row[data-bucket="side-effect"] {
-  background: var(--luci-color-warning-bg);
-}
 .os-changes-row-title { display: inline-flex; align-items: center; gap: var(--luci-space-4); min-width: 0; flex-wrap: wrap; }
 .os-row[data-bucket="side-effect"] .os-changes-row-icon { color: var(--luci-color-warning); flex: none; }
 .os-row[data-bucket="asked-for"] .os-changes-row-icon { color: var(--luci-color-success); flex: none; }

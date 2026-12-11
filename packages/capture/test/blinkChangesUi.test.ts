@@ -417,10 +417,12 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
         "1 change not checked. Luci couldn't tell which file it came from."
       ]);
 
-      // Calm amber surface on side effect row (never red), and nested singular descendant line
+      // Side effect rows are neutral, the same fill as Asked for rows (never amber or red; Lucas, 11 Dec), and nested singular descendant line
       const seRow = page.locator('[data-part="changes-row"][data-bucket="side-effect"]').first();
       const seBg = await seRow.evaluate(el => getComputedStyle(el).backgroundColor);
+      const afBg = await page.locator('[data-part="changes-row"][data-bucket="asked-for"]').first().evaluate(el => getComputedStyle(el).backgroundColor);
       expect(seBg).not.toBe('rgba(0, 0, 0, 0)');
+      expect(seBg).toBe(afBg);
       expect(await seRow.locator('[data-part="changes-descendants"]').textContent()).toBe('1 element inside changed too.');
       // No Milestone 2 "Push back" button
       expect(await page.locator('[data-part="changes-panel"]').innerText()).not.toContain('Push back');

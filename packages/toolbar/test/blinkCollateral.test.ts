@@ -20,6 +20,7 @@ import {
   styleOf,
   textOf
 } from './blinkHelpers.js';
+import { CONTRAST_SCRIPT, setOnSpecTheme } from './themeContrast.js';
 
 let browser: Browser;
 let bundle: string;
@@ -5908,6 +5909,97 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect((await noted.locator('[data-part="changes-descendants"]').textContent())?.trim()).toBe(
         BLINK_TEXT.descendantsChanged(refInside)
       );
+    });
+
+    /** Every Changes row and heading as a person sees it in the current theme (fills, icon colour, contrast). */
+    const readChangesRows = (page: Page) => page.evaluate(() => {
+      const lc = (window as unknown as { __lc: { contrast: (el: Element) => number; fill: (el: Element) => string } }).__lc;
+      const panel = document.querySelector('luci-on-spec')!.shadowRoot!.querySelector('[data-part="changes-panel"]')!;
+      // The status colours as the design system tokens give them in this theme
+      const probe = (token: string) => {
+        const p = document.createElement('span');
+        p.style.color = `var(--luci-color-${token})`;
+        panel.appendChild(p);
+        const c = getComputedStyle(p).color;
+        p.remove();
+        return c;
+      };
+      const tokens = { warning: probe('warning'), success: probe('success'), info: probe('info') };
+      const rows = Array.from(panel.querySelectorAll('[data-part="changes-row"]')).map(row => {
+        const cs = getComputedStyle(row);
+        const icon = row.querySelector('.os-changes-row-icon svg') ?? row.querySelector('.os-changes-row-icon')!;
+        const title = row.querySelector('.os-comp-name');
+        const secondary = Array.from(row.querySelectorAll('.os-sub, .os-group-item-section, .os-group-item-label > span:first-child'))
+          .filter(e => (e.textContent ?? '').trim().length > 0)
+          .map(e => ({ text: (e.textContent ?? '').trim().slice(0, 50), ratio: lc.contrast(e) }));
+        return {
+          bucket: row.getAttribute('data-bucket')!,
+          name: (title?.textContent ?? '').trim(),
+          fill: cs.backgroundColor,
+          border: `${cs.borderTopWidth} ${cs.borderTopStyle} ${cs.borderTopColor}`,
+          radius: cs.borderTopLeftRadius,
+          iconColor: getComputedStyle(icon).color,
+          iconRatio: lc.contrast(icon),
+          titleRatio: title ? lc.contrast(title) : 0,
+          secondary
+        };
+      });
+      const headings = Array.from(panel.querySelectorAll('.os-changes-heading')).map(h => ({
+        text: (h.textContent ?? '').trim(),
+        color: getComputedStyle(h).color,
+        fill: getComputedStyle(h).backgroundColor,
+        before: getComputedStyle(h, '::before').content,
+        after: getComputedStyle(h, '::after').content
+      }));
+      return { tokens, rows, headings };
+    });
+
+    /** The mixed turn from the S-1 audit: Side effects, Asked for and Moved along rows in one panel. */
+    const openMixedChanges = async () => {
+      const a = await openFixtureApp({ browser, bundle, cleanups, withSpecRule: true });
+      await a.annotate('#card-1', 'Mark Card');
+      await runAgentTurn(a, [
+        { file: 'src/components/Card.jsx', apply: async () => { a.save('src/components/Card.jsx', 'className="card-box">', 'className="card-box" data-mixed="yes">'); await expect.poll(() => a.page.locator('#card-2').getAttribute('data-mixed')).toBe('yes'); } },
+        { file: 'src/components/BadgeFlex.jsx', apply: async () => { a.save('src/components/BadgeFlex.jsx', '>Go<', '>Proceed<'); await expect.poll(() => textOf(a.page, '#badge-btn')).toBe('Proceed'); } },
+        { file: 'src/components/Sidebar.css', apply: async () => { a.save('src/components/Sidebar.css', '.sidebar-box {\n  padding: 10px;\n  background-color: #eef1f4;\n}', '.sidebar-box {\n  padding: 10px;\n  background-color: #eef1f4;\n}\n.layout {\n  --accent: red;\n}'); await expect.poll(() => styleOf(a.page, '#layout-btn-1', 'background-color')).toBe('rgb(255, 0, 0)'); } },
+        { file: 'src/components/NormalFlow.jsx', apply: async () => { a.save('src/components/NormalFlow.jsx', 'Studio Schedule', 'Extended Autumn Workshop Studio Schedule Across All Three Community Wings'); await expect.poll(() => textOf(a.page, '#flow-heading')).toContain('Extended Autumn'); } }
+      ]);
+      const panel = await a.openChangesTab();
+      await panel.locator('[data-part="changes-section-side-effects"]').waitFor();
+      await a.page.evaluate(CONTRAST_SCRIPT);
+      return a;
+    };
+
+    it('re-test U-1: Side effects rows match Asked for rows in light and dark, the heading has no accent and only the warning icon marks them', async () => {
+      const a = await openMixedChanges();
+      const failing: string[] = [];
+      for (const theme of ['light', 'dark'] as const) {
+        await setOnSpecTheme(a.page, theme);
+        const { tokens, rows, headings } = await readChangesRows(a.page);
+        const side = rows.filter(r => r.bucket === 'side-effect');
+        const asked = rows.filter(r => r.bucket === 'asked-for');
+        expect(side.length, `${theme}: Side effects rows`).toBeGreaterThan(0);
+        expect(asked.length, `${theme}: Asked for rows`).toBeGreaterThan(0);
+        const ref = asked[0]!;
+        for (const r of side) {
+          const where = `${theme} Side effects row ${r.name}`;
+          if (r.fill !== ref.fill) failing.push(`${where}: fill ${r.fill}, Asked for row fill ${ref.fill}`);
+          if (r.border !== ref.border) failing.push(`${where}: border ${r.border}, Asked for row border ${ref.border}`);
+          if (r.radius !== ref.radius) failing.push(`${where}: radius ${r.radius}, Asked for row radius ${ref.radius}`);
+          if (r.iconColor !== tokens.warning) failing.push(`${where}: icon ${r.iconColor}, expected the warning token ${tokens.warning}`);
+          if (r.iconRatio < 3) failing.push(`${where}: icon ${r.iconRatio}:1 (needs 3:1)`);
+          if (r.titleRatio < 4.5) failing.push(`${where}: title ${r.titleRatio}:1 (needs 4.5:1)`);
+          for (const s of r.secondary) if (s.ratio < 4.5) failing.push(`${where}: "${s.text}" ${s.ratio}:1 (needs 4.5:1)`);
+        }
+        const seHeading = headings.find(h => h.text.startsWith('Side effects'));
+        const afHeading = headings.find(h => h.text.startsWith('Asked for'));
+        expect(seHeading && afHeading, `${theme}: both headings`).toBeTruthy();
+        // No accent: the Side effects heading looks exactly like the Asked for heading
+        for (const k of ['color', 'fill', 'before', 'after'] as const) {
+          if (seHeading![k] !== afHeading![k]) failing.push(`${theme} Side effects heading ${k}: ${seHeading![k]}, Asked for heading ${afHeading![k]}`);
+        }
+      }
+      expect(failing).toEqual([]);
     });
   });
 });
