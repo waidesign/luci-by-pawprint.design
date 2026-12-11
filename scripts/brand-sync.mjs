@@ -66,8 +66,8 @@ const dark = {
   ...light,
   surface: pal('muzzle-900'),
   'surface-raised': pal('muzzle-800'),
-  // On Charcoal a tint reads only when it is lighter: sunken areas use the raised step too
-  'surface-sunken': pal('muzzle-800'),
+  // Sunken areas go back down to the page colour, so they show inside raised cards (Lucas, 11 Dec)
+  'surface-sunken': pal('muzzle-900'),
   ink: pal('muzzle-50'),
   'ink-secondary': pal('muzzle-300'),
   'ink-disabled': pal('muzzle-500'),

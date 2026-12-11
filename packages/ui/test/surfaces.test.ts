@@ -123,7 +123,7 @@ describe('B-68: WCAG AA contrast & valid tokens', () => {
     const darkSurfaces = {
       surface: '#2B2B2B', // muzzle-900
       'surface-raised': '#3B3A39', // muzzle-800
-      'surface-sunken': '#3B3A39' // muzzle-800
+      'surface-sunken': '#2B2B2B' // muzzle-900 (Lucas, 11 Dec)
     };
 
     for (const [name, surfaceHex] of Object.entries(darkSurfaces)) {
