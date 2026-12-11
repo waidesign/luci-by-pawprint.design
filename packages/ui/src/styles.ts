@@ -145,12 +145,13 @@ export const COMPONENTS_CSS = `
 @media (prefers-color-scheme: dark) {
   .luci-theme:not([data-theme="light"]) .confirm-card { background: var(--luci-color-surface); }
 }
+/* In dark a confirm card straight on a panel uses the raised step, so it shows on the panel colour (Lucas, 11 Dec) */
 .luci-theme[data-theme="dark"] .panel .confirm-card:not(:is(.os-row, .selected-card, .project-actions, .items li) .confirm-card) {
-  background: var(--luci-color-surface-sunken);
+  background: var(--luci-color-surface-raised);
 }
 @media (prefers-color-scheme: dark) {
   .luci-theme:not([data-theme="light"]) .panel .confirm-card:not(:is(.os-row, .selected-card, .project-actions, .items li) .confirm-card) {
-    background: var(--luci-color-surface-sunken);
+    background: var(--luci-color-surface-raised);
   }
 }
 .luci-theme .btn-link { min-height: 0; padding: 0; border-radius: var(--luci-radius-sm); background: transparent; color: var(--luci-color-link);
