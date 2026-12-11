@@ -129,6 +129,29 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 60_000 }, () => {
     }
   });
 
+  it('re-test S-2: kit button labels follow the type scale (body 16 / 24 at md and lg, small in sm)', async () => {
+    const page = await openKit('light');
+    try {
+      const got = await page.evaluate(() => {
+        const root = (window as any).__kit as HTMLElement;
+        root.innerHTML = '<button type="button" id="def">Default</button><button type="button" class="btn-md" id="md">Md</button>'
+          + '<button type="button" class="btn-lg" id="lg">Lg</button><button type="button" class="btn-sm" id="sm">Sm</button>';
+        const read = (id: string) => {
+          const el = root.querySelector(`#${id}`)!;
+          const s = getComputedStyle(el);
+          return [parseFloat(s.fontSize), parseFloat(s.lineHeight), Math.round(el.getBoundingClientRect().height)];
+        };
+        return { def: read('def'), md: read('md'), lg: read('lg'), sm: read('sm') };
+      });
+      expect(got.def, 'default (md) button: label size, line height, height').toEqual([16, 24, 40]);
+      expect(got.md, 'btn-md: label size, line height, height').toEqual([16, 24, 40]);
+      expect(got.lg, 'btn-lg: label size, line height, height').toEqual([16, 24, 48]);
+      expect(got.sm, 'btn-sm: label size, line height, height').toEqual([14, 22, 32]);
+    } finally {
+      await page.close();
+    }
+  });
+
   it('re-test S-3: in dark, a kit Badge on a raised card has a fill different from the card (surface-sunken is muzzle-900)', async () => {
     for (const theme of ['light', 'dark'] as const) {
       const page = await openKit(theme);

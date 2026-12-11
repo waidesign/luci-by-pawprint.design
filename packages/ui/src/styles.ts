@@ -8,10 +8,10 @@ import { ANIMATIONS_CSS } from './mascot/art.js';
 
 export const BASE_CSS = `
 .luci-theme {
-  /* Buttons: md is 40 px with 15 px labels (the brand kit, section 6); a compact surface sets sm as its default */
+  /* Buttons: md is 40 px with body-size labels (the brand kit, section 6); a compact surface sets sm as its default */
   --luci-btn-h: 40px;
-  --luci-btn-font: 15px;
-  --luci-btn-line: 20px;
+  --luci-btn-font: var(--luci-type-body-size);
+  --luci-btn-line: var(--luci-type-body-line);
   --luci-btn-pad: var(--luci-space-16);
   font-family: var(--luci-font-body);
   font-size: var(--luci-type-body-size);
@@ -102,8 +102,8 @@ export const COMPONENTS_CSS = `
 
 /* Sizes */
 .luci-theme .btn-sm { --luci-btn-h: 32px; --luci-btn-font: var(--luci-type-small-size); --luci-btn-line: var(--luci-type-small-line); --luci-btn-pad: var(--luci-space-12); }
-.luci-theme .btn-md { --luci-btn-h: 40px; --luci-btn-font: 15px; --luci-btn-line: 20px; --luci-btn-pad: var(--luci-space-16); }
-.luci-theme .btn-lg { --luci-btn-h: 48px; --luci-btn-font: 15px; --luci-btn-line: 20px; --luci-btn-pad: var(--luci-space-20); }
+.luci-theme .btn-md { --luci-btn-h: 40px; --luci-btn-font: var(--luci-type-body-size); --luci-btn-line: var(--luci-type-body-line); --luci-btn-pad: var(--luci-space-16); }
+.luci-theme .btn-lg { --luci-btn-h: 48px; --luci-btn-font: var(--luci-type-body-size); --luci-btn-line: var(--luci-type-body-line); --luci-btn-pad: var(--luci-space-20); }
 
 /* Text with an icon, and icon only */
 .luci-theme .btn-with-ico { display: inline-flex; align-items: center; justify-content: center; gap: var(--luci-space-8); padding-block: 0; }
