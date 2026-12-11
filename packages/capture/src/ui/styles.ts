@@ -353,9 +353,17 @@ label { display: inline-flex; gap: var(--luci-space-4); align-items: center; col
 .settings-appearance { display: flex; flex-direction: column; gap: var(--luci-space-12); }
 /* The words wrap beside the control; the control keeps its place on the right */
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: var(--luci-space-12); }
-.setting-copy { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; }
+.setting-copy { display: flex; flex-direction: column; gap: var(--luci-space-4); flex: 1 1 auto; min-width: 0; }
 .setting-row > .seg { flex: none; align-self: center; }
 .settings-divider { height: 1px; margin: var(--luci-space-4) 0; border: 0; background: var(--luci-color-stroke-subtle); }
+/* Dev Settings (Lucas, 11 Dec): settings 16 apart, sections 32 apart with no divider lines, section titles in the
+ * heading type, and the Tool preferences content 16 in under its tabs */
+.luci-theme [data-part="settings"] { gap: var(--luci-space-16); }
+.luci-theme [data-part="settings"] > .settings-section { margin-top: var(--luci-space-16); }
+.luci-theme [data-part="settings"] .settings-section,
+.luci-theme [data-part="settings"] .settings-appearance { gap: var(--luci-space-16); }
+.luci-theme [data-part="settings"] .settings-title { font: var(--luci-type-heading-weight) var(--luci-type-heading-size)/var(--luci-type-heading-line) var(--luci-font-body); }
+.luci-theme [data-part="settings"] > .tool-settings-body { gap: var(--luci-space-16); padding-left: var(--luci-space-16); }
 .shortcut-list { display: grid; grid-template-columns: auto 1fr; gap: var(--luci-space-8) var(--luci-space-12); align-items: center; padding: var(--luci-space-12);
   border-radius: var(--luci-radius-md); background: var(--luci-color-surface-sunken); font-size: var(--luci-type-small-size); }
 .kbd { display: inline-block; min-width: 24px; padding: 2px var(--luci-space-8); border-radius: 6px; background: var(--luci-color-surface-raised); color: var(--luci-color-ink);

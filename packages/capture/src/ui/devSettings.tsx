@@ -220,9 +220,9 @@ export function UpdatesSettingsSection(props: {
       : 'Luci';
 
   return (
-    <div class="stack" data-part="updates-settings">
+    <div class="stack settings-section" data-part="updates-settings">
       <div class="upd-head">
-        <span class="field-label">Updates</span>
+        <span class="field-label settings-title">Updates</span>
         <span class="dim" data-part="updates-version">
           {versionLabel}
           {props.extensionVersion && status?.currentVersion ? ` · Ext v${props.extensionVersion}` : ''}
@@ -337,8 +337,11 @@ export function UpdatesSettingsSection(props: {
             )}
           </div>
 
-          <div class="stack" data-part="updates-check-toggle">
-            <span class="dim">Check for updates</span>
+          <div class="setting-row" data-part="updates-check-toggle">
+            <div class="setting-copy">
+              <span class="field-label">Check for updates</span>
+              <span class="dim">Checks npm and GitHub Releases once a day. Zero telemetry.</span>
+            </div>
             <div class="seg" role="group" aria-label="Check for updates">
               <button
                 type="button"
@@ -363,11 +366,13 @@ export function UpdatesSettingsSection(props: {
                 Off
               </button>
             </div>
-            <span class="dim">Checks npm and GitHub Releases once a day. Zero telemetry.</span>
           </div>
 
-          <div class="stack" data-part="updates-auto-toggle">
-            <span class="dim">Auto-update CLI</span>
+          <div class="setting-row" data-part="updates-auto-toggle">
+            <div class="setting-copy">
+              <span class="field-label">Auto-update CLI</span>
+              <span class="dim">Off by default. When On, `luci serve` and `luci init` update the global CLI automatically.</span>
+            </div>
             <div class="seg" role="group" aria-label="Auto-update CLI">
               <button
                 type="button"
@@ -392,7 +397,6 @@ export function UpdatesSettingsSection(props: {
                 Off
               </button>
             </div>
-            <span class="dim">Off by default. When On, `luci serve` and `luci init` update the global CLI automatically.</span>
           </div>
         </>
       )}
@@ -625,9 +629,8 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
 
       {props.onSpecSettings && (
         <>
-          <hr class="settings-divider" />
-          <div class="stack" data-part="on-spec-settings">
-            <span class="field-label">On spec</span>
+          <div class="stack settings-section" data-part="on-spec-settings">
+            <span class="field-label settings-title">On spec</span>
             <label class="field-stack">
               <span class="dim">Your role</span>
               <Select
@@ -644,45 +647,49 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
               <span class="dim">Saved locally in <code>~/.luci/profile.json</code> (roles only, never personal names).</span>
             </label>
             <div class="stack" data-part="on-spec-block-done">
-              <span class="dim">Stop agent when components drift</span>
-              <div class="seg" role="group" aria-label="Stop agent when components drift">
-                <button
-                  type="button"
-                  data-action="on-spec-gate-on"
-                  aria-pressed={specCfg.blockDone}
-                  onClick={() => {
-                    if (!specCfg.blockDone) {
-                      if ((specCfg.hookFiles?.length ?? 0) === 0 && (specCfg.hooks?.length ?? 0) > 0) {
-                        setGateHookErrors([]);
-                        setSpecCfg(prev => ({ ...prev, blockDone: true }));
-                        void props.onSpecSettings?.setSettings({ blockDone: true }).then(next => {
-                          setSpecCfg(next);
-                          setGateHookErrors(next.hookErrors ?? []);
-                        }, () => {
-                          setSpecCfg(prev => ({ ...prev, blockDone: false }));
-                        });
-                      } else {
-                        setConfirmGateOn(true);
-                        setGateHookErrors([]);
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <span class="field-label">Stop agent when components drift</span>
+                </div>
+                <div class="seg" role="group" aria-label="Stop agent when components drift">
+                  <button
+                    type="button"
+                    data-action="on-spec-gate-on"
+                    aria-pressed={specCfg.blockDone}
+                    onClick={() => {
+                      if (!specCfg.blockDone) {
+                        if ((specCfg.hookFiles?.length ?? 0) === 0 && (specCfg.hooks?.length ?? 0) > 0) {
+                          setGateHookErrors([]);
+                          setSpecCfg(prev => ({ ...prev, blockDone: true }));
+                          void props.onSpecSettings?.setSettings({ blockDone: true }).then(next => {
+                            setSpecCfg(next);
+                            setGateHookErrors(next.hookErrors ?? []);
+                          }, () => {
+                            setSpecCfg(prev => ({ ...prev, blockDone: false }));
+                          });
+                        } else {
+                          setConfirmGateOn(true);
+                          setGateHookErrors([]);
+                        }
                       }
-                    }
-                  }}
-                >
-                  On
-                </button>
-                <button
-                  type="button"
-                  data-action="on-spec-gate-off"
-                  aria-pressed={!specCfg.blockDone}
-                  onClick={() => {
-                    setConfirmGateOn(false);
-                    setGateHookErrors([]);
-                    setSpecCfg(prev => ({ ...prev, blockDone: false }));
-                    void props.onSpecSettings?.setSettings({ blockDone: false }).then(setSpecCfg, () => undefined);
-                  }}
-                >
-                  Off
-                </button>
+                    }}
+                  >
+                    On
+                  </button>
+                  <button
+                    type="button"
+                    data-action="on-spec-gate-off"
+                    aria-pressed={!specCfg.blockDone}
+                    onClick={() => {
+                      setConfirmGateOn(false);
+                      setGateHookErrors([]);
+                      setSpecCfg(prev => ({ ...prev, blockDone: false }));
+                      void props.onSpecSettings?.setSettings({ blockDone: false }).then(setSpecCfg, () => undefined);
+                    }}
+                  >
+                    Off
+                  </button>
+                </div>
               </div>
               {(() => {
                 const visibleErrors = gateHookErrors.length > 0 ? gateHookErrors : (specCfg.hookErrors ?? []);
@@ -759,8 +766,11 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
                 return claim ? <span class="dim" data-part="on-spec-gate-claim">{claim}</span> : null;
               })()}
             </div>
-            <div class="stack" data-part="on-spec-hover-badge-toggle">
-              <span class="dim">Show On spec badge on hover</span>
+            <div class="setting-row" data-part="on-spec-hover-badge-toggle">
+              <div class="setting-copy">
+                <span class="field-label">Show On spec badge on hover</span>
+                <span class="dim">Off by default. Shows a small calm chip when hovering checked components.</span>
+              </div>
               <div class="seg" role="group" aria-label="Show On spec badge on hover">
                 <button
                   type="button"
@@ -785,7 +795,6 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
                   Off
                 </button>
               </div>
-              <span class="dim">Off by default. Shows a small calm chip when hovering checked components.</span>
             </div>
           </div>
         </>
@@ -793,50 +802,49 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
 
       {props.blinkSettings && (
         <>
-          <hr class="settings-divider" />
-          <div class="field" data-part="side-effect-check-setting">
-            <span class="field-label">Side effect check</span>
-            <div class="seg" role="group" aria-label="Side effect check">
-              <button
-                type="button"
-                data-action="side-effect-check-on"
-                aria-pressed={blinkCfg.sideEffectCheck}
-                onClick={() => updateBlinkCfg({ sideEffectCheck: true })}
-              >
-                On
-              </button>
-              <button
-                type="button"
-                data-action="side-effect-check-off"
-                aria-pressed={!blinkCfg.sideEffectCheck}
-                onClick={() => updateBlinkCfg({ sideEffectCheck: false })}
-              >
-                Off
-              </button>
+          {/* Its own section with no section title (Lucas, 11 Dec); the notes sit under the row */}
+          <div class="settings-section" data-part="side-effect-check-setting">
+            <div class="stack">
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <span class="field-label">Side effect check</span>
+                  <span class="dim">Watches for changes outside the files your agent edited.</span>
+                </div>
+                <div class="seg" role="group" aria-label="Side effect check">
+                  <button
+                    type="button"
+                    data-action="side-effect-check-on"
+                    aria-pressed={blinkCfg.sideEffectCheck}
+                    onClick={() => updateBlinkCfg({ sideEffectCheck: true })}
+                  >
+                    On
+                  </button>
+                  <button
+                    type="button"
+                    data-action="side-effect-check-off"
+                    aria-pressed={!blinkCfg.sideEffectCheck}
+                    onClick={() => updateBlinkCfg({ sideEffectCheck: false })}
+                  >
+                    Off
+                  </button>
+                </div>
+              </div>
+              {blinkSupported === false && (
+                <span class="dim" data-part="side-effect-unsupported-note">{BLINK_TEXT.unsupportedDevServer}</span>
+              )}
+              {blinkEditTracking === false && (
+                <span class="dim" data-part="side-effect-edit-tracking-note">{BLINK_TEXT.hooksMissingHint}</span>
+              )}
             </div>
-            <span class="dim">Watches for changes outside the files your agent edited.</span>
-            {blinkSupported === false && (
-              <span class="dim" data-part="side-effect-unsupported-note">{BLINK_TEXT.unsupportedDevServer}</span>
-            )}
-            {blinkEditTracking === false && (
-              <span class="dim" data-part="side-effect-edit-tracking-note">{BLINK_TEXT.hooksMissingHint}</span>
-            )}
           </div>
         </>
       )}
 
-      {props.updates && (
-        <>
-          <hr class="settings-divider" />
-          <UpdatesSettingsSection updates={props.updates} />
-        </>
-      )}
-
-      <hr class="settings-divider" />
+      {props.updates && <UpdatesSettingsSection updates={props.updates} />}
 
       {/* Tool tabs bar */}
-      <div class="setting-tools-header">
-        <span class="field-label">Tool preferences</span>
+      <div class="setting-tools-header settings-section">
+        <span class="field-label settings-title">Tool preferences</span>
         <div class="seg tool-tabs" role="tablist" aria-label="Tool preferences">
           <button
             type="button"
@@ -898,10 +906,13 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
             >
               {DETAIL_LEVELS.map(d => <option value={d}>{d}</option>)}
             </Select>
+            <span class="dim">compact: selector and text. standard: + source file and components. detailed: + computed styles.</span>
           </label>
-          <p class="dim">compact: selector and text. standard: + source file and components. detailed: + computed styles.</p>
-          <div class="stack" data-part="after-edit-blink">
-            <span class="field-label">After-Edit Blink</span>
+          <div class="setting-row" data-part="after-edit-blink">
+            <div class="setting-copy">
+              <span class="field-label">After-Edit Blink</span>
+              <span class="dim">Briefly highlights noted elements when code updates, with a Before/After peek toggle.</span>
+            </div>
             <div class="seg" role="group" aria-label="After-Edit Blink">
               <button
                 type="button"
@@ -920,7 +931,6 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
                 Off
               </button>
             </div>
-            <span class="dim">Briefly highlights noted elements when code updates, with a Before/After peek toggle.</span>
           </div>
           <div class="stack">
             <span class="field-label">Webhook (optional)</span>
@@ -1085,7 +1095,6 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
               </div>
             </div>
           )}
-          <hr class="settings-divider" />
           <div class="stack">
             <span class="field-label">Keys</span>
             <div class="shortcut-list" data-part="keys">

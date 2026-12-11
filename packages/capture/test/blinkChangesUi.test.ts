@@ -1894,4 +1894,166 @@ describe('Hand re-test fixes (Batch 8)', { timeout: 120_000 }, () => {
       await page.close();
     }
   });
+
+  it('re-test U-3: Dev Settings, every On/Off toggle has its title left, the toggle right and the description under the title; settings 16 apart, sections 32 apart, no dividers, heading-size section titles, Tool preferences content indented 16; the Updates card and Keys list keep their look, light and dark', async () => {
+    const page = await openTestPage();
+    try {
+      await page.evaluate(() => {
+        const L = (window as any).LuciCapture;
+        const status = {
+          currentVersion: '0.8.2', latestVersion: '0.8.2', updateAvailable: false, dismissed: false, checkedAt: null, releaseNotes: null,
+          releaseUrl: 'https://example.com', preferences: { check: true, auto: false, dismissedVersion: null },
+          install: { kind: 'npm', canSelfUpdate: true, command: 'npm install -g @luci-dev/cli' }
+        };
+        const spec = { blockDone: true, hoverBadge: false, hooks: [], hookFiles: [], hookErrors: [] };
+        L.mountToolbar({
+          modes: { current: 'capture', modes: [{ id: 'capture', label: 'Capture', title: 'Capture' }], onSelect: () => {} },
+          blinkSettings: { editTrackingActive: true, supported: true },
+          onSpecSettings: {
+            getSettings: async () => spec, setSettings: async () => spec,
+            getProfile: async () => ({ role: 'Designer', saved: true }), setRole: async () => ({ role: 'Designer', saved: true })
+          },
+          updates: { getStatus: async () => status, checkNow: async () => status, setSettings: async () => status, applyUpdate: async () => ({ ok: true, command: '', message: '' }) }
+        });
+      });
+      await page.locator('button.menu-btn').click();
+      const settings = page.locator('[data-part="settings"]');
+      await settings.locator('[data-part="updates-check-toggle"]').waitFor();
+      await settings.locator('[data-part="on-spec-hover-badge-toggle"]').waitFor();
+
+      const TOGGLES: [string, string, string | null][] = [
+        ['on-spec-block-done', 'Stop agent when components drift', null],
+        ['on-spec-hover-badge-toggle', 'Show On spec badge on hover', 'Off by default. Shows a small calm chip when hovering checked components.'],
+        ['side-effect-check-setting', 'Side effect check', 'Watches for changes outside the files your agent edited.'],
+        ['updates-check-toggle', 'Check for updates', 'Checks npm and GitHub Releases once a day. Zero telemetry.'],
+        ['updates-auto-toggle', 'Auto-update CLI', 'Off by default. When On, `luci serve` and `luci init` update the global CLI automatically.'],
+        ['after-edit-blink', 'After-Edit Blink', 'Briefly highlights noted elements when code updates, with a Before/After peek toggle.']
+      ];
+      /** Layout of the settings panel as a person sees it. */
+      const read = (toggles: typeof TOGGLES) => page.evaluate((list) => {
+        const root = document.querySelector('luci-toolbar')!.shadowRoot!;
+        const panel = root.querySelector('[data-part="settings"]') as HTMLElement;
+        const box = (el: Element) => el.getBoundingClientRect();
+        /** The innermost element whose own text is exactly `text`. */
+        const byText = (scope: Element, text: string) => Array.from(scope.querySelectorAll('*'))
+          .filter(el => (el.textContent ?? '').trim() === text && !Array.from(el.children).some(c => (c.textContent ?? '').trim() === text))[0] ?? null;
+        const toggles = list.map(([part, title, desc]) => {
+          const el = panel.querySelector(`[data-part="${part}"]`);
+          if (!el) return { part, missing: true };
+          const seg = el.querySelector('.seg')!;
+          const t = byText(el, title);
+          const d = desc ? byText(el, desc) : null;
+          const row = seg.parentElement!;
+          const rowCs = getComputedStyle(row);
+          return {
+            part, missing: false,
+            seg: box(seg), title: t ? box(t) : null, desc: d ? box(d) : null,
+            rowRight: box(row).right - parseFloat(rowCs.paddingRight),
+            panelRight: box(panel).right - parseFloat(getComputedStyle(panel).paddingRight)
+          };
+        });
+        const probe = document.createElement('span');
+        probe.className = 't-heading';
+        panel.appendChild(probe);
+        const hcs = getComputedStyle(probe);
+        const heading = `${hcs.fontSize} ${hcs.lineHeight} ${hcs.fontWeight}`;
+        probe.remove();
+        const headings = ['On spec', 'Updates', 'Tool preferences'].map(text => {
+          const el = byText(panel, text);
+          const cs = el ? getComputedStyle(el) : null;
+          return { text, font: cs ? `${cs.fontSize} ${cs.lineHeight} ${cs.fontWeight}` : 'missing' };
+        });
+        const part = (p: string) => panel.querySelector(`[data-part="${p}"]`);
+        const sections = [
+          ['Appearance', part('appearance-settings')],
+          ['On spec', part('on-spec-settings')],
+          ['Side effect check', part('side-effect-check-setting')],
+          ['Updates', part('updates-settings')],
+          ['Tool preferences', panel.querySelector('.setting-tools-header')]
+        ] as const;
+        const sectionGaps = sections.slice(1).map(([name, el], i) => ({ name, gap: el && sections[i]![1] ? Math.round(box(el).top - box(sections[i]![1]!).bottom) : null }));
+        const onSpec = part('on-spec-settings')!;
+        const onSpecKids = Array.from(onSpec.children);
+        const settingGaps = onSpecKids.slice(1).map((el, i) => Math.round(box(el).top - box(onSpecKids[i]!).bottom));
+        const upd = part('updates-settings')!;
+        const updKids = Array.from(upd.children).filter(el => box(el).height > 0);
+        const updGaps = updKids.slice(1).map((el, i) => Math.round(box(el).top - box(updKids[i]!).bottom));
+        const tabs = panel.querySelector('.tool-tabs')!;
+        const body = panel.querySelector('.tool-settings-body');
+        const bodyKids = body ? Array.from(body.children).filter(el => box(el).height > 0) : [];
+        const look = (el: Element | null) => {
+          if (!el) return null;
+          const cs = getComputedStyle(el);
+          return `${cs.backgroundColor} | ${cs.padding} | ${cs.borderRadius} | ${cs.borderTopWidth} ${cs.borderTopStyle}`;
+        };
+        return {
+          toggles, heading, headings, sectionGaps, settingGaps, updGaps,
+          dividers: panel.querySelectorAll('hr.settings-divider').length,
+          indent: bodyKids[0] ? Math.round(box(bodyKids[0]).left - box(tabs).left) : null,
+          bodyGaps: bodyKids.slice(1).map((el, i) => Math.round(box(el).top - box(bodyKids[i]!).bottom)),
+          updCard: look(part('updates-status')),
+          keys: look(part('keys'))
+        };
+      }, toggles);
+
+      const failing: string[] = [];
+      const near = (a: number, b: number) => Math.abs(a - b) <= 1;
+      const looks: Record<string, { updCard: string | null; keys: string | null }> = {};
+      for (const theme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: theme });
+        await page.evaluate(t => {
+          for (const el of Array.from(document.querySelector('luci-toolbar')!.shadowRoot!.querySelectorAll('.luci-theme'))) el.setAttribute('data-theme', t);
+        }, theme);
+        await page.waitForTimeout(300);
+        const check = (r: Awaited<ReturnType<typeof read>>, tab: string) => {
+          for (const t of r.toggles) {
+            const w = `${theme} ${t.part}`;
+            if (t.missing || !('seg' in t)) { failing.push(`${w}: not shown on the ${tab} tab`); continue; }
+            if (!t.title) { failing.push(`${w}: title not found`); continue; }
+            if (!(t.title.right <= t.seg.left)) failing.push(`${w}: title (ends ${Math.round(t.title.right)}) is not left of the toggle (starts ${Math.round(t.seg.left)})`);
+            if (!(t.title.top < t.seg.bottom && t.title.bottom > t.seg.top)) failing.push(`${w}: title (${Math.round(t.title.top)}..${Math.round(t.title.bottom)}) is not beside the toggle (${Math.round(t.seg.top)}..${Math.round(t.seg.bottom)})`);
+            if (!near(t.seg.right, t.rowRight)) failing.push(`${w}: toggle ends at ${Math.round(t.seg.right)}, the row ends at ${Math.round(t.rowRight)}`);
+            if (t.desc) {
+              const gap = Math.round(t.desc.top - t.title.bottom);
+              if (gap !== 4) failing.push(`${w}: description ${gap}px under the title (expected space-4)`);
+              if (!near(t.desc.left, t.title.left)) failing.push(`${w}: description starts at ${Math.round(t.desc.left)}, title at ${Math.round(t.title.left)}`);
+              if (!(t.desc.right <= t.seg.left)) failing.push(`${w}: description runs under the toggle`);
+            }
+          }
+        };
+        // On the Capture tab (the panel's own tool): every toggle outside the Tool preferences tabs
+        const capture = await read(TOGGLES.filter(t => t[0] !== 'after-edit-blink'));
+        check(capture, 'Capture');
+        looks[theme] = { updCard: capture.updCard, keys: capture.keys };
+        if (capture.dividers !== 0) failing.push(`${theme}: ${capture.dividers} divider lines in Dev Settings`);
+        for (const h of capture.headings) if (h.font !== capture.heading) failing.push(`${theme}: section title ${h.text} is ${h.font}, the heading token is ${capture.heading}`);
+        for (const s of capture.sectionGaps) if (s.gap !== 32) failing.push(`${theme}: ${s.name} starts ${s.gap}px after the section above (expected space-32)`);
+        for (const [i, g] of capture.settingGaps.entries()) if (g !== 16) failing.push(`${theme}: On spec setting ${i + 2} is ${g}px after the one above (expected space-16)`);
+        for (const [i, g] of capture.updGaps.entries()) if (g !== 16) failing.push(`${theme}: Updates part ${i + 2} is ${g}px after the one above (expected space-16)`);
+        if (capture.indent !== 16) failing.push(`${theme}: Tool preferences content is indented ${capture.indent}px (expected space-16)`);
+        for (const [i, g] of capture.bodyGaps.entries()) if (g !== 16) failing.push(`${theme}: Capture tab setting ${i + 2} is ${g}px after the one above (expected space-16)`);
+        // The Feedback tab: After-Edit Blink
+        await settings.locator('[data-tool-tab="feedback"]').click();
+        await settings.locator('[data-part="after-edit-blink"]').waitFor();
+        const feedback = await read(TOGGLES.filter(t => t[0] === 'after-edit-blink'));
+        check(feedback, 'Feedback');
+        for (const [i, g] of feedback.bodyGaps.entries()) if (g !== 16) failing.push(`${theme}: Feedback tab setting ${i + 2} is ${g}px after the one above (expected space-16)`);
+        await settings.locator('[data-tool-tab="capture"]').click();
+      }
+      // The Updates card and the Keys list keep the look they had before Batch 8 (Lucas, 11 Dec)
+      const before: Record<'light' | 'dark', { updCard: string | null; keys: string | null }> = {
+        // Read from the build before Batch 8 (fill | padding | radius | border)
+        light: { updCard: 'rgb(235, 229, 224) | 12px | 16px | 0px none', keys: 'rgb(235, 229, 224) | 12px | 12px | 0px none' },
+        dark: { updCard: 'rgb(43, 43, 43) | 12px | 16px | 0px none', keys: 'rgb(43, 43, 43) | 12px | 12px | 0px none' }
+      };
+      for (const theme of ['light', 'dark'] as const) {
+        for (const k of ['updCard', 'keys'] as const) {
+          if (looks[theme]?.[k] !== before[theme][k]) failing.push(`${theme}: ${k} look ${looks[theme]?.[k]}, before Batch 8 ${before[theme][k]}`);
+        }
+      }
+      expect(failing).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  });
 });
