@@ -2045,7 +2045,6 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
               <button
                 type="button"
                 role="tab"
-                class="os-tab"
                 data-tab="on-spec"
                 aria-selected={panelTab === 'on-spec'}
                 onClick={() => {
@@ -2059,7 +2058,6 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 <button
                   type="button"
                   role="tab"
-                  class="os-tab"
                   data-tab="changes"
                   aria-selected={panelTab === 'changes'}
                   onClick={() => {
@@ -2074,7 +2072,6 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 <button
                   type="button"
                   role="tab"
-                  class="os-tab"
                   data-tab="figma"
                   aria-selected={panelTab === 'figma'}
                   onClick={() => {

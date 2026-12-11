@@ -637,6 +637,9 @@ export const ON_SPEC_CSS = `
 .os-head { display: flex; align-items: center; justify-content: space-between; gap: var(--luci-space-8); flex-wrap: nowrap; }
 .os-title { display: inline-flex; align-items: center; gap: var(--luci-space-8); margin: 0; white-space: nowrap; font: var(--luci-type-title-weight) var(--luci-type-title-size)/var(--luci-type-title-line) var(--luci-font-display); }
 .os-head-actions { display: inline-flex; align-items: center; gap: var(--luci-space-4); flex-wrap: nowrap; flex: none; }
+/* Pins toggle (Lucas, 11 Dec): no fill change when on; its icon (scan-eye or eye-off) and aria-pressed say the state */
+.luci-theme .os-head-actions button[data-action="toggle-pins"][aria-pressed="true"] { background: var(--luci-color-surface-raised); color: var(--luci-color-ink); }
+.luci-theme .os-head-actions button[data-action="toggle-pins"][aria-pressed="true"]:hover:not(:disabled) { background: var(--luci-color-secondary-hover); color: var(--luci-color-ink); }
 .os-summary { margin: 0; color: var(--luci-color-ink-secondary); font-size: var(--luci-type-small-size); line-height: var(--luci-type-small-line); }
 .os-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--luci-space-8); }
 .os-row {
@@ -812,8 +815,6 @@ export const ON_SPEC_CSS = `
 .upd-notes { display: flex; flex-direction: column; gap: var(--luci-space-4); padding: var(--luci-space-8) var(--luci-space-12); border-radius: var(--luci-radius-md); background: var(--luci-color-surface-sunken); font-size: var(--luci-type-small-size); }
 .upd-notes-body { margin: 0; font: var(--luci-type-small-weight) var(--luci-type-small-size)/var(--luci-type-small-line) var(--luci-font-body); white-space: pre-wrap; word-break: break-word; color: var(--luci-color-ink); max-height: 140px; overflow-y: auto; }
 .os-tabs { display: flex; flex-wrap: nowrap; gap: var(--luci-space-4); padding-bottom: var(--luci-space-4); border-bottom: 1px solid var(--luci-color-stroke-subtle); }
-.luci-theme button.os-tab { display: inline-flex; align-items: center; flex-wrap: nowrap; white-space: nowrap; gap: var(--luci-space-4); padding: var(--luci-space-4) var(--luci-space-8); border-radius: var(--luci-radius-md); border: 1px solid transparent; background: transparent; color: var(--luci-color-ink-secondary); font: 600 var(--luci-type-small-size)/1.3 var(--luci-font-body); cursor: pointer; }
-.luci-theme button.os-tab[aria-selected="true"] { background: var(--luci-color-surface-raised); color: var(--luci-color-ink); border-color: var(--luci-color-stroke-subtle); }
 .fg-panel { display: flex; flex-direction: column; gap: var(--luci-space-12); }
 .fg-summary-row { display: flex; align-items: center; justify-content: space-between; gap: var(--luci-space-8); flex-wrap: wrap; }
 .fg-section { display: flex; flex-direction: column; gap: var(--luci-space-8); }

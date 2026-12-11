@@ -96,6 +96,14 @@ export const COMPONENTS_CSS = `
 .luci-theme button[aria-pressed="true"]:not(.btn-primary):hover:not(:disabled),
 .luci-theme [role="tab"][aria-selected="true"]:not(.btn-primary),
 .luci-theme [role="tab"][aria-selected="true"]:not(.btn-primary):hover:not(:disabled) { background: var(--luci-color-tool-active); color: var(--luci-color-on-tool-active); }
+/* Panel tabs (the brand kit, section 8): chips. The selected tab is a solid ink pill with surface text; the others are
+ * surface-raised pills with a subtle line and ink-secondary text. Tabs in a .seg track keep the fill above. */
+.luci-theme [role="tablist"]:not(.seg) > [role="tab"] { display: inline-flex; align-items: center; background: var(--luci-color-surface-raised);
+  border: 1px solid var(--luci-color-stroke-subtle); color: var(--luci-color-ink-secondary);
+  padding-block: calc((var(--luci-btn-h) - var(--luci-btn-line)) / 2 - 1px); }
+.luci-theme [role="tablist"]:not(.seg) > [role="tab"]:hover:not(:disabled) { background: var(--luci-color-secondary-hover); }
+.luci-theme [role="tablist"]:not(.seg) > [role="tab"][aria-selected="true"],
+.luci-theme [role="tablist"]:not(.seg) > [role="tab"][aria-selected="true"]:hover:not(:disabled) { background: var(--luci-color-ink); color: var(--luci-color-surface); border-color: transparent; }
 /* A small count on a button */
 .btn-badge { position: absolute; top: 0; right: 0; min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--luci-radius-full);
   background: var(--luci-color-accent); color: var(--luci-color-on-accent); font: 600 11px/18px var(--luci-font-body); text-align: center; pointer-events: none; }

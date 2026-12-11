@@ -648,3 +648,56 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 60_000 }, () => {
     expect(title.ratio, 'light: danger text on danger-50').toBeGreaterThanOrEqual(4.5);
   });
 });
+
+describe('Hand re-test fixes (Batch 8)', { timeout: 60_000 }, () => {
+  it('re-test S-6: kit panel tabs are chips (selected ink with surface text, others surface-raised with a subtle line and ink-secondary text); tabs in a .seg track keep the tool-active fill, light and dark', async () => {
+    const failing: string[] = [];
+    for (const theme of ['light', 'dark'] as const) {
+      const page = await openKit(theme);
+      try {
+        await page.addScriptTag({ content: CONTRAST_HELPERS });
+        const got = await page.evaluate(() => {
+          const w = window as any;
+          const root = w.__kit as HTMLElement;
+          root.innerHTML = '<div style="background: var(--luci-color-surface); padding: 8px">'
+            + '<div role="tablist" id="chips"><button type="button" class="btn-sm" role="tab" aria-selected="true">On spec</button><button type="button" class="btn-sm" role="tab" aria-selected="false">Changes</button></div>'
+            + '<div role="tablist" class="seg" id="seg"><button type="button" role="tab" aria-selected="true" aria-pressed="true">Mine</button><button type="button" role="tab" aria-selected="false">Builder</button></div>'
+            + '</div>';
+          const probe = (prop: 'color' | 'background', token: string) => {
+            const p = document.createElement('i');
+            p.style.setProperty(prop, `var(--luci-color-${token})`);
+            root.appendChild(p);
+            const cs = getComputedStyle(p);
+            const v = prop === 'color' ? cs.color : cs.backgroundColor;
+            p.remove();
+            return v;
+          };
+          const read = (el: Element) => {
+            const cs = getComputedStyle(el);
+            return { fill: cs.backgroundColor, text: cs.color, border: `${cs.borderTopWidth} ${cs.borderTopStyle} ${cs.borderTopColor}`, ratio: w.__contrast(el) };
+          };
+          const [sel, other] = Array.from(root.querySelectorAll('#chips [role="tab"]'));
+          const segSel = root.querySelector('#seg [role="tab"][aria-selected="true"]')!;
+          return {
+            sel: read(sel!), other: read(other!), seg: read(segSel),
+            ink: probe('background', 'ink'), surface: probe('color', 'surface'), raised: probe('background', 'surface-raised'),
+            subtle: probe('color', 'stroke-subtle'), inkSecondary: probe('color', 'ink-secondary'),
+            toolActive: probe('background', 'tool-active'), onToolActive: probe('color', 'on-tool-active')
+          };
+        });
+        const t = theme;
+        if (got.sel.fill !== got.ink) failing.push(`${t}: selected tab fill ${got.sel.fill}, expected ink ${got.ink}`);
+        if (got.sel.text !== got.surface) failing.push(`${t}: selected tab text ${got.sel.text}, expected surface ${got.surface}`);
+        if (got.other.fill !== got.raised) failing.push(`${t}: other tab fill ${got.other.fill}, expected surface-raised ${got.raised}`);
+        if (got.other.border !== `1px solid ${got.subtle}`) failing.push(`${t}: other tab border ${got.other.border}, expected 1px solid stroke-subtle ${got.subtle}`);
+        if (got.other.text !== got.inkSecondary) failing.push(`${t}: other tab text ${got.other.text}, expected ink-secondary ${got.inkSecondary}`);
+        if (got.sel.ratio < 4.5) failing.push(`${t}: selected tab ${got.sel.ratio}:1 (needs 4.5:1)`);
+        if (got.other.ratio < 4.5) failing.push(`${t}: other tab ${got.other.ratio}:1 (needs 4.5:1)`);
+        if (got.seg.fill !== got.toolActive || got.seg.text !== got.onToolActive) failing.push(`${t}: a tab in a .seg track changed: ${got.seg.fill} / ${got.seg.text}`);
+      } finally {
+        await page.close();
+      }
+    }
+    expect(failing).toEqual([]);
+  });
+});

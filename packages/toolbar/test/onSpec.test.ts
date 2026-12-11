@@ -1803,4 +1803,71 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
       await p.close();
     }
   });
+
+  describe('Hand re-test fixes (Batch 8)', () => {
+    it('re-test S-6: the panel tabs are chips (selected ink with surface text, others surface-raised with a subtle line and ink-secondary text) and the pins toggle keeps the plain secondary look when on, light and dark', async () => {
+      const p = await openCtaProject('luci-retest-s6-');
+      try {
+        await p.page.locator('[data-tab="on-spec"][aria-selected="true"]').waitFor();
+        await p.page.locator('[data-action="toggle-pins"][aria-pressed="true"]').waitFor();
+        const failing: string[] = [];
+        for (const theme of ['light', 'dark'] as const) {
+          await setOnSpecTheme(p.page, theme);
+          await p.page.mouse.move(0, 0);
+          const r = await p.page.evaluate(() => {
+            const lc = (window as unknown as { __lc: { contrast: (el: Element) => number } }).__lc;
+            const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+            const panel = root.querySelector('[data-part="on-spec-panel"]')!;
+            const probe = (prop: 'color' | 'background', token: string) => {
+              const el = document.createElement('i');
+              el.style.setProperty(prop, `var(--luci-color-${token})`);
+              panel.appendChild(el);
+              const cs = getComputedStyle(el);
+              const v = prop === 'color' ? cs.color : cs.backgroundColor;
+              el.remove();
+              return v;
+            };
+            const read = (el: Element) => {
+              const cs = getComputedStyle(el);
+              return { name: (el.textContent ?? '').trim(), fill: cs.backgroundColor, text: cs.color, border: `${cs.borderTopWidth} ${cs.borderTopStyle} ${cs.borderTopColor}`, ratio: lc.contrast(el) };
+            };
+            const pins = root.querySelector('[data-action="toggle-pins"]')!;
+            const copy = root.querySelector('[data-action="copy-spec-report"]')!;
+            const toolActive = probe('background', 'tool-active');
+            return {
+              selected: Array.from(root.querySelectorAll('[role="tab"][aria-selected="true"]')).map(read),
+              others: Array.from(root.querySelectorAll('[role="tab"][aria-selected="false"]')).map(read),
+              pins: read(pins),
+              copy: read(copy),
+              gingerFills: Array.from(panel.querySelectorAll('*')).filter(el => getComputedStyle(el).backgroundColor === toolActive)
+                .map(el => el.getAttribute('data-action') ?? el.getAttribute('data-tab') ?? el.tagName.toLowerCase()),
+              ink: probe('background', 'ink'), surface: probe('color', 'surface'), raised: probe('background', 'surface-raised'),
+              subtle: probe('color', 'stroke-subtle'), inkSecondary: probe('color', 'ink-secondary')
+            };
+          });
+          if (r.selected.length !== 1) failing.push(`${theme}: ${r.selected.length} selected tabs`);
+          if (r.others.length < 1) failing.push(`${theme}: no other tab`);
+          for (const t of r.selected) {
+            if (t.fill !== r.ink) failing.push(`${theme}: selected tab ${t.name} fill ${t.fill}, expected ink ${r.ink}`);
+            if (t.text !== r.surface) failing.push(`${theme}: selected tab ${t.name} text ${t.text}, expected surface ${r.surface}`);
+            if (t.ratio < 4.5) failing.push(`${theme}: selected tab ${t.name} ${t.ratio}:1 (needs 4.5:1)`);
+          }
+          for (const t of r.others) {
+            if (t.fill !== r.raised) failing.push(`${theme}: tab ${t.name} fill ${t.fill}, expected surface-raised ${r.raised}`);
+            if (t.border !== `1px solid ${r.subtle}`) failing.push(`${theme}: tab ${t.name} border ${t.border}, expected 1px solid stroke-subtle ${r.subtle}`);
+            if (t.text !== r.inkSecondary) failing.push(`${theme}: tab ${t.name} text ${t.text}, expected ink-secondary ${r.inkSecondary}`);
+            if (t.ratio < 4.5) failing.push(`${theme}: tab ${t.name} ${t.ratio}:1 (needs 4.5:1)`);
+          }
+          // Pins on: the same look as the Copy report button next to it (plain secondary), never the ginger fill
+          if (r.pins.fill !== r.copy.fill || r.pins.text !== r.copy.text || r.pins.border !== r.copy.border) {
+            failing.push(`${theme}: pins toggle (on) ${r.pins.fill} / ${r.pins.text} / ${r.pins.border}, Copy report ${r.copy.fill} / ${r.copy.text} / ${r.copy.border}`);
+          }
+          if (r.gingerFills.length > 0) failing.push(`${theme}: ginger fills in the On spec view: ${r.gingerFills.join(', ')}`);
+        }
+        expect(failing).toEqual([]);
+      } finally {
+        await p.close();
+      }
+    });
+  });
 });

@@ -6091,5 +6091,45 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
 
       expect(failing).toEqual([]);
     });
+
+    it('re-test S-6: on the Changes tab the selected tab is the ink chip and the active Blink before/after button is the only ginger fill in the panel, light and dark', async () => {
+      const a = await openMixedChanges();
+      const panel = a.page.locator('[data-part="on-spec-panel"]');
+      await panel.locator('[data-action="blink-peek"]').first().click();
+      await panel.locator('[data-action="blink-peek"][aria-pressed="true"]').waitFor();
+      const failing: string[] = [];
+      for (const theme of ['light', 'dark'] as const) {
+        await setOnSpecTheme(a.page, theme);
+        await a.page.mouse.move(0, 0);
+        const r = await a.page.evaluate(() => {
+          const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+          const panelEl = root.querySelector('[data-part="on-spec-panel"]')!;
+          const probe = (prop: 'color' | 'background', token: string) => {
+            const el = document.createElement('i');
+            el.style.setProperty(prop, `var(--luci-color-${token})`);
+            panelEl.appendChild(el);
+            const cs = getComputedStyle(el);
+            const v = prop === 'color' ? cs.color : cs.backgroundColor;
+            el.remove();
+            return v;
+          };
+          const toolActive = probe('background', 'tool-active');
+          const sel = root.querySelector('[role="tab"][aria-selected="true"]')!;
+          return {
+            selTab: sel.getAttribute('data-tab'),
+            selFill: getComputedStyle(sel).backgroundColor,
+            selText: getComputedStyle(sel).color,
+            ink: probe('background', 'ink'),
+            surface: probe('color', 'surface'),
+            gingerFills: Array.from(panelEl.querySelectorAll('*')).filter(el => getComputedStyle(el).backgroundColor === toolActive)
+              .map(el => `${el.getAttribute('data-action') ?? el.getAttribute('data-tab') ?? el.tagName.toLowerCase()}${el.getAttribute('aria-pressed') === 'true' ? ' (pressed)' : ''}`)
+          };
+        });
+        if (r.selTab !== 'changes') failing.push(`${theme}: selected tab ${r.selTab}`);
+        if (r.selFill !== r.ink || r.selText !== r.surface) failing.push(`${theme}: selected Changes tab ${r.selFill} / ${r.selText}, expected ink ${r.ink} / surface ${r.surface}`);
+        if (r.gingerFills.join(', ') !== 'blink-peek (pressed)') failing.push(`${theme}: ginger fills in the panel: ${r.gingerFills.join(', ') || 'none'} (expected only the active Blink before/after)`);
+      }
+      expect(failing).toEqual([]);
+    });
   });
 });
