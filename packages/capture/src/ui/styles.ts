@@ -5,12 +5,16 @@
  */
 import { UI_CSS } from '@luci-dev/ui';
 
+/** Compact, as the kit gives for the toolbar panel: 32 px buttons, small labels, small body text. Every devtool panel loads it. */
+export const COMPACT_CSS = `
+.luci-theme { --luci-btn-h: 32px; --luci-btn-font: var(--luci-type-small-size); --luci-btn-line: var(--luci-type-small-line); --luci-btn-pad: var(--luci-space-12);
+  font-size: var(--luci-type-small-size); line-height: var(--luci-type-small-line); }
+`;
+
 export const TOOLBAR_CSS = `
 :host { all: initial; }
 ${UI_CSS}
-/* Compact, as the kit gives for the toolbar panel: 32 px buttons, small labels, small body text */
-.luci-theme { --luci-btn-h: 32px; --luci-btn-font: var(--luci-type-small-size); --luci-btn-line: var(--luci-type-small-line); --luci-btn-pad: var(--luci-space-12);
-  font-size: var(--luci-type-small-size); line-height: var(--luci-type-small-line); }
+${COMPACT_CSS}
 
 /* The shell: a column at the window's edge, the toolbar pill first, then cards */
 .shell {

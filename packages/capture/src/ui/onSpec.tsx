@@ -56,7 +56,7 @@ import {
 import { LUCI_UI_ATTRIBUTE } from '../dom.js';
 import { applyBeforePeek, restorePeek, type PeekRestore, type StyleChange } from './blinkPeek.js';
 import { FigmaPanel, type FigmaMatchedRuleView, type FigmaPanelCallbacks, type FigmaPanelData } from './figmaPanel.js';
-import { ON_SPEC_CSS } from './styles.js';
+import { COMPACT_CSS, ON_SPEC_CSS } from './styles.js';
 import { readUiPrefs, UI_PREFS_EVENT } from './theme.js';
 
 export const ON_SPEC_TAG = 'luci-on-spec';
@@ -2582,7 +2582,8 @@ export function mountOnSpec(options: OnSpecMountOptions): OnSpecHandle {
   host.setAttribute(LUCI_UI_ATTRIBUTE, '');
   const root = host.attachShadow({ mode: 'open' });
   const style = doc.createElement('style');
-  style.textContent = `${UI_CSS}\n${ON_SPEC_CSS}`;
+  // The devtool's compact settings, as its other panels load them (S-5)
+  style.textContent = `${UI_CSS}\n${COMPACT_CSS}\n${ON_SPEC_CSS}`;
   const mountEl = doc.createElement('div');
   root.append(style, mountEl);
   doc.documentElement.appendChild(host);

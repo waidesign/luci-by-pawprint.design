@@ -1675,3 +1675,96 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
     }
   });
 });
+
+describe('Hand re-test fixes (9 Dec)', { timeout: 60_000 }, () => {
+  it('re-test S-5: the On spec, Changes and Figma panels load the devtool compact settings (32px buttons, small text)', async () => {
+    const page = await openTestPage();
+    try {
+      const classification: BlinkClassificationResult = {
+        status: 'side-effects',
+        summaryLine: BLINK_TEXT.headingSideEffects(1),
+        changesNotChecked: false,
+        partlyChecked: false,
+        canShowCleanLine: false,
+        sideEffects: [{
+          name: 'Side Card',
+          selector: '#side-card',
+          structuralKey: 'k-side',
+          kind: 'rule',
+          reason: BLINK_TEXT.sharedComponentM1('SharedCard'),
+          sourceFile: 'src/SharedCard.tsx',
+          descendantCount: 0
+        }],
+        askedFor: [{ name: 'Primary CTA', selector: '#asked-btn', structuralKey: 'k-asked', sourceFile: 'src/Button.tsx' }],
+        movedAlong: [],
+        externalNotChecked: [],
+        unattributedNotChecked: []
+      };
+      await page.evaluate(({ comps, cls }) => {
+        const L = (window as any).LuciCapture;
+        const noop = async () => {};
+        (window as any).__handle = L.mountOnSpec({
+          initial: {
+            state: { version: 1, taskKey: 't', updatedAt: '2026-12-05T00:00:00.000Z', widths: [1280], components: comps },
+            rulesMeta: {},
+            report: '',
+            settings: { blockDone: true, hoverBadge: false },
+            profile: { role: 'Designer', saved: true },
+            blink: { enabled: true, supported: true, editTrackingActive: true, classification: cls },
+            figma: {
+              status: { matched: 0, matchedRules: [], layersCount: 1, unmatchedLayersCount: 0, unconfirmedTokensCount: 0 },
+              questions: [],
+              pendingDiff: {
+                fileKey: 'f',
+                at: '2026-12-05T00:00:00.000Z',
+                items: [{ id: 'i1', kind: 'component', label: 'A', summary: 'x', decision: 'pending', details: [] }]
+              },
+              layerSizes: {}
+            }
+          },
+          callbacks: {
+            onExcuse: noop,
+            onUpdateRule: noop,
+            onSendBack: noop,
+            onMarkReviewed: noop,
+            onAddRule: async () => undefined,
+            onCheckNow: noop,
+            onSaveRole: noop,
+            onKeepChanges: noop
+          }
+        });
+      }, { comps: [makeSpecComponent('d1', 'drift', true)], cls: classification });
+      await page.locator('[data-part="on-spec-pill"]').click();
+      await page.locator('[data-part="on-spec-panel"]').waitFor();
+
+      /** Buttons in the open tab that take the surface's default size, and the panel's text size. */
+      const measure = () => page.evaluate(() => {
+        const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+        const panel = root.querySelector('[data-part="on-spec-panel"]') as HTMLElement;
+        const themed = root.querySelector('.luci-theme') as HTMLElement;
+        const probe = document.createElement('span');
+        probe.className = 't-small';
+        themed.appendChild(probe);
+        const small = getComputedStyle(probe);
+        const want = { size: small.fontSize, line: small.lineHeight };
+        probe.remove();
+        const own = /\b(btn-sm|btn-md|btn-lg|btn-link|btn-danger-text|os-comp-link|os-pill|os-pin|os-group-toggle)\b/;
+        const buttons = Array.from(panel.querySelectorAll('button'))
+          .filter(b => b.offsetParent !== null && !own.test(b.className))
+          .map(b => ({ label: (b.getAttribute('aria-label') ?? b.textContent ?? '').trim(), height: b.getBoundingClientRect().height }));
+        const text = getComputedStyle(panel);
+        return { want, got: { size: text.fontSize, line: text.lineHeight }, buttons };
+      });
+
+      for (const tab of ['on-spec', 'changes', 'figma'] as const) {
+        await page.locator(`[data-tab="${tab}"]`).click();
+        const m = await measure();
+        expect(m.buttons.length, `${tab}: has buttons at the surface's size`).toBeGreaterThan(0);
+        for (const b of m.buttons) expect(b.height, `${tab}: "${b.label}" is 32px high`).toBe(32);
+        expect(m.got, `${tab}: panel text uses the small token`).toEqual(m.want);
+      }
+    } finally {
+      await page.close();
+    }
+  });
+});
