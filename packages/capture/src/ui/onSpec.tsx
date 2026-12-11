@@ -780,12 +780,25 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
     }
   };
 
-  const renderRemovedUndoBanner = () => (
+  /** Pale red bar after Remove rule: Rule removed on the left; Add a new rule, Undo and close on the right (Lucas, 11 Dec). */
+  const renderRemovedUndoBanner = (comp: SpecComponent) => (
     removedUndo ? (
-      <div class="status-msg info os-status-banner" data-part="rule-removed-undo" role="status">
+      <div class="status-msg danger os-status-banner" data-part="rule-removed-undo" role="status">
         <div class="os-on-spec-line">
           <Icon icon={IconInfo} size="compact" />
-          <span class="status-detail"><strong>Rule removed</strong> ·</span>
+          <span class="status-detail"><strong>Rule removed</strong></span>
+        </div>
+        <div class="os-actions">
+          <button
+            type="button"
+            class="btn-link btn-sm"
+            data-action="add-new-rule"
+            title="Capture this component right now as a saved rule in .luci/design/"
+            disabled={busy}
+            onClick={() => void addRuleFor(comp)}
+          >
+            Add a new rule
+          </button>
           <button
             type="button"
             class="btn-link btn-sm"
@@ -795,17 +808,17 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           >
             Undo
           </button>
+          <button
+            type="button"
+            class="btn-ghost btn-sm btn-icon"
+            data-action="dismiss-removed-undo"
+            aria-label="Dismiss"
+            title="Dismiss"
+            onClick={dismissRemovedUndo}
+          >
+            <Icon icon={IconClose} size="compact" />
+          </button>
         </div>
-        <button
-          type="button"
-          class="btn-ghost btn-sm btn-icon"
-          data-action="dismiss-removed-undo"
-          aria-label="Dismiss"
-          title="Dismiss"
-          onClick={dismissRemovedUndo}
-        >
-          <Icon icon={IconClose} size="compact" />
-        </button>
       </div>
     ) : null
   );
@@ -818,6 +831,28 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
       setAddedUndo(null);
     }, 10_000);
   };
+
+  /** Save the component as it looks now as a new rule, then show Rule added · Undo in its card. */
+  const addRuleFor = async (comp: SpecComponent) => {
+    dismissRemovedUndo();
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const added = await callbacks.onAddRule({ component: comp });
+      const addedRuleFile = added && typeof added === 'object' && 'ruleFile' in added
+        ? added.ruleFile
+        : (store.get().data.state.components.find(c => c.id === comp.id || c.selector === comp.selector)?.ruleFile ?? null);
+      if (addedRuleFile) showRuleAddedUndo(comp.id, comp.selector, addedRuleFile);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const matchesAddedUndo = (comp: SpecComponent) => Boolean(
+    addedUndo && (addedUndo.id === comp.id || addedUndo.selector === comp.selector)
+  );
 
   const undoAddedRule = async () => {
     if (!addedUndo || !callbacks.onRemoveRule) return;
@@ -843,7 +878,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
     addedUndo ? (
       <div class="os-inline-box" data-part="rule-added-undo" role="status">
         <div class="os-on-spec-line">
-          <span class="os-sub"><strong>Rule added</strong> ·</span>
+          <span class="os-sub"><strong>Rule added</strong></span>
           <button
             type="button"
             class="btn-ghost btn-sm"
@@ -1098,6 +1133,9 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           </div>
         </div>
 
+        {/* Rule added · Undo sits in its own card, between the card's content and its rule actions (Lucas, 11 Dec) */}
+        {matchesAddedUndo(comp) && renderAddedUndoBanner()}
+
         {comp.state === 'on-spec' && (
           <>
             <div class="os-on-spec-line">
@@ -1317,9 +1355,13 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           </div>
         )}
 
-        {comp.state === 'no-rule' && !isWidthNotChecked && (
-          <div class="os-actions">
-            <span class="os-sub" data-part="no-rule-reason">{noRuleReasonText}</span>
+        {/* No rule: the reason, then the subtle divider, then the one button at the card's bottom-right (Lucas, 11 Dec).
+            While Rule removed shows, its Add a new rule stands in for Add a rule?, so the card hides its own. */}
+        {comp.state === 'no-rule' && !isWidthNotChecked && <p class="os-sub" data-part="no-rule-reason">{noRuleReasonText}</p>}
+        {comp.state === 'no-rule' && !isWidthNotChecked && (showOpenFigmaQuestions || isAmbiguous || (isLowConfidenceFigma && figmaCandidate) || !matchesRemovedUndo(comp)) && (
+          <>
+          <hr class="os-group-divider" />
+          <div class="os-group-actions">
             {showOpenFigmaQuestions ? (
               <button
                 type="button"
@@ -1375,27 +1417,13 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 data-action="add-rule"
                 title="Capture this component right now as a saved rule in .luci/design/"
                 disabled={busy}
-                onClick={async () => {
-                  dismissRemovedUndo();
-                  setBusy(true);
-                  setErrorMsg(null);
-                  try {
-                    const added = await callbacks.onAddRule({ component: comp });
-                    const addedRuleFile = added && typeof added === 'object' && 'ruleFile' in added
-                      ? added.ruleFile
-                      : (store.get().data.state.components.find(c => c.id === comp.id || c.selector === comp.selector)?.ruleFile ?? null);
-                    if (addedRuleFile) showRuleAddedUndo(comp.id, comp.selector, addedRuleFile);
-                  } catch (err) {
-                    setErrorMsg(err instanceof Error ? err.message : String(err));
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
+                onClick={() => void addRuleFor(comp)}
               >
                 Add a rule?
               </button>
             )}
           </div>
+          </>
         )}
 
         {challenge.challenged && challenge.message && comp.ruleFile && (
@@ -1862,8 +1890,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           style={popoverStyle}
         >
           {errorMsg && <p class="os-sub" role="alert">{errorMsg}</p>}
-          {addedUndo && (addedUndo.id === selectedPin.comp.id || addedUndo.selector === selectedPin.comp.selector) && renderAddedUndoBanner()}
-          {matchesRemovedUndo(selectedPin.comp) && renderRemovedUndoBanner()}
+          {matchesRemovedUndo(selectedPin.comp) && renderRemovedUndoBanner(selectedPin.comp)}
           {renderRolePrompt()}
           {renderComponentBody(selectedPin.comp, selectedPin.snippet, 'popover')}
         </div>
@@ -2538,7 +2565,6 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
               </p>
 
               {errorMsg && <p class="os-sub" role="alert">{errorMsg}</p>}
-              {renderAddedUndoBanner()}
               {renderRolePrompt()}
 
               {components.length > 0 && (
@@ -2556,7 +2582,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                         onPointerLeave={() => setHoveredId(prev => (prev === comp.id ? null : prev))}
                       >
                         {renderComponentBody(comp, pin?.snippet ?? '', 'list')}
-                        {matchesRemovedUndo(comp) && renderRemovedUndoBanner()}
+                        {matchesRemovedUndo(comp) && renderRemovedUndoBanner(comp)}
                       </li>
                     );
                   })}

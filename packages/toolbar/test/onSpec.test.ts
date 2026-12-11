@@ -12,6 +12,7 @@ import { startBridge } from '../../cli/src/serve/bridge.js';
 import { serveApp, type AppServer } from '../../feedback/test/app.js';
 import { launch } from '../../capture/test/browser.js';
 import { waitForLuciServer } from './helpers.js';
+import { CONTRAST_SCRIPT, setOnSpecTheme } from './themeContrast.js';
 
 const temps: string[] = [];
 const origHome = process.env['LUCI_HOME'];
@@ -574,7 +575,8 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       const removedBanner = page.locator('[data-part="rule-removed-undo"]');
       await removedBanner.waitFor();
       expect(await removedBanner.getAttribute('class')).toContain('status-msg');
-      expect(await removedBanner.getAttribute('class')).toContain('info');
+      // The pale red bar since Batch 7 (Lucas, 11 Dec); it was the info status before
+      expect(await removedBanner.getAttribute('class')).toContain('danger');
       expect(await removedBanner.textContent()).toContain('Rule removed');
       expect(await removedBanner.textContent()).toContain('Undo');
 
@@ -1282,6 +1284,349 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
     } finally {
       await ctx.close();
       await bridge.close();
+    }
+  });
+});
+
+describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
+  /** A project with the Cta rule (On spec), its panel open on the On spec list. */
+  const openCtaProject = async (prefix: string) => {
+    process.env['LUCI_HOME'] = makeTempDir(`${prefix}home-`);
+    const dir = makeTempDir(prefix);
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'demo' }));
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+    const ruleFile = 'example-com.component.primary-cta.design.md';
+    const design = new DesignStore(dir);
+    design.save(ruleFile, SAMPLE_CTA_RULE);
+    new SpecStore(dir).recordRuleCreated(ruleFile, { origin: 'capture', originDetail: 'https://example.com', role: 'Designer' });
+    const bridge = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => bundle });
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await ctx.addInitScript({ content: `window.__LUCI_BRIDGE__ = ${JSON.stringify(bridge.url)};\n${bundle}` });
+    const page = await ctx.newPage();
+    await waitForLuciServer(bridge.url);
+    await page.goto(`${app.origin}/`, { waitUntil: 'load' });
+    await page.locator('[data-part="on-spec-pill"]').waitFor();
+    await page.locator('[data-part="on-spec-pill"]').click();
+    await page.evaluate(CONTRAST_SCRIPT);
+    const first = page.locator('[data-part="on-spec-row"]', { hasText: 'Cta' }).first();
+    await first.waitFor();
+    const compId = (await first.getAttribute('data-component-id'))!;
+    const rowSel = `[data-part="on-spec-row"][data-component-id="${compId}"]`;
+    return {
+      page,
+      design,
+      compId,
+      rowSel,
+      row: page.locator(rowSel),
+      componentRules: () => design.list().filter(f => f.scope === 'component').map(f => f.file),
+      close: async () => { await ctx.close(); await bridge.close(); }
+    };
+  };
+
+  /** Everything the checks below read from one card (a list row or the pin popover), as a person sees it. */
+  const readCard = (page: import('playwright').Page, sel: string) => page.evaluate((s) => {
+    const lc = (window as unknown as { __lc: { contrast: (el: Element) => number } }).__lc;
+    const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+    const scope = root.querySelector(s) as HTMLElement | null;
+    if (!scope) return null;
+    const probe = (parent: Element, prop: 'color' | 'background', token: string) => {
+      const p = document.createElement('span');
+      p.style.setProperty(prop, `var(--luci-color-${token})`);
+      parent.appendChild(p);
+      const cs = getComputedStyle(p);
+      const v = prop === 'color' ? cs.color : cs.backgroundColor;
+      p.remove();
+      return v;
+    };
+    const box = (el: Element) => {
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      return {
+        left: r.left + parseFloat(cs.paddingLeft) + parseFloat(cs.borderLeftWidth),
+        right: r.right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth)
+      };
+    };
+    const visible = (el: Element) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
+    const follows = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const card = box(scope);
+
+    const reason = scope.querySelector('[data-part="no-rule-reason"]');
+    const addBtns = Array.from(scope.querySelectorAll('[data-action="add-rule"]'));
+    const addBtn = addBtns[0] ?? null;
+    const group = addBtn?.closest('.os-group-actions') ?? null;
+    const hr = scope.querySelector('hr.os-group-divider');
+    const othersBottom = Math.max(0, ...Array.from(scope.querySelectorAll('*'))
+      .filter(el => visible(el) && el !== hr && !(group && (el === group || group.contains(el))))
+      .map(el => el.getBoundingClientRect().bottom));
+
+    const added = scope.querySelector('[data-part="rule-added-undo"]');
+    const header = scope.querySelector('.os-row-top');
+    const ruleAction = scope.querySelector('[data-action="why-rule"], [data-action="remove-rule-open"]');
+    const removed = scope.querySelector('[data-part="rule-removed-undo"]');
+
+    return {
+      contentLeft: card.left,
+      contentRight: card.right,
+      reasonShown: Boolean(reason && visible(reason)),
+      addRuleCount: addBtns.length,
+      addRule: addBtn ? {
+        right: addBtn.getBoundingClientRect().right,
+        bottom: addBtn.getBoundingClientRect().bottom,
+        ratio: lc.contrast(addBtn),
+        underDivider: Boolean(group && hr && group.previousElementSibling === hr && reason && follows(reason, hr))
+      } : null,
+      dividerCount: scope.querySelectorAll('hr.os-group-divider').length,
+      dividerColor: hr ? getComputedStyle(hr).borderTopColor : null,
+      strokeSubtle: probe(scope, 'color', 'stroke-subtle'),
+      othersBottom,
+      removeRuleCount: scope.querySelectorAll('[data-action="remove-rule-open"]').length,
+      addedCount: scope.querySelectorAll('[data-part="rule-added-undo"]').length,
+      added: added ? (() => {
+        const label = added.querySelector('strong')!;
+        const undo = added.querySelector('[data-action="undo-added-rule"]')!;
+        const b = box(added);
+        return {
+          text: (added.textContent ?? '').trim(),
+          label: (label.textContent ?? '').trim(),
+          labelLeft: label.getBoundingClientRect().left,
+          undoText: (undo.textContent ?? '').trim(),
+          undoRight: undo.getBoundingClientRect().right,
+          contentLeft: b.left,
+          contentRight: b.right,
+          fill: getComputedStyle(added).backgroundColor,
+          sunken: probe(added.parentElement!, 'background', 'surface-sunken'),
+          afterHeader: Boolean(header && follows(header, added)),
+          beforeRuleActions: Boolean(ruleAction && follows(added, ruleAction)),
+          top: added.getBoundingClientRect().top,
+          bottom: added.getBoundingClientRect().bottom,
+          headerBottom: header ? header.getBoundingClientRect().bottom : 0,
+          ruleActionTop: ruleAction ? ruleAction.getBoundingClientRect().top : 0,
+          labelRatio: lc.contrast(label),
+          undoRatio: lc.contrast(undo)
+        };
+      })() : null,
+      removedCount: scope.querySelectorAll('[data-part="rule-removed-undo"]').length,
+      removed: removed ? (() => {
+        const label = removed.querySelector('strong')!;
+        const icon = removed.querySelector('svg')!;
+        const b = box(removed);
+        return {
+          cls: removed.getAttribute('class') ?? '',
+          text: (removed.textContent ?? '').trim(),
+          label: (label.textContent ?? '').trim(),
+          labelRight: label.getBoundingClientRect().right,
+          labelColor: getComputedStyle(label).color,
+          ink: probe(removed, 'color', 'ink'),
+          danger: probe(removed, 'color', 'danger'),
+          fill: getComputedStyle(removed).backgroundColor,
+          dangerBg: probe(removed.parentElement!, 'background', 'danger-bg'),
+          iconColor: getComputedStyle(icon).color,
+          iconLeft: icon.getBoundingClientRect().left,
+          iconRatio: lc.contrast(icon),
+          contentLeft: b.left,
+          contentRight: b.right,
+          buttons: Array.from(removed.querySelectorAll('button')).map(btn => ({
+            action: btn.getAttribute('data-action') ?? '',
+            text: (btn.textContent ?? '').trim(),
+            left: btn.getBoundingClientRect().left,
+            right: btn.getBoundingClientRect().right,
+            color: getComputedStyle(btn).color,
+            ratio: lc.contrast(btn)
+          }))
+        };
+      })() : null
+    };
+  }, sel);
+
+  type Card = NonNullable<Awaited<ReturnType<typeof readCard>>>;
+
+  /** A No rule card: the reason, then the divider, then its one button at the card's bottom-right. */
+  const noRuleCardProblems = (where: string, c: Card) => {
+    const out: string[] = [];
+    if (!c.reasonShown) out.push(`${where}: the reason text is missing`);
+    if (c.addRuleCount !== 1 || !c.addRule) { out.push(`${where}: ${c.addRuleCount} Add a rule? buttons (expected 1)`); return out; }
+    if (!c.addRule.underDivider) out.push(`${where}: Add a rule? is not in a row of its own under a divider after the reason`);
+    if (c.dividerCount !== 1) out.push(`${where}: ${c.dividerCount} dividers (expected 1)`);
+    if (c.dividerColor !== c.strokeSubtle) out.push(`${where}: divider ${c.dividerColor}, expected stroke-subtle ${c.strokeSubtle}`);
+    if (Math.abs(c.addRule.right - c.contentRight) > 1) out.push(`${where}: Add a rule? right edge ${c.addRule.right}, card content right edge ${c.contentRight}`);
+    if (c.addRule.bottom < c.othersBottom - 1) out.push(`${where}: something sits below Add a rule? (bottom ${c.addRule.bottom}, lowest other ${c.othersBottom})`);
+    if (c.addRule.ratio < 4.5) out.push(`${where}: Add a rule? ${c.addRule.ratio}:1 (needs 4.5:1)`);
+    return out;
+  };
+
+  /** The card right after a rule was added: its ruled look and the Rule added bar inside it. */
+  const addedCardProblems = (where: string, c: Card) => {
+    const out: string[] = [];
+    if (c.addRuleCount !== 0) out.push(`${where}: Add a rule? still shows`);
+    if (c.removeRuleCount !== 1) out.push(`${where}: ${c.removeRuleCount} Remove rule buttons (expected 1)`);
+    if (c.addedCount !== 1 || !c.added) { out.push(`${where}: ${c.addedCount} Rule added bars inside the card (expected 1)`); return out; }
+    const a = c.added;
+    if (a.label !== 'Rule added') out.push(`${where}: label "${a.label}"`);
+    if (a.undoText !== 'Undo') out.push(`${where}: Undo reads "${a.undoText}"`);
+    if (a.text.includes('·')) out.push(`${where}: the bar still has a dot: "${a.text}"`);
+    if (Math.abs(a.labelLeft - a.contentLeft) > 1) out.push(`${where}: Rule added starts at ${a.labelLeft}, the bar's content starts at ${a.contentLeft}`);
+    if (Math.abs(a.undoRight - a.contentRight) > 1) out.push(`${where}: Undo ends at ${a.undoRight}, the bar's content ends at ${a.contentRight}`);
+    if (a.fill !== a.sunken) out.push(`${where}: bar fill ${a.fill}, expected surface-sunken ${a.sunken}`);
+    if (!a.afterHeader || !a.beforeRuleActions) out.push(`${where}: the bar is not between the card's content and its rule actions (after header ${a.afterHeader}, before rule actions ${a.beforeRuleActions})`);
+    if (a.top < a.headerBottom - 0.5 || a.bottom > a.ruleActionTop + 0.5) out.push(`${where}: the bar (${a.top} to ${a.bottom}) overlaps the header (ends ${a.headerBottom}) or the rule actions (start ${a.ruleActionTop})`);
+    if (a.labelRatio < 4.5) out.push(`${where}: Rule added ${a.labelRatio}:1 (needs 4.5:1)`);
+    if (a.undoRatio < 4.5) out.push(`${where}: Undo ${a.undoRatio}:1 (needs 4.5:1)`);
+    return out;
+  };
+
+  /** The card right after Remove rule: the reason stays, its own Add a rule? and divider are gone, and the pale red bar. */
+  const removedCardProblems = (where: string, c: Card) => {
+    const out: string[] = [];
+    if (!c.reasonShown) out.push(`${where}: the reason text is missing`);
+    if (c.addRuleCount !== 0) out.push(`${where}: the card still shows its own Add a rule?`);
+    if (c.dividerCount !== 0) out.push(`${where}: the card still shows the divider row`);
+    if (c.removedCount !== 1 || !c.removed) { out.push(`${where}: ${c.removedCount} Rule removed bars (expected 1)`); return out; }
+    const r = c.removed;
+    if (!/\bstatus-msg\b/.test(r.cls) || !/\bdanger\b/.test(r.cls)) out.push(`${where}: classes "${r.cls}" (expected status-msg danger)`);
+    if (r.fill !== r.dangerBg) out.push(`${where}: fill ${r.fill}, expected danger-bg ${r.dangerBg}`);
+    if (r.iconColor !== r.danger) out.push(`${where}: icon ${r.iconColor}, expected danger ${r.danger}`);
+    if (r.iconRatio < 3) out.push(`${where}: icon ${r.iconRatio}:1 (needs 3:1)`);
+    if (r.label !== 'Rule removed') out.push(`${where}: label "${r.label}"`);
+    if (r.labelColor !== r.ink) out.push(`${where}: Rule removed ${r.labelColor}, expected ink ${r.ink}`);
+    if (r.text.includes('·')) out.push(`${where}: the bar still has a dot: "${r.text}"`);
+    if (Math.abs(r.iconLeft - r.contentLeft) > 1) out.push(`${where}: the icon starts at ${r.iconLeft}, the bar's content starts at ${r.contentLeft}`);
+    const order = r.buttons.map(b => b.action).join(', ');
+    if (order !== 'add-new-rule, undo-removed-rule, dismiss-removed-undo') { out.push(`${where}: buttons in order ${order}`); return out; }
+    const [addNew, undo, dismiss] = r.buttons as [typeof r.buttons[0], typeof r.buttons[0], typeof r.buttons[0]];
+    if (addNew.text !== 'Add a new rule') out.push(`${where}: "${addNew.text}" (expected Add a new rule)`);
+    if (undo.text !== 'Undo') out.push(`${where}: "${undo.text}" (expected Undo)`);
+    if (!(r.labelRight <= addNew.left && addNew.right <= undo.left && undo.right <= dismiss.left)) {
+      out.push(`${where}: not Rule removed, then Add a new rule, Undo and close from left to right (${r.labelRight} | ${addNew.left}-${addNew.right} | ${undo.left}-${undo.right} | ${dismiss.left})`);
+    }
+    if (Math.abs(dismiss.right - r.contentRight) > 1) out.push(`${where}: the close button ends at ${dismiss.right}, the bar's content ends at ${r.contentRight}`);
+    if (addNew.color !== r.ink) out.push(`${where}: Add a new rule ${addNew.color}, expected ink ${r.ink}`);
+    if (undo.color !== r.danger) out.push(`${where}: Undo ${undo.color}, expected danger ${r.danger}`);
+    if (addNew.ratio < 4.5) out.push(`${where}: Add a new rule ${addNew.ratio}:1 (needs 4.5:1)`);
+    if (undo.ratio < 4.5) out.push(`${where}: Undo ${undo.ratio}:1 (needs 4.5:1)`);
+    return out;
+  };
+
+  /** Open the pin popover of `compId` (the panel closes), read it, then close it and open the panel again. */
+  const readPopover = async (page: import('playwright').Page, compId: string, theme: 'light' | 'dark') => {
+    await page.locator(`[data-part="on-spec-pin"][data-component-id="${compId}"]`).click();
+    const pop = page.locator('[data-part="on-spec-popover"]');
+    await pop.waitFor();
+    await setOnSpecTheme(page, theme);
+    const card = await readCard(page, '[data-part="on-spec-popover"]');
+    await pop.locator('[data-action="close-popover"]').click();
+    await pop.waitFor({ state: 'detached' });
+    await page.locator('[data-part="on-spec-pill"]').click();
+    await page.locator('[data-part="on-spec-panel"]').waitFor();
+    await setOnSpecTheme(page, theme);
+    return card!;
+  };
+
+  const removeRule = async (p: Awaited<ReturnType<typeof openCtaProject>>) => {
+    await p.row.locator('[data-action="remove-rule-open"]').click();
+    await p.row.locator('[data-action="remove-rule-confirm"]').click();
+    await p.page.locator(`${p.rowSel}[data-spec-state="no-rule"]`).waitFor();
+    await p.row.locator('[data-part="rule-removed-undo"]').waitFor();
+  };
+
+  it('re-test U-5: Add a rule? sits at the card\'s bottom-right below a divider, in the list card and the pin popover, light and dark', async () => {
+    const p = await openCtaProject('luci-retest-u5-');
+    try {
+      await removeRule(p);
+      await p.row.locator('[data-action="dismiss-removed-undo"]').click();
+      await p.row.locator('[data-action="add-rule"]').waitFor();
+      const failing: string[] = [];
+      for (const theme of ['light', 'dark'] as const) {
+        await setOnSpecTheme(p.page, theme);
+        failing.push(...noRuleCardProblems(`${theme} list card`, (await readCard(p.page, p.rowSel))!));
+        failing.push(...noRuleCardProblems(`${theme} pin popover`, await readPopover(p.page, p.compId, theme)));
+      }
+      expect(failing).toEqual([]);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it('re-test U-5 B-6: after Add a rule? the card shows Remove rule and the Rule added bar inside it, Rule added on the left and Undo at its right edge, no dot, light and dark', async () => {
+    const p = await openCtaProject('luci-retest-b6-');
+    try {
+      await removeRule(p);
+      await p.row.locator('[data-action="dismiss-removed-undo"]').click();
+      const failing: string[] = [];
+      for (const theme of ['light', 'dark'] as const) {
+        await setOnSpecTheme(p.page, theme);
+        await p.row.locator('[data-action="add-rule"]').click();
+        await p.row.locator('[data-action="remove-rule-open"]').waitFor();
+        await p.page.locator('[data-part="rule-added-undo"]').waitFor();
+        expect(p.componentRules(), `${theme}: the new rule file`).toHaveLength(1);
+        // The bar sits in the card, never above the list
+        const outside = await p.page.evaluate(() => Array.from(document.querySelector('luci-on-spec')!.shadowRoot!.querySelectorAll('[data-part="rule-added-undo"]'))
+          .filter(el => !el.closest('[data-part="on-spec-row"], [data-part="on-spec-popover"]')).length);
+        if (outside !== 0) failing.push(`${theme}: ${outside} Rule added bars outside the card`);
+        failing.push(...addedCardProblems(`${theme} list card`, (await readCard(p.page, p.rowSel))!));
+        failing.push(...addedCardProblems(`${theme} pin popover`, await readPopover(p.page, p.compId, theme)));
+        // Undo takes the new rule away again: a No rule card with Add a rule?
+        await p.page.locator('[data-action="undo-added-rule"]').click();
+        await p.page.locator(`${p.rowSel}[data-spec-state="no-rule"]`).waitFor();
+        await p.row.locator('[data-action="add-rule"]').waitFor();
+        await expect.poll(() => p.componentRules()).toHaveLength(0);
+      }
+      expect(failing).toEqual([]);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it('re-test U-5 B-5: the Rule removed bar is pale red with a red icon, Rule removed on the left, then Add a new rule, a red Undo and the close button; the card hides its own Add a rule?, light and dark', async () => {
+    const p = await openCtaProject('luci-retest-b5-');
+    try {
+      const failing: string[] = [];
+      for (const theme of ['light', 'dark'] as const) {
+        await setOnSpecTheme(p.page, theme);
+        await removeRule(p);
+        failing.push(...removedCardProblems(`${theme} list card`, (await readCard(p.page, p.rowSel))!));
+        failing.push(...removedCardProblems(`${theme} pin popover`, await readPopover(p.page, p.compId, theme)));
+        // Undo: the ruled card again
+        await p.row.locator('[data-action="undo-removed-rule"]').click();
+        await p.page.locator(`${p.rowSel}:not([data-spec-state="no-rule"])`).waitFor();
+        await p.row.locator('[data-action="remove-rule-open"]').waitFor();
+        if ((await p.row.locator('[data-part="rule-removed-undo"]').count()) !== 0) failing.push(`${theme}: the Rule removed bar stays after Undo`);
+      }
+      expect(failing).toEqual([]);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it('re-test U-5 B-5: Add a new rule saves the component as a new rule and the card behaves as after Add a rule?; the close button leaves a normal No rule card', async () => {
+    const p = await openCtaProject('luci-retest-b5-add-');
+    try {
+      const failing: string[] = [];
+      for (const theme of ['light', 'dark'] as const) {
+        await setOnSpecTheme(p.page, theme);
+        await removeRule(p);
+        expect(p.componentRules(), `${theme}: the rule is gone`).toHaveLength(0);
+        await p.row.locator('[data-action="add-new-rule"]').click();
+        await p.row.locator('[data-action="remove-rule-open"]').waitFor();
+        await p.row.locator('[data-part="rule-added-undo"]').waitFor();
+        expect(p.componentRules(), `${theme}: Add a new rule saved a rule`).toHaveLength(1);
+        const card = (await readCard(p.page, p.rowSel))!;
+        if (card.removedCount !== 0) failing.push(`${theme}: the Rule removed bar stays after Add a new rule`);
+        failing.push(...addedCardProblems(`${theme} after Add a new rule`, card));
+
+        // Remove it again, then close the bar: a normal No rule card with Add a rule? at the bottom-right
+        await removeRule(p);
+        await p.row.locator('[data-action="dismiss-removed-undo"]').click();
+        await p.row.locator('[data-action="add-rule"]').waitFor();
+        const closed = (await readCard(p.page, p.rowSel))!;
+        if (closed.removedCount !== 0) failing.push(`${theme}: the Rule removed bar stays after close`);
+        failing.push(...noRuleCardProblems(`${theme} after close`, closed));
+        // Back to the ruled card for the next theme
+        await p.row.locator('[data-action="add-rule"]').click();
+        await p.row.locator('[data-action="remove-rule-open"]').waitFor();
+      }
+      expect(failing).toEqual([]);
+    } finally {
+      await p.close();
     }
   });
 });

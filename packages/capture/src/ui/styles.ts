@@ -841,6 +841,9 @@ export const ON_SPEC_CSS = `
 .fg-override-item { display: flex; align-items: center; gap: var(--luci-space-4); flex-wrap: wrap; font-size: var(--luci-type-micro-size); color: var(--luci-color-ink-secondary); }
 .luci-theme .os-status-banner { align-items: center; justify-content: space-between; gap: var(--luci-space-8); padding: var(--luci-space-8) var(--luci-space-12); font-size: var(--luci-type-small-size); }
 .luci-theme .os-status-banner .os-on-spec-line > .icon { color: var(--status); }
+/* Rule removed: Add a new rule in ink, Undo in danger, the one place a non-destructive action uses red (Lucas, 11 Dec) */
+.luci-theme [data-part="rule-removed-undo"] [data-action="add-new-rule"]:not(:disabled) { color: var(--luci-color-ink); }
+.luci-theme [data-part="rule-removed-undo"] [data-action="undo-removed-rule"]:not(:disabled) { color: var(--luci-color-danger); }
 .os-sr-only {
   position: absolute;
   width: 1px;

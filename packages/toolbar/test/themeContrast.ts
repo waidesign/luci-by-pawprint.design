@@ -13,7 +13,8 @@ export async function setOnSpecTheme(page: Page, theme: 'light' | 'dark'): Promi
     const el = document.querySelector('luci-on-spec')?.shadowRoot?.querySelector('.luci-theme') as HTMLElement | null;
     el?.setAttribute('data-theme', t);
   }, theme);
-  await page.waitForTimeout(100);
+  // Let colour transitions finish before anything is measured
+  await page.waitForTimeout(300);
 }
 
 /**
