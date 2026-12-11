@@ -759,6 +759,7 @@ export const ON_SPEC_CSS = `
   background: var(--luci-color-surface-sunken);
   border-radius: var(--luci-radius-md);
   font-size: var(--luci-type-small-size);
+  overflow-wrap: anywhere;
 }
 .os-history { margin: var(--luci-space-4) 0 0; padding-left: var(--luci-space-16); display: flex; flex-direction: column; gap: var(--luci-space-4); color: var(--luci-color-ink-secondary); }
 .os-role-prompt {

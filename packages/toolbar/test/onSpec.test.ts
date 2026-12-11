@@ -1290,12 +1290,11 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
 
 describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
   /** A project with the Cta rule (On spec), its panel open on the On spec list. */
-  const openCtaProject = async (prefix: string, seed?: (spec: SpecStore, ruleFile: string) => void) => {
+  const openCtaProject = async (prefix: string, seed?: (spec: SpecStore, ruleFile: string) => void, ruleFile = 'example-com.component.primary-cta.design.md') => {
     process.env['LUCI_HOME'] = makeTempDir(`${prefix}home-`);
     const dir = makeTempDir(prefix);
     fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'demo' }));
     await initProject(dir, { registry: new SkillRegistry({ user: false }) });
-    const ruleFile = 'example-com.component.primary-cta.design.md';
     const design = new DesignStore(dir);
     design.save(ruleFile, SAMPLE_CTA_RULE);
     const spec = new SpecStore(dir);
@@ -1689,4 +1688,76 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
       await p.close();
     }
   });
+
+  /** Everything inside the open Why this rule? card of `scopeSel` (a list row or the pin popover) that reaches past the card's content box. */
+  const whyCardOverflow = (page: import('playwright').Page, scopeSel: string) => page.evaluate((s) => {
+    const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+    const scope = root.querySelector(s) as HTMLElement | null;
+    const card = scope?.querySelector('[data-part="why-rule-card"]') as HTMLElement | null;
+    if (!scope || !card) return null;
+    const contentRight = (el: Element) => {
+      const cs = getComputedStyle(el);
+      return el.getBoundingClientRect().right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth);
+    };
+    const round = (n: number) => Math.round(n * 10) / 10;
+    const right = contentRight(card);
+    const problems: string[] = [];
+    for (const el of Array.from(card.querySelectorAll('*'))) {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) continue;
+      if (r.right > right + 0.5) problems.push(`${el.tagName.toLowerCase()} "${(el.textContent ?? '').trim().slice(0, 40)}" ends at ${round(r.right)}, the card's content ends at ${round(right)}`);
+    }
+    const walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (!(n.textContent ?? '').trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      const widest = Math.max(...Array.from(range.getClientRects()).map(r => r.right));
+      if (widest > right + 0.5) problems.push(`text "${(n.textContent ?? '').trim().slice(0, 40)}" ends at ${round(widest)}, the card's content ends at ${round(right)}`);
+    }
+    if (card.scrollWidth > card.clientWidth) problems.push(`the card scrolls sideways (${card.scrollWidth} > ${card.clientWidth})`);
+    const cardRight = card.getBoundingClientRect().right;
+    if (cardRight > contentRight(scope) + 0.5) problems.push(`the card ends at ${round(cardRight)}, past its container's content edge ${round(contentRight(scope))}`);
+    if (scope.scrollWidth > scope.clientWidth) problems.push(`the container scrolls sideways (${scope.scrollWidth} > ${scope.clientWidth})`);
+    return { ruleFile: (card.querySelector('code')?.textContent ?? '').trim(), problems };
+  }, scopeSel);
+
+  it('re-test 7b F-1: long text in the open Why this rule? card wraps inside the card, in the list card and the pin popover, light and dark', async () => {
+    const longFile = 'localhost-5173.component.primarycalltoactionbuttoninthemainherosectionofthelandingpage.design.md';
+    const p = await openCtaProject('luci-retest-7b-f1-', undefined, longFile);
+    const openWhy = async (scope: import('playwright').Locator) => {
+      const card = scope.locator('[data-part="why-rule-card"]');
+      if ((await card.count()) === 0) await scope.locator('[data-action="why-rule"]').click();
+      await card.waitFor();
+    };
+    try {
+      const failing: string[] = [];
+      for (const theme of ['light', 'dark'] as const) {
+        await setOnSpecTheme(p.page, theme);
+        await openWhy(p.row);
+        const list = await whyCardOverflow(p.page, p.rowSel);
+        expect(list, `${theme} list card: the open Why this rule? card`).not.toBeNull();
+        expect(list!.ruleFile, `${theme} list card: the rule file line`).toContain(longFile);
+        failing.push(...list!.problems.map(x => `${theme} list card: ${x}`));
+
+        await p.page.locator(`[data-part="on-spec-pin"][data-component-id="${p.compId}"]`).click();
+        const pop = p.page.locator('[data-part="on-spec-popover"]');
+        await pop.waitFor();
+        await setOnSpecTheme(p.page, theme);
+        await openWhy(pop);
+        const popover = await whyCardOverflow(p.page, '[data-part="on-spec-popover"]');
+        expect(popover, `${theme} pin popover: the open Why this rule? card`).not.toBeNull();
+        expect(popover!.ruleFile, `${theme} pin popover: the rule file line`).toContain(longFile);
+        failing.push(...popover!.problems.map(x => `${theme} pin popover: ${x}`));
+        await pop.locator('[data-action="close-popover"]').click();
+        await pop.waitFor({ state: 'detached' });
+        await p.page.locator('[data-part="on-spec-pill"]').click();
+        await p.page.locator('[data-part="on-spec-panel"]').waitFor();
+      }
+      expect(failing).toEqual([]);
+    } finally {
+      await p.close();
+    }
+  });
+
 });
