@@ -128,43 +128,43 @@
   "type": {
     "display": [
       40,
-      44,
+      48,
       600,
       "Fredoka"
     ],
     "title": [
       24,
-      30,
+      32,
       600,
       "Fredoka"
     ],
     "heading": [
-      17,
+      16,
       24,
       600,
       "Inter"
     ],
     "body": [
-      15,
-      22,
+      16,
+      24,
       400,
       "Inter"
     ],
     "small": [
-      13,
-      18,
+      14,
+      22,
       500,
       "Inter"
     ],
     "micro": [
       12,
-      16,
+      20,
       600,
       "Inter"
     ],
     "code": [
-      13,
-      20,
+      14,
+      22,
       500,
       "JetBrains Mono"
     ]
