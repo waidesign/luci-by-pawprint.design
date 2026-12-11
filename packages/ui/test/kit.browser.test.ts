@@ -526,4 +526,67 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 60_000 }, () => {
     for (const p of light.parts) if (p.fill !== 'rgb(235, 229, 224)') failing.push(`light: ${p.what} fill ${p.fill}, expected surface-sunken rgb(235, 229, 224)`);
     expect(failing).toEqual([]);
   });
+
+  it('re-test S-3b: Drift and On spec badges keep their solid fills in dark', async () => {
+    /** Each badge in the On spec panel and the pins popover, as onSpec.tsx renders them (state icon, then the words). */
+    const BADGES = (where: string) => ['on-spec', 'drift'].map(s =>
+      `<span class="os-badge" data-part="on-spec-state" data-state="${s}" data-where="${where}"><span><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"></circle></svg></span><span>${s === 'drift' ? 'Drift' : 'On spec'}</span></span>`).join('');
+    const read = async (theme: 'light' | 'dark' | 'system', os: 'light' | 'dark') => {
+      const page = await browser.newPage({ viewport: { width: 800, height: 600 }, colorScheme: os });
+      try {
+        await page.setContent('<!doctype html><html><body></body></html>');
+        await page.addScriptTag({ content: CONTRAST_HELPERS });
+        return await page.evaluate(({ t, css, html }) => {
+          const w = window as any;
+          const host = document.createElement('div');
+          const root = host.attachShadow({ mode: 'open' });
+          const style = document.createElement('style');
+          style.textContent = css;
+          const themed = document.createElement('div');
+          themed.className = 'luci-theme';
+          themed.setAttribute('data-theme', t);
+          themed.innerHTML = html + '<i data-probe="on-spec" style="background: var(--luci-color-success-100)"></i><i data-probe="drift" style="background: var(--luci-color-warning-100)"></i>';
+          root.append(style, themed);
+          document.body.appendChild(host);
+          const probe = (s: string) => getComputedStyle(themed.querySelector(`[data-probe="${s}"]`)!).backgroundColor;
+          return Array.from(themed.querySelectorAll('.os-badge')).map(b => ({
+            what: `${b.getAttribute('data-where')} ${b.getAttribute('data-state')}`,
+            state: b.getAttribute('data-state')!,
+            fill: getComputedStyle(b).backgroundColor,
+            text: getComputedStyle(b).color,
+            want: probe(b.getAttribute('data-state')!),
+            textRatio: w.__contrast(b.querySelector(':scope > span:last-child')),
+            iconRatio: w.__contrast(b.querySelector('svg'))
+          }));
+        }, {
+          t: theme,
+          css: `${UI_CSS}\n${ON_SPEC_CSS}`,
+          html: `<div class="os-panel" data-part="on-spec-panel"><ul class="os-list"><li class="os-row"><div class="os-row-top"><div class="os-row-right">${BADGES('panel')}</div></div></li></ul></div>`
+            + `<div class="os-popover" data-part="on-spec-popover"><div class="os-row-top"><div class="os-row-right">${BADGES('popover')}</div></div></div>`
+        });
+      } finally {
+        await page.close();
+      }
+    };
+    const failing: string[] = [];
+    // data-theme dark, and system with the OS in dark (the media query path)
+    for (const [theme, os] of [['dark', 'dark'], ['system', 'dark']] as const) {
+      for (const b of await read(theme, os)) {
+        const where = `${theme} (OS ${os}) ${b.what}`;
+        if (b.fill !== b.want) failing.push(`${where}: fill ${b.fill}, expected the solid -100 fill ${b.want}`);
+        if (b.textRatio < 4.5) failing.push(`${where}: text ${b.textRatio}:1 (needs 4.5:1)`);
+        if (b.iconRatio < 3) failing.push(`${where}: icon ${b.iconRatio}:1 (needs 3:1)`);
+      }
+    }
+    // Light: nothing changes (the -100 fill, text the status colour mixed with ink)
+    for (const b of await read('light', 'light')) {
+      const mix = b.state === 'drift' ? 'rgb(254, 237, 201)' : 'rgb(223, 243, 213)';
+      if (b.fill !== mix) failing.push(`light ${b.what}: fill ${b.fill}, expected ${mix}`);
+      // Today's light text: the -700 status colour 60% over Charcoal ink
+      const text = b.state === 'drift' ? 'color(srgb 0.422745 0.29098 0.0745098)' : 'color(srgb 0.215686 0.352157 0.185098)';
+      if (b.text !== text) failing.push(`light ${b.what}: text ${b.text}, expected ${text}`);
+      if (b.textRatio < 4.5) failing.push(`light ${b.what}: text ${b.textRatio}:1 (needs 4.5:1)`);
+    }
+    expect(failing).toEqual([]);
+  });
 });

@@ -694,6 +694,13 @@ export const ON_SPEC_CSS = `
   .luci-theme:not([data-theme="light"]) .os-badge[data-state="no-rule"] { color: var(--luci-color-ink-secondary); }
 }
 .os-badge[data-state="excused"] { background: var(--luci-color-surface-sunken); color: var(--luci-color-ink); }
+/* In dark the Drift and On spec badges keep the solid -100 fills and text they had before Batch 6, as the pins do (Lucas, 11 Dec) */
+.luci-theme[data-theme="dark"] .os-badge[data-state="on-spec"] { background: var(--luci-color-success-100); color: color-mix(in srgb, var(--luci-color-success-700) 60%, var(--luci-color-muzzle-900)); }
+.luci-theme[data-theme="dark"] .os-badge[data-state="drift"] { background: var(--luci-color-warning-100); color: color-mix(in srgb, var(--luci-color-warning-700) 60%, var(--luci-color-muzzle-900)); }
+@media (prefers-color-scheme: dark) {
+  .luci-theme:not([data-theme="light"]) .os-badge[data-state="on-spec"] { background: var(--luci-color-success-100); color: color-mix(in srgb, var(--luci-color-success-700) 60%, var(--luci-color-muzzle-900)); }
+  .luci-theme:not([data-theme="light"]) .os-badge[data-state="drift"] { background: var(--luci-color-warning-100); color: color-mix(in srgb, var(--luci-color-warning-700) 60%, var(--luci-color-muzzle-900)); }
+}
 .os-sub { margin: 0; color: var(--luci-color-ink-secondary); font-size: var(--luci-type-small-size); line-height: var(--luci-type-small-line); overflow-wrap: anywhere; }
 .os-diffs { margin: 0; padding-left: var(--luci-space-16); display: flex; flex-direction: column; gap: var(--luci-space-4); font-size: var(--luci-type-small-size); color: var(--luci-color-ink); overflow-wrap: anywhere; }
 .os-actions { display: flex; align-items: center; gap: var(--luci-space-8); flex-wrap: wrap; }
