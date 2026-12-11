@@ -589,4 +589,62 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 60_000 }, () => {
     }
     expect(failing).toEqual([]);
   });
+
+  it('re-test P: in light, danger-bg is danger-50 #FEEEEA and danger text on it passes 4.5:1; dark is unchanged', async () => {
+    const read = async (theme: 'light' | 'dark') => {
+      const page = await openKit(theme);
+      try {
+        await page.addScriptTag({ content: CONTRAST_HELPERS });
+        return await page.evaluate(() => {
+          const K = (window as any).LuciKit;
+          const w = window as any;
+          const root = w.__kit as HTMLElement;
+          K.render(K.h('div', null,
+            // The red message as panels place it: on the panel surface and on a raised card
+            ...['surface', 'raised'].map(where => K.h('div', where === 'raised' ? { class: 'card', 'data-where': where } : { 'data-where': where, style: 'background: var(--luci-color-surface); padding: 8px' },
+              K.h(K.StatusMessage, { status: 'danger', title: 'Rule removed' }, K.h('button', { type: 'button', class: 'btn-ghost' }, 'Undo'), ' detail ', K.h('button', { type: 'button', class: 'btn-link' }, 'Undo')))),
+            K.h('i', { 'data-probe': 'danger-bg', style: 'background: var(--luci-color-danger-bg)' }),
+            K.h('i', { 'data-probe': 'danger-50', style: 'background: var(--luci-color-danger-50)' }),
+            K.h('i', { 'data-probe': 'danger-hover', style: 'background: var(--luci-color-danger-hover)' }),
+            // Dark as before: nose-pink-300 at 18%, the way danger was made
+            K.h('i', { 'data-probe': 'dark-want', style: 'background: color-mix(in srgb, var(--luci-color-nose-pink-300) 18%, transparent)' })
+          ), root);
+          const probe = (k: string) => getComputedStyle(root.querySelector(`[data-probe="${k}"]`)!).backgroundColor;
+          const ratios: { what: string; ratio: number; min: number }[] = [];
+          for (const box of Array.from(root.querySelectorAll('[data-where]'))) {
+            const where = box.getAttribute('data-where')!;
+            const msg = box.querySelector('.status-msg')!;
+            ratios.push({ what: `${where}: title`, ratio: w.__contrast(msg.querySelector('.status-title')), min: 4.5 });
+            ratios.push({ what: `${where}: detail`, ratio: w.__contrast(msg.querySelector('.status-detail')), min: 4.5 });
+            ratios.push({ what: `${where}: button in it`, ratio: w.__contrast(msg.querySelector('.btn-ghost')), min: 4.5 });
+            ratios.push({ what: `${where}: link in it`, ratio: w.__contrast(msg.querySelector('.btn-link')), min: 4.5 });
+            ratios.push({ what: `${where}: icon`, ratio: w.__contrast(msg.querySelector(':scope > svg, :scope > .icon')), min: 3 });
+          }
+          return {
+            fill: getComputedStyle(root.querySelector('[data-where="surface"] .status-msg')!).backgroundColor,
+            dangerBg: probe('danger-bg'),
+            danger50: probe('danger-50'),
+            hover: probe('danger-hover'),
+            darkWant: probe('dark-want'),
+            ratios
+          };
+        });
+      } finally {
+        await page.close();
+      }
+    };
+    const light = await read('light');
+    expect(light.dangerBg, 'light: danger-bg is danger-50').toBe('rgb(254, 238, 234)');
+    expect(light.danger50, 'light: the new step danger-50 is #FEEEEA').toBe('rgb(254, 238, 234)');
+    expect(light.fill, 'light: the danger status message uses danger-bg').toBe('rgb(254, 238, 234)');
+    expect(light.hover, 'light: the danger button hover stays #FFD3CD').toBe('rgb(255, 211, 205)');
+    const dark = await read('dark');
+    expect(dark.dangerBg, 'dark: danger-bg is unchanged').toBe(dark.darkWant);
+    expect(dark.fill, 'dark: the danger status message fill is unchanged').toBe(dark.darkWant);
+    const failing = [...light.ratios.map(r => ({ ...r, theme: 'light' })), ...dark.ratios.map(r => ({ ...r, theme: 'dark' }))]
+      .filter(r => r.ratio < r.min).map(r => `${r.theme} ${r.what} ${r.ratio}:1 (needs ${r.min}:1)`);
+    expect(failing).toEqual([]);
+    const title = light.ratios.find(r => r.what === 'surface: title')!;
+    expect(title.ratio, 'light: danger text on danger-50').toBeGreaterThanOrEqual(4.5);
+  });
 });

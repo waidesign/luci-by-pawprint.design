@@ -48,7 +48,8 @@ const light = {
   'on-accent': pal('muzzle-900'),
   success: pal('success-700'), 'success-bg': pal('success-100'),
   warning: pal('warning-700'), 'warning-bg': pal('warning-100'),
-  danger: pal('danger-700'), 'danger-bg': pal('danger-100'),
+  // The pale red fill is danger-50, so red text on it passes 4.5:1 (Lucas, 11 Dec)
+  danger: pal('danger-700'), 'danger-bg': pal('danger-50'),
   'danger-text': pal('danger-700'),
   'on-danger': pal('muzzle-0'),
   // the brand kit, section 6, danger button hover: the one fill the kit gives as a literal value

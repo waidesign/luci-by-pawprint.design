@@ -27,6 +27,7 @@
   --luci-color-success-700: #3F7932;
   --luci-color-warning-100: #FEEDC9;
   --luci-color-warning-700: #975F03;
+  --luci-color-danger-50: #FEEEEA;
   --luci-color-danger-100: #FFE3DF;
   --luci-color-danger-300: #FF8F85;
   --luci-color-danger-700: #C5372F;
@@ -111,7 +112,7 @@
   --luci-color-warning: var(--luci-color-warning-700);
   --luci-color-warning-bg: var(--luci-color-warning-100);
   --luci-color-danger: var(--luci-color-danger-700);
-  --luci-color-danger-bg: var(--luci-color-danger-100);
+  --luci-color-danger-bg: var(--luci-color-danger-50);
   --luci-color-danger-text: var(--luci-color-danger-700);
   --luci-color-on-danger: var(--luci-color-muzzle-0);
   --luci-color-danger-hover: #FFD3CD;

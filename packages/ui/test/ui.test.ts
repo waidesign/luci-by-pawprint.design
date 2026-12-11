@@ -79,20 +79,20 @@ describe('contrast (WCAG AA, the brand kit, section 9)', () => {
     ['link on raised', r['link']!, r['surface-raised']!],
     ['on-accent on accent', r['on-accent']!, r['accent']!],
     // Status fills: in dark they are see-through (Lucas, 11 Dec), so each is checked laid over the surface and a raised card
-    ...(['surface', 'surface-raised'] as const).map((base): [string, string, string] => [`warning on ${base}`, r['warning']!, over(r['warning-bg']!, r[base]!)])
+    ...(['surface', 'surface-raised'] as const).map((base): [string, string, string] => [`warning on ${base}`, r['warning']!, over(r['warning-bg']!, r[base]!)]),
+    // Danger on its fill passes since the light fill became danger-50 (Lucas, 11 Dec)
+    ...(['surface', 'surface-raised'] as const).map((base): [string, string, string] => [`danger on danger-bg on ${base}`, r['danger']!, over(r['danger-bg']!, r[base]!)])
   ];
   // The kit's own pairs below 4.5:1, kept as the kit gives them until the brand owner decides
   const KIT_GAPS: Record<string, number> = {
     'on-primary on primary-hover': 4.13,
     'success': 4.49,
-    'danger': 4.37,
     'danger on danger-hover': 3.9,
     'info': 4.48
   };
   const gaps = (r: Record<string, string>): [string, string, string][] => [
     ['on-primary on primary-hover', r['on-primary']!, r['primary-hover']!],
     ['success', r['success']!, r['success-bg']!],
-    ['danger', r['danger']!, r['danger-bg']!],
     ['danger on danger-hover', r['danger']!, r['danger-hover']!],
     ['info', r['info']!, r['info-bg']!]
   ];
