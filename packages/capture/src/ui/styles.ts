@@ -11,6 +11,16 @@ export const COMPACT_CSS = `
   font-size: var(--luci-type-small-size); line-height: var(--luci-type-small-line); }
 `;
 
+/** The kit spinner (ButtonSpinner and Loading): the toolbar and the On spec panel both load it. */
+const SPINNER_CSS = `
+/* Spins with transform only: the browser keeps it moving off the page's main thread, even while Luci reads a heavy page */
+.spinner { flex: none; width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--luci-color-stroke-strong); border-top-color: var(--luci-color-primary);
+  animation: luci-spin 0.8s linear infinite; will-change: transform; }
+button .spinner { display: inline-block; width: 12px; height: 12px; vertical-align: -2px; }
+@keyframes luci-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+`;
+
 export const TOOLBAR_CSS = `
 :host { all: initial; }
 ${UI_CSS}
@@ -440,12 +450,7 @@ label { display: inline-flex; gap: var(--luci-space-4); align-items: center; col
 .loading .steps { color: var(--luci-color-ink-secondary); font-size: var(--luci-type-small-size); }
 .loading-sleep { flex-direction: column; gap: var(--luci-space-8); padding: var(--luci-space-16) 0; text-align: center; }
 .loading-sleep .stack { align-items: center; }
-/* Spins with transform only: the browser keeps it moving off the page's main thread, even while Luci reads a heavy page */
-.spinner { flex: none; width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--luci-color-stroke-strong); border-top-color: var(--luci-color-primary);
-  animation: luci-spin 0.8s linear infinite; will-change: transform; }
-button .spinner { display: inline-block; width: 12px; height: 12px; vertical-align: -2px; }
-@keyframes luci-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+${SPINNER_CSS}
 
 /* After-Edit Blink (v0.7): calm ~900ms pulse ring and small fading status pill */
 .blink-ring {
@@ -497,6 +502,7 @@ button .spinner { display: inline-block; width: 12px; height: 12px; vertical-ali
 
 /** Calm On spec UI styles (v0.7): pill, list panel, rule provenance, challenge banner, hover badge. */
 export const ON_SPEC_CSS = `
+${SPINNER_CSS}
 @keyframes luci-paw-settle {
   0% { opacity: 0.45; transform: translateY(-2px) scale(0.92); }
   100% { opacity: 1; transform: translateY(0) scale(1); }
@@ -577,12 +583,15 @@ export const ON_SPEC_CSS = `
 .luci-theme button.os-pin::before { inset: -8px; }
 /* Pins sit on the app's page, whatever its colour: solid light status fills in both themes (Lucas, 11 Dec) */
 .luci-theme button.os-pin[data-spec-state="on-spec"] { background: var(--luci-color-success-100); color: color-mix(in srgb, var(--luci-color-success-700) 60%, var(--luci-color-muzzle-900)); }
-.luci-theme button.os-pin[data-spec-state="drift"] { background: var(--luci-color-warning-100); color: color-mix(in srgb, var(--luci-color-warning-700) 60%, var(--luci-color-muzzle-900)); }
+.luci-theme button.os-pin[data-spec-state="drift"],
+/* Re-check failed: the Drift look (Lucas, 11 Dec) */
+.luci-theme button[data-action="check-now"][data-check-state="failed"] { background: var(--luci-color-warning-100); color: color-mix(in srgb, var(--luci-color-warning-700) 60%, var(--luci-color-muzzle-900)); }
 .luci-theme button.os-pin[data-spec-state="excused"] { background: var(--luci-color-surface-raised); color: var(--luci-color-ink); }
 .luci-theme button.os-pin[data-spec-state="no-rule"] { background: var(--luci-color-bar); color: var(--luci-color-bar-ink); }
 .luci-theme button.os-pin:hover:not(:disabled) { transform: scale(1.06); }
 .luci-theme button.os-pin[data-spec-state="on-spec"]:hover:not(:disabled) { background: var(--luci-color-success-100); }
-.luci-theme button.os-pin[data-spec-state="drift"]:hover:not(:disabled) { background: var(--luci-color-warning-100); }
+.luci-theme button.os-pin[data-spec-state="drift"]:hover:not(:disabled),
+.luci-theme button[data-action="check-now"][data-check-state="failed"]:hover:not(:disabled) { background: var(--luci-color-warning-100); }
 .luci-theme button.os-pin[data-selected="true"] { box-shadow: 0 0 0 2px var(--luci-color-focus), var(--luci-shadow-float); }
 .luci-theme button.os-pin:focus:not(:focus-visible) { outline: none; }
 .luci-theme button.os-pin:focus-visible { outline: 2px solid var(--luci-color-focus); outline-offset: 2px; }

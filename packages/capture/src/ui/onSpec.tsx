@@ -56,6 +56,7 @@ import {
 import { LUCI_UI_ATTRIBUTE } from '../dom.js';
 import { applyBeforePeek, restorePeek, type PeekRestore, type StyleChange } from './blinkPeek.js';
 import { FigmaPanel, type FigmaMatchedRuleView, type FigmaPanelCallbacks, type FigmaPanelData } from './figmaPanel.js';
+import { ButtonSpinner } from './loading.js';
 import { COMPACT_CSS, ON_SPEC_CSS } from './styles.js';
 import { readUiPrefs, UI_PREFS_EVENT } from './theme.js';
 
@@ -345,7 +346,8 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
   const [side, setSide] = useState<'left' | 'right'>(() => (readUiPrefs(doc).dock === 'left' ? 'right' : 'left'));
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [checkState, setCheckState] = useState<'idle' | 'checking' | 'done'>('idle');
+  // Re-check (Lucas, 11 Dec): checking, then Checked for 2 s and Re-check disabled for 3 s; or Failed for 3 s
+  const [checkState, setCheckState] = useState<'idle' | 'checking' | 'done' | 'cooldown' | 'failed'>('idle');
   const checkDoneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [whyOpenId, setWhyOpenId] = useState<string | null>(null);
@@ -894,7 +896,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
   );
 
   const runCheckNow = async () => {
-    if (busy || checkState === 'checking') return;
+    if (busy || checkState === 'checking' || checkState === 'cooldown') return;
     dismissRemovedUndo();
     if (checkDoneTimerRef.current) {
       clearTimeout(checkDoneTimerRef.current);
@@ -903,6 +905,12 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
     setBusy(true);
     setCheckState('checking');
     setErrorMsg(null);
+    const backToIdle = () => {
+      checkDoneTimerRef.current = setTimeout(() => {
+        checkDoneTimerRef.current = null;
+        setCheckState('idle');
+      }, 3000);
+    };
     try {
       await Promise.all([
         callbacks.onCheckNow(),
@@ -910,12 +918,13 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
       ]);
       setCheckState('done');
       checkDoneTimerRef.current = setTimeout(() => {
-        checkDoneTimerRef.current = null;
-        setCheckState('idle');
-      }, 1600);
+        setCheckState('cooldown');
+        backToIdle();
+      }, 2000);
     } catch (err) {
-      setCheckState('idle');
+      setCheckState('failed');
       setErrorMsg(err instanceof Error ? err.message : String(err));
+      backToIdle();
     } finally {
       setBusy(false);
     }
@@ -1978,12 +1987,12 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 aria-busy={checkState === 'checking' ? 'true' : undefined}
                 aria-label={checkState === 'checking' ? 'Checking' : checkState === 'done' ? 'Checked' : 'Re-check'}
                 title={checkState === 'checking' ? 'Checking…' : checkState === 'done' ? 'Checked just now' : 'Re-run On spec checks right now'}
-                disabled={busy || checkState === 'checking'}
+                disabled={busy || checkState === 'checking' || checkState === 'cooldown'}
                 onClick={() => void runCheckNow()}
               >
-                <span class={checkState === 'checking' ? 'os-spin' : undefined}>
-                  <Icon icon={checkState === 'done' ? IconSuccess : IconReset} size="compact" />
-                </span>
+                {checkState === 'checking'
+                  ? <ButtonSpinner />
+                  : <Icon icon={checkState === 'done' ? IconSuccess : checkState === 'failed' ? IconWarning : IconReset} size="compact" />}
               </button>
               <button
                 type="button"

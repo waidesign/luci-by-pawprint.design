@@ -1770,3 +1770,128 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 60_000 }, () => {
     }
   });
 });
+
+describe('Hand re-test fixes (Batch 8)', { timeout: 120_000 }, () => {
+  it('re-test S-7: Re-check goes Re-check icon, kit spinner, Checked icon (2 s), Re-check disabled (3 s), Re-check; on failure the Failed icon in the Drift look (3 s), then Re-check, light and dark', async () => {
+    const page = await openTestPage();
+    try {
+      await page.evaluate((comps) => {
+        const w = window as any;
+        const noop = async () => {};
+        w.__mode = 'ok';
+        w.__release = () => {};
+        w.__handle = w.LuciCapture.mountOnSpec({
+          initial: {
+            state: { version: 1, taskKey: 't', updatedAt: '2026-12-05T00:00:00.000Z', widths: [1280], components: comps },
+            rulesMeta: {},
+            report: '',
+            settings: { blockDone: true, hoverBadge: false },
+            profile: { role: 'Designer', saved: true }
+          },
+          callbacks: {
+            onExcuse: noop, onUpdateRule: noop, onSendBack: noop, onMarkReviewed: noop, onAddRule: async () => undefined, onSaveRole: noop,
+            onCheckNow: () => new Promise<void>((resolve, reject) => {
+              w.__release = () => (w.__mode === 'fail' ? reject(new Error('Check failed')) : resolve());
+            })
+          }
+        });
+      }, [makeSpecComponent('d1', 'drift')]);
+      await page.locator('[data-part="on-spec-pill"]').click();
+      await page.locator('[data-part="on-spec-panel"]').waitFor();
+      await page.locator('[data-part="on-spec-row"] .os-badge[data-state="drift"]').waitFor();
+
+      /** The Re-check button as a person sees it, plus the Drift badge look to compare with. */
+      const read = () => page.evaluate(() => {
+        const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+        const btn = root.querySelector('[data-action="check-now"]') as HTMLButtonElement;
+        const svg = btn.querySelector('svg');
+        const badge = root.querySelector('[data-part="on-spec-row"] .os-badge[data-state="drift"]')!;
+        const doneProbe = document.createElement('button');
+        doneProbe.className = 'btn-secondary btn-sm btn-icon os-btn-done';
+        root.querySelector('.os-head-actions')!.appendChild(doneProbe);
+        const done = { fill: getComputedStyle(doneProbe).backgroundColor, text: getComputedStyle(doneProbe).color };
+        doneProbe.remove();
+        const icon = /lucide-(rotate-ccw|circle-check|triangle-alert)\b/.exec(svg?.getAttribute('class') ?? '')?.[1] ?? (svg ? 'other' : 'none');
+        return {
+          state: btn.getAttribute('data-check-state'),
+          icon,
+          svgCount: btn.querySelectorAll('svg').length,
+          spinner: btn.querySelectorAll('[data-part="button-spinner"]').length,
+          spinnerShown: (() => { const s = btn.querySelector('[data-part="button-spinner"]'); if (!s) return false; const r = s.getBoundingClientRect(); return r.width > 0 && r.height > 0; })(),
+          disabled: btn.disabled,
+          busy: btn.getAttribute('aria-busy'),
+          name: btn.getAttribute('aria-label'),
+          tip: btn.getAttribute('data-tip') ?? btn.getAttribute('title'),
+          fill: getComputedStyle(btn).backgroundColor,
+          text: getComputedStyle(btn).color,
+          iconColor: svg ? getComputedStyle(svg).color : null,
+          drift: { fill: getComputedStyle(badge).backgroundColor, text: getComputedStyle(badge).color },
+          done,
+          alert: (root.querySelector('[data-part="on-spec-panel"] [role="alert"]')?.textContent ?? '').trim()
+        };
+      });
+      type R = Awaited<ReturnType<typeof read>>;
+      const failing: string[] = [];
+      const want = (where: string, r: R, exp: Partial<Record<keyof R, unknown>>) => {
+        for (const [k, v] of Object.entries(exp)) {
+          if (r[k as keyof R] !== v) failing.push(`${where}: ${k} ${JSON.stringify(r[k as keyof R])}, expected ${JSON.stringify(v)}`);
+        }
+      };
+      /** Wait for the next state and return how long it took, in ms. */
+      const waitState = async (state: string, from: number) => {
+        try {
+          await page.locator(`[data-action="check-now"][data-check-state="${state}"]`).waitFor({ timeout: 8_000 });
+        } catch {
+          failing.push(`the "${state}" state never showed (state is ${await btn.getAttribute('data-check-state')})`);
+        }
+        return Date.now() - from;
+      };
+      const btn = page.locator('[data-action="check-now"]');
+
+      for (const theme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: theme });
+        await page.evaluate(t => document.querySelector('luci-on-spec')!.shadowRoot!.querySelector('.luci-theme')!.setAttribute('data-theme', t), theme);
+        await page.waitForTimeout(300);
+
+        // Success
+        want(`${theme} idle`, await read(), { state: 'idle', icon: 'rotate-ccw', svgCount: 1, spinner: 0, disabled: false, name: 'Re-check', tip: 'Re-run On spec checks right now' });
+        await page.evaluate(() => { (window as any).__mode = 'ok'; });
+        await btn.click();
+        await waitState('checking', Date.now());
+        const checking = await read();
+        want(`${theme} checking`, checking, { icon: 'none', svgCount: 0, spinner: 1, spinnerShown: true, disabled: true, busy: 'true', name: 'Checking' });
+        await page.evaluate(() => (window as any).__release());
+        await waitState('done', Date.now());
+        const t0 = Date.now();
+        // Let the fill's colour transition finish before reading it
+        await page.waitForTimeout(400);
+        const done = await read();
+        want(`${theme} checked`, done, { icon: 'circle-check', spinner: 0, name: 'Checked', fill: done.done.fill, text: done.done.text });
+        const shownChecked = await waitState('cooldown', t0);
+        if (shownChecked < 1700 || shownChecked > 2600) failing.push(`${theme}: Checked showed for ${shownChecked} ms (expected about 2000)`);
+        const t1 = Date.now();
+        want(`${theme} Re-check disabled`, await read(), { icon: 'rotate-ccw', spinner: 0, disabled: true, name: 'Re-check', tip: 'Re-run On spec checks right now' });
+        const shownDisabled = await waitState('idle', t1);
+        if (shownDisabled < 2700 || shownDisabled > 3600) failing.push(`${theme}: Re-check stayed disabled for ${shownDisabled} ms (expected about 3000)`);
+        want(`${theme} idle again`, await read(), { icon: 'rotate-ccw', disabled: false, name: 'Re-check' });
+
+        // Failure
+        await page.evaluate(() => { (window as any).__mode = 'fail'; });
+        await btn.click();
+        await waitState('checking', Date.now());
+        await page.evaluate(() => (window as any).__release());
+        await waitState('failed', Date.now());
+        const t2 = Date.now();
+        await page.waitForTimeout(400);
+        const failed = await read();
+        want(`${theme} failed`, failed, { icon: 'triangle-alert', svgCount: 1, spinner: 0, name: 'Re-check', tip: 'Re-run On spec checks right now', fill: failed.drift.fill, iconColor: failed.drift.text, alert: 'Check failed' });
+        const shownFailed = await waitState('idle', t2);
+        if (shownFailed < 2700 || shownFailed > 3600) failing.push(`${theme}: Failed showed for ${shownFailed} ms (expected about 3000)`);
+        want(`${theme} idle after failed`, await read(), { icon: 'rotate-ccw', disabled: false, name: 'Re-check' });
+      }
+      expect(failing).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  });
+});
