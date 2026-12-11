@@ -1290,7 +1290,7 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
 
 describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
   /** A project with the Cta rule (On spec), its panel open on the On spec list. */
-  const openCtaProject = async (prefix: string) => {
+  const openCtaProject = async (prefix: string, seed?: (spec: SpecStore, ruleFile: string) => void) => {
     process.env['LUCI_HOME'] = makeTempDir(`${prefix}home-`);
     const dir = makeTempDir(prefix);
     fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'demo' }));
@@ -1298,7 +1298,9 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
     const ruleFile = 'example-com.component.primary-cta.design.md';
     const design = new DesignStore(dir);
     design.save(ruleFile, SAMPLE_CTA_RULE);
-    new SpecStore(dir).recordRuleCreated(ruleFile, { origin: 'capture', originDetail: 'https://example.com', role: 'Designer' });
+    const spec = new SpecStore(dir);
+    spec.recordRuleCreated(ruleFile, { origin: 'capture', originDetail: 'https://example.com', role: 'Designer' });
+    seed?.(spec, ruleFile);
     const bridge = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => bundle });
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     await ctx.addInitScript({ content: `window.__LUCI_BRIDGE__ = ${JSON.stringify(bridge.url)};\n${bundle}` });
@@ -1623,6 +1625,64 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
         // Back to the ruled card for the next theme
         await p.row.locator('[data-action="add-rule"]').click();
         await p.row.locator('[data-action="remove-rule-open"]').waitFor();
+      }
+      expect(failing).toEqual([]);
+    } finally {
+      await p.close();
+    }
+  });
+
+  it('re-test B-1: Keep as is (reviewed) and Update rule in the challenge box pass 4.5:1 in light and dark, in the list card and the pin popover', async () => {
+    // Three excuses challenge the rule; the card stays in drift so the box shows
+    const p = await openCtaProject('luci-retest-b1-', (spec, ruleFile) => {
+      const drift = {
+        id: 'main a.cta::/', name: 'primary-cta', selector: 'main a.cta', page: `${app.origin}/`, ruleFile: `.luci/design/${ruleFile}`,
+        state: 'drift' as const, checkedAt: '2026-12-11T12:00:00.000Z', widthsChecked: [375, 1440], matches: 3,
+        differences: [{ kind: 'style' as const, part: 'container', property: 'padding', expected: '24px', actual: '10px 18px', comment: 'padding 10px 18px, rule says 24px', priority: 'medium' as const }],
+        fixRounds: 0, needsHuman: false
+      };
+      spec.saveVerdicts({ components: [drift] });
+      for (const reason of ['Kept for launch', 'Same as before', 'Still kept on purpose']) spec.excuse({ componentId: 'main a.cta::/', reason, role: 'Designer' });
+      spec.saveVerdicts({ components: [{ ...drift, checkedAt: '2026-12-11T12:01:00.000Z' }], replace: true });
+    });
+    const readChallenge = (sel: string) => p.page.evaluate((s) => {
+      const lc = (window as unknown as { __lc: { contrast: (el: Element) => number } }).__lc;
+      const box = document.querySelector('luci-on-spec')!.shadowRoot!.querySelector(`${s} [data-part="challenge-banner"]`);
+      if (!box) return null;
+      return [
+        { what: 'message', ratio: lc.contrast(box.querySelector(':scope > span')!) },
+        ...Array.from(box.querySelectorAll('button')).map(b => ({ what: (b.textContent ?? '').trim(), ratio: lc.contrast(b) }))
+      ];
+    }, sel);
+    try {
+      // The live check replaces the seeded card (its id changes), so wait for the live one
+      const challenged = p.page.locator('[data-part="on-spec-row"]:has([data-part="challenge-banner"])');
+      await expect.poll(async () => (await challenged.count()) === 1 ? await challenged.getAttribute('data-component-id') : null, { timeout: 15_000 })
+        .toMatch(/^(?!main a\.cta::\/$)/);
+      const compId = (await challenged.getAttribute('data-component-id'))!;
+      const rowSel = `[data-part="on-spec-row"][data-component-id="${compId}"]`;
+      const failing: string[] = [];
+      for (const theme of ['light', 'dark'] as const) {
+        for (const where of ['list card', 'pin popover'] as const) {
+          let parts: Awaited<ReturnType<typeof readChallenge>>;
+          if (where === 'list card') {
+            await setOnSpecTheme(p.page, theme);
+            parts = await readChallenge(rowSel);
+          } else {
+            await p.page.locator(`[data-part="on-spec-pin"][data-component-id="${compId}"]`).click();
+            const pop = p.page.locator('[data-part="on-spec-popover"]');
+            await pop.locator('[data-part="challenge-banner"]').waitFor();
+            await setOnSpecTheme(p.page, theme);
+            parts = await readChallenge('[data-part="on-spec-popover"]');
+            await pop.locator('[data-action="close-popover"]').click();
+            await pop.waitFor({ state: 'detached' });
+            await p.page.locator('[data-part="on-spec-pill"]').click();
+            await p.page.locator(`${rowSel} [data-part="challenge-banner"]`).waitFor();
+          }
+          expect(parts, `${theme} ${where}: the challenge box`).not.toBeNull();
+          expect(parts!.map(x => x.what), `${theme} ${where}: its buttons`).toEqual(['message', 'Update rule', 'Keep as is (reviewed)']);
+          for (const x of parts!) if (x.ratio < 4.5) failing.push(`${theme} ${where}: ${x.what} ${x.ratio}:1 (needs 4.5:1)`);
+        }
       }
       expect(failing).toEqual([]);
     } finally {
