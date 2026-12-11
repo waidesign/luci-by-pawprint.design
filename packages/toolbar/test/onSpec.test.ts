@@ -1030,7 +1030,10 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       expect(panelMetrics.height).toBeGreaterThan(0);
       expect(panelMetrics.scrollWidth).toBeLessThanOrEqual(panelMetrics.clientWidth + 1);
 
-      // Open on-page pin popover -> name visible AND popover never scrolls sideways
+      // Open on-page pin popover -> name visible AND popover never scrolls sideways.
+      // The panel closes first: at the 11 Dec type scale it can cover the pin (Lucas, 11 Dec; panel size is S-13).
+      await page.click('[data-action="close-on-spec"]');
+      await page.locator('[data-part="on-spec-panel"]').waitFor({ state: 'detached' });
       await page.locator('[data-part="on-spec-pin"]').first().click();
       const popover = page.locator('[data-part="on-spec-popover"]');
       await popover.waitFor();
