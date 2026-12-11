@@ -1890,9 +1890,10 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           style={popoverStyle}
         >
           {errorMsg && <p class="os-sub" role="alert">{errorMsg}</p>}
-          {matchesRemovedUndo(selectedPin.comp) && renderRemovedUndoBanner(selectedPin.comp)}
           {renderRolePrompt()}
           {renderComponentBody(selectedPin.comp, selectedPin.snippet, 'popover')}
+          {/* Rule removed sits at the bottom of the card, as in the list card (Lucas, 12 Dec) */}
+          {matchesRemovedUndo(selectedPin.comp) && renderRemovedUndoBanner(selectedPin.comp)}
         </div>
       )}
 

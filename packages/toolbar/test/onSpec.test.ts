@@ -1760,4 +1760,47 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
     }
   });
 
+  it('re-test 7b F-3: in the pin popover the Rule removed bar is the last thing in the card, below the No rule reason, and the card\'s own Add a rule? stays hidden, light and dark', async () => {
+    const p = await openCtaProject('luci-retest-7b-f3-');
+    try {
+      await removeRule(p);
+      const failing: string[] = [];
+      for (const theme of ['light', 'dark'] as const) {
+        await p.page.locator(`[data-part="on-spec-pin"][data-component-id="${p.compId}"]`).click();
+        const pop = p.page.locator('[data-part="on-spec-popover"]');
+        await pop.locator('[data-part="rule-removed-undo"]').waitFor();
+        await setOnSpecTheme(p.page, theme);
+        const r = await p.page.evaluate(() => {
+          const popover = document.querySelector('luci-on-spec')!.shadowRoot!.querySelector('[data-part="on-spec-popover"]')!;
+          const bar = popover.querySelector('[data-part="rule-removed-undo"]')!;
+          const reason = popover.querySelector('[data-part="no-rule-reason"]');
+          const visible = (el: Element) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
+          const others = Array.from(popover.querySelectorAll('*')).filter(el => visible(el) && el !== bar && !bar.contains(el));
+          return {
+            after: others.filter(el => bar.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)
+              .map(el => `${el.tagName.toLowerCase()} "${(el.textContent ?? '').trim().slice(0, 40)}"`),
+            reasonText: (reason?.textContent ?? '').trim(),
+            reasonBottom: reason ? reason.getBoundingClientRect().bottom : null,
+            barTop: bar.getBoundingClientRect().top,
+            barBottom: bar.getBoundingClientRect().bottom,
+            lowestOther: Math.max(0, ...others.map(el => el.getBoundingClientRect().bottom)),
+            addRule: popover.querySelectorAll('[data-action="add-rule"]').length
+          };
+        });
+        const where = `${theme} pin popover`;
+        if (r.reasonText !== 'No saved rule matches this component.') failing.push(`${where}: reason "${r.reasonText}"`);
+        if (r.after.length > 0) failing.push(`${where}: after the Rule removed bar: ${r.after.join(', ')}`);
+        if (r.reasonBottom === null || r.barTop < r.reasonBottom - 0.5) failing.push(`${where}: the bar starts at ${r.barTop}, above the end of the reason (${r.reasonBottom})`);
+        if (r.barBottom < r.lowestOther - 0.5) failing.push(`${where}: the bar ends at ${r.barBottom}, something else ends lower (${r.lowestOther})`);
+        if (r.addRule !== 0) failing.push(`${where}: the card shows its own Add a rule? (${r.addRule})`);
+        await pop.locator('[data-action="close-popover"]').click();
+        await pop.waitFor({ state: 'detached' });
+        await p.page.locator('[data-part="on-spec-pill"]').click();
+        await p.page.locator('[data-part="on-spec-panel"]').waitFor();
+      }
+      expect(failing).toEqual([]);
+    } finally {
+      await p.close();
+    }
+  });
 });
