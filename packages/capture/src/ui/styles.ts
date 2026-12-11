@@ -418,6 +418,11 @@ label { display: inline-flex; gap: var(--luci-space-4); align-items: center; col
 .diffs li { display: flex; flex-direction: column; gap: 2px; padding: var(--luci-space-8) var(--luci-space-12); border-radius: var(--luci-radius-md); background: var(--luci-color-surface-raised); border: 1px solid var(--luci-color-stroke-subtle); }
 .diffs li.high { background: var(--luci-color-warning-bg); color: var(--luci-color-ink); border-color: transparent; }
 .diffs li.high .dim { color: var(--luci-color-muzzle-700); }
+/* In dark the warning fill is see-through: ink-secondary reaches 4.42:1 there, muzzle-200 keeps the line secondary at 4.5:1 or better */
+[data-theme="dark"] .diffs li.high .dim { color: var(--luci-color-muzzle-200); }
+@media (prefers-color-scheme: dark) {
+  .luci-theme:not([data-theme="light"]) .diffs li.high .dim { color: var(--luci-color-muzzle-200); }
+}
 .diffs label { align-items: flex-start; gap: var(--luci-space-8); color: inherit; }
 .diffs input { flex: none; margin: 3px 0 0; }
 .diffs .dim { padding-left: 21px; }

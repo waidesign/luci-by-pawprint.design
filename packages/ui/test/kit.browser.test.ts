@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import type { Browser, Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ON_SPEC_CSS } from '@luci-dev/capture';
+import { ON_SPEC_CSS, TOOLBAR_CSS } from '@luci-dev/capture';
 import { FEEDBACK_CSS } from '@luci-dev/feedback';
 import { UI_CSS } from '@luci-dev/ui';
 import { launch } from '../../capture/test/browser.js';
@@ -259,5 +259,38 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 60_000 }, () => {
     expect(light.drift.fill).toBe('rgb(254, 237, 201)');
     expect(light.done.fill).toBe('rgb(223, 243, 213)');
     expect(dark).toEqual(light);
+  });
+
+  it('re-test S-4: a high Design check difference keeps its text and secondary line at 4.5:1 on the warning fill, in light and dark', async () => {
+    const failing: string[] = [];
+    // data-theme light and dark, and system with the OS in dark (the media query path)
+    for (const [theme, os] of [['light', 'light'], ['dark', 'dark'], ['system', 'dark']] as const) {
+      const page = await browser.newPage({ viewport: { width: 800, height: 600 }, colorScheme: os });
+      try {
+        await page.setContent('<!doctype html><html><body></body></html>');
+        await page.addScriptTag({ content: CONTRAST_HELPERS });
+        const out = await page.evaluate(({ t, css }) => {
+          const w = window as any;
+          const host = document.createElement('div');
+          const root = host.attachShadow({ mode: 'open' });
+          const style = document.createElement('style');
+          style.textContent = css;
+          const themed = document.createElement('div');
+          themed.className = 'luci-theme';
+          themed.setAttribute('data-theme', t);
+          // The Design check result as check.tsx renders it: the list straight in the panel
+          themed.innerHTML = '<div class="panel" data-part="check-result"><ul class="diffs" data-part="check-differences">'
+            + '<li data-difference="0" class="high"><label><input type="checkbox" checked><span id="text">comment</span></label><span class="dim" id="dim">kind · high</span></li>'
+            + '</ul></div>';
+          root.append(style, themed);
+          document.body.appendChild(host);
+          return { text: w.__contrast(themed.querySelector('#text')), dim: w.__contrast(themed.querySelector('#dim')) };
+        }, { t: theme, css: TOOLBAR_CSS });
+        for (const [part, ratio] of Object.entries(out)) if (ratio < 4.5) failing.push(`${theme} (OS ${os}) ${part}: ${ratio}:1 (needs 4.5:1)`);
+      } finally {
+        await page.close();
+      }
+    }
+    expect(failing).toEqual([]);
   });
 });
