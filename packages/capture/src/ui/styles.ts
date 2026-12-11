@@ -416,7 +416,7 @@ label { display: inline-flex; gap: var(--luci-space-4); align-items: center; col
 .rule code { font: var(--luci-type-code-weight) 12px/1.5 var(--luci-font-code); white-space: pre-wrap; word-break: break-word; }
 .diffs { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--luci-space-4); overflow: auto; min-height: 60px; }
 .diffs li { display: flex; flex-direction: column; gap: 2px; padding: var(--luci-space-8) var(--luci-space-12); border-radius: var(--luci-radius-md); background: var(--luci-color-surface-raised); border: 1px solid var(--luci-color-stroke-subtle); }
-.diffs li.high { background: var(--luci-color-warning-bg); color: var(--luci-color-muzzle-900); border-color: transparent; }
+.diffs li.high { background: var(--luci-color-warning-bg); color: var(--luci-color-ink); border-color: transparent; }
 .diffs li.high .dim { color: var(--luci-color-muzzle-700); }
 .diffs label { align-items: flex-start; gap: var(--luci-space-8); color: inherit; }
 .diffs input { flex: none; margin: 3px 0 0; }
@@ -570,13 +570,14 @@ export const ON_SPEC_CSS = `
   transition: transform var(--luci-motion-fast), background-color var(--luci-motion-fast);
 }
 .luci-theme button.os-pin::before { inset: -8px; }
-.luci-theme button.os-pin[data-spec-state="on-spec"] { background: var(--luci-color-success-bg); color: color-mix(in srgb, var(--luci-color-success) 60%, var(--luci-color-muzzle-900)); }
-.luci-theme button.os-pin[data-spec-state="drift"] { background: var(--luci-color-warning-bg); color: color-mix(in srgb, var(--luci-color-warning) 60%, var(--luci-color-muzzle-900)); }
+/* Pins sit on the app's page, whatever its colour: solid light status fills in both themes (Lucas, 11 Dec) */
+.luci-theme button.os-pin[data-spec-state="on-spec"] { background: var(--luci-color-success-100); color: color-mix(in srgb, var(--luci-color-success-700) 60%, var(--luci-color-muzzle-900)); }
+.luci-theme button.os-pin[data-spec-state="drift"] { background: var(--luci-color-warning-100); color: color-mix(in srgb, var(--luci-color-warning-700) 60%, var(--luci-color-muzzle-900)); }
 .luci-theme button.os-pin[data-spec-state="excused"] { background: var(--luci-color-surface-raised); color: var(--luci-color-ink); }
 .luci-theme button.os-pin[data-spec-state="no-rule"] { background: var(--luci-color-bar); color: var(--luci-color-bar-ink); }
 .luci-theme button.os-pin:hover:not(:disabled) { transform: scale(1.06); }
-.luci-theme button.os-pin[data-spec-state="on-spec"]:hover:not(:disabled) { background: var(--luci-color-success-bg); }
-.luci-theme button.os-pin[data-spec-state="drift"]:hover:not(:disabled) { background: var(--luci-color-warning-bg); }
+.luci-theme button.os-pin[data-spec-state="on-spec"]:hover:not(:disabled) { background: var(--luci-color-success-100); }
+.luci-theme button.os-pin[data-spec-state="drift"]:hover:not(:disabled) { background: var(--luci-color-warning-100); }
 .luci-theme button.os-pin[data-selected="true"] { box-shadow: 0 0 0 2px var(--luci-color-focus), var(--luci-shadow-float); }
 .luci-theme button.os-pin:focus:not(:focus-visible) { outline: none; }
 .luci-theme button.os-pin:focus-visible { outline: 2px solid var(--luci-color-focus); outline-offset: 2px; }
@@ -680,8 +681,8 @@ export const ON_SPEC_CSS = `
   white-space: nowrap;
 }
 .os-badge > span, .fg-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.os-badge[data-state="on-spec"] { background: var(--luci-color-success-bg); color: color-mix(in srgb, var(--luci-color-success) 60%, var(--luci-color-muzzle-900)); }
-.os-badge[data-state="drift"] { background: var(--luci-color-warning-bg); color: color-mix(in srgb, var(--luci-color-warning) 60%, var(--luci-color-muzzle-900)); }
+.os-badge[data-state="on-spec"] { background: var(--luci-color-success-bg); color: color-mix(in srgb, var(--luci-color-success) 60%, var(--luci-color-ink)); }
+.os-badge[data-state="drift"] { background: var(--luci-color-warning-bg); color: color-mix(in srgb, var(--luci-color-warning) 60%, var(--luci-color-ink)); }
 .os-badge[data-state="no-rule"] { background: var(--luci-color-surface-sunken); color: var(--luci-color-muzzle-700); }
 [data-theme="dark"] .os-badge[data-state="no-rule"] { color: var(--luci-color-ink-secondary); }
 @media (prefers-color-scheme: dark) {
@@ -734,7 +735,7 @@ export const ON_SPEC_CSS = `
   gap: var(--luci-space-8);
   padding: var(--luci-space-12);
   background: var(--luci-color-warning-bg);
-  color: var(--luci-color-muzzle-900);
+  color: var(--luci-color-ink);
   border-radius: var(--luci-radius-md);
   font-size: var(--luci-type-small-size);
 }
@@ -814,7 +815,7 @@ export const ON_SPEC_CSS = `
   .luci-theme:not([data-theme="light"]) .fg-chip:not([data-kind="local-override"]):not([data-kind="needs-match"]) { color: var(--luci-color-ink-secondary); }
 }
 .fg-chip[data-kind="local-override"] { background: var(--luci-color-primary-soft); color: var(--luci-color-ink); }
-.fg-chip[data-kind="needs-match"] { background: var(--luci-color-warning-bg); color: var(--luci-color-muzzle-900); }
+.fg-chip[data-kind="needs-match"] { background: var(--luci-color-warning-bg); color: var(--luci-color-ink); }
 .fg-prompt { margin: 0; font-size: var(--luci-type-small-size); color: var(--luci-color-ink); }
 .fg-options { display: flex; flex-wrap: wrap; gap: var(--luci-space-4); min-width: 0; max-width: 100%; }
 .luci-theme button.fg-option-btn { display: inline-flex; align-items: center; gap: var(--luci-space-4); max-width: 100%; min-width: 0; overflow: hidden; white-space: nowrap; text-align: left; }

@@ -21,6 +21,14 @@ const ratio = (a: string, b: string) => {
   const [x, y] = [lum(hexOf(a)), lum(hexOf(b))];
   return Math.round(((Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)) * 100) / 100;
 };
+/** A see-through fill (a kit colour at an opacity) laid over an opaque role, as hex. */
+function over(fill: string, base: string): string {
+  const m = /^color-mix\(in srgb, (var\(--luci-color-[a-z0-9-]+\)) (\d+)%, transparent\)$/.exec(fill);
+  if (!m) return hexOf(fill);
+  const p = Number(m[2]) / 100;
+  const [f, b] = [hexOf(m[1]!), hexOf(base)].map(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)));
+  return '#' + f!.map((v, i) => Math.round(v * p + b![i]! * (1 - p)).toString(16).padStart(2, '0')).join('');
+}
 
 describe('Luci\'s version and repository', () => {
   it('has one version: LUCI_VERSION is the root\'s and every shipped package\'s', () => {
@@ -70,7 +78,8 @@ describe('contrast (WCAG AA, the brand kit, section 9)', () => {
     ['link on surface', r['link']!, r['surface']!],
     ['link on raised', r['link']!, r['surface-raised']!],
     ['on-accent on accent', r['on-accent']!, r['accent']!],
-    ['warning', r['warning']!, r['warning-bg']!]
+    // Status fills: in dark they are see-through (Lucas, 11 Dec), so each is checked laid over the surface and a raised card
+    ...(['surface', 'surface-raised'] as const).map((base): [string, string, string] => [`warning on ${base}`, r['warning']!, over(r['warning-bg']!, r[base]!)])
   ];
   // The kit's own pairs below 4.5:1, kept as the kit gives them until the brand owner decides
   const KIT_GAPS: Record<string, number> = {

@@ -28,7 +28,8 @@ export const FEEDBACK_CSS = `${TOOLBAR_CSS}
 .luci-theme .marker:hover { background: var(--marker); filter: brightness(1.08); }
 /* Copied: Muzzle White with a ring in the marker's own colour, so it stays recognisable */
 .luci-theme .marker.copied { background: var(--luci-color-muzzle-50); color: var(--luci-color-muzzle-900); box-shadow: inset 0 0 0 2px var(--marker), var(--luci-shadow-float); }
-.luci-theme .marker.done { background: var(--luci-color-success-bg); color: var(--luci-color-success); }
+/* Markers sit on the app's page: solid light done fill in both themes (Lucas, 11 Dec) */
+.luci-theme .marker.done { background: var(--luci-color-success-100); color: var(--luci-color-success-700); }
 .marker.lost { opacity: 0.6; }
 
 /* The note popover */
@@ -142,7 +143,7 @@ export const FEEDBACK_CSS = `${TOOLBAR_CSS}
 .cat-group { display: flex; flex-direction: column; gap: var(--luci-space-8); padding-top: var(--luci-space-12); border-top: 1px solid var(--luci-color-stroke-subtle); }
 .cat-group h3 { margin: 0; font-size: var(--luci-type-small-size); font-weight: 600; }
 .cat-list { display: flex; flex-wrap: wrap; gap: var(--luci-space-4); }
-.why { margin: 0; padding: var(--luci-space-12) var(--luci-space-16); border-radius: var(--luci-radius-lg); background: var(--luci-color-info-bg); color: var(--luci-color-muzzle-900); }
+.why { margin: 0; padding: var(--luci-space-12) var(--luci-space-16); border-radius: var(--luci-radius-lg); background: var(--luci-color-info-bg); color: var(--luci-color-ink); }
 
 /* Layout mode, new page sketch: a full-window canvas over the app, below the bar and the panel */
 .wf { position: fixed; inset: 0; z-index: 2147483641; overflow: auto; background: var(--luci-color-muzzle-100); color: var(--luci-color-muzzle-900);

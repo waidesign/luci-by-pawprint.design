@@ -7,6 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import type { Browser, Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ON_SPEC_CSS } from '@luci-dev/capture';
+import { FEEDBACK_CSS } from '@luci-dev/feedback';
+import { UI_CSS } from '@luci-dev/ui';
 import { launch } from '../../capture/test/browser.js';
 
 let browser: Browser;
@@ -184,7 +187,7 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 60_000 }, () => {
         const statuses = ['success', 'warning', 'info', 'danger'] as const;
         // Each message on the panel surface and on a raised card, the two places panels put them
         const msgs = (where: string) => statuses.map(s => K.h('div', { 'data-where': where, 'data-status': s },
-          K.h(K.StatusMessage, { status: s, title: `${s} title` }, K.h('button', { type: 'button', class: 'btn-ghost' }, 'Undo'), ' detail')));
+          K.h(K.StatusMessage, { status: s, title: `${s} title` }, K.h('button', { type: 'button', class: 'btn-ghost' }, 'Undo'), ' detail ', K.h('button', { type: 'button', class: 'btn-link' }, 'Undo'))));
         K.render(K.h('div', null,
           K.h('div', { id: 'on-surface', style: 'background: var(--luci-color-surface); padding: 8px' }, msgs('surface')),
           K.h('div', { id: 'on-card', class: 'card' }, msgs('raised')),
@@ -202,7 +205,8 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 60_000 }, () => {
           }
           out.push({ what: `${where} ${status}: title`, ratio: w.__contrast(msg.querySelector('.status-title')), min: 4.5 });
           out.push({ what: `${where} ${status}: detail`, ratio: w.__contrast(msg.querySelector('.status-detail')), min: 4.5 });
-          out.push({ what: `${where} ${status}: button in it`, ratio: w.__contrast(msg.querySelector('button')), min: 4.5 });
+          out.push({ what: `${where} ${status}: button in it`, ratio: w.__contrast(msg.querySelector('.btn-ghost')), min: 4.5 });
+          out.push({ what: `${where} ${status}: link in it`, ratio: w.__contrast(msg.querySelector('.btn-link')), min: 4.5 });
           out.push({ what: `${where} ${status}: icon`, ratio: w.__contrast(msg.querySelector(':scope > svg, :scope > .icon')), min: 3 });
         }
         return { out, fills };
@@ -213,5 +217,47 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 60_000 }, () => {
     } finally {
       await page.close();
     }
+  });
+
+  it('re-test S-4: On spec pins and done markers on the page keep their solid light fills and text in dark', async () => {
+    /** The fill and text of each on-page item, in a shadow root with the surface's own styles. */
+    const read = async (theme: 'light' | 'dark') => {
+      const page = await browser.newPage({ viewport: { width: 800, height: 600 }, colorScheme: theme });
+      try {
+        await page.setContent('<!doctype html><html><body style="background: #ffffff"></body></html>');
+        return await page.evaluate(({ t, css }) => {
+          const mount = (styles: string, html: string) => {
+            const host = document.createElement('div');
+            const root = host.attachShadow({ mode: 'open' });
+            const style = document.createElement('style');
+            style.textContent = styles;
+            const themed = document.createElement('div');
+            themed.className = 'luci-theme';
+            themed.setAttribute('data-theme', t);
+            themed.innerHTML = html;
+            root.append(style, themed);
+            document.body.appendChild(host);
+            return themed;
+          };
+          const pins = mount(css.onSpec, '<button type="button" class="os-pin" data-spec-state="on-spec">1</button><button type="button" class="os-pin" data-spec-state="drift">2</button>');
+          const markers = mount(css.feedback, '<button type="button" class="marker done" style="left: 40px; top: 300px">3</button>');
+          const look = (el: Element) => { const s = getComputedStyle(el); return { fill: s.backgroundColor, text: s.color }; };
+          return {
+            onSpec: look(pins.querySelector('[data-spec-state="on-spec"]')!),
+            drift: look(pins.querySelector('[data-spec-state="drift"]')!),
+            done: look(markers.querySelector('.marker.done')!)
+          };
+        }, { t: theme, css: { onSpec: `${UI_CSS}\n${ON_SPEC_CSS}`, feedback: FEEDBACK_CSS } });
+      } finally {
+        await page.close();
+      }
+    };
+    const light = await read('light');
+    const dark = await read('dark');
+    // Solid -100 fills in both themes (Lucas, 11 Dec: the pins sit on the app's page, whatever its colour)
+    expect(light.onSpec.fill).toBe('rgb(223, 243, 213)');
+    expect(light.drift.fill).toBe('rgb(254, 237, 201)');
+    expect(light.done.fill).toBe('rgb(223, 243, 213)');
+    expect(dark).toEqual(light);
   });
 });

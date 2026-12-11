@@ -780,7 +780,10 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
             const undoFg = parseRgba(getComputedStyle(undoBtn).color);
             const closeBtnFg = parseRgba(getComputedStyle(closeBtn).color);
             const closeIconFg = parseRgba(getComputedStyle(closeSvg).color);
-            const isInfo100 = Math.round(ibg[0]) === 217 && Math.round(ibg[1]) === 240 && Math.round(ibg[2]) === 243;
+            // info-100 (#D9F0F3): solid in light; in dark at 18% over the row, as danger is made (Lucas, 11 Dec)
+            const darkTheme = themeLabel === 'dark' || themeLabel === 'system+dark-os';
+            const wantFill = darkTheme ? blend([217, 240, 243, 0.18], rowBg) : [217, 240, 243, 1];
+            const isInfo100 = [0, 1, 2].every(i => Math.abs(ibg[i]! - wantFill[i]!) <= 1);
             cases.push({ theme: themeLabel, kind: 'info-banner-text', ratio: Number(ratio(infoTextFg, ibg).toFixed(2)), isInfo100 });
             cases.push({ theme: themeLabel, kind: 'info-banner-undo', ratio: Number(ratio(undoFg, ibg).toFixed(2)), isInfo100 });
             cases.push({ theme: themeLabel, kind: 'info-banner-close-text', ratio: Number(ratio(closeBtnFg, ibg).toFixed(2)), isInfo100 });

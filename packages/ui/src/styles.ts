@@ -171,23 +171,21 @@ export const COMPONENTS_CSS = `
 
 /* Status message and toast: tinted fill, the status icon and coloured title, Charcoal detail, no stroke */
 .status-msg { display: flex; gap: var(--luci-space-12); align-items: flex-start; margin: 0; padding: var(--luci-space-12) var(--luci-space-16);
-  border-radius: var(--luci-radius-lg); background: var(--status-bg); color: var(--luci-color-muzzle-900); }
+  border-radius: var(--luci-radius-lg); background: var(--status-bg); color: var(--luci-color-ink); }
 .status-msg.success { --status: var(--luci-color-success); --status-bg: var(--luci-color-success-bg); }
 .status-msg.warning { --status: var(--luci-color-warning); --status-bg: var(--luci-color-warning-bg); }
 .status-msg.danger { --status: var(--luci-color-danger); --status-bg: var(--luci-color-danger-bg); }
 .status-msg.info { --status: var(--luci-color-info); --status-bg: var(--luci-color-info-bg); }
-.status-msg:is(.info, .success, .warning) {
-  --luci-color-ink: var(--luci-color-muzzle-900);
-  --luci-color-link: var(--luci-color-ginger-700);
-  --luci-color-focus: var(--luci-color-muzzle-900);
-  --luci-color-ghost-hover: color-mix(in srgb, var(--luci-color-muzzle-900) 6%, transparent);
-}
 .status-msg > .icon { color: var(--status); margin-top: 2px; }
 .status-msg .status-body { display: flex; flex-direction: column; gap: var(--luci-space-4); min-width: 0; }
 .status-msg .status-title { margin: 0; color: var(--status); font-size: var(--luci-type-heading-size); line-height: var(--luci-type-heading-line); font-weight: var(--luci-type-heading-weight); }
 .status-msg .status-detail { margin: 0; }
 .status-msg .mascot { width: 48px; }
 .toast { position: fixed; z-index: 2147483647; box-shadow: var(--luci-elevation); }
+
+/* In dark the status fills are see-through, so a link in a status message takes the next lighter ginger step to keep 4.5:1 (Lucas's contrast rule, 11 Dec) */
+.luci-theme[data-theme="dark"] .status-msg { --luci-color-link: var(--luci-color-ginger-200); }
+@media (prefers-color-scheme: dark) { .luci-theme:not([data-theme="light"]) .status-msg { --luci-color-link: var(--luci-color-ginger-200); } }
 
 /* Card and panel */
 .card { padding: var(--luci-space-24); border: 1px solid var(--luci-color-stroke-subtle); border-radius: var(--luci-radius-xl); background: var(--luci-color-surface-raised); }

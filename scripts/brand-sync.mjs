@@ -75,6 +75,11 @@ const dark = {
   'primary-hover': pal('ginger-300'),
   'primary-soft': alpha('ginger-400', 18),
   link: pal('ginger-300'),
+  // Status fills made the way danger is: the light step at 18% over the dark surface, its text in that
+  // same step, the only kit step that passes on it (Lucas, 11 Dec)
+  success: pal('success-100'), 'success-bg': alpha('success-100', 18),
+  warning: pal('warning-100'), 'warning-bg': alpha('warning-100', 18),
+  info: pal('info-100'), 'info-bg': alpha('info-100', 18),
   danger: pal('nose-pink-300'),
   'danger-bg': alpha('nose-pink-300', 18),
   'danger-hover': alpha('nose-pink-300', 26),
