@@ -3,6 +3,7 @@
  * The kit in a real browser (Chromium through Playwright): the type tokens, surfaces and status fills
  * as a person sees them, in light and dark, inside a shadow root as every Luci surface mounts them.
  */
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import type { Browser, Page } from 'playwright';
@@ -291,6 +292,238 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 60_000 }, () => {
         await page.close();
       }
     }
+    expect(failing).toEqual([]);
+  });
+
+  /*
+   * S-3b: each sunken area with the parent chain its component renders (file and line in
+   * .luci/docs/plans/03-blink-s3b-plan.md). data-dark: what its fill is in dark, "raised" (straight on a
+   * panel: surface-raised, different from the panel) or "sunken" (muzzle-900: inside a raised card, or the
+   * Updates card and Keys list, which keep today's look, Lucas 11 Dec). data-light "raised" marks the few
+   * raised parts checked as today's look; every other place is surface-sunken in light. data-card marks
+   * a raised card.
+   */
+  const S3B_CAPTURE = `
+    <div class="panel result-panel" data-part="output">
+      <div class="panel-body">
+        <div class="file-row" data-place="capture output .file-row" data-dark="raised"><div class="file">button.design.md</div>
+          <span class="scope-pill badge" data-place="capture output .scope-pill.badge" data-dark="raised">component</span></div>
+        <div class="stack" data-part="file-view-box"><span class="row"><code>card.design.md</code></span><pre class="preview" data-place="capture output pre.preview" data-dark="raised">x</pre></div>
+        <div class="stack" data-part="states-summary"><div class="states-list"><span class="state detected" data-place="capture output .state" data-dark="raised">Hover</span></div></div>
+      </div>
+      <div class="md-section" data-place="capture output .md-section" data-dark="raised"><div class="md-head"><span class="md-title">File</span></div></div>
+    </div>
+    <div class="sub with-luci" data-part="tool-hint"><div class="sub-body">
+      <div class="seg" role="group" data-place="capture Color tool .seg" data-dark="raised"><button type="button" aria-pressed="true">Element</button><button type="button" aria-pressed="false">Pixel</button></div>
+    </div></div>
+    <div class="panel" data-part="settings">
+      <div class="project-card" data-part="connected-project" data-place="capture settings .project-card" data-dark="raised"><div class="project-port-row"><input class="port-input" value="4400"></div></div>
+      <div class="seg" role="group" data-place="capture settings Appearance .seg" data-dark="raised"><button type="button" aria-pressed="true">System</button><button type="button" aria-pressed="false">Dark</button></div>
+      <div class="seg tool-tabs" role="group" data-place="capture settings .seg.tool-tabs" data-dark="raised"><button type="button" aria-pressed="true">Capture</button><button type="button" aria-pressed="false">Notes</button></div>
+      <p class="tip-box" data-place="capture settings .tip-box" data-dark="raised">Tip</p>
+      <div class="stack"><span class="field-label">Keys</span>
+        <div class="shortcut-list" data-part="keys" data-place="capture settings Keys .shortcut-list (keeps today's look)" data-dark="sunken"><span><span class="kbd" data-place="capture settings Keys .kbd (keeps today's look)" data-dark="raised" data-light="raised">Esc</span></span><span>closes</span></div>
+      </div>
+      <div class="upd-card" data-part="updates-status" data-place="capture settings Updates .upd-card (keeps today's look)" data-dark="sunken">
+        <div class="upd-notes" data-part="release-notes" data-card data-place="capture settings Updates release notes .upd-notes (keeps today's look)" data-dark="raised" data-light="raised">
+          <pre class="upd-notes-body" data-place="capture settings Updates release notes pre (keeps today's look)" data-dark="sunken">Notes</pre></div>
+      </div>
+    </div>
+    <div class="panel" data-part="basket">
+      <div class="compare-scroll" data-place="capture basket .compare-scroll" data-dark="raised"><table class="compare"><thead><tr>
+        <th class="col-what" data-place="capture basket .compare th" data-dark="raised">What</th><th class="col-a">A</th><th class="col-b">B</th></tr></thead><tbody><tr><td>padding</td><td>8px</td><td>12px</td></tr></tbody></table></div>
+    </div>
+    <div class="panel" data-part="check-selected">
+      <div class="selected-card" data-card><p class="tip-box" data-part="check-against" data-place="capture Design check .selected-card .tip-box" data-dark="sunken">Design: button</p></div>
+    </div>
+    <div class="panel" data-part="check-result">
+      <div class="diff-controls" data-part="diff-overlay-controls" data-place="capture Design check .diff-controls" data-dark="raised">
+        <div class="seg" role="group" data-place="capture Design check .diff-controls .seg" data-dark="raised"><button type="button" aria-pressed="true">Side</button><button type="button" aria-pressed="false">Blend</button></div>
+      </div>
+    </div>`;
+
+  const S3B_FEEDBACK = `
+    <div class="pop" data-part="note-form">
+      <p class="quote" data-place="feedback note form .quote" data-dark="raised">“Short text”</p>
+      <div class="note-choice"><div class="seg" role="group" data-part="intent" data-place="feedback note form Intent .seg" data-dark="raised"><button type="button" aria-pressed="true">Fix</button><button type="button" aria-pressed="false">Change</button></div></div>
+      <div class="note-choice"><div class="seg" role="group" data-part="priority" data-place="feedback note form Priority .seg" data-dark="raised"><button type="button" aria-pressed="true">High</button><button type="button" aria-pressed="false">Low</button></div></div>
+      <div class="row"><button type="button" class="btn-primary" data-action="save-note" disabled data-place="feedback note form disabled Save" data-dark="raised">Save</button></div>
+    </div>
+    <div class="pop" data-part="item">
+      <div class="stack details">
+        <h3>F1 <span class="status copied" data-part="status" data-place="feedback note .status" data-dark="raised">Copied</span></h3>
+        <p class="meta" data-part="note-source">In · <code data-place="feedback note source code" data-dark="raised">Card.tsx:12</code></p>
+        <p class="quote" data-place="feedback note details .quote" data-dark="raised">“Short text”</p>
+        <ul class="thread" data-part="thread"><li class="you" data-place="feedback note .thread li" data-dark="raised">You: larger</li></ul>
+      </div>
+    </div>
+    <div class="panel" data-part="items">
+      <div class="seg tabs" role="tablist" data-part="feedback-view-tabs" data-place="feedback notes .seg.tabs" data-dark="raised"><button type="button" role="tab" aria-selected="true">My notes</button><button type="button" role="tab" aria-selected="false">Builder</button></div>
+      <div class="notes-scroll"><ul class="notes"><li class="expanded" data-card><div class="row-details"><div class="stack details">
+        <p class="meta" data-part="note-source">On button · <code data-place="feedback notes row source code" data-dark="sunken">Card.tsx:12</code></p>
+        <p class="quote" data-place="feedback notes row .details .quote" data-dark="sunken">“Short text”</p>
+      </div>
+      <div class="stack" data-part="edit-note"><div class="note-choice"><div class="seg" role="group" data-part="intent" data-place="feedback notes row edit Intent .seg" data-dark="sunken"><button type="button" aria-pressed="true">Fix</button></div></div></div>
+      </div></li></ul></div>
+      <pre data-part="prompt" data-place="feedback notes prompt pre" data-dark="raised">Prompt</pre>
+      <pre class="tf-preview-pre" data-part="builder-preview-text" data-place="feedback builder .tf-preview-pre" data-dark="raised">Preview</pre>
+      <div class="stack" data-part="builder-triage">
+        <textarea class="tf-review-box" data-part="builder-paste" data-place="feedback builder paste .tf-review-box" data-dark="raised"></textarea>
+        <div class="tf-card-sunken" data-part="builder-sources" data-place="feedback builder .tf-card-sunken" data-dark="raised"><div class="meta"><strong>Reviewer</strong> (Designer)</div></div>
+        <div class="tf-banner" role="status" data-part="builder-stale" data-place="feedback builder .tf-banner" data-dark="raised">Stale</div>
+        <div class="tf-filter-row"><div class="seg" role="group" data-place="feedback builder role filter .seg" data-dark="raised"><button type="button" aria-pressed="true">All</button></div></div>
+        <div class="seg tabs" role="tablist" data-part="placement-tabs" data-place="feedback builder .seg.tabs" data-dark="raised"><button type="button" role="tab" aria-selected="true">Placed</button></div>
+        <div class="notes-scroll"><div class="tf-card" data-card>
+          <span class="tf-badge" data-place="feedback builder card .tf-badge" data-dark="sunken">No rule</span>
+          <span class="meta">On button · <code data-place="feedback builder card .meta code" data-dark="sunken">Card.tsx</code></span>
+        </div></div>
+      </div>
+    </div>
+    <div class="panel" data-part="settings">
+      <div class="seg" role="group" data-place="feedback settings .seg" data-dark="raised"><button type="button" aria-pressed="true">On</button><button type="button" aria-pressed="false">Off</button></div>
+    </div>
+    <div class="panel layout-panel" data-part="inspector">
+      <ul class="thread" data-part="changes"><li data-place="feedback Layout .thread li" data-dark="raised">Moved</li></ul>
+      <pre data-part="layout-prompt" data-place="feedback Layout prompt pre" data-dark="raised">Prompt</pre>
+    </div>
+    <div class="panel layout-panel" data-part="sketch-panel">
+      <div class="stack" data-part="wf-result"><pre data-part="wf-prompt" data-place="feedback New page prompt pre" data-dark="raised">Prompt</pre></div>
+    </div>
+    <div class="panel" data-part="review-panel">
+      <div class="tf-head-row"><span class="tf-badge" data-part="review-identity" data-place="feedback review .tf-badge" data-dark="raised">Designer</span></div>
+      <ul class="tf-note-list"><li class="tf-note-row" data-place="feedback review .tf-note-row" data-dark="raised"><div class="stack"><div class="row">
+        <button type="button" class="btn-primary" disabled data-place="feedback review row disabled Save" data-dark="raised">Save</button></div></div></li></ul>
+      <label class="field-stack"><textarea class="tf-review-box" data-part="review-text" data-place="feedback review .tf-review-box" data-dark="raised"></textarea></label>
+    </div>
+    <div class="pop" data-part="reviewer-note-form">
+      <span class="tf-badge" data-part="note-author" data-place="feedback reviewer note form .tf-badge" data-dark="raised">Designer</span>
+    </div>`;
+
+  const S3B_BANNER = `
+    <div class="upd-banner" role="status" data-part="update-banner">
+      <div class="upd-notes" data-part="banner-release-notes" data-place="update banner release notes .upd-notes" data-dark="raised"><pre class="upd-notes-body">Notes</pre></div>
+    </div>`;
+
+  /** Each place's fill, the panel behind it, the raised card it sits in, and the kit's values, in one theme. */
+  async function readS3b(theme: 'light' | 'dark' | 'system', os: 'light' | 'dark') {
+    const page = await browser.newPage({ viewport: { width: 800, height: 600 }, colorScheme: os });
+    try {
+      await page.setContent('<!doctype html><html><body></body></html>');
+      return await page.evaluate(({ t, roots }) => {
+        const places: { place: string; dark: string; light: string; fill: string; color: string; panel: string; card: string | null; disabled: boolean }[] = [];
+        const boxes: { what: string; fill: string; want: 'surface' | 'raised' }[] = [];
+        let probes: Record<string, string> = {};
+        for (const { css, html } of roots) {
+          const host = document.createElement('div');
+          const root = host.attachShadow({ mode: 'open' });
+          const style = document.createElement('style');
+          style.textContent = css;
+          const themed = document.createElement('div');
+          themed.className = 'luci-theme';
+          themed.setAttribute('data-theme', t);
+          themed.innerHTML = html + '<i data-probe="surface" style="background: var(--luci-color-surface)"></i><i data-probe="raised" style="background: var(--luci-color-surface-raised)"></i>'
+            + '<i data-probe="sunken" style="background: var(--luci-color-surface-sunken)"></i><i data-probe="disabled" style="color: var(--luci-color-ink-disabled)"></i>';
+          root.append(style, themed);
+          document.body.appendChild(host);
+          const bg = (el: Element) => getComputedStyle(el).backgroundColor;
+          probes = {
+            surface: bg(themed.querySelector('[data-probe="surface"]')!),
+            raised: bg(themed.querySelector('[data-probe="raised"]')!),
+            sunken: bg(themed.querySelector('[data-probe="sunken"]')!),
+            disabled: getComputedStyle(themed.querySelector('[data-probe="disabled"]')!).color
+          };
+          for (const el of Array.from(themed.querySelectorAll('[data-place]'))) {
+            const panel = el.closest('.panel, .sub, .pop, .upd-banner')!;
+            const card = el.parentElement?.closest('[data-card]') ?? null;
+            places.push({
+              place: el.getAttribute('data-place')!, dark: el.getAttribute('data-dark')!, light: el.getAttribute('data-light') ?? 'sunken',
+              fill: bg(el), color: getComputedStyle(el).color, panel: bg(panel), card: card ? bg(card) : null, disabled: (el as HTMLButtonElement).disabled === true
+            });
+          }
+          for (const el of Array.from(themed.querySelectorAll('.panel, .sub, .pop, .upd-banner'))) boxes.push({ what: `panel ${el.className} ${el.getAttribute('data-part') ?? ''}`, fill: bg(el), want: 'surface' });
+          for (const el of Array.from(themed.querySelectorAll('[data-card]'))) boxes.push({ what: `card ${el.className}`, fill: bg(el), want: 'raised' });
+        }
+        return { places, boxes, probes };
+      }, { t: theme, roots: [
+        { css: TOOLBAR_CSS, html: S3B_CAPTURE },
+        { css: FEEDBACK_CSS, html: S3B_FEEDBACK },
+        { css: `${UI_CSS}\n${ON_SPEC_CSS}`, html: S3B_BANNER }
+      ] });
+    } finally {
+      await page.close();
+    }
+  }
+
+  it('re-test S-3b: in dark, sunken areas straight on a panel use surface-raised and differ from the panel; inside raised cards they keep surface-sunken; light is unchanged', async () => {
+    const RAISED = 'rgb(59, 58, 57)'; // dark surface-raised, muzzle-800
+    const MUZZLE_900 = 'rgb(43, 43, 43)'; // dark surface-sunken since S-3
+    const LIGHT_SUNKEN = 'rgb(235, 229, 224)'; // light surface-sunken, muzzle-100
+    const failing: string[] = [];
+    // data-theme dark, and system with the OS in dark (the media query path)
+    for (const [theme, os] of [['dark', 'dark'], ['system', 'dark']] as const) {
+      const { places, boxes, probes } = await readS3b(theme, os);
+      const where = `${theme} (OS ${os})`;
+      expect(probes.raised, `${where}: surface-raised`).toBe(RAISED);
+      for (const p of places) {
+        if (p.dark === 'raised') {
+          if (p.fill === p.panel) failing.push(`${where}: ${p.place} fill ${p.fill} is the same as the panel behind it`);
+          else if (p.fill !== RAISED) failing.push(`${where}: ${p.place} fill ${p.fill}, expected surface-raised ${RAISED}`);
+        } else {
+          if (p.fill !== MUZZLE_900) failing.push(`${where}: ${p.place} fill ${p.fill}, expected surface-sunken ${MUZZLE_900}`);
+          if (p.card !== null && p.fill === p.card) failing.push(`${where}: ${p.place} fill ${p.fill} is the same as the raised card around it`);
+        }
+        // The disabled Save button still reads as unavailable: its own fill (above) and ink-disabled words
+        if (p.disabled && p.color !== probes.disabled) failing.push(`${where}: ${p.place} text ${p.color}, expected ink-disabled ${probes.disabled}`);
+      }
+      for (const b of boxes) if (b.fill !== probes[b.want]) failing.push(`${where}: ${b.what} fill ${b.fill}, expected ${b.want} ${probes[b.want]}`);
+    }
+    // Light: nothing changes
+    {
+      const { places, boxes, probes } = await readS3b('light', 'light');
+      expect(probes.sunken, 'light: surface-sunken').toBe(LIGHT_SUNKEN);
+      for (const p of places) {
+        const want = p.light === 'raised' ? probes.raised : LIGHT_SUNKEN;
+        if (p.fill !== want) failing.push(`light: ${p.place} fill ${p.fill}, expected ${want}`);
+        if (p.disabled && p.color !== probes.disabled) failing.push(`light: ${p.place} text ${p.color}, expected ink-disabled ${probes.disabled}`);
+      }
+      for (const b of boxes) if (b.fill !== probes[b.want]) failing.push(`light: ${b.what} fill ${b.fill}, expected ${b.want} ${probes[b.want]}`);
+    }
+    expect(failing).toEqual([]);
+  });
+
+  it('re-test S-3b: in dark, the extension help page keys, code and permission card differ from the page; light is unchanged', async () => {
+    const tokens = readFileSync(fileURLToPath(new URL('../../extension/public/luci-tokens.css', import.meta.url)), 'utf8');
+    // The help page as the extension ships it, its token stylesheet inlined and its script left out
+    const help = readFileSync(fileURLToPath(new URL('../../extension/entrypoints/help.html', import.meta.url)), 'utf8')
+      .replace('<link rel="stylesheet" href="/luci-tokens.css">', () => `<style>${tokens}</style>`)
+      .replace(/<script[^>]*><\/script>/, '');
+    const read = async (os: 'light' | 'dark') => {
+      const page = await browser.newPage({ viewport: { width: 800, height: 600 }, colorScheme: os });
+      try {
+        await page.setContent(help);
+        return await page.evaluate(() => {
+          const bg = (el: Element) => getComputedStyle(el).backgroundColor;
+          return {
+            page: bg(document.body),
+            parts: [
+              { what: 'kbd', fill: bg(document.querySelector('kbd')!) },
+              { what: 'code', fill: bg(document.querySelector('code')!) },
+              { what: '.permission-card', fill: bg(document.querySelector('.permission-card')!) }
+            ]
+          };
+        });
+      } finally {
+        await page.close();
+      }
+    };
+    const failing: string[] = [];
+    const dark = await read('dark');
+    for (const p of dark.parts) {
+      if (p.fill === dark.page) failing.push(`dark: ${p.what} fill ${p.fill} is the same as the page behind it`);
+      else if (p.fill !== 'rgb(59, 58, 57)') failing.push(`dark: ${p.what} fill ${p.fill}, expected surface-raised rgb(59, 58, 57)`);
+    }
+    const light = await read('light');
+    for (const p of light.parts) if (p.fill !== 'rgb(235, 229, 224)') failing.push(`light: ${p.what} fill ${p.fill}, expected surface-sunken rgb(235, 229, 224)`);
     expect(failing).toEqual([]);
   });
 });

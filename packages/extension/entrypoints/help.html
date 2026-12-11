@@ -28,6 +28,8 @@
   ol, ul { padding-left: var(--luci-space-20); }
   .lead { font-size: var(--luci-type-heading-size); line-height: var(--luci-type-heading-line); }
   @media (prefers-color-scheme: dark) { .logo-light { display: none; } .logo-dark { display: block; } }
+  /* In dark a sunken part straight on the page uses the raised step, so it shows on the page color (Lucas, 11 Dec, S-3b) */
+  @media (prefers-color-scheme: dark) { .luci-theme:not([data-theme="light"]) body { --luci-color-surface-sunken: var(--luci-color-surface-raised); } }
   @media (max-width: 520px) { .mascot { display: none; } }
   .permission-card {
     padding: var(--luci-space-16);
