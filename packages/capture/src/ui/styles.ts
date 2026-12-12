@@ -493,24 +493,18 @@ ${SPINNER_CSS}
   75% { opacity: 0.85; }
   100% { opacity: 0; }
 }
+/* A kit badge in the bar colours, floating over the page (Lucas, 12 Dec, S-10) */
 .blink-pill {
   position: fixed;
   z-index: 2147483646;
   pointer-events: none;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--luci-space-4);
-  padding: 3px var(--luci-space-8);
-  border-radius: var(--luci-radius-full);
-  background: var(--luci-color-muzzle-900);
-  color: var(--luci-color-muzzle-50);
-  font: 600 var(--luci-type-micro-size)/1.3 var(--luci-font-body);
+  background: var(--luci-color-bar);
+  color: var(--luci-color-bar-ink);
   box-shadow: var(--luci-shadow-float);
-  white-space: nowrap;
 }
 .blink-pill-dot {
-  width: 6px;
-  height: 6px;
+  width: var(--luci-space-8);
+  height: var(--luci-space-8);
   border-radius: 50%;
   background: var(--luci-color-primary);
   flex: none;
@@ -598,11 +592,13 @@ ${SPINNER_CSS}
   transition: transform var(--luci-motion-fast), background-color var(--luci-motion-fast);
 }
 .luci-theme button.os-pin::before { inset: -8px; }
-/* Pins sit on the app's page, whatever its colour: solid light status fills in both themes (Lucas, 11 Dec) */
-.luci-theme button.os-pin[data-spec-state="on-spec"] { background: var(--luci-color-success-100); color: color-mix(in srgb, var(--luci-color-success-700) 60%, var(--luci-color-muzzle-900)); }
-.luci-theme button.os-pin[data-spec-state="drift"],
-/* Re-check failed: the Drift look (Lucas, 11 Dec) */
-.luci-theme button[data-action="check-now"][data-check-state="failed"] { background: var(--luci-color-warning-100); color: color-mix(in srgb, var(--luci-color-warning-700) 60%, var(--luci-color-muzzle-900)); }
+/* Pins sit on the app's page, whatever its colour: solid light status fills in both themes (Lucas, 11 Dec); the status colour on the icon, the number in Charcoal (Lucas, 12 Dec, S-10) */
+.luci-theme button.os-pin[data-spec-state="on-spec"] { background: var(--luci-color-success-100); color: var(--luci-color-muzzle-900); }
+.os-pin[data-spec-state="on-spec"] .icon { color: var(--luci-color-success-700); }
+.os-pin[data-spec-state="drift"] .icon { color: var(--luci-color-warning-700); }
+.luci-theme button.os-pin[data-spec-state="drift"] { background: var(--luci-color-warning-100); color: var(--luci-color-muzzle-900); }
+/* Re-check failed: the Drift look (Lucas, 11 Dec); icon only, so the status colour */
+.luci-theme button[data-action="check-now"][data-check-state="failed"] { background: var(--luci-color-warning-100); color: var(--luci-color-warning-700); }
 .luci-theme button.os-pin[data-spec-state="excused"] { background: var(--luci-color-surface-raised); color: var(--luci-color-ink); }
 .luci-theme button.os-pin[data-spec-state="no-rule"] { background: var(--luci-color-bar); color: var(--luci-color-bar-ink); }
 .luci-theme button.os-pin:hover:not(:disabled) { transform: scale(1.06); }
@@ -706,16 +702,12 @@ ${SPINNER_CSS}
 /* On spec badges, Figma chips and the Changes variant are kit badges (Lucas, 12 Dec, S-9): here only what the kit has no rule for, long words cut inside narrow cards and the status fills */
 .os-badge, .fg-chip, .os-group-variant { min-width: 0; max-width: 100%; overflow: hidden; }
 .os-badge > span, .fg-chip > span, .os-group-variant > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.os-badge[data-state="on-spec"] { background: var(--luci-color-success-bg); color: color-mix(in srgb, var(--luci-color-success) 60%, var(--luci-color-ink)); }
-.os-badge[data-state="drift"] { background: var(--luci-color-warning-bg); color: color-mix(in srgb, var(--luci-color-warning) 60%, var(--luci-color-ink)); }
+/* On spec and Drift: solid -100 fills in both themes, as the pins (Lucas, 11 Dec); the status colour on the icon, the word in Charcoal (Lucas, 12 Dec, S-10) */
+.os-badge[data-state="on-spec"] { background: var(--luci-color-success-100); color: var(--luci-color-muzzle-900); }
+.os-badge[data-state="on-spec"] .icon { color: var(--luci-color-success-700); }
+.os-badge[data-state="drift"] { background: var(--luci-color-warning-100); color: var(--luci-color-muzzle-900); }
+.os-badge[data-state="drift"] .icon { color: var(--luci-color-warning-700); }
 .os-badge[data-state="no-rule"] { color: var(--luci-color-ink-secondary); }
-/* In dark the Drift and On spec badges keep the solid -100 fills and text they had before Batch 6, as the pins do (Lucas, 11 Dec) */
-.luci-theme[data-theme="dark"] .os-badge[data-state="on-spec"] { background: var(--luci-color-success-100); color: color-mix(in srgb, var(--luci-color-success-700) 60%, var(--luci-color-muzzle-900)); }
-.luci-theme[data-theme="dark"] .os-badge[data-state="drift"] { background: var(--luci-color-warning-100); color: color-mix(in srgb, var(--luci-color-warning-700) 60%, var(--luci-color-muzzle-900)); }
-@media (prefers-color-scheme: dark) {
-  .luci-theme:not([data-theme="light"]) .os-badge[data-state="on-spec"] { background: var(--luci-color-success-100); color: color-mix(in srgb, var(--luci-color-success-700) 60%, var(--luci-color-muzzle-900)); }
-  .luci-theme:not([data-theme="light"]) .os-badge[data-state="drift"] { background: var(--luci-color-warning-100); color: color-mix(in srgb, var(--luci-color-warning-700) 60%, var(--luci-color-muzzle-900)); }
-}
 .os-sub { margin: 0; color: var(--luci-color-ink-secondary); font-size: var(--luci-type-small-size); line-height: var(--luci-type-small-line); overflow-wrap: anywhere; }
 .os-diffs { margin: 0; padding-left: var(--luci-space-16); display: flex; flex-direction: column; gap: var(--luci-space-4); font-size: var(--luci-type-small-size); color: var(--luci-color-ink); overflow-wrap: anywhere; }
 .os-actions { display: flex; align-items: center; gap: var(--luci-space-8); flex-wrap: wrap; }

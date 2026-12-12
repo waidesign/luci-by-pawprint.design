@@ -2129,4 +2129,78 @@ describe('Hand re-test fixes (Batch 9)', { timeout: 120_000 }, () => {
       await page.context().close();
     }
   });
+
+  it('re-test S-10: On spec and Drift badges and pins use status tokens, with no mixed colours', async () => {
+    const page = await openOnSpecGallery(browser, galleryBundle);
+    const failing: string[] = [];
+    try {
+      const STATUS = [['g-on', 'success'], ['g-drift', 'warning']] as const;
+      const badge = async (where: string, scope: string, status: string) => {
+        const [b] = await readGallery(page, scope, STATE_BADGE);
+        // The status colour on the icon, the word in Charcoal, on the solid -100 fill in both themes (Lucas, 12 Dec)
+        if (b!.color !== b!.tokens['muzzle-900']) failing.push(`${where} ${b!.text}: word ${b!.color}, expected muzzle-900 ${b!.tokens['muzzle-900']}`);
+        if (b!.icon!.color !== b!.tokens[`${status}-700`]) failing.push(`${where} ${b!.text}: icon ${b!.icon!.color}, expected ${status}-700 ${b!.tokens[`${status}-700`]}`);
+        if (b!.fill !== b!.tokens[`${status}-100`]) failing.push(`${where} ${b!.text}: fill ${b!.fill}, expected ${status}-100 ${b!.tokens[`${status}-100`]}`);
+        failing.push(...badgeProblems(where, b!));
+      };
+      /** The pins on the page and, once it shows, the Re-check failed button. */
+      const readMarks = () => page.evaluate(() => {
+        const lc = (window as unknown as { __lc: { contrast: (el: Element) => number } }).__lc;
+        const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+        const token = (t: string) => {
+          const p = document.createElement('span');
+          p.style.color = `var(--luci-color-${t})`;
+          root.querySelector('.luci-theme')!.appendChild(p);
+          const c = getComputedStyle(p).color;
+          p.remove();
+          return c;
+        };
+        const look = (el: Element) => {
+          const svg = el.querySelector('svg')!;
+          const count = el.querySelector('.os-pin-count');
+          return { fill: getComputedStyle(el).backgroundColor, icon: getComputedStyle(svg).color, iconRatio: lc.contrast(svg), count: count ? getComputedStyle(count).color : null, countRatio: count ? lc.contrast(count) : null };
+        };
+        const failed = root.querySelector('[data-action="check-now"][data-check-state="failed"]');
+        return {
+          onSpec: look(root.querySelector('[data-part="on-spec-pin"][data-component-id="g-on"]')!),
+          drift: look(root.querySelector('[data-part="on-spec-pin"][data-component-id="g-drift"]')!),
+          failed: failed ? look(failed) : null,
+          tokens: Object.fromEntries(['success-100', 'success-700', 'warning-100', 'warning-700', 'muzzle-900'].map(t => [t, token(t)]))
+        };
+      });
+      type Marks = Awaited<ReturnType<typeof readMarks>>;
+      const mark = (where: string, m: Marks, key: 'onSpec' | 'drift' | 'failed', status: string) => {
+        const got = m[key]!;
+        if (got.fill !== m.tokens[`${status}-100`]) failing.push(`${where}: fill ${got.fill}, expected ${status}-100`);
+        if (got.icon !== m.tokens[`${status}-700`]) failing.push(`${where}: icon ${got.icon}, expected ${status}-700 ${m.tokens[`${status}-700`]}`);
+        if (got.iconRatio < 3) failing.push(`${where}: icon ${got.iconRatio}:1 (needs 3:1)`);
+        if (got.count !== null && got.count !== m.tokens['muzzle-900']) failing.push(`${where}: number ${got.count}, expected muzzle-900 ${m.tokens['muzzle-900']}`);
+        if (got.countRatio !== null && got.countRatio < 4.5) failing.push(`${where}: number ${got.countRatio}:1 (needs 4.5:1)`);
+      };
+      await page.evaluate(() => { (window as unknown as { __failCheck: boolean }).__failCheck = true; });
+      for (const theme of GALLERY_THEMES) {
+        await openGalleryTab(page, 'on-spec');
+        await setGalleryTheme(page, theme);
+        for (const [id, status] of STATUS) await badge(`${theme} list card`, galleryRow(id), status);
+        await page.locator('[data-action="check-now"][data-check-state="idle"]').click();
+        await page.locator('[data-action="check-now"][data-check-state="failed"]').waitFor();
+        await page.waitForTimeout(400); // past the fill's colour fade
+        const marks = await readMarks();
+        mark(`${theme} On spec pin`, marks, 'onSpec', 'success');
+        mark(`${theme} Drift pin`, marks, 'drift', 'warning');
+        expect(marks.drift.count, 'the Drift pin shows its number').not.toBeNull();
+        expect(marks.failed, `${theme}: Re-check failed shows`).not.toBeNull();
+        mark(`${theme} Re-check failed`, marks, 'failed', 'warning');
+        for (const [id, status] of STATUS) {
+          await openGalleryPopover(page, id);
+          await setGalleryTheme(page, theme);
+          await badge(`${theme} pin popover`, GALLERY_POPOVER, status);
+        }
+        await page.locator(`${GALLERY_POPOVER} [data-action="close-popover"]`).click();
+      }
+      expect(failing).toEqual([]);
+    } finally {
+      await page.context().close();
+    }
+  });
 });

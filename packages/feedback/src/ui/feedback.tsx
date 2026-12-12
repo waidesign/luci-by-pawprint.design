@@ -972,7 +972,7 @@ export function Feedback(props: FeedbackProps) {
             {(entry.pillVisible || peeking) && (
               <div
                 key={`pill-${entry.ref}`}
-                class="blink-pill"
+                class="badge blink-pill"
                 role="status"
                 data-part="blink-pill"
                 data-ref={entry.ref}

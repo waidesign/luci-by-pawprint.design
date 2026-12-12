@@ -578,12 +578,12 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 60_000 }, () => {
         if (b.iconRatio < 3) failing.push(`${where}: icon ${b.iconRatio}:1 (needs 3:1)`);
       }
     }
-    // Light: nothing changes (the -100 fill, text the status colour mixed with ink)
+    // Light: the -100 fill
     for (const b of await read('light', 'light')) {
       const mix = b.state === 'drift' ? 'rgb(254, 237, 201)' : 'rgb(223, 243, 213)';
       if (b.fill !== mix) failing.push(`light ${b.what}: fill ${b.fill}, expected ${mix}`);
-      // Today's light text: the -700 status colour 60% over Charcoal ink
-      const text = b.state === 'drift' ? 'color(srgb 0.422745 0.29098 0.0745098)' : 'color(srgb 0.215686 0.352157 0.185098)';
+      // The word is Charcoal, the status colour is on the icon (Batch 9 S-10, Lucas, 12 Dec)
+      const text = 'rgb(43, 43, 43)';
       if (b.text !== text) failing.push(`light ${b.what}: text ${b.text}, expected ${text}`);
       if (b.textRatio < 4.5) failing.push(`light ${b.what}: text ${b.textRatio}:1 (needs 4.5:1)`);
     }

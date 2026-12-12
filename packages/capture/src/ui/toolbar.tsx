@@ -2662,7 +2662,7 @@ export function Toolbar(props: ToolbarProps) {
           <>
             <div key={`check-blink-${checkBlink.key}`} class="blink-ring" data-part="blink-ring"
               style={{ left: `${r.left - 3}px`, top: `${r.top - 3}px`, width: `${r.width + 6}px`, height: `${r.height + 6}px` }} />
-            <div class="blink-pill" role="status" data-part="blink-pill"
+            <div class="badge blink-pill" role="status" data-part="blink-pill"
               style={{ left: `${Math.max(8, Math.min(r.left, win.innerWidth - 220))}px`, top: `${Math.max(8, r.top - 28)}px` }}>
               <span class="blink-pill-dot" aria-hidden="true" />{checkBlink.label}
             </div>

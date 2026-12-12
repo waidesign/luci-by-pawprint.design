@@ -263,6 +263,57 @@ describe('After-Edit Blink in Chrome (v0.7)', { timeout: 60_000 }, () => {
     }
   });
 
+  it('re-test S-10: the Blink pill uses the bar tokens and the kit badge size', async () => {
+    const failing: string[] = [];
+    for (const theme of ['light', 'dark'] as const) {
+      const page = await browser.newPage({ colorScheme: theme });
+      try {
+        await mountOnPage(page, [{ selector: '#cta', element: 'button', comment: 'Make CTA green' }]);
+        // Room above the button, so the pill sits in its usual place above it
+        await page.evaluate(() => {
+          const s = document.createElement('style');
+          s.textContent = 'body { padding-top: 80px; } #cta { background-color: rgb(22, 163, 74); }';
+          document.head.appendChild(s);
+        });
+        await page.locator('luci-feedback [data-part="blink-pill"]').waitFor({ state: 'visible' });
+        const r = await page.evaluate(() => {
+          const root = document.querySelector('luci-feedback')!.shadowRoot!;
+          const pill = root.querySelector('[data-part="blink-pill"]') as HTMLElement;
+          const dot = pill.querySelector('.blink-pill-dot')!.getBoundingClientRect();
+          const barDot = root.querySelector('[data-part="blink-bar"] .blink-pill-dot')!.getBoundingClientRect();
+          const themed = pill.closest('.luci-theme') as HTMLElement;
+          const cs = getComputedStyle(pill);
+          const box = pill.getBoundingClientRect();
+          const before = { fill: cs.backgroundColor, text: cs.color };
+          // The bar colours look the same as the old ones, so change the tokens and see that the pill follows
+          themed.style.setProperty('--luci-color-bar', 'rgb(1, 2, 3)');
+          themed.style.setProperty('--luci-color-bar-ink', 'rgb(250, 251, 252)');
+          const after = { fill: cs.backgroundColor, text: cs.color };
+          return {
+            height: box.height, padding: cs.padding, font: `${cs.fontSize}/${cs.lineHeight} ${cs.fontWeight}`, inter: cs.fontFamily === getComputedStyle(themed).fontFamily,
+            dot: `${dot.width}x${dot.height}`, barDot: `${barDot.width}x${barDot.height}`,
+            gap: Math.round((document.getElementById('cta')!.getBoundingClientRect().top - box.bottom) * 10) / 10, before, after
+          };
+        });
+        const want = (what: string, got: unknown, exp: unknown) => { if (got !== exp) failing.push(`${theme}: ${what} ${got}, expected ${exp}`); };
+        want('pill height', r.height, 22);
+        want('pill padding', r.padding, '0px 8px');
+        want('pill text', r.font, '12px/20px 600');
+        want('pill uses the UI font', r.inter, true);
+        want('dot in the pill', r.dot, '8x8');
+        want('dot in the bar', r.barDot, '8x8');
+        want('gap to the element', r.gap, 6);
+        want('fill', r.before.fill, 'rgb(43, 43, 43)');
+        want('text', r.before.text, 'rgb(245, 239, 234)');
+        want('fill after the bar token changes', r.after.fill, 'rgb(1, 2, 3)');
+        want('text after the bar-ink token changes', r.after.text, 'rgb(250, 251, 252)');
+      } finally {
+        await page.close();
+      }
+    }
+    expect(failing).toEqual([]);
+  });
+
   it('ignores direct user clicks on the page and respects the After-Edit Blink Off setting', async () => {
     const page = await browser.newPage();
     try {

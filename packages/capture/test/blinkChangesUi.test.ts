@@ -1801,7 +1801,7 @@ describe('Hand re-test fixes (Batch 8)', { timeout: 120_000 }, () => {
       await page.locator('[data-part="on-spec-panel"]').waitFor();
       await page.locator('[data-part="on-spec-row"] .os-badge[data-state="drift"]').waitFor();
 
-      /** The Re-check button as a person sees it, plus the Drift badge look to compare with. */
+      /** The Re-check button as a person sees it, plus the Drift badge fill and icon to compare with. */
       const read = () => page.evaluate(() => {
         const root = document.querySelector('luci-on-spec')!.shadowRoot!;
         const btn = root.querySelector('[data-action="check-now"]') as HTMLButtonElement;
@@ -1826,7 +1826,7 @@ describe('Hand re-test fixes (Batch 8)', { timeout: 120_000 }, () => {
           fill: getComputedStyle(btn).backgroundColor,
           text: getComputedStyle(btn).color,
           iconColor: svg ? getComputedStyle(svg).color : null,
-          drift: { fill: getComputedStyle(badge).backgroundColor, text: getComputedStyle(badge).color },
+          drift: { fill: getComputedStyle(badge).backgroundColor, icon: getComputedStyle(badge.querySelector('svg')!).color },
           done,
           alert: (root.querySelector('[data-part="on-spec-panel"] [role="alert"]')?.textContent ?? '').trim()
         };
@@ -1885,7 +1885,7 @@ describe('Hand re-test fixes (Batch 8)', { timeout: 120_000 }, () => {
         const t2 = Date.now();
         await page.waitForTimeout(400);
         const failed = await read();
-        want(`${theme} failed`, failed, { icon: 'triangle-alert', svgCount: 1, spinner: 0, name: 'Re-check', tip: 'Re-run On spec checks right now', fill: failed.drift.fill, iconColor: failed.drift.text, alert: 'Check failed' });
+        want(`${theme} failed`, failed, { icon: 'triangle-alert', svgCount: 1, spinner: 0, name: 'Re-check', tip: 'Re-run On spec checks right now', fill: failed.drift.fill, iconColor: failed.drift.icon, alert: 'Check failed' });
         const shownFailed = await waitState('idle', t2);
         if (shownFailed < 2700 || shownFailed > 3600) failing.push(`${theme}: Failed showed for ${shownFailed} ms (expected about 3000)`);
         want(`${theme} idle after failed`, await read(), { icon: 'rotate-ccw', disabled: false, name: 'Re-check' });

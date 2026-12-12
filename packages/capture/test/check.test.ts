@@ -227,6 +227,37 @@ describe('automatic design check (v0.4)', { timeout: 60_000 }, () => {
     await context.close();
   });
 
+  it('re-test S-10: the Blink pill after a design check runs again is the kit badge size too', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const page = await context.newPage();
+    page.setDefaultTimeout(10_000);
+    try {
+      await page.goto(`${server.origin}/check/`);
+      await page.addScriptTag({ content: bundle });
+      await page.evaluate(() => { (window as unknown as { LuciCapture: { mountToolbar(o: object): unknown } }).LuciCapture.mountToolbar({ autoCheck: true, onCheckRun: () => {} }); });
+      await page.click('button[data-tool="component"]');
+      await page.click('#design', { force: true });
+      await page.click('[data-output="one"]');
+      await page.click('[data-action="add-to-basket"]');
+      await page.click('[data-action="check"]');
+      await page.click('[data-part="check-basket"] [data-design-use]');
+      await page.click('#built', { force: true });
+      await page.click('[data-action="check-run"]');
+      await page.locator('[data-part="check-result"]').waitFor();
+      await page.addStyleTag({ content: '#built { border-radius: var(--radius); }' });
+      const pill = page.locator('[data-part="blink-pill"]');
+      await pill.waitFor();
+      const look = await pill.evaluate(el => {
+        const cs = getComputedStyle(el);
+        const dot = el.querySelector('.blink-pill-dot')!.getBoundingClientRect();
+        return { height: el.getBoundingClientRect().height, padding: cs.padding, font: `${cs.fontSize}/${cs.lineHeight} ${cs.fontWeight}`, fill: cs.backgroundColor, text: cs.color, dot: `${dot.width}x${dot.height}` };
+      });
+      expect(look).toEqual({ height: 22, padding: '0px 8px', font: '12px/20px 600', fill: 'rgb(43, 43, 43)', text: 'rgb(245, 239, 234)', dot: '8x8' });
+    } finally {
+      await context.close();
+    }
+  });
+
   it('B-66: announces auto-resolved feedback IDs on live recheck and after full page reload', async () => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     const page = await context.newPage();
