@@ -371,6 +371,11 @@ label { display: inline-flex; gap: var(--luci-space-4); align-items: center; col
   border-radius: var(--luci-radius-md); background: var(--luci-color-surface-sunken); font-size: var(--luci-type-small-size); }
 .kbd { display: inline-block; min-width: 24px; padding: 2px var(--luci-space-8); border-radius: 6px; background: var(--luci-color-surface-raised); color: var(--luci-color-ink);
   text-align: center; font: var(--luci-type-code-weight) 12px/1.4 var(--luci-font-code); }
+/* In dark the Keys block is raised, so its chips take the panel's own colour to stay visible on it (Lucas, 12 Dec) */
+.luci-theme[data-theme="dark"] .shortcut-list .kbd { background: var(--luci-color-surface); }
+@media (prefers-color-scheme: dark) {
+  .luci-theme:not([data-theme="light"]) .shortcut-list .kbd { background: var(--luci-color-surface); }
+}
 
 /* Connected project status (v0.4.4) */
 .project-card { display: flex; flex-direction: column; gap: var(--luci-space-8); padding: var(--luci-space-12); border-radius: var(--luci-radius-md); background: var(--luci-color-surface-sunken); }

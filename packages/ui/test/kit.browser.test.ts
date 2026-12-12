@@ -299,7 +299,7 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 60_000 }, () => {
    * S-3b: each sunken area with the parent chain its component renders (file and line in
    * .luci/docs/plans/03-blink-s3b-plan.md). data-dark: what its fill is in dark, "raised" (straight on a
    * panel: surface-raised, different from the panel) or "sunken" (muzzle-900: inside a raised card, or the
-   * Updates card and Keys list, which keep today's look, Lucas 11 Dec). data-light "raised" marks the few
+   * key chips, which take the panel's colour on the raised Keys list, Lucas 12 Dec). data-light "raised" marks the few
    * raised parts checked as today's look; every other place is surface-sunken in light. data-card marks
    * a raised card.
    */
@@ -322,9 +322,9 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 60_000 }, () => {
       <div class="seg tool-tabs" role="group" data-place="capture settings .seg.tool-tabs" data-dark="raised"><button type="button" aria-pressed="true">Capture</button><button type="button" aria-pressed="false">Notes</button></div>
       <p class="tip-box" data-place="capture settings .tip-box" data-dark="raised">Tip</p>
       <div class="stack"><span class="field-label">Keys</span>
-        <div class="shortcut-list" data-part="keys" data-place="capture settings Keys .shortcut-list (keeps today's look)" data-dark="sunken"><span><span class="kbd" data-place="capture settings Keys .kbd (keeps today's look)" data-dark="raised" data-light="raised">Esc</span></span><span>closes</span></div>
+        <div class="shortcut-list" data-part="keys" data-place="capture settings Keys .shortcut-list" data-dark="raised"><span><span class="kbd" data-place="capture settings Keys .kbd (surface in dark)" data-dark="sunken" data-light="raised">Esc</span></span><span>closes</span></div>
       </div>
-      <div class="upd-card" data-part="updates-status" data-place="capture settings Updates .upd-card (keeps today's look)" data-dark="sunken">
+      <div class="upd-card" data-part="updates-status" data-place="capture settings Updates .upd-card" data-dark="raised">
         <div class="upd-notes" data-part="release-notes" data-card data-place="capture settings Updates release notes .upd-notes (keeps today's look)" data-dark="raised" data-light="raised">
           <pre class="upd-notes-body" data-place="capture settings Updates release notes pre (keeps today's look)" data-dark="sunken">Notes</pre></div>
       </div>

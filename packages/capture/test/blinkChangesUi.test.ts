@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Browser, Page } from 'playwright';
 import { BLINK_TEXT, type BlinkClassificationResult, type SpecComponent, type SpecTaskState } from '@luci-dev/format/capture';
 import { captureBundle, launch } from './browser.js';
+import { CONTRAST_SCRIPT } from '../../toolbar/test/themeContrast.js';
 
 let browser: Browser;
 let bundle: string;
@@ -2044,7 +2045,8 @@ describe('Hand re-test fixes (Batch 8)', { timeout: 120_000 }, () => {
       const before: Record<'light' | 'dark', { updCard: string | null; keys: string | null }> = {
         // Read from the build before Batch 8 (fill | padding | radius | border)
         light: { updCard: 'rgb(235, 229, 224) | 12px | 16px | 0px none', keys: 'rgb(235, 229, 224) | 12px | 12px | 0px none' },
-        dark: { updCard: 'rgb(43, 43, 43) | 12px | 16px | 0px none', keys: 'rgb(43, 43, 43) | 12px | 12px | 0px none' }
+        // In dark both fills are surface-raised since Batch 8b (Lucas, 12 Dec); the rest is as before
+        dark: { updCard: 'rgb(59, 58, 57) | 12px | 16px | 0px none', keys: 'rgb(59, 58, 57) | 12px | 12px | 0px none' }
       };
       for (const theme of ['light', 'dark'] as const) {
         for (const k of ['updCard', 'keys'] as const) {
@@ -2192,5 +2194,85 @@ describe('Hand re-test fixes (Batch 8b)', { timeout: 120_000 }, () => {
     } finally {
       await page.close();
     }
+  });
+
+  it('re-test 8b G-4: in dark the Updates block and the Keys block are surface-raised and differ from the panel, the key chips are surface and differ from the Keys block; light is unchanged; text passes 4.5:1 and icons 3:1, in Dev Settings and the extension menu', async () => {
+    const failing: string[] = [];
+    const check = async (page: Page, surface: string) => {
+      await page.evaluate(CONTRAST_SCRIPT);
+      // data-theme dark, System with the OS in dark (the media query path), and light
+      for (const [theme, os] of [['dark', 'dark'], ['system', 'dark'], ['light', 'light']] as const) {
+        await setToolbarTheme(page, theme, os);
+        const r = await page.evaluate(() => {
+          const lc = (window as any).__lc;
+          const panel = document.querySelector('luci-toolbar')!.shadowRoot!.querySelector('[data-part="settings"]')!;
+          const probe = (token: string) => {
+            const i = document.createElement('i');
+            i.style.background = `var(--luci-color-${token})`;
+            panel.appendChild(i);
+            const v = getComputedStyle(i).backgroundColor;
+            i.remove();
+            return v;
+          };
+          const fill = (el: Element) => getComputedStyle(el).backgroundColor;
+          const block = (part: string) => {
+            const el = panel.querySelector(`[data-part="${part}"]`)!;
+            const own = (e: Element) => Array.from(e.childNodes).some(n => n.nodeType === Node.TEXT_NODE && (n.textContent ?? '').trim() !== '');
+            return {
+              fill: fill(el),
+              words: Array.from(el.querySelectorAll('*')).filter(e => own(e) && !e.closest(':disabled')).map(e => ({ what: (e.textContent ?? '').trim().slice(0, 40), ratio: lc.contrast(e) as number })),
+              icons: Array.from(el.querySelectorAll('svg')).filter(e => !e.closest(':disabled')).map(e => ({ what: `icon in ${e.closest('[data-action]')?.getAttribute('data-action') ?? 'the block'}`, ratio: lc.contrast(e) as number }))
+            };
+          };
+          return {
+            panel: fill(panel), surface: probe('surface'), raised: probe('surface-raised'),
+            updates: block('updates-status'), keys: block('keys'),
+            chips: Array.from(new Set(Array.from(panel.querySelectorAll('[data-part="keys"] .kbd')).map(fill)))
+          };
+        });
+        const where = `${surface}, ${theme} (OS ${os})`;
+        for (const [name, b] of [['Updates', r.updates], ['Keys', r.keys]] as const) {
+          if (os === 'dark') {
+            if (b.fill !== r.raised) failing.push(`${where}: ${name} block fill ${b.fill}, expected surface-raised ${r.raised}`);
+            if (b.fill === r.panel) failing.push(`${where}: ${name} block has the same fill as the panel ${r.panel}`);
+          } else if (b.fill !== 'rgb(235, 229, 224)') failing.push(`${where}: ${name} block fill ${b.fill}, expected rgb(235, 229, 224), as before`);
+          if (b.words.length === 0) failing.push(`${where}: no words found in the ${name} block`);
+          for (const w of b.words) if (w.ratio < 4.5) failing.push(`${where}: ${name} "${w.what}" ${w.ratio}:1 (needs 4.5:1)`);
+          for (const i of b.icons) if (i.ratio < 3) failing.push(`${where}: ${name} ${i.what} ${i.ratio}:1 (needs 3:1)`);
+        }
+        if (r.updates.icons.length === 0) failing.push(`${where}: no icon found in the Updates block`);
+        const chip = os === 'dark' ? r.surface : 'rgb(253, 249, 246)';
+        if (r.chips.length !== 1 || r.chips[0] !== chip) failing.push(`${where}: key chip fill ${r.chips.join(', ')}, expected ${os === 'dark' ? `surface ${chip}` : `${chip}, as before`}`);
+        if (r.chips.includes(r.keys.fill)) failing.push(`${where}: the key chips have the same fill as the Keys block ${r.keys.fill}`);
+      }
+    };
+    const dev = await openDevSettings();
+    try {
+      await check(dev.page, 'Dev Settings');
+    } finally {
+      await dev.page.close();
+    }
+    // The extension menu: the same two blocks, here with an update waiting and its notes open
+    const ext = await openTestPage();
+    try {
+      await ext.evaluate(() => {
+        const status = {
+          currentVersion: '0.8.2', latestVersion: '0.8.3', updateAvailable: true, dismissed: false, checkedAt: null, releaseNotes: 'Notes for this release.',
+          releaseUrl: 'https://example.com', preferences: { check: true, auto: false, dismissedVersion: null },
+          install: { kind: 'npm', canSelfUpdate: true, command: 'npm install -g @luci-dev/cli' }
+        };
+        (window as any).LuciCapture.mountToolbar({
+          extensionVersion: '0.8.2',
+          updates: { getStatus: async () => status, checkNow: async () => status, setSettings: async () => status, applyUpdate: async () => ({ ok: true, command: '', message: '' }) }
+        });
+      });
+      await ext.locator('button.menu-btn').click();
+      await ext.locator('[data-action="toggle-release-notes"]').click();
+      await ext.locator('[data-part="release-notes"]').waitFor();
+      await check(ext, 'extension menu');
+    } finally {
+      await ext.close();
+    }
+    expect(failing).toEqual([]);
   });
 });

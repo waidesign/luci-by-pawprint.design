@@ -165,15 +165,15 @@ export const COMPONENTS_CSS = `
 /*
  * In dark a sunken area straight on a panel uses the raised step, so it shows on the panel colour; inside a
  * raised card it keeps the sunken step, muzzle-900 (Lucas, 11 Dec, S-3b). Light is unchanged. The Updates card
- * and the Keys list keep the sunken step too, as today: raised, they would be a card inside a card (Lucas, 11 Dec).
+ * and the Keys list follow this rule like any other sunken area (Lucas, 12 Dec).
  */
 .luci-theme[data-theme="dark"] :is(.panel, .sub, .pop, .upd-banner) { --luci-color-surface-sunken: var(--luci-color-surface-raised); }
-.luci-theme[data-theme="dark"] :is(.panel, .sub, .pop, .upd-banner) :is(.card, .confirm-card, .items li, .files li, .selected-card, .project-actions, .diffs li, .upd-card .upd-notes, .os-row, .notes li, .tf-card, .tf-choice-btn, .upd-card, .shortcut-list) {
+.luci-theme[data-theme="dark"] :is(.panel, .sub, .pop, .upd-banner) :is(.card, .confirm-card, .items li, .files li, .selected-card, .project-actions, .diffs li, .upd-card .upd-notes, .os-row, .notes li, .tf-card, .tf-choice-btn) {
   --luci-color-surface-sunken: var(--luci-color-muzzle-900);
 }
 @media (prefers-color-scheme: dark) {
   .luci-theme:not([data-theme="light"]) :is(.panel, .sub, .pop, .upd-banner) { --luci-color-surface-sunken: var(--luci-color-surface-raised); }
-  .luci-theme:not([data-theme="light"]) :is(.panel, .sub, .pop, .upd-banner) :is(.card, .confirm-card, .items li, .files li, .selected-card, .project-actions, .diffs li, .upd-card .upd-notes, .os-row, .notes li, .tf-card, .tf-choice-btn, .upd-card, .shortcut-list) {
+  .luci-theme:not([data-theme="light"]) :is(.panel, .sub, .pop, .upd-banner) :is(.card, .confirm-card, .items li, .files li, .selected-card, .project-actions, .diffs li, .upd-card .upd-notes, .os-row, .notes li, .tf-card, .tf-choice-btn) {
     --luci-color-surface-sunken: var(--luci-color-muzzle-900);
   }
 }
