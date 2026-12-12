@@ -628,6 +628,8 @@ ${SPINNER_CSS}
   font-family: var(--luci-font-body);
 }
 .os-popover > * { min-width: 0; max-width: 100%; }
+/* The popover and the panel clip what passes their edges, so card tooltips (popover and list rows) wrap at 240 to stay inside the card (Lucas, 12 Dec) */
+.luci-theme :is(.os-popover, .os-row) [data-tip]::after { max-width: calc(var(--luci-space-80) * 3); }
 
 .os-panel {
   position: fixed;
@@ -849,7 +851,7 @@ ${SPINNER_CSS}
 .fg-chip[data-kind="needs-match"] { background: var(--luci-color-warning-bg); color: var(--luci-color-ink); }
 .fg-prompt { margin: 0; font-size: var(--luci-type-small-size); color: var(--luci-color-ink); }
 .fg-options { display: flex; flex-wrap: wrap; gap: var(--luci-space-4); min-width: 0; max-width: 100%; }
-.luci-theme button.fg-option-btn { display: inline-flex; align-items: center; gap: var(--luci-space-4); max-width: 100%; min-width: 0; overflow: hidden; white-space: nowrap; text-align: left; }
+.luci-theme button.fg-option-btn { display: inline-flex; align-items: center; gap: var(--luci-space-4); max-width: 100%; min-width: 0; white-space: nowrap; text-align: left; }
 .fg-opt-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fg-score { flex: none; font-family: var(--luci-font-code); font-size: var(--luci-type-micro-size); color: var(--luci-color-ink-secondary); }
 .fg-opt-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--luci-type-micro-size); color: var(--luci-color-ink-secondary); }

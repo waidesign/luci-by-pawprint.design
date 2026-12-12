@@ -184,7 +184,8 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       expect((await copyBtn.textContent())?.trim()).toBe('');
       expect(await copyBtn.locator('svg').count()).toBe(1);
       expect(await copyBtn.getAttribute('aria-label')).toBe('Copy report');
-      expect(await copyBtn.getAttribute('title')).toBe('Copy report');
+      // Batch 8 S-8 (Lucas): one tooltip, the kit one; no native title
+      expect(await copyBtn.getAttribute('title')).toBeNull();
       expect(await copyBtn.getAttribute('data-tip')).toBe('Copy report');
       expect(await page.locator('[data-action="check-now"]').getAttribute('aria-label')).toBe('Re-check');
 
@@ -1863,6 +1864,220 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
             failing.push(`${theme}: pins toggle (on) ${r.pins.fill} / ${r.pins.text} / ${r.pins.border}, Copy report ${r.copy.fill} / ${r.copy.text} / ${r.copy.border}`);
           }
           if (r.gingerFills.length > 0) failing.push(`${theme}: ginger fills in the On spec view: ${r.gingerFills.join(', ')}`);
+        }
+        expect(failing).toEqual([]);
+      } finally {
+        await p.close();
+      }
+    });
+
+    /**
+     * Every kit tooltip shown in `where` (the panel, the pin popover or the pill): no native title anywhere
+     * (the on-page pins aside), the words, and the tooltip box inside the panel or popover (or the window,
+     * for the pill), where nothing clips it.
+     */
+    const readTips = (page: import('playwright').Page) => page.evaluate(() => {
+      const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+      const visible = (el: Element) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
+      const tipBox = (el: Element) => {
+        const r = el.getBoundingClientRect();
+        const own = getComputedStyle(el);
+        const cs = getComputedStyle(el, '::after');
+        const m = new DOMMatrix(cs.transform === 'none' ? undefined : cs.transform);
+        const x = r.left + parseFloat(own.borderLeftWidth) + parseFloat(cs.left) + m.m41;
+        const y = r.top + parseFloat(own.borderTopWidth) + parseFloat(cs.top) + m.m42;
+        return { left: x, right: x + parseFloat(cs.width), top: y, bottom: y + parseFloat(cs.height) };
+      };
+      const titles = Array.from(root.querySelectorAll('[title]'))
+        .filter(el => !el.closest('[data-part="on-spec-pin"]'))
+        .map(el => `${el.getAttribute('data-action') ?? el.getAttribute('data-part') ?? el.className} title="${el.getAttribute('title')}"`);
+      const tips = Array.from(root.querySelectorAll('[data-tip]')).filter(visible).map(el => {
+        const clip = el.closest('.os-panel, .os-popover');
+        const c = clip ? clip.getBoundingClientRect() : { left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight };
+        const b = tipBox(el);
+        return {
+          who: el.getAttribute('data-action') ?? el.getAttribute('data-part') ?? el.className,
+          tip: el.getAttribute('data-tip'),
+          inside: b.left >= c.left - 1 && b.right <= c.right + 1 && b.top >= c.top - 1 && b.bottom <= c.bottom + 1,
+          // Buttons inside a card (a list row or the popover) open their tooltip above (Lucas, 12 Dec)
+          above: b.bottom <= el.getBoundingClientRect().top,
+          cardButton: el.tagName === 'BUTTON' && Boolean(el.closest('.os-row, .os-popover')),
+          width: b.right - b.left,
+          inCard: Boolean(el.closest('.os-row, .os-popover')),
+          box: `${Math.round(b.left)}..${Math.round(b.right)} x ${Math.round(b.top)}..${Math.round(b.bottom)}`,
+          clip: `${Math.round(c.left)}..${Math.round(c.right)} x ${Math.round(c.top)}..${Math.round(c.bottom)}`
+        };
+      });
+      return { titles, tips };
+    });
+
+    it('re-test S-8: the On spec panel, cards, pin popover, Rule removed bar and pill use the kit tooltip with the same words, never a native title, and no tooltip is cut off, light and dark', async () => {
+      const p = await openCtaProject('luci-retest-s8-');
+      try {
+        const failing: string[] = [];
+        const expectWords: Record<string, string> = {
+          'check-now': 'Re-run On spec checks right now',
+          'toggle-pins': 'Hide on-page component pins',
+          'copy-spec-report': 'Copy report',
+          'close-on-spec': 'Close On spec panel',
+          'why-rule': 'Inspect where this saved rule came from and its decision history',
+          'remove-rule-open': 'Delete this rule file and its history entry',
+          'excuse-open': 'Allow this drift with a required reason (records your role and clears the gate for this item)',
+          'update-rule-open': 'Replace the saved .design.md rule with this component\'s current live styles',
+          'send-back-open': 'Queue a Feedback fix note for your agent and reset its 2 automatic fix rounds',
+          'add-new-rule': 'Capture this component right now as a saved rule in .luci/design/',
+          'dismiss-removed-undo': 'Dismiss',
+          'add-rule': 'Capture this component right now as a saved rule in .luci/design/',
+          'on-spec-pill': 'On spec: click to view component verdicts, Figma imports, drift actions and Spec report'
+        };
+        const check = async (where: string, need: string[]) => {
+          const r = await readTips(p.page);
+          for (const t of r.titles) failing.push(`${where}: native ${t}`);
+          for (const action of need) {
+            const t = r.tips.find(x => x.who === action);
+            if (!t) { failing.push(`${where}: ${action} has no kit tooltip`); continue; }
+            if (expectWords[action] && t.tip !== expectWords[action]) failing.push(`${where}: ${action} tooltip "${t.tip}", expected "${expectWords[action]}"`);
+          }
+          for (const t of r.tips) {
+            if (!t.inside) failing.push(`${where}: ${t.who} tooltip ${t.box} is cut off by ${t.clip}`);
+            if (t.cardButton && !t.above) failing.push(`${where}: ${t.who} tooltip does not open above its button`);
+            if (t.inCard && t.width > 241) failing.push(`${where}: ${t.who} tooltip is ${Math.round(t.width)} px wide, card tooltips wrap at 240`);
+          }
+          return r;
+        };
+        /** The same checks in the pin popover, then back to the panel. */
+        const checkPopover = async (where: string, theme: 'light' | 'dark', need: string[]) => {
+          await p.page.locator(`[data-part="on-spec-pin"][data-component-id="${p.compId}"]`).click();
+          const pop = p.page.locator('[data-part="on-spec-popover"]');
+          await pop.waitFor();
+          await setOnSpecTheme(p.page, theme);
+          await check(where, need);
+          await pop.locator('[data-action="close-popover"]').click();
+          await pop.waitFor({ state: 'detached' });
+          if (!(await p.page.locator('[data-part="on-spec-panel"]').isVisible())) await p.page.locator('[data-part="on-spec-pill"]').click();
+          await p.page.locator('[data-part="on-spec-panel"]').waitFor();
+        };
+        for (const theme of ['light', 'dark'] as const) {
+          await setOnSpecTheme(p.page, theme);
+          // Panel header and the drift card in the list
+          const panel = await check(`${theme} panel`, ['check-now', 'toggle-pins', 'copy-spec-report', 'close-on-spec', 'locate-component', 'why-rule', 'remove-rule-open', 'excuse-open', 'update-rule-open', 'send-back-open']);
+          const locate = panel.tips.find(t => t.who === 'locate-component');
+          if (locate && !/^Show on page \(.+\)$/.test(locate.tip ?? '')) failing.push(`${theme} panel: locate tooltip "${locate.tip}"`);
+          // Copy report shows one tooltip, the kit one, after the delay
+          await p.page.locator('[data-action="copy-spec-report"]').hover();
+          await p.page.waitForTimeout(800);
+          const copy = await p.page.evaluate(() => {
+            const el = document.querySelector('luci-on-spec')!.shadowRoot!.querySelector('[data-action="copy-spec-report"]')!;
+            const cs = getComputedStyle(el, '::after');
+            return { title: el.getAttribute('title'), content: cs.content, opacity: cs.opacity };
+          });
+          if (copy.title !== null) failing.push(`${theme}: Copy report still has a native title "${copy.title}"`);
+          if (copy.content !== '"Copy report"' || copy.opacity !== '1') failing.push(`${theme}: Copy report kit tooltip ${copy.content} at opacity ${copy.opacity}`);
+          await p.page.mouse.move(0, 0);
+
+          // The pin popover (same card, its heading is a div)
+          await p.page.locator(`[data-part="on-spec-pin"][data-component-id="${p.compId}"]`).click();
+          const pop = p.page.locator('[data-part="on-spec-popover"]');
+          await pop.waitFor();
+          await setOnSpecTheme(p.page, theme);
+          await check(`${theme} pin popover`, ['why-rule', 'remove-rule-open', 'excuse-open', 'update-rule-open', 'send-back-open']);
+          const heading = await p.page.evaluate(() => {
+            const el = document.querySelector('luci-on-spec')!.shadowRoot!.querySelector('[data-part="on-spec-popover"] .os-comp-heading');
+            return el ? { tip: el.getAttribute('data-tip'), title: el.getAttribute('title') } : null;
+          });
+          if (!heading || !heading.tip || heading.title !== null) failing.push(`${theme} pin popover: card heading ${JSON.stringify(heading)}`);
+          await pop.locator('[data-action="close-popover"]').click();
+          await pop.waitFor({ state: 'detached' });
+
+          // The pill, at the window's corner
+          await check(`${theme} pill`, ['on-spec-pill']);
+          const pill = await p.page.evaluate(() => {
+            const el = document.querySelector('luci-on-spec')!.shadowRoot!.querySelector('[data-part="on-spec-pill"]')!;
+            return { pos: el.getAttribute('data-tip-pos'), align: el.getAttribute('data-tip-align'), side: el.getAttribute('data-side') ?? 'left' };
+          });
+          if (pill.pos !== 'above' || pill.align !== pill.side) failing.push(`${theme} pill: data-tip-pos ${pill.pos}, data-tip-align ${pill.align} on side ${pill.side}`);
+          await p.page.locator('[data-part="on-spec-pill"]').click();
+          await p.page.locator('[data-part="on-spec-panel"]').waitFor();
+        }
+
+        // The Rule removed bar and the No rule card's Add a rule?
+        await removeRule(p);
+        for (const theme of ['light', 'dark'] as const) {
+          await setOnSpecTheme(p.page, theme);
+          await check(`${theme} Rule removed bar`, ['add-new-rule', 'dismiss-removed-undo']);
+          await checkPopover(`${theme} Rule removed bar in the pin popover`, theme, ['add-new-rule', 'dismiss-removed-undo']);
+        }
+        await p.row.locator('[data-action="dismiss-removed-undo"]').click();
+        await p.row.locator('[data-action="add-rule"]').waitFor();
+        for (const theme of ['light', 'dark'] as const) {
+          await setOnSpecTheme(p.page, theme);
+          await check(`${theme} No rule card`, ['add-rule']);
+          await checkPopover(`${theme} No rule card in the pin popover`, theme, ['add-rule']);
+        }
+
+        // Add a rule? makes it an On spec card, the shortest card with rule actions
+        await p.row.locator('[data-action="add-rule"]').click();
+        await p.page.locator(`${p.rowSel}[data-spec-state="on-spec"]`).waitFor();
+        await p.page.locator('[data-part="rule-added-undo"]').waitFor({ state: 'detached', timeout: 15_000 });
+        for (const theme of ['light', 'dark'] as const) {
+          await setOnSpecTheme(p.page, theme);
+          await check(`${theme} On spec card`, ['why-rule', 'remove-rule-open']);
+          await checkPopover(`${theme} On spec card in the pin popover`, theme, ['why-rule', 'remove-rule-open']);
+        }
+        expect(failing).toEqual([]);
+      } finally {
+        await p.close();
+      }
+    });
+
+    it('re-test S-8: the challenge box buttons use the kit tooltip above the button and it is not cut off, in the list card and the pin popover, light and dark', async () => {
+      // Three excuses challenge the rule; the card stays in drift so the box shows
+      const p = await openCtaProject('luci-retest-s8-challenge-', (spec, ruleFile) => {
+        const drift = {
+          id: 'main a.cta::/', name: 'primary-cta', selector: 'main a.cta', page: `${app.origin}/`, ruleFile: `.luci/design/${ruleFile}`,
+          state: 'drift' as const, checkedAt: '2026-12-11T12:00:00.000Z', widthsChecked: [375, 1440], matches: 3,
+          differences: [{ kind: 'style' as const, part: 'container', property: 'padding', expected: '24px', actual: '10px 18px', comment: 'padding 10px 18px, rule says 24px', priority: 'medium' as const }],
+          fixRounds: 0, needsHuman: false
+        };
+        spec.saveVerdicts({ components: [drift] });
+        for (const reason of ['Kept for launch', 'Same as before', 'Still kept on purpose']) spec.excuse({ componentId: 'main a.cta::/', reason, role: 'Designer' });
+        spec.saveVerdicts({ components: [{ ...drift, checkedAt: '2026-12-11T12:01:00.000Z' }], replace: true });
+      });
+      try {
+        const challenged = p.page.locator('[data-part="on-spec-row"]:has([data-part="challenge-banner"])');
+        await expect.poll(async () => (await challenged.count()) === 1 ? await challenged.getAttribute('data-component-id') : null, { timeout: 15_000 })
+          .toMatch(/^(?!main a\.cta::\/$)/);
+        const compId = (await challenged.getAttribute('data-component-id'))!;
+        const words: Record<string, string> = {
+          'challenge-update-rule': 'Replace the saved rule with this component\'s current live styles',
+          'mark-reviewed': 'Confirm the saved rule is still right and clear this challenge banner'
+        };
+        const failing: string[] = [];
+        const check = async (where: string) => {
+          const r = await readTips(p.page);
+          for (const t of r.titles) failing.push(`${where}: native ${t}`);
+          for (const [action, tip] of Object.entries(words)) {
+            const t = r.tips.find(x => x.who === action);
+            if (!t) { failing.push(`${where}: ${action} has no kit tooltip`); continue; }
+            if (t.tip !== tip) failing.push(`${where}: ${action} tooltip "${t.tip}", expected "${tip}"`);
+            if (!t.inside) failing.push(`${where}: ${action} tooltip ${t.box} is cut off by ${t.clip}`);
+            if (!t.above) failing.push(`${where}: ${action} tooltip does not open above its button`);
+          }
+        };
+        for (const theme of ['light', 'dark'] as const) {
+          await setOnSpecTheme(p.page, theme);
+          await challenged.locator('[data-action="mark-reviewed"]').scrollIntoViewIfNeeded();
+          await check(`${theme} list card`);
+          await p.page.locator(`[data-part="on-spec-pin"][data-component-id="${compId}"]`).click();
+          const pop = p.page.locator('[data-part="on-spec-popover"]');
+          await pop.locator('[data-part="challenge-banner"]').waitFor();
+          await setOnSpecTheme(p.page, theme);
+          await pop.locator('[data-action="mark-reviewed"]').scrollIntoViewIfNeeded();
+          await check(`${theme} pin popover`);
+          await pop.locator('[data-action="close-popover"]').click();
+          await pop.waitFor({ state: 'detached' });
+          await p.page.locator('[data-part="on-spec-pill"]').click();
+          await challenged.waitFor();
         }
         expect(failing).toEqual([]);
       } finally {

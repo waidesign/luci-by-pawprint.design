@@ -795,7 +795,8 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
             type="button"
             class="btn-link btn-sm"
             data-action="add-new-rule"
-            title="Capture this component right now as a saved rule in .luci/design/"
+            data-tip="Capture this component right now as a saved rule in .luci/design/"
+            data-tip-pos="above"
             disabled={busy}
             onClick={() => void addRuleFor(comp)}
           >
@@ -815,7 +816,8 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
             class="btn-ghost btn-sm btn-icon"
             data-action="dismiss-removed-undo"
             aria-label="Dismiss"
-            title="Dismiss"
+            data-tip="Dismiss"
+            data-tip-pos="above"
             onClick={dismissRemovedUndo}
           >
             <Icon icon={IconClose} size="compact" />
@@ -1098,14 +1100,16 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 type="button"
                 class="os-comp-link"
                 data-action="locate-component"
-                title={`Show on page (${comp.selector})`}
+                data-tip={`Show on page (${comp.selector})`}
+                data-tip-pos="above"
+                data-tip-align="left"
                 onClick={() => locateComponent(comp)}
               >
                 <span class="os-comp-name">{comp.name}</span>
                 {showSnippet && <span class="os-comp-snippet">{snippet}</span>}
               </button>
             ) : (
-              <div class="os-comp-heading" title={comp.selector}>
+              <div class="os-comp-heading" data-tip={comp.selector} data-tip-align="left">
                 <span class="os-comp-name">{comp.name}</span>
                 {showSnippet && <span class="os-comp-snippet">{snippet}</span>}
               </div>
@@ -1155,7 +1159,9 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                     type="button"
                     class="btn-ghost btn-sm"
                     data-action="why-rule"
-                    title="Inspect where this saved rule came from and its decision history"
+                    data-tip="Inspect where this saved rule came from and its decision history"
+                    data-tip-pos="above"
+                    data-tip-align={mode === 'popover' ? 'left' : undefined}
                     aria-expanded={isWhyOpen}
                     onClick={() => {
                       dismissRemovedUndo();
@@ -1169,7 +1175,9 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                       type="button"
                       class="btn-danger-text btn-sm"
                       data-action="remove-rule-open"
-                      title="Delete this rule file and its history entry"
+                      data-tip="Delete this rule file and its history entry"
+                      data-tip-pos="above"
+                      data-tip-align="right"
                       disabled={busy}
                       onClick={() => openAction({ id: comp.id, kind: 'remove' })}
                     >
@@ -1214,7 +1222,9 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 type="button"
                 class="btn-secondary btn-sm"
                 data-action="excuse-open"
-                title="Allow this drift with a required reason (records your role and clears the gate for this item)"
+                data-tip="Allow this drift with a required reason (records your role and clears the gate for this item)"
+                data-tip-pos="above"
+                data-tip-align="left"
                 onClick={() => {
                   openAction({ id: comp.id, kind: 'excuse' });
                   setExcuseReason('');
@@ -1227,7 +1237,9 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                   type="button"
                   class="btn-secondary btn-sm"
                   data-action="update-rule-open"
-                  title="Replace the saved .design.md rule with this component's current live styles"
+                  data-tip="Replace the saved .design.md rule with this component's current live styles"
+                  data-tip-pos="above"
+                  data-tip-align="left"
                   onClick={() => {
                     const firstDiff = comp.differences[0];
                     setOverrideMode(false);
@@ -1246,7 +1258,8 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 type="button"
                 class="btn-secondary btn-sm"
                 data-action="send-back-open"
-                title="Queue a Feedback fix note for your agent and reset its 2 automatic fix rounds"
+                data-tip="Queue a Feedback fix note for your agent and reset its 2 automatic fix rounds"
+                data-tip-pos="above"
                 onClick={() => {
                   openAction({ id: comp.id, kind: 'send-back' });
                   setSendBackNote('');
@@ -1260,7 +1273,9 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                     type="button"
                     class="btn-ghost btn-sm"
                     data-action="why-rule"
-                    title="Inspect where this saved rule came from and its decision history"
+                    data-tip="Inspect where this saved rule came from and its decision history"
+                    data-tip-pos="above"
+                    data-tip-align="left"
                     aria-expanded={isWhyOpen}
                     onClick={() => {
                       dismissRemovedUndo();
@@ -1274,7 +1289,8 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                       type="button"
                       class="btn-danger-text btn-sm"
                       data-action="remove-rule-open"
-                      title="Delete this rule file and its history entry"
+                      data-tip="Delete this rule file and its history entry"
+                      data-tip-pos="above"
                       disabled={busy}
                       onClick={() => openAction({ id: comp.id, kind: 'remove' })}
                     >
@@ -1316,7 +1332,8 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                     type="button"
                     class="btn-danger-text btn-sm"
                     data-action="remove-rule-open"
-                    title="Delete this rule file and its history entry"
+                    data-tip="Delete this rule file and its history entry"
+                    data-tip-pos="above"
                     disabled={busy}
                     onClick={() => openAction({ id: comp.id, kind: 'remove' })}
                   >
@@ -1352,7 +1369,8 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                     type="button"
                     class="btn-danger-text btn-sm"
                     data-action="remove-rule-open"
-                    title="Delete this rule file and its history entry"
+                    data-tip="Delete this rule file and its history entry"
+                    data-tip-pos="above"
                     disabled={busy}
                     onClick={() => openAction({ id: comp.id, kind: 'remove' })}
                   >
@@ -1412,7 +1430,9 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 class="btn-secondary btn-sm btn-with-ico"
                 data-action="change-figma-match"
                 data-layer-key={figmaCandidate.layerKey}
-                title="Pick a different matching element on the page for this Figma layer"
+                data-tip="Pick a different matching element on the page for this Figma layer"
+                data-tip-pos="above"
+                data-tip-align="right"
                 disabled={busy || !callbacks.onStartFigmaPicker || !callbacks.onChangeFigmaMatch}
                 onClick={() => startChangeMatchPicker(figmaCandidate)}
               >
@@ -1424,7 +1444,9 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 type="button"
                 class="btn-secondary btn-sm"
                 data-action="add-rule"
-                title="Capture this component right now as a saved rule in .luci/design/"
+                data-tip="Capture this component right now as a saved rule in .luci/design/"
+                data-tip-pos="above"
+                data-tip-align="right"
                 disabled={busy}
                 onClick={() => void addRuleFor(comp)}
               >
@@ -1443,7 +1465,9 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 type="button"
                 class="btn-secondary btn-sm"
                 data-action="challenge-update-rule"
-                title="Replace the saved rule with this component's current live styles"
+                data-tip="Replace the saved rule with this component's current live styles"
+                data-tip-pos="above"
+                data-tip-align="left"
                 onClick={() => {
                   setOverrideMode(false);
                   openAction({ id: comp.id, kind: 'update' });
@@ -1455,7 +1479,8 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 type="button"
                 class="btn-ghost btn-sm"
                 data-action="mark-reviewed"
-                title="Confirm the saved rule is still right and clear this challenge banner"
+                data-tip="Confirm the saved rule is still right and clear this challenge banner"
+                data-tip-pos="above"
                 disabled={busy}
                 onClick={() => void withRoleCheck('Keep as is (reviewed)', async (role) => {
                   await callbacks.onMarkReviewed({ ruleFile: comp.ruleFile!, role });
@@ -1930,7 +1955,9 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           data-has-side-effects={sideEffectCount > 0 ? 'true' : undefined}
           aria-expanded={open}
           aria-label={`On spec: ${pillLabel}`}
-          title="On spec: click to view component verdicts, Figma imports, drift actions and Spec report"
+          data-tip="On spec: click to view component verdicts, Figma imports, drift actions and Spec report"
+          data-tip-pos="above"
+          data-tip-align={side}
           onClick={() => {
             const nextOpen = !open;
             setSelectedPinId(null);
@@ -1986,7 +2013,8 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 data-check-state={checkState}
                 aria-busy={checkState === 'checking' ? 'true' : undefined}
                 aria-label={checkState === 'checking' ? 'Checking' : checkState === 'done' ? 'Checked' : 'Re-check'}
-                title={checkState === 'checking' ? 'Checking…' : checkState === 'done' ? 'Checked just now' : 'Re-run On spec checks right now'}
+                data-tip={checkState === 'checking' ? 'Checking…' : checkState === 'done' ? 'Checked just now' : 'Re-run On spec checks right now'}
+                data-tip-align="right"
                 disabled={busy || checkState === 'checking' || checkState === 'cooldown'}
                 onClick={() => void runCheckNow()}
               >
@@ -2000,7 +2028,8 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 data-action="toggle-pins"
                 aria-pressed={pinsVisible}
                 aria-label={pinsVisible ? 'Hide pins on page' : 'Show pins on page'}
-                title={pinsVisible ? 'Hide on-page component pins' : 'Show on-page component pins'}
+                data-tip={pinsVisible ? 'Hide on-page component pins' : 'Show on-page component pins'}
+                data-tip-align="right"
                 onClick={() => {
                   dismissRemovedUndo();
                   setPinsVisible(v => {
@@ -2019,7 +2048,6 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 aria-label={copied ? 'Copied' : 'Copy report'}
                 data-tip={copied ? 'Copied' : 'Copy report'}
                 data-tip-align="right"
-                title={copied ? 'Copied' : 'Copy report'}
                 onClick={() => void copyReport()}
               >
                 <Icon icon={copied ? IconSuccess : IconCopy} size="compact" />
@@ -2040,7 +2068,8 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 class="btn-ghost btn-sm btn-icon"
                 data-action="close-on-spec"
                 aria-label="Close On spec"
-                title="Close On spec panel"
+                data-tip="Close On spec panel"
+                data-tip-align="right"
                 onClick={() => setOpen(false)}
               >
                 <Icon icon={IconClose} size="compact" />
@@ -2344,7 +2373,9 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                                   type="button"
                                   class="btn-ghost btn-sm btn-icon os-locate-btn"
                                   data-part="blink-locate"
-                                  title="Show on page"
+                                  data-tip="Show on page"
+                                  data-tip-pos="above"
+                                  data-tip-align="right"
                                   aria-label={`Show ${entry.text} on page`}
                                   onClick={() => showElementOnPage(entry.selector)}
                                 >

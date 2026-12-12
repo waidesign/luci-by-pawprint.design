@@ -371,7 +371,7 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
                         data-action="figma-answer-option"
                         data-question-id={q.id}
                         data-option-id={opt.id}
-                        title={fullText}
+                        data-tip={fullText}
                         aria-label={fullText}
                         disabled={busy}
                         onClick={() => void answer(q, opt.id, opt.value)}

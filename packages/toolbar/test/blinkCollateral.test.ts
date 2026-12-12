@@ -5600,7 +5600,8 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
         const selector = elementForText[text];
         expect(selector, `row ${i}: ${label}`).toBeDefined();
         const locate = row.locator('[data-part="blink-locate"]');
-        expect(await locate.getAttribute('title')).toBe('Show on page');
+        // Batch 8 S-8 (Lucas): the kit tooltip replaces the native title
+        expect(await locate.getAttribute('data-tip')).toBe('Show on page');
         expect(await locate.getAttribute('aria-label')).toBe(`Show ${text} on page`);
         await locate.click();
         await expect.poll(async () => {
@@ -6128,6 +6129,41 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
         if (r.selTab !== 'changes') failing.push(`${theme}: selected tab ${r.selTab}`);
         if (r.selFill !== r.ink || r.selText !== r.surface) failing.push(`${theme}: selected Changes tab ${r.selFill} / ${r.selText}, expected ink ${r.ink} / surface ${r.surface}`);
         if (r.gingerFills.join(', ') !== 'blink-peek (pressed)') failing.push(`${theme}: ginger fills in the panel: ${r.gingerFills.join(', ') || 'none'} (expected only the active Blink before/after)`);
+      }
+      expect(failing).toEqual([]);
+    });
+
+    it('re-test S-8: Changes locate buttons use the kit tooltip "Show on page", no native title, and the tooltip stays inside the panel, light and dark', async () => {
+      const a = await openMixedChanges();
+      const failing: string[] = [];
+      for (const theme of ['light', 'dark'] as const) {
+        await setOnSpecTheme(a.page, theme);
+        const r = await a.page.evaluate(() => {
+          const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+          const panelEl = root.querySelector('[data-part="on-spec-panel"]')!;
+          const c = panelEl.getBoundingClientRect();
+          const titles = Array.from(panelEl.querySelectorAll('[title]')).map(el => `${el.getAttribute('data-part') ?? el.getAttribute('data-action')} title="${el.getAttribute('title')}"`);
+          const locates = Array.from(panelEl.querySelectorAll('[data-part="blink-locate"]')).map(el => {
+            const r2 = el.getBoundingClientRect();
+            const own = getComputedStyle(el);
+            const cs = getComputedStyle(el, '::after');
+            const m = new DOMMatrix(cs.transform === 'none' ? undefined : cs.transform);
+            const left = r2.left + parseFloat(own.borderLeftWidth) + parseFloat(cs.left) + m.m41;
+            const right = left + parseFloat(cs.width);
+            const top = r2.top + parseFloat(own.borderTopWidth) + parseFloat(cs.top) + m.m42;
+            const bottom = top + parseFloat(cs.height);
+            return { tip: el.getAttribute('data-tip'), name: el.getAttribute('aria-label'), inside: left >= c.left - 1 && right <= c.right + 1, above: bottom <= r2.top, box: `${Math.round(left)}..${Math.round(right)}`, clip: `${Math.round(c.left)}..${Math.round(c.right)}` };
+          });
+          return { titles, locates };
+        });
+        for (const t of r.titles) failing.push(`${theme}: native ${t}`);
+        if (r.locates.length === 0) failing.push(`${theme}: no locate buttons`);
+        for (const l of r.locates) {
+          if (l.tip !== 'Show on page') failing.push(`${theme}: locate (${l.name}) tooltip ${JSON.stringify(l.tip)}`);
+          if (!/^Show .+ on page$/.test(l.name ?? '')) failing.push(`${theme}: locate name ${JSON.stringify(l.name)}`);
+          if (!l.inside) failing.push(`${theme}: locate (${l.name}) tooltip ${l.box} is cut off by the panel ${l.clip}`);
+          if (!l.above) failing.push(`${theme}: locate (${l.name}) tooltip does not open above its button`);
+        }
       }
       expect(failing).toEqual([]);
     });

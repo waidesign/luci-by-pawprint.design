@@ -565,7 +565,8 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       await optBtn.waitFor();
 
       const expectedFullText = `${longLabel} · 92% · ${longDetail}`;
-      expect(await optBtn.getAttribute('title')).toBe(expectedFullText);
+      // Batch 8 S-8 (Lucas): the kit tooltip replaces the native title
+      expect(await optBtn.getAttribute('data-tip')).toBe(expectedFullText);
       expect(await optBtn.getAttribute('aria-label')).toBe(expectedFullText);
 
       const metrics = await page.evaluate(() => {
@@ -591,6 +592,127 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       expect(metrics!.whiteSpace).toBe('nowrap');
       expect(metrics!.btnWidth).toBeLessThanOrEqual(metrics!.rowWidth);
       expect(metrics!.labelOverflows).toBe(true);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it('re-test S-8: Figma answer options use the kit tooltip with the full option text, no native title, and the button does not clip it, light and dark', async () => {
+    const dir = tempProject();
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+    const store = new FigmaStore(dir);
+    store.importFrame(makePayload(24, 'Action CTA'), { now: '2026-12-01T10:00:00.000Z', role: 'Designer' });
+    const longLabel = 'VeryLongEnterpriseBillingSummaryCardComponentWithExtremelyVerboseNamespacePathForTestingTruncationBehavior';
+    const longDetail = 'src/components/billing/enterprise/EnterpriseBillingSummaryCardWithExtraLongFileName.tsx';
+    const qFile = store.readQuestions();
+    qFile.questions[0]!.options.unshift({ id: 'cand-long', label: longLabel, detail: longDetail, score: 0.92, value: '.long-card' });
+    store.writeQuestions(qFile);
+    const bridge = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => bundle });
+    bridges.push(bridge);
+    const { ctx, page } = await openWithBridge(bridge.url, bridge.figmaToken);
+    try {
+      await page.locator('[data-part="on-spec-pill"]').click();
+      await page.locator('[data-action="figma-answer-option"]').first().waitFor();
+      const failing: string[] = [];
+      for (const theme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: theme });
+        await page.evaluate(t => document.querySelector('luci-on-spec')!.shadowRoot!.querySelector('.luci-theme')!.setAttribute('data-theme', t), theme);
+        await page.waitForTimeout(300);
+        const opts = await page.evaluate(() => {
+          const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+          const panel = root.querySelector('[data-part="on-spec-panel"]')!.getBoundingClientRect();
+          return Array.from(root.querySelectorAll('[data-action="figma-answer-option"]')).map(el => {
+            const r = el.getBoundingClientRect();
+            const own = getComputedStyle(el);
+            const cs = getComputedStyle(el, '::after');
+            const m = new DOMMatrix(cs.transform === 'none' ? undefined : cs.transform);
+            const left = r.left + parseFloat(own.borderLeftWidth) + parseFloat(cs.left) + m.m41;
+            return {
+              id: el.getAttribute('data-option-id'),
+              title: el.getAttribute('title'),
+              tip: el.getAttribute('data-tip'),
+              name: el.getAttribute('aria-label'),
+              overflow: own.overflow,
+              inside: left >= panel.left - 1 && left + parseFloat(cs.width) <= panel.right + 1,
+              below: r.top + parseFloat(own.borderTopWidth) + parseFloat(cs.top) + m.m42 + parseFloat(cs.height) > panel.bottom + 1,
+              bottom: `tooltip bottom ${Math.round(r.top + parseFloat(own.borderTopWidth) + parseFloat(cs.top) + m.m42 + parseFloat(cs.height))}, panel bottom ${Math.round(panel.bottom)}`
+            };
+          });
+        });
+        for (const o of opts) {
+          const where = `${theme} option ${o.id}`;
+          if (o.title !== null) failing.push(`${where}: native title "${o.title}"`);
+          if (!o.tip || o.tip !== o.name) failing.push(`${where}: tooltip ${JSON.stringify(o.tip)}, accessible name ${JSON.stringify(o.name)}`);
+          if (o.overflow === 'hidden') failing.push(`${where}: the button clips its own tooltip (overflow hidden)`);
+          if (!o.inside) failing.push(`${where}: the tooltip is cut off by the panel`);
+        }
+        for (const o of opts) if (o.below) failing.push(`${theme} option ${o.id}: the tooltip is cut off at the panel's bottom edge (${o.bottom})`);
+        const long = opts.find(o => o.id === 'cand-long');
+        if (long?.tip !== `${longLabel} · 92% · ${longDetail}`) failing.push(`${theme}: long option tooltip ${JSON.stringify(long?.tip)}`);
+      }
+      expect(failing).toEqual([]);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it('re-test S-8: Change match on a No rule card uses the kit tooltip above the button and it is not cut off, light and dark', async () => {
+    const dir = tempProject();
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+    const store = new FigmaStore(dir);
+    store.importFrame({
+      figma: { fileKey: FILE_KEY, frameNodeId: '40:1', fileLabel: 'Sample UI' },
+      read: { script: '1', tools: ['use_figma'] },
+      nodes: [
+        { id: '40:1', name: 'Hero Section', type: 'FRAME', layout: { mode: 'VERTICAL', gap: 16 } },
+        {
+          id: '40:10', parentId: '40:1', name: 'CTA Button', type: 'COMPONENT',
+          size: { width: 160, height: 44, sizingH: 'FIXED', sizingV: 'FIXED' },
+          layout: { mode: 'HORIZONTAL', padding: [12, 20, 12, 20], gap: 8 },
+          style: { fills: [{ type: 'SOLID', color: { r: 15 / 255, g: 98 / 255, b: 254 / 255, a: 1 } }], radius: [8, 8, 8, 8] }
+        }
+      ],
+      variables: []
+    }, { now: '2026-12-01T10:00:00.000Z', role: 'Designer' });
+    const [layerKey] = Object.entries(store.readLayers().layers)[0]!;
+    // Bound to the mismatched <h1> on purpose: a low-confidence match offers Change match
+    store.changeLayerMatch({ layerKey, selector: 'section > h1', role: 'Designer', at: '2026-12-01T10:05:00.000Z' });
+    const bridge = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => bundle });
+    bridges.push(bridge);
+    const { ctx, page } = await openWithBridge(bridge.url, bridge.figmaToken);
+    try {
+      await page.locator('[data-part="on-spec-pill"]').click();
+      await page.locator('[data-tab="on-spec"]').click();
+      await page.locator('[data-part="on-spec-row"] [data-action="change-figma-match"]').first().waitFor();
+      const failing: string[] = [];
+      for (const theme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: theme });
+        await page.evaluate(t => document.querySelector('luci-on-spec')!.shadowRoot!.querySelector('.luci-theme')!.setAttribute('data-theme', t), theme);
+        await page.waitForTimeout(300);
+        const r = await page.evaluate(() => {
+          const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+          const c = root.querySelector('[data-part="on-spec-panel"]')!.getBoundingClientRect();
+          const el = root.querySelector('[data-part="on-spec-row"] [data-action="change-figma-match"]')!;
+          const b = el.getBoundingClientRect();
+          const own = getComputedStyle(el);
+          const cs = getComputedStyle(el, '::after');
+          const m = new DOMMatrix(cs.transform === 'none' ? undefined : cs.transform);
+          const left = b.left + parseFloat(own.borderLeftWidth) + parseFloat(cs.left) + m.m41;
+          const top = b.top + parseFloat(own.borderTopWidth) + parseFloat(cs.top) + m.m42;
+          const right = left + parseFloat(cs.width);
+          const bottom = top + parseFloat(cs.height);
+          return {
+            title: el.getAttribute('title'), tip: el.getAttribute('data-tip'),
+            inside: left >= c.left - 1 && right <= c.right + 1 && top >= c.top - 1 && bottom <= c.bottom + 1,
+            above: bottom <= b.top, box: `${Math.round(left)}..${Math.round(right)}, panel ${Math.round(c.left)}..${Math.round(c.right)}`
+          };
+        });
+        if (r.title !== null) failing.push(`${theme}: native title "${r.title}"`);
+        if (r.tip !== 'Pick a different matching element on the page for this Figma layer') failing.push(`${theme}: tooltip ${JSON.stringify(r.tip)}`);
+        if (!r.inside) failing.push(`${theme}: the tooltip is cut off (${r.box})`);
+        if (!r.above) failing.push(`${theme}: the tooltip does not open above the button`);
+      }
+      expect(failing).toEqual([]);
     } finally {
       await ctx.close();
     }
