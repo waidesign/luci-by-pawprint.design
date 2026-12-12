@@ -701,3 +701,57 @@ describe('Hand re-test fixes (Batch 8)', { timeout: 60_000 }, () => {
     expect(failing).toEqual([]);
   });
 });
+
+describe('Hand re-test fixes (Batch 8c)', { timeout: 60_000 }, () => {
+  it('re-test 8c H-2: a hovered, unselected panel tab chip has ink text that passes 4.5:1; its fill and line, the selected chip and the chips at rest are unchanged, light and dark', async () => {
+    const failing: string[] = [];
+    for (const theme of ['light', 'dark'] as const) {
+      const page = await openKit(theme);
+      try {
+        await page.addScriptTag({ content: CONTRAST_HELPERS });
+        await page.evaluate(() => {
+          const root = (window as any).__kit as HTMLElement;
+          root.innerHTML = '<div style="background: var(--luci-color-surface); padding: 8px">'
+            + '<div role="tablist" id="chips"><button type="button" class="btn-sm" role="tab" aria-selected="true">On spec</button><button type="button" class="btn-sm" role="tab" aria-selected="false">Changes</button></div></div>';
+        });
+        const token = (prop: 'color' | 'background', name: string) => page.evaluate(([p, n]) => {
+          const el = document.createElement('i');
+          el.style.setProperty(p!, `var(--luci-color-${n})`);
+          (window as any).__kit.appendChild(el);
+          const cs = getComputedStyle(el);
+          const v = p === 'color' ? cs.color : cs.backgroundColor;
+          el.remove();
+          return v;
+        }, [prop, name]);
+        const read = (selected: boolean) => page.locator(`#chips [role="tab"][aria-selected="${selected}"]`).evaluate(el => {
+          const cs = getComputedStyle(el);
+          return { fill: cs.backgroundColor, text: cs.color, border: `${cs.borderTopWidth} ${cs.borderTopStyle} ${cs.borderTopColor}`, ratio: (window as any).__contrast(el) as number };
+        });
+        const want = (what: string, got: Awaited<ReturnType<typeof read>>, fill: string, text: string, border?: string) => {
+          if (got.fill !== fill) failing.push(`${theme}: ${what} fill ${got.fill}, expected ${fill}`);
+          if (got.text !== text) failing.push(`${theme}: ${what} text ${got.text}, expected ${text}`);
+          if (border && got.border !== border) failing.push(`${theme}: ${what} line ${got.border}, expected ${border}`);
+          if (got.ratio < 4.5) failing.push(`${theme}: ${what} ${got.ratio}:1 (needs 4.5:1)`);
+        };
+        const [ink, surface, inkText, surfaceText, inkSecondary, raised, hover, subtle] = await Promise.all([
+          token('background', 'ink'), token('background', 'surface'), token('color', 'ink'), token('color', 'surface'),
+          token('color', 'ink-secondary'), token('background', 'surface-raised'), token('background', 'secondary-hover'), token('color', 'stroke-subtle')
+        ]);
+        expect(ink).not.toBe(surface);
+        const line = `1px solid ${subtle}`;
+        await page.mouse.move(790, 590);
+        want('chip at rest', await read(false), raised!, inkSecondary!, line);
+        want('selected chip', await read(true), ink!, surfaceText!);
+        await page.locator('#chips [role="tab"][aria-selected="false"]').hover();
+        await page.waitForTimeout(300); // past the kit's 150 ms colour fade
+        want('hovered chip', await read(false), hover!, inkText!, line);
+        await page.locator('#chips [role="tab"][aria-selected="true"]').hover();
+        await page.waitForTimeout(300);
+        want('hovered selected chip', await read(true), ink!, surfaceText!);
+      } finally {
+        await page.close();
+      }
+    }
+    expect(failing).toEqual([]);
+  });
+});

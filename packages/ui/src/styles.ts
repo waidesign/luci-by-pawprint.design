@@ -101,7 +101,7 @@ export const COMPONENTS_CSS = `
 .luci-theme [role="tablist"]:not(.seg) > [role="tab"] { display: inline-flex; align-items: center; background: var(--luci-color-surface-raised);
   border: 1px solid var(--luci-color-stroke-subtle); color: var(--luci-color-ink-secondary);
   padding-block: calc((var(--luci-btn-h) - var(--luci-btn-line)) / 2 - 1px); }
-.luci-theme [role="tablist"]:not(.seg) > [role="tab"]:hover:not(:disabled) { background: var(--luci-color-secondary-hover); }
+.luci-theme [role="tablist"]:not(.seg) > [role="tab"]:hover:not(:disabled) { background: var(--luci-color-secondary-hover); color: var(--luci-color-ink); }
 .luci-theme [role="tablist"]:not(.seg) > [role="tab"][aria-selected="true"],
 .luci-theme [role="tablist"]:not(.seg) > [role="tab"][aria-selected="true"]:hover:not(:disabled) { background: var(--luci-color-ink); color: var(--luci-color-surface); border-color: transparent; }
 /* A small count on a button */
