@@ -2159,4 +2159,38 @@ describe('Hand re-test fixes (Batch 8b)', { timeout: 120_000 }, () => {
       await page.close();
     }
   });
+
+  it('re-test 8b G-3: the contents of each Tool preferences tab sit 16 in on the left and on the right, and no field passes that edge, light and dark', async () => {
+    const { page, settings } = await openDevSettings();
+    try {
+      const failing: string[] = [];
+      for (const theme of ['light', 'dark'] as const) {
+        await setToolbarTheme(page, theme, theme);
+        for (const [tab, label] of TABS) {
+          await settings.locator(`[data-tool-tab="${tab}"]`).click();
+          await settings.locator(`[data-part="${tab}-settings-tab"]`).waitFor();
+          const r = await page.evaluate(t => {
+            const panel = document.querySelector('luci-toolbar')!.shadowRoot!.querySelector('[data-part="settings"]')!;
+            const tabs = panel.querySelector('.tool-tabs')!.getBoundingClientRect();
+            const body = panel.querySelector(`[data-part="${t}-settings-tab"]`)!;
+            const shown = Array.from(body.children).map(el => el.getBoundingClientRect()).filter(b => b.height > 0);
+            const inner = Array.from(body.querySelectorAll('*')).map(el => ({ what: `${el.tagName.toLowerCase()}.${el.className}`, box: el.getBoundingClientRect() })).filter(x => x.box.width > 0);
+            return {
+              left: Math.min(...shown.map(b => b.left)) - tabs.left,
+              right: tabs.right - Math.max(...shown.map(b => b.right)),
+              past: inner.filter(x => x.box.right > tabs.right - 16 + 0.5).map(x => x.what)
+            };
+          }, tab);
+          const where = `${theme} ${label} tab`;
+          if (Math.abs(r.left - 16) > 0.5) failing.push(`${where}: left inset ${r.left} (expected space-16)`);
+          if (Math.abs(r.right - 16) > 0.5) failing.push(`${where}: right inset ${r.right} (expected space-16)`);
+          if (Math.abs(r.left - r.right) > 0.5) failing.push(`${where}: left inset ${r.left} and right inset ${r.right} differ`);
+          if (r.past.length) failing.push(`${where}: ${r.past.length} parts pass the right inset, the first is ${r.past[0]}`);
+        }
+      }
+      expect(failing).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  });
 });
