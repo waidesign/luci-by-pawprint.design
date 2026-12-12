@@ -1297,4 +1297,41 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       await ctx.close();
     }
   });
+
+  it('re-test 8b G-2: 16 between the Figma answer buttons (Not built yet, Don\'t check this layer, Point at it) and the custom selector or token name field, light and dark', async () => {
+    const dir = tempProject();
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+    new FigmaStore(dir).importFrame(makePayload(24), { now: '2026-12-01T10:00:00.000Z', role: 'Designer' });
+    const bridge = await startBridge({ projectDir: dir, port: 0, toolbarScript: () => bundle });
+    bridges.push(bridge);
+    const { ctx, page } = await openWithBridge(bridge.url, bridge.figmaToken);
+    try {
+      await page.locator('[data-part="on-spec-pill"]').click();
+      await page.locator('[data-part="figma-custom-input"]').first().waitFor();
+      const failing: string[] = [];
+      for (const theme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: theme });
+        await page.evaluate(t => document.querySelector('luci-on-spec')!.shadowRoot!.querySelector('.luci-theme')!.setAttribute('data-theme', t), theme);
+        await page.waitForTimeout(300);
+        const r = await page.evaluate(() => {
+          const card = document.querySelector('luci-on-spec')!.shadowRoot!.querySelector('[data-part="figma-question-card"]')!;
+          const buttons = Array.from(card.querySelectorAll('[data-action="figma-answer-option"], [data-action="figma-point-element"]'));
+          const field = card.querySelector('[data-part="figma-custom-input"]')!.getBoundingClientRect();
+          const save = card.querySelector('[data-action="figma-answer-custom"]')!.getBoundingClientRect();
+          const prompt = card.querySelector('.fg-prompt')!.getBoundingClientRect();
+          return {
+            words: buttons.map(b => (b.textContent ?? '').trim()),
+            gap: Math.min(field.top, save.top) - Math.max(...buttons.map(b => b.getBoundingClientRect().bottom)),
+            promptGap: Math.min(...buttons.map(b => b.getBoundingClientRect().top)) - prompt.bottom
+          };
+        });
+        for (const word of ['Not built yet', "Don't check this layer", 'Point at it']) if (!r.words.includes(word)) failing.push(`${theme}: no "${word}" button (${r.words.join(', ')})`);
+        if (Math.abs(r.gap - 16) > 0.5) failing.push(`${theme}: ${r.gap}px between the answer buttons and the custom field (expected space-16)`);
+        if (Math.abs(r.promptGap - 8) > 0.5) failing.push(`${theme}: ${r.promptGap}px between the question and the answer buttons (expected 8, as before)`);
+      }
+      expect(failing).toEqual([]);
+    } finally {
+      await ctx.close();
+    }
+  });
 });

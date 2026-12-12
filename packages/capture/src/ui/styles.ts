@@ -859,6 +859,8 @@ ${SPINNER_CSS}
 .fg-score { flex: none; font-family: var(--luci-font-code); font-size: var(--luci-type-micro-size); color: var(--luci-color-ink-secondary); }
 .fg-opt-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--luci-type-micro-size); color: var(--luci-color-ink-secondary); }
 .fg-custom-row { display: flex; gap: var(--luci-space-4); align-items: center; }
+/* 16 between the answer buttons and the custom field (Lucas, 12 Dec): the card's own gap gives the first 8 */
+.fg-options + .fg-custom-row { margin-top: calc(var(--luci-space-16) - var(--luci-space-8)); }
 .fg-custom-row input { flex: 1; }
 .fg-diff-values { margin: 0; font-size: var(--luci-type-micro-size); color: var(--luci-color-ink-secondary); }
 .fg-overrides-list { display: flex; flex-direction: column; gap: var(--luci-space-4); margin-top: var(--luci-space-4); }
