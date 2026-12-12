@@ -357,16 +357,17 @@ label { display: inline-flex; gap: var(--luci-space-4); align-items: center; col
 .setting-row > .seg { flex: none; align-self: center; }
 .settings-divider { height: 1px; margin: var(--luci-space-4) 0; border: 0; background: var(--luci-color-stroke-subtle); }
 /* Dev Settings (Lucas, 11 and 12 Dec): settings 16 apart, sections 32 apart with a divider line between them, section
- * titles in the heading type, and the Tool preferences content 16 in on both sides under its tabs */
-.luci-theme [data-part="settings"] { gap: var(--luci-space-16); }
-.luci-theme [data-part="settings"] > .settings-section { margin-top: var(--luci-space-16); }
+ * titles in the heading type, and the Tool preferences content 16 in on both sides under its tabs. Only there: the
+ * extension menu and the other settings panels keep their own sizes and spacing (Lucas, 12 Dec) */
+.luci-theme .dev-settings { gap: var(--luci-space-16); }
+.luci-theme .dev-settings > .settings-section { margin-top: var(--luci-space-16); }
 /* The line sits in the middle of the 32 and adds no height to it: its margin takes back its own 1px */
-.luci-theme [data-part="settings"] > .section-divider { margin: 0 0 -1px; }
-.luci-theme [data-part="settings"] > .section-divider + .settings-section { margin-top: 0; }
-.luci-theme [data-part="settings"] .settings-section,
-.luci-theme [data-part="settings"] .settings-appearance { gap: var(--luci-space-16); }
-.luci-theme [data-part="settings"] .settings-title { font: var(--luci-type-heading-weight) var(--luci-type-heading-size)/var(--luci-type-heading-line) var(--luci-font-body); }
-.luci-theme [data-part="settings"] > .tool-settings-body { gap: var(--luci-space-16); padding-inline: var(--luci-space-16); }
+.luci-theme .dev-settings > .section-divider { margin: 0 0 -1px; }
+.luci-theme .dev-settings > .section-divider + .settings-section { margin-top: 0; }
+.luci-theme .dev-settings .settings-section,
+.luci-theme .dev-settings .settings-appearance { gap: var(--luci-space-16); }
+.luci-theme .dev-settings .settings-title { font: var(--luci-type-heading-weight) var(--luci-type-heading-size)/var(--luci-type-heading-line) var(--luci-font-body); }
+.luci-theme .dev-settings > .tool-settings-body { gap: var(--luci-space-16); padding-inline: var(--luci-space-16); }
 .shortcut-list { display: grid; grid-template-columns: auto 1fr; gap: var(--luci-space-8) var(--luci-space-12); align-items: center; padding: var(--luci-space-12);
   border-radius: var(--luci-radius-md); background: var(--luci-color-surface-sunken); font-size: var(--luci-type-small-size); }
 .kbd { display: inline-block; min-width: 24px; padding: 2px var(--luci-space-8); border-radius: 6px; background: var(--luci-color-surface-raised); color: var(--luci-color-ink);

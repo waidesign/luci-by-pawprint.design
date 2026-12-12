@@ -2275,4 +2275,78 @@ describe('Hand re-test fixes (Batch 8b)', { timeout: 120_000 }, () => {
     }
     expect(failing).toEqual([]);
   });
+
+  describe('Batch 8c', () => {
+    it('re-test 8c H-1: in the extension menu the Updates title has the size of the titles next to it and the same gap above it as every other line has, as before Batch 8; Dev Settings keeps the heading-size title and the 32 gap, light and dark', async () => {
+      const failing: string[] = [];
+      /** The Updates section, the section titles beside it and the space around every line in the open settings panel. */
+      const read = (page: Page, titles: string[]) => page.evaluate((names) => {
+        const panel = document.querySelector('luci-toolbar')!.shadowRoot!.querySelector('[data-part="settings"]')!;
+        const box = (el: Element) => el.getBoundingClientRect();
+        const font = (el: Element) => { const cs = getComputedStyle(el); return `${cs.fontSize} ${cs.lineHeight} ${cs.fontWeight}`; };
+        const labels = Array.from(panel.querySelectorAll('.field-label'));
+        const upd = panel.querySelector('[data-part="updates-settings"]')!;
+        const parts = Array.from(upd.children).filter(el => box(el).height > 0);
+        const probe = document.createElement('span');
+        probe.className = 't-heading';
+        panel.appendChild(probe);
+        const heading = font(probe);
+        probe.remove();
+        return {
+          heading,
+          titles: names.map(name => { const el = labels.find(l => (l.textContent ?? '').trim() === name); return { name, font: el ? font(el) : 'missing' }; }),
+          lines: Array.from(panel.children).filter(el => el.matches('hr')).map(l => {
+            const next = l.nextElementSibling!;
+            return { next: next === upd ? 'Updates' : (next.textContent ?? '').trim().slice(0, 20), above: Math.round(box(l).top - box(l.previousElementSibling!).bottom), below: Math.round(box(next).top - box(l).bottom) };
+          }),
+          partGaps: parts.slice(1).map((el, i) => Math.round(box(el).top - box(parts[i]!).bottom))
+        };
+      }, titles);
+
+      const ext = await openTestPage();
+      try {
+        await ext.evaluate(() => {
+          const status = {
+            currentVersion: '0.8.2', latestVersion: null, offlineOrSkipped: true, updateAvailable: false, dismissed: false, checkedAt: null, releaseNotes: null,
+            releaseUrl: 'https://example.com', preferences: { check: true, auto: false, dismissedVersion: null },
+            install: { kind: 'npm', canSelfUpdate: true, command: 'npm install -g @luci-dev/cli' }
+          };
+          (window as any).LuciCapture.mountToolbar({
+            extensionVersion: '0.8.2',
+            updates: { getStatus: async () => status, checkNow: async () => status, setSettings: async () => status, applyUpdate: async () => ({ ok: true, command: '', message: '' }) }
+          });
+        });
+        await ext.locator('button.menu-btn').click();
+        await ext.locator('[data-part="updates-check-toggle"]').waitFor();
+        for (const theme of ['light', 'dark'] as const) {
+          await setToolbarTheme(ext, theme, theme);
+          const r = await read(ext, ['Updates', 'Default file format', 'Keys']);
+          const where = `extension menu, ${theme}`;
+          // The values before Batch 8 (read from 2d70d25): small titles, 16 on both sides of each line, 8 between the Updates parts
+          for (const t of r.titles) if (t.font !== '14px 22px 600') failing.push(`${where}: title ${t.name} is ${t.font}, before Batch 8 14px 22px 600`);
+          if (!r.lines.some(l => l.next === 'Updates')) failing.push(`${where}: no line above Updates`);
+          for (const l of r.lines) if (l.above !== 16 || l.below !== 16) failing.push(`${where}: the line above "${l.next}" has ${l.above} above and ${l.below} below, before Batch 8 16 and 16`);
+          for (const [i, g] of r.partGaps.entries()) if (g !== 8) failing.push(`${where}: Updates part ${i + 2} is ${g} after the one above, before Batch 8 8`);
+        }
+      } finally {
+        await ext.close();
+      }
+
+      const dev = await openDevSettings();
+      try {
+        for (const theme of ['light', 'dark'] as const) {
+          await setToolbarTheme(dev.page, theme, theme);
+          const r = await read(dev.page, ['On spec', 'Updates', 'Tool preferences']);
+          const where = `Dev Settings, ${theme}`;
+          for (const t of r.titles) if (t.font !== r.heading) failing.push(`${where}: title ${t.name} is ${t.font}, expected the heading type ${r.heading}`);
+          const upd = r.lines.find(l => l.next === 'Updates');
+          // 16 + the line's own 1px + 15: 32 between the sections
+          if (!upd || upd.above + 1 + upd.below !== 32) failing.push(`${where}: the gap above Updates is ${upd ? upd.above + 1 + upd.below : 'missing'}, expected 32`);
+        }
+      } finally {
+        await dev.page.close();
+      }
+      expect(failing).toEqual([]);
+    });
+  });
 });

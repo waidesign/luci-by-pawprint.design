@@ -564,7 +564,7 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
   };
 
   return (
-    <div class="panel" role="dialog" aria-label="Settings" data-part="settings">
+    <div class="panel dev-settings" role="dialog" aria-label="Settings" data-part="settings">
       <div class="settings-head">
         <div class="row" style={{ alignItems: 'center', gap: '8px' }}>
           <h2>Settings</h2>
