@@ -13,7 +13,7 @@ import { startBridge, type Bridge } from '../../cli/src/serve/bridge.js';
 import { serveApp, type AppServer } from '../../feedback/test/app.js';
 import { captureBundle, launch } from '../../capture/test/browser.js';
 import { waitForLuciServer } from './helpers.js';
-import { GALLERY_POPOVER, GALLERY_THEMES, badgeProblems, galleryRow, openGalleryPopover, openGalleryTab, openOnSpecGallery, readGallery, setGalleryTheme, type GalleryLook } from './onSpecGallery.js';
+import { GALLERY_POPOVER, GALLERY_THEMES, badgeProblems, boxProblems, galleryRow, openGalleryPopover, openGalleryTab, openOnSpecGallery, readGallery, setGalleryTheme, type GalleryLook } from './onSpecGallery.js';
 
 const FILE_KEY = 'SampleFileKey12345678901';
 const projects: string[] = [];
@@ -1373,5 +1373,50 @@ describe('Hand re-test fixes (Batch 9)', { timeout: 120_000 }, () => {
     } finally {
       await page.context().close();
     }
+  });
+
+  it('re-test S-11: the Figma pointing banner and the Figma tab boxes are kit confirm cards', async () => {
+    const failing: string[] = [];
+    const check = async (page: Page, scope: string, box: string) => {
+      for (const theme of GALLERY_THEMES) {
+        await setGalleryTheme(page, theme);
+        const [b] = await readGallery(page, scope, `[data-part="${box}"]`);
+        expect(b, `${theme}: ${box} shows`).toBeTruthy();
+        failing.push(...boxProblems(theme, b!));
+        if (!(await page.locator(`${scope} [data-part="${box}"].confirm-card`).count())) failing.push(`${theme} ${box}: not a kit confirm card`);
+        const [label] = await readGallery(page, `[data-part="${box}"]`, '.os-sub');
+        if (label!.ratio < 4.5) failing.push(`${theme} ${box} "${label!.text.slice(0, 40)}": ${label!.ratio}:1 (needs 4.5:1)`);
+      }
+    };
+    // The banner straight on the panel: Change match on a card with no rule, then picking on the page
+    const page = await openOnSpecGallery(browser, galleryBundle);
+    try {
+      await openGalleryTab(page, 'on-spec');
+      const row = page.locator(galleryRow('g-ambiguous'));
+      await row.locator('[data-action="change-figma-match"]').click();
+      await row.locator('[data-part="choose-figma-rule-option"]').first().click();
+      await row.locator('[data-action="choose-figma-rule-confirm"]').click();
+      if ((await page.locator('[data-part="on-spec-panel"]').count()) === 0) await page.locator('[data-part="on-spec-pill"]').click();
+      await page.locator('[data-part="figma-pointing-banner"]').waitFor();
+      await check(page, '[data-part="on-spec-panel"]', 'figma-pointing-banner');
+    } finally {
+      await page.context().close();
+    }
+    // The boxes in the Figma tab's cards
+    const tab = await openOnSpecGallery(browser, galleryBundle);
+    try {
+      await openGalleryTab(tab, 'figma');
+      const item = (id: string) => tab.locator(`[data-part="figma-diff-item"][data-item-id="${id}"]`);
+      await item('d-change').locator('[data-action="figma-reject-open"]').click();
+      await check(tab, '[data-part="figma-panel"]', 'figma-reject-box');
+      await item('d-match').locator('[data-action="figma-use-this-one"]').click();
+      await tab.locator('[data-part="figma-swap-confirm-box"]').waitFor();
+      await check(tab, '[data-part="figma-panel"]', 'figma-swap-confirm-box');
+      await tab.locator('[data-action="figma-change-match"]').first().click();
+      await check(tab, '[data-part="figma-panel"]', 'figma-change-match-box');
+    } finally {
+      await tab.context().close();
+    }
+    expect(failing).toEqual([]);
   });
 });

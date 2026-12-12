@@ -561,7 +561,7 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
                       </div>
                     )}
                     {swapConfirm?.itemId === item.id && (
-                      <div class="os-inline-box" data-part="figma-swap-confirm-box">
+                      <div class="confirm-card" data-part="figma-swap-confirm-box">
                         <p class="os-sub">{swapConfirm.message}</p>
                         <div class="os-actions">
                           <button
@@ -638,7 +638,7 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
                       </div>
                     )}
                     {rejectTargetId === item.id && (
-                      <div class="os-inline-box" data-part="figma-reject-box">
+                      <div class="confirm-card" data-part="figma-reject-box">
                         <label class="os-sub" for={`fg-rej-${item.id}`}>Reason (required to keep local override)</label>
                         <input
                           id={`fg-rej-${item.id}`}
@@ -705,7 +705,7 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
                   </div>
                 )}
                 {changeLayerKey === rule.layerKey && (
-                  <div class="os-inline-box" data-part="figma-change-match-box">
+                  <div class="confirm-card" data-part="figma-change-match-box">
                     <label class="os-sub" for={`fg-chg-${rule.layerKey}`}>Component name or CSS selector</label>
                     <input
                       id={`fg-chg-${rule.layerKey}`}

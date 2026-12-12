@@ -882,7 +882,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
 
   const renderAddedUndoBanner = () => (
     addedUndo ? (
-      <div class="os-inline-box" data-part="rule-added-undo" role="status">
+      <div class="confirm-card" data-part="rule-added-undo" role="status">
         <div class="os-on-spec-line">
           <span class="os-sub"><strong>Rule added</strong></span>
           <button
@@ -1495,7 +1495,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
         )}
 
         {isEditingThis && activeAction?.kind === 'choose-figma-rule' && figmaRules.length > 0 && (
-          <div class="os-inline-box" data-part="choose-figma-rule-box">
+          <div class="confirm-card" data-part="choose-figma-rule-box">
             <p class="os-sub">Match to which Figma rule?</p>
             <div class="os-choice-list" role="radiogroup" aria-label="Figma rules">
               {figmaRules.map(rule => (
@@ -1543,7 +1543,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
         )}
 
         {isEditingThis && activeAction?.kind === 'excuse' && (
-          <div class="os-inline-box" data-part="excuse-box">
+          <div class="confirm-card" data-part="excuse-box">
             <label class="os-sub" for={`excuse-${mode}-${comp.id}`}>Reason (required)</label>
             <input
               id={`excuse-${mode}-${comp.id}`}
@@ -1655,7 +1655,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
               )}
             </div>
           ) : (
-            <div class="os-inline-box" data-part="update-rule-confirm-box">
+            <div class="confirm-card" data-part="update-rule-confirm-box">
               <p class="os-sub">Save the current build as the rule for <strong>{comp.name}</strong>? This updates <code>{comp.ruleFile}</code>.</p>
               <div class="os-actions">
                 <button
@@ -1684,7 +1684,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
         )}
 
         {isEditingThis && activeAction?.kind === 'send-back' && (
-          <div class="os-inline-box" data-part="send-back-box">
+          <div class="confirm-card" data-part="send-back-box">
             <label class="os-sub" for={`sendback-${mode}-${comp.id}`}>Note for your agent (optional)</label>
             <input
               id={`sendback-${mode}-${comp.id}`}
@@ -1770,7 +1770,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
         )}
 
         {isWhyOpen && comp.ruleFile && (
-          <div class="os-why" data-part="why-rule-card">
+          <div class="confirm-card os-why" data-part="why-rule-card">
             <strong>Why this rule? (Saved history)</strong>
             <span>Rule file: <code>{comp.ruleFile}</code></span>
             <span class="os-comp-sel">Selector: <code>{comp.selector}</code></span>
@@ -2126,7 +2126,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           )}
 
           {pointingMatch ? (
-            <div class="os-inline-box fg-pointing-banner" data-part="figma-pointing-banner">
+            <div class="confirm-card fg-pointing-banner" data-part="figma-pointing-banner">
               <div class="os-row-top">
                 <p class="os-sub">
                   <strong>Hover and click the matching element. Press ↑ to select the element around it. Esc cancels.</strong>

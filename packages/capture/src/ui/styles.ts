@@ -711,15 +711,7 @@ ${SPINNER_CSS}
 .os-sub { margin: 0; color: var(--luci-color-ink-secondary); font-size: var(--luci-type-small-size); line-height: var(--luci-type-small-line); overflow-wrap: anywhere; }
 .os-diffs { margin: 0; padding-left: var(--luci-space-16); display: flex; flex-direction: column; gap: var(--luci-space-4); font-size: var(--luci-type-small-size); color: var(--luci-color-ink); overflow-wrap: anywhere; }
 .os-actions { display: flex; align-items: center; gap: var(--luci-space-8); flex-wrap: wrap; }
-.os-inline-box {
-  display: flex;
-  flex-direction: column;
-  gap: var(--luci-space-8);
-  padding: var(--luci-space-12);
-  background: var(--luci-color-surface-sunken);
-  border-radius: var(--luci-radius-md);
-}
-:is(.os-inline-box, .confirm-card) input:not([type="radio"]):not([type="checkbox"]) {
+.confirm-card input:not([type="radio"]):not([type="checkbox"]) {
   width: 100%;
   box-sizing: border-box;
   padding: 6px var(--luci-space-8);
@@ -758,16 +750,8 @@ ${SPINNER_CSS}
   border-radius: var(--luci-radius-md);
   font-size: var(--luci-type-small-size);
 }
-.os-why {
-  display: flex;
-  flex-direction: column;
-  gap: var(--luci-space-4);
-  padding: var(--luci-space-12);
-  background: var(--luci-color-surface-sunken);
-  border-radius: var(--luci-radius-md);
-  font-size: var(--luci-type-small-size);
-  overflow-wrap: anywhere;
-}
+/* Why this rule? is a kit confirm card (Lucas, 12 Dec, S-11) with small text; long paths break inside it */
+.os-why { font-size: var(--luci-type-small-size); overflow-wrap: anywhere; }
 .os-history { margin: var(--luci-space-4) 0 0; padding-left: var(--luci-space-16); display: flex; flex-direction: column; gap: var(--luci-space-4); color: var(--luci-color-ink-secondary); }
 .os-role-prompt {
   display: flex;

@@ -12,7 +12,7 @@ import { startBridge } from '../../cli/src/serve/bridge.js';
 import { serveApp, type AppServer } from '../../feedback/test/app.js';
 import { captureBundle, launch } from '../../capture/test/browser.js';
 import { waitForLuciServer } from './helpers.js';
-import { GALLERY_POPOVER, GALLERY_THEMES, badgeProblems, galleryRow, openGalleryPopover, openGalleryTab, openOnSpecGallery, readGallery, setGalleryTheme } from './onSpecGallery.js';
+import { GALLERY_BOXES, GALLERY_POPOVER, GALLERY_THEMES, badgeProblems, boxProblems, galleryRow, openGalleryPopover, openGalleryTab, openOnSpecGallery, readGallery, setGalleryTheme } from './onSpecGallery.js';
 import { CONTRAST_SCRIPT, setOnSpecTheme } from './themeContrast.js';
 
 const temps: string[] = [];
@@ -2202,5 +2202,50 @@ describe('Hand re-test fixes (Batch 9)', { timeout: 120_000 }, () => {
     } finally {
       await page.context().close();
     }
+  });
+
+  it('re-test S-11: every inline box and Why this rule? is a kit confirm card and shows in the list card and the pin popover', async () => {
+    const failing: string[] = [];
+    for (const { id, action, box } of GALLERY_BOXES) {
+      const page = await openOnSpecGallery(browser, galleryBundle);
+      try {
+        const check = async (where: string, scope: string) => {
+          const [b, ...more] = await readGallery(page, scope, `[data-part="${box}"]`);
+          expect(b, `${where}: ${box} shows`).toBeTruthy();
+          expect(more, `${where}: one ${box}`).toEqual([]);
+          failing.push(...boxProblems(where, b!));
+          if (!(await page.locator(`${scope} [data-part="${box}"].confirm-card`).count())) failing.push(`${where} ${box}: not a kit confirm card`);
+          // Every line of words in the box, on the colour really behind it
+          const texts = await page.locator(`${scope} [data-part="${box}"]`).evaluate(el => {
+            const lc = (window as unknown as { __lc: { contrast: (e: Element) => number } }).__lc;
+            return Array.from(el.querySelectorAll('*'))
+              .filter(e => Array.from(e.childNodes).some(n => n.nodeType === Node.TEXT_NODE && (n.textContent ?? '').trim().length > 0) && !(e as HTMLButtonElement).disabled && !e.closest('button:disabled'))
+              .map(e => ({ text: (e.textContent ?? '').trim().slice(0, 40), ratio: lc.contrast(e) }));
+          });
+          expect(texts.length, `${where}: ${box} has words`).toBeGreaterThan(0);
+          for (const t of texts) if (t.ratio < 4.5) failing.push(`${where} ${box} "${t.text}": ${t.ratio}:1 (needs 4.5:1)`);
+        };
+        await openGalleryTab(page, 'on-spec');
+        await page.locator(`${galleryRow(id)} [data-action="${action}"]`).click();
+        await page.locator(`${galleryRow(id)} [data-part="${box}"]`).waitFor();
+        await page.mouse.move(1400, 950);
+        for (const theme of GALLERY_THEMES) {
+          await setGalleryTheme(page, theme);
+          await check(`${theme} list card`, galleryRow(id));
+        }
+        await openGalleryPopover(page, id);
+        const inPopover = page.locator(`${GALLERY_POPOVER} [data-part="${box}"]`);
+        if ((await inPopover.count()) === 0) await page.locator(`${GALLERY_POPOVER} [data-action="${action}"]`).click();
+        await inPopover.waitFor();
+        await page.mouse.move(1400, 950);
+        for (const theme of GALLERY_THEMES) {
+          await setGalleryTheme(page, theme);
+          await check(`${theme} pin popover`, GALLERY_POPOVER);
+        }
+      } finally {
+        await page.context().close();
+      }
+    }
+    expect(failing).toEqual([]);
   });
 });
