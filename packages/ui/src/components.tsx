@@ -136,10 +136,16 @@ export function EmptyState(props: { title: string; body?: string; pose?: MascotP
   );
 }
 
-export function Badge(props: { children: ComponentChildren; brand?: boolean }) {
-  return <span class={props.brand ? 'badge brand' : 'badge'}>{props.children}</span>;
+type SpanProps = Omit<JSX.HTMLAttributes<HTMLSpanElement>, 'class' | 'label'> & { class?: string };
+
+/** A badge: words, with an optional icon before them. `class` and data attributes are kept. */
+export function Badge(props: SpanProps & { children: ComponentChildren; brand?: boolean }) {
+  const { children, brand, class: extra, ...rest } = props;
+  return <span class={['badge', brand ? 'brand' : '', extra ?? ''].filter(Boolean).join(' ')} {...rest}>{children}</span>;
 }
 
-export function Count(props: { n: number; label?: string }) {
-  return <span class="count" {...(props.label ? { 'aria-label': props.label } : {})}>{props.n}</span>;
+/** A small number. `class` and data attributes are kept. */
+export function Count(props: SpanProps & { n: number; label?: string }) {
+  const { n, label, class: extra, ...rest } = props;
+  return <span class={extra ? `count ${extra}` : 'count'} {...(label ? { 'aria-label': label } : {})} {...rest}>{n}</span>;
 }

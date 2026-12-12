@@ -10,8 +10,9 @@ import { DesignStore, FigmaStore, SpecStore, initProject, installedAgentHooks, r
 import { SkillRegistry } from '@luci-dev/skills';
 import { startBridge } from '../../cli/src/serve/bridge.js';
 import { serveApp, type AppServer } from '../../feedback/test/app.js';
-import { launch } from '../../capture/test/browser.js';
+import { captureBundle, launch } from '../../capture/test/browser.js';
 import { waitForLuciServer } from './helpers.js';
+import { GALLERY_POPOVER, GALLERY_THEMES, badgeProblems, galleryRow, openGalleryPopover, openGalleryTab, openOnSpecGallery, readGallery, setGalleryTheme } from './onSpecGallery.js';
 import { CONTRAST_SCRIPT, setOnSpecTheme } from './themeContrast.js';
 
 const temps: string[] = [];
@@ -690,7 +691,7 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
 
             for (const state of ['on-spec', 'drift', 'no-rule', 'excused']) {
               const badge = document.createElement('span');
-              badge.className = 'os-badge';
+              badge.className = 'badge os-badge';
               badge.setAttribute('data-state', state);
               badge.textContent = state;
               container.appendChild(badge);
@@ -712,7 +713,7 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
 
             for (const kind of ['', 'imported', 'local-override', 'needs-match']) {
               const chip = document.createElement('span');
-              chip.className = 'fg-chip';
+              chip.className = kind === 'local-override' ? 'badge brand fg-chip' : 'badge fg-chip';
               if (kind) chip.setAttribute('data-kind', kind);
               chip.textContent = kind || 'plain';
               container.appendChild(chip);
@@ -2084,5 +2085,48 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
         await p.close();
       }
     });
+  });
+});
+
+describe('Hand re-test fixes (Batch 9)', { timeout: 120_000 }, () => {
+  let galleryBundle: string;
+  beforeAll(async () => { galleryBundle = await captureBundle(); }, 60_000);
+
+  const STATES = [['g-on', 'on-spec'], ['g-drift', 'drift'], ['g-norule', 'no-rule'], ['g-excused', 'excused']] as const;
+  const STATE_BADGE = '[data-part="on-spec-state"]';
+
+  it('re-test S-9: On spec badges are kit badges, and No rule and Excused show on the card and the pin popover', async () => {
+    const page = await openOnSpecGallery(browser, galleryBundle);
+    const failing: string[] = [];
+    try {
+      const check = async (where: string, scope: string, state: string) => {
+        const [badge, ...more] = await readGallery(page, scope, STATE_BADGE);
+        expect(more, `${where} ${state}: one badge`).toEqual([]);
+        failing.push(...badgeProblems(where, badge!));
+        // No rule is the muted one (Lucas, 12 Dec), Excused the kit's ink
+        const want = state === 'no-rule' ? badge!.tokens['ink-secondary'] : state === 'excused' ? badge!.tokens['ink'] : null;
+        if (want && badge!.color !== want) failing.push(`${where} ${state}: text ${badge!.color}, expected ${want}`);
+        if (want && badge!.fill !== badge!.tokens['surface-sunken']) failing.push(`${where} ${state}: fill ${badge!.fill}, expected surface-sunken ${badge!.tokens['surface-sunken']}`);
+      };
+      for (const theme of GALLERY_THEMES) {
+        await openGalleryTab(page, 'on-spec');
+        await setGalleryTheme(page, theme);
+        for (const [id, state] of STATES) await check(`${theme} list card`, galleryRow(id), state);
+        for (const [id, state] of STATES) {
+          await openGalleryPopover(page, id);
+          await setGalleryTheme(page, theme);
+          await check(`${theme} pin popover`, GALLERY_POPOVER, state);
+        }
+        await page.locator(`${GALLERY_POPOVER} [data-action="close-popover"]`).click();
+      }
+      // A long word is cut with "…" inside the card
+      await openGalleryTab(page, 'on-spec');
+      await page.locator(`${galleryRow('g-norule')} ${STATE_BADGE} > span:last-child`).evaluate(el => { el.textContent = 'Not checked '.repeat(20); });
+      const [long] = await readGallery(page, galleryRow('g-norule'), STATE_BADGE);
+      if (!long!.insideCard || long!.height !== 22) failing.push(`a long badge word: ${long!.height} high, inside the card: ${long!.insideCard}`);
+      expect(failing).toEqual([]);
+    } finally {
+      await page.context().close();
+    }
   });
 });

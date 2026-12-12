@@ -20,7 +20,7 @@ let bundle: string;
 async function kitBundle(): Promise<string> {
   const result = await build({
     stdin: {
-      contents: "import { h, render } from 'preact';\nimport { UI_CSS, Badge, StatusMessage } from './index.ts';\n(window as any).LuciKit = { h, render, UI_CSS, Badge, StatusMessage };\n",
+      contents: "import { h, render } from 'preact';\nimport { UI_CSS, Badge, Count, Icon, IconInfo, StatusMessage } from './index.ts';\n(window as any).LuciKit = { h, render, UI_CSS, Badge, Count, Icon, IconInfo, StatusMessage };\n",
       resolveDir: fileURLToPath(new URL('../src/', import.meta.url)),
       loader: 'tsx'
     },
@@ -530,7 +530,7 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 60_000 }, () => {
   it('re-test S-3b: Drift and On spec badges keep their solid fills in dark', async () => {
     /** Each badge in the On spec panel and the pins popover, as onSpec.tsx renders them (state icon, then the words). */
     const BADGES = (where: string) => ['on-spec', 'drift'].map(s =>
-      `<span class="os-badge" data-part="on-spec-state" data-state="${s}" data-where="${where}"><span><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"></circle></svg></span><span>${s === 'drift' ? 'Drift' : 'On spec'}</span></span>`).join('');
+      `<span class="badge os-badge" data-part="on-spec-state" data-state="${s}" data-where="${where}"><span><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"></circle></svg></span><span>${s === 'drift' ? 'Drift' : 'On spec'}</span></span>`).join('');
     const read = async (theme: 'light' | 'dark' | 'system', os: 'light' | 'dark') => {
       const page = await browser.newPage({ viewport: { width: 800, height: 600 }, colorScheme: os });
       try {
@@ -753,5 +753,85 @@ describe('Hand re-test fixes (Batch 8c)', { timeout: 60_000 }, () => {
       }
     }
     expect(failing).toEqual([]);
+  });
+});
+
+describe('Hand re-test fixes (Batch 9)', { timeout: 60_000 }, () => {
+  it('re-test S-9: the kit Badge takes an icon with a 4 gap, and Badge and Count are 22 high with micro text', async () => {
+    const failing: string[] = [];
+    // data-theme light and dark, and system with the OS in dark (the media query path)
+    for (const [theme, os] of [['light', 'light'], ['dark', 'dark'], ['system', 'dark']] as const) {
+      const page = await openKit(os);
+      try {
+        await page.addScriptTag({ content: CONTRAST_HELPERS });
+        const got = await page.evaluate(t => {
+          const K = (window as any).LuciKit;
+          const w = window as any;
+          const root = w.__kit as HTMLElement;
+          root.setAttribute('data-theme', t);
+          // On a raised card, and straight on the On spec panel and the pin popover
+          const items = () => [
+            K.h(K.Badge, { class: 'my-hook', 'data-what': 'icon badge' }, K.h(K.Icon, { icon: K.IconInfo, size: 'compact' }), K.h('span', null, 'No rule')),
+            K.h(K.Badge, { brand: true, 'data-what': 'brand badge' }, K.h('span', null, 'Local override')),
+            K.h(K.Count, { n: 2, class: 'my-hook', 'data-what': 'count' })
+          ];
+          const on = (cls: string) => K.h('div', { class: cls, 'data-where': cls, style: 'background: var(--luci-color-surface)' }, items());
+          K.render(K.h('div', null, K.h('div', { class: 'card', 'data-where': 'card' }, items()), on('os-panel'), on('os-popover')), root);
+          return Array.from(root.querySelectorAll('[data-where] > *')).map(el => {
+            const cs = getComputedStyle(el);
+            const svg = el.querySelector('svg');
+            const word = el.querySelector(':scope > span:last-child');
+            return {
+              what: `${el.parentElement!.getAttribute('data-where')} ${el.getAttribute('data-what') ?? el.className}`,
+              hook: el.classList.contains('my-hook'), height: el.getBoundingClientRect().height,
+              font: `${cs.fontSize}/${cs.lineHeight} ${cs.fontWeight}`, padding: cs.padding,
+              fill: cs.backgroundColor, behind: getComputedStyle(el.parentElement!).backgroundColor, ratio: w.__contrast(el) as number,
+              gap: svg && word ? Math.round(word.getBoundingClientRect().left - svg.getBoundingClientRect().right) : null
+            };
+          });
+        }, theme);
+        expect(got).toHaveLength(9);
+        for (const g of got) {
+          const at = `${theme} ${g.what}`;
+          if (g.height !== 22) failing.push(`${at}: ${g.height} high, expected 22`);
+          if (g.font !== '12px/20px 600') failing.push(`${at}: text ${g.font}, expected micro 12px/20px 600`);
+          if (g.padding !== '0px 8px') failing.push(`${at}: padding ${g.padding}, expected 0px 8px`);
+          if (g.fill === g.behind) failing.push(`${at}: fill ${g.fill} is the colour behind it`);
+          if (g.ratio < 4.5) failing.push(`${at}: ${g.ratio}:1 (needs 4.5:1)`);
+          if (g.gap !== null && g.gap !== 4) failing.push(`${at}: ${g.gap} between the icon and the word, expected 4`);
+        }
+        if (got.filter(g => g.hook).length !== 6) failing.push(`${theme}: Badge and Count drop the class they are given`);
+        if (got.filter(g => /(icon badge|brand badge|count)$/.test(g.what)).length !== 9) failing.push(`${theme}: Badge and Count drop their data attributes`);
+      } finally {
+        await page.close();
+      }
+    }
+    expect(failing).toEqual([]);
+  });
+
+  it('re-test S-9: the Capture scope pill and the Feedback page note count look as before', async () => {
+    const page = await openKit('light');
+    try {
+      const got = await page.evaluate(css => {
+        const look = (styles: string, html: string, sel: string) => {
+          const host = document.createElement('div');
+          const root = host.attachShadow({ mode: 'open' });
+          root.innerHTML = `<style>${styles}</style><div class="luci-theme" data-theme="light">${html}</div>`;
+          document.body.appendChild(host);
+          const el = root.querySelector(sel)!;
+          const cs = getComputedStyle(el);
+          return { height: Math.round(el.getBoundingClientRect().height), fill: cs.backgroundColor, color: cs.color, padding: cs.padding };
+        };
+        return {
+          scope: look(css.toolbar, '<div class="panel"><span class="scope-pill badge">component</span></div>', '.scope-pill'),
+          notes: look(css.feedback, '<div class="panel"><div class="page-group"><h3>Pricing <span class="count">2 notes</span></h3></div></div>', '.count')
+        };
+      }, { toolbar: TOOLBAR_CSS, feedback: FEEDBACK_CSS });
+      expect(got.scope).toEqual({ height: 22, fill: 'rgb(235, 229, 224)', color: 'rgb(43, 43, 43)', padding: '0px 8px' });
+      expect(got.notes.fill, 'the note count has no fill').toBe('rgba(0, 0, 0, 0)');
+      expect(got.notes.padding).toBe('0px');
+    } finally {
+      await page.close();
+    }
   });
 });

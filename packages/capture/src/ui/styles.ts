@@ -703,28 +703,12 @@ ${SPINNER_CSS}
 .os-comp-snippet { font-size: var(--luci-type-small-size); line-height: var(--luci-type-small-line); color: var(--luci-color-ink-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .os-comp-sel { font: var(--luci-type-code-weight) 12px/1.4 var(--luci-font-code); color: var(--luci-color-ink-secondary); word-break: break-all; }
 .os-on-spec-line { display: flex; align-items: center; justify-content: space-between; gap: var(--luci-space-8); flex-wrap: wrap; }
-.os-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--luci-space-4);
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  padding: 2px var(--luci-space-8);
-  border-radius: var(--luci-radius-full);
-  font-size: var(--luci-type-micro-size);
-  font-weight: 600;
-  white-space: nowrap;
-}
-.os-badge > span, .fg-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* On spec badges, Figma chips and the Changes variant are kit badges (Lucas, 12 Dec, S-9): here only what the kit has no rule for, long words cut inside narrow cards and the status fills */
+.os-badge, .fg-chip, .os-group-variant { min-width: 0; max-width: 100%; overflow: hidden; }
+.os-badge > span, .fg-chip > span, .os-group-variant > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .os-badge[data-state="on-spec"] { background: var(--luci-color-success-bg); color: color-mix(in srgb, var(--luci-color-success) 60%, var(--luci-color-ink)); }
 .os-badge[data-state="drift"] { background: var(--luci-color-warning-bg); color: color-mix(in srgb, var(--luci-color-warning) 60%, var(--luci-color-ink)); }
-.os-badge[data-state="no-rule"] { background: var(--luci-color-surface-sunken); color: var(--luci-color-muzzle-700); }
-[data-theme="dark"] .os-badge[data-state="no-rule"] { color: var(--luci-color-ink-secondary); }
-@media (prefers-color-scheme: dark) {
-  .luci-theme:not([data-theme="light"]) .os-badge[data-state="no-rule"] { color: var(--luci-color-ink-secondary); }
-}
-.os-badge[data-state="excused"] { background: var(--luci-color-surface-sunken); color: var(--luci-color-ink); }
+.os-badge[data-state="no-rule"] { color: var(--luci-color-ink-secondary); }
 /* In dark the Drift and On spec badges keep the solid -100 fills and text they had before Batch 6, as the pins do (Lucas, 11 Dec) */
 .luci-theme[data-theme="dark"] .os-badge[data-state="on-spec"] { background: var(--luci-color-success-100); color: color-mix(in srgb, var(--luci-color-success-700) 60%, var(--luci-color-muzzle-900)); }
 .luci-theme[data-theme="dark"] .os-badge[data-state="drift"] { background: var(--luci-color-warning-100); color: color-mix(in srgb, var(--luci-color-warning-700) 60%, var(--luci-color-muzzle-900)); }
@@ -851,13 +835,7 @@ ${SPINNER_CSS}
 .fg-group-label { display: inline-flex; align-items: center; gap: var(--luci-space-4); font-size: var(--luci-type-micro-size); font-weight: 600; color: var(--luci-color-ink-secondary); }
 .fg-diff-group { display: flex; flex-direction: column; gap: var(--luci-space-4); }
 .fg-chip-row { display: inline-flex; align-items: center; gap: var(--luci-space-4); flex-wrap: wrap; }
-.fg-chip { display: inline-flex; align-items: center; gap: var(--luci-space-4); min-width: 0; max-width: 100%; overflow: hidden; padding: 2px var(--luci-space-8); border-radius: var(--luci-radius-full); background: var(--luci-color-surface-sunken); color: var(--luci-color-muzzle-700); font: 600 var(--luci-type-micro-size)/1.3 var(--luci-font-body); }
-[data-theme="dark"] .fg-chip:not([data-kind="local-override"]):not([data-kind="needs-match"]) { color: var(--luci-color-ink-secondary); }
-@media (prefers-color-scheme: dark) {
-  .luci-theme:not([data-theme="light"]) .fg-chip:not([data-kind="local-override"]):not([data-kind="needs-match"]) { color: var(--luci-color-ink-secondary); }
-}
-.fg-chip[data-kind="local-override"] { background: var(--luci-color-primary-soft); color: var(--luci-color-ink); }
-.fg-chip[data-kind="needs-match"] { background: var(--luci-color-warning-bg); color: var(--luci-color-ink); }
+.fg-chip[data-kind="needs-match"] { background: var(--luci-color-warning-bg); }
 .fg-prompt { margin: 0; font-size: var(--luci-type-small-size); color: var(--luci-color-ink); }
 .fg-options { display: flex; flex-wrap: wrap; gap: var(--luci-space-4); min-width: 0; max-width: 100%; }
 .luci-theme button.fg-option-btn { display: inline-flex; align-items: center; gap: var(--luci-space-4); max-width: 100%; min-width: 0; white-space: nowrap; text-align: left; }
@@ -897,30 +875,6 @@ ${SPINNER_CSS}
 .os-row[data-bucket="not-checked"] .os-changes-row-icon { color: var(--luci-color-ink); flex: none; }
 .os-changes-group { gap: var(--luci-space-4); }
 .os-group-header { display: flex; flex-direction: column; gap: var(--luci-space-4); min-width: 0; }
-.os-group-variant {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px var(--luci-space-8);
-  border-radius: var(--luci-radius-full);
-  background: var(--luci-color-surface-sunken);
-  color: var(--luci-color-ink-secondary);
-  font-size: var(--luci-type-micro-size);
-  font-weight: 500;
-  line-height: 1.4;
-}
-.os-group-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  padding: 1px var(--luci-space-8);
-  border-radius: var(--luci-radius-full);
-  background: var(--luci-color-surface-sunken);
-  color: var(--luci-color-ink);
-  font-size: var(--luci-type-micro-size);
-  font-weight: 600;
-  line-height: 1.4;
-}
 .os-group-change { font-family: var(--luci-font-code); font-size: var(--luci-type-micro-size); }
 .os-group-divider {
   border: 0;

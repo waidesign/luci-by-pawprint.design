@@ -19,6 +19,7 @@ import {
 } from '@luci-dev/format/figma';
 import type { ReviewerRole } from '@luci-dev/format/feedback';
 import {
+  Badge,
   Icon,
   IconFigmaQuestion,
   IconImport,
@@ -144,33 +145,33 @@ const DECISION_LABELS: Readonly<Record<Exclude<FigmaDiffItem['decision'], 'pendi
 function StatusLabel({ status }: { status: FigmaLayerStatus }) {
   if (status === 'orphaned') {
     return (
-      <span class="fg-chip" data-kind="needs-match">
+      <Badge class="fg-chip" data-kind="needs-match">
         <Icon icon={IconNeedsMatch} size="compact" />
         <span>Needs a match</span>
-      </span>
+      </Badge>
     );
   }
   if (status === 'unmatched') {
     return (
-      <span class="fg-chip" data-kind="question-waiting">
+      <Badge class="fg-chip" data-kind="question-waiting">
         <Icon icon={IconFigmaQuestion} size="compact" />
         <span>Question waiting for you</span>
-      </span>
+      </Badge>
     );
   }
   if (status === 'waiting-for-build') {
     return (
-      <span class="fg-chip" data-kind="waiting-build">
+      <Badge class="fg-chip" data-kind="waiting-build">
         <Icon icon={IconWaitingBuild} size="compact" />
         <span>Waiting for a build</span>
-      </span>
+      </Badge>
     );
   }
   return (
-    <span class="fg-chip" data-kind="imported">
+    <Badge class="fg-chip" data-kind="imported">
       <Icon icon={IconImport} size="compact" />
       <span>Imported from Figma</span>
-    </span>
+    </Badge>
   );
 }
 
@@ -318,10 +319,10 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
     <div class="fg-panel" data-part="figma-panel">
       {!isCompactPointing && (
         <div class="fg-summary-row">
-          <span class="fg-chip" data-kind="imported">
+          <Badge class="fg-chip" data-kind="imported">
             <Icon icon={IconImport} size="compact" />
             <span>Imported from Figma</span>
-          </span>
+          </Badge>
           <span class="os-sub" data-part="figma-summary-counts">
             {data.status.framesCount} {data.status.framesCount === 1 ? 'frame' : 'frames'} · {data.status.layersCount} {data.status.layersCount === 1 ? 'layer' : 'layers'} · {data.status.tokensCount} {data.status.tokensCount === 1 ? 'token' : 'tokens'}
           </span>
@@ -494,7 +495,7 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
                     <div class="os-row-top">
                       <strong>{item.title}</strong>
                       {item.decision !== 'pending' && (
-                        <span class="fg-chip">{DECISION_LABELS[item.decision] ?? item.decision}</span>
+                        <Badge class="fg-chip">{DECISION_LABELS[item.decision] ?? item.decision}</Badge>
                       )}
                     </div>
                     <p class="os-sub">{item.detail}</p>
@@ -786,10 +787,10 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
                   <div class="fg-overrides-list">
                     {rule.overrides.map((ov, idx) => (
                       <div key={idx} class="fg-override-item">
-                        <span class="fg-chip" data-kind="local-override">
+                        <Badge brand class="fg-chip" data-kind="local-override">
                           <Icon icon={IconLocalOverride} size="compact" />
                           <span>Local override</span>
-                        </span>
+                        </Badge>
                         <span>
                           {ov.part} {ov.property}: <code>{ov.localValue}</code> (Figma: <code>{ov.figmaValue}</code>) - {ov.reason}
                         </span>

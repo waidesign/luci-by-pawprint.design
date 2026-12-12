@@ -9,7 +9,7 @@ import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Browser, Page } from 'playwright';
 import { BLINK_TEXT } from '@luci-dev/format/capture';
-import { launch } from '../../capture/test/browser.js';
+import { captureBundle, launch } from '../../capture/test/browser.js';
 import {
   buildToolbarBundle,
   DEFAULT_BLINK_SESSION,
@@ -20,6 +20,7 @@ import {
   styleOf,
   textOf
 } from './blinkHelpers.js';
+import { GALLERY_THEMES, badgeProblems, openGalleryTab, openOnSpecGallery, readGallery, setGalleryTheme } from './onSpecGallery.js';
 import { CONTRAST_SCRIPT, setOnSpecTheme } from './themeContrast.js';
 
 let browser: Browser;
@@ -6165,6 +6166,35 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
           if (!l.above) failing.push(`${theme}: locate (${l.name}) tooltip does not open above its button`);
         }
       }
+      expect(failing).toEqual([]);
+    });
+
+    it('re-test S-9: the Changes group count is the kit Count and the variant chip is the kit Badge', async () => {
+      const page = await openOnSpecGallery(browser, await captureBundle());
+      cleanups.push(() => page.context().close());
+      const failing: string[] = [];
+      await openGalleryTab(page, 'changes');
+      const PANEL = '[data-part="changes-panel"]';
+      const read = (part: string) => readGallery(page, PANEL, `[data-part="${part}"]`);
+      for (const theme of GALLERY_THEMES) {
+        await setGalleryTheme(page, theme);
+        const counts = await read('changes-group-count');
+        const variants = await read('changes-group-variant');
+        expect(counts.map(c => c.text), `${theme}: counts`).toEqual(['2', '2', '1']);
+        expect(variants.map(v => v.text), `${theme}: variants`).toEqual(['featured', 'primary']);
+        for (const c of counts) {
+          failing.push(...badgeProblems(theme, c));
+          if (c.fill !== c.tokens['accent'] || c.color !== c.tokens['on-accent']) failing.push(`${theme} count ${c.text}: ${c.fill} / ${c.color}, expected accent / on-accent`);
+        }
+        for (const v of variants) {
+          failing.push(...badgeProblems(theme, v));
+          if (v.fill !== v.tokens['surface-sunken'] || v.color !== v.tokens['ink']) failing.push(`${theme} variant ${v.text}: ${v.fill} / ${v.color}, expected surface-sunken / ink`);
+        }
+      }
+      // A long variant name is cut with "…" inside the card
+      await page.locator(`${PANEL} [data-part="changes-group-variant"]`).first().evaluate(el => { (el.querySelector('span') ?? el).textContent = 'featured-membership-'.repeat(6); });
+      const [long] = await read('changes-group-variant');
+      if (!long!.insideCard || long!.height !== 22) failing.push(`a long variant name: ${long!.height} high, inside the card: ${long!.insideCard}`);
       expect(failing).toEqual([]);
     });
   });

@@ -154,26 +154,27 @@ export const COMPONENTS_CSS = `
   .luci-theme:not([data-theme="light"]) .confirm-card { background: var(--luci-color-surface); }
 }
 /* In dark a confirm card straight on a panel uses the raised step, so it shows on the panel colour (Lucas, 11 Dec) */
-.luci-theme[data-theme="dark"] .panel .confirm-card:not(:is(.os-row, .selected-card, .project-actions, .items li) .confirm-card) {
+.luci-theme[data-theme="dark"] :is(.panel, .os-panel, .os-popover) .confirm-card:not(:is(.os-row, .selected-card, .project-actions, .items li) .confirm-card) {
   background: var(--luci-color-surface-raised);
 }
 @media (prefers-color-scheme: dark) {
-  .luci-theme:not([data-theme="light"]) .panel .confirm-card:not(:is(.os-row, .selected-card, .project-actions, .items li) .confirm-card) {
+  .luci-theme:not([data-theme="light"]) :is(.panel, .os-panel, .os-popover) .confirm-card:not(:is(.os-row, .selected-card, .project-actions, .items li) .confirm-card) {
     background: var(--luci-color-surface-raised);
   }
 }
 /*
  * In dark a sunken area straight on a panel uses the raised step, so it shows on the panel colour; inside a
  * raised card it keeps the sunken step, muzzle-900 (Lucas, 11 Dec, S-3b). Light is unchanged. The Updates card
- * and the Keys list follow this rule like any other sunken area (Lucas, 12 Dec).
+ * and the Keys list follow this rule like any other sunken area (Lucas, 12 Dec). So do the On spec panel and
+ * the pin popover, here and for confirm cards above (Lucas, 12 Dec, S-9).
  */
-.luci-theme[data-theme="dark"] :is(.panel, .sub, .pop, .upd-banner) { --luci-color-surface-sunken: var(--luci-color-surface-raised); }
-.luci-theme[data-theme="dark"] :is(.panel, .sub, .pop, .upd-banner) :is(.card, .confirm-card, .items li, .files li, .selected-card, .project-actions, .diffs li, .upd-card .upd-notes, .os-row, .notes li, .tf-card, .tf-choice-btn) {
+.luci-theme[data-theme="dark"] :is(.panel, .sub, .pop, .upd-banner, .os-panel, .os-popover) { --luci-color-surface-sunken: var(--luci-color-surface-raised); }
+.luci-theme[data-theme="dark"] :is(.panel, .sub, .pop, .upd-banner, .os-panel, .os-popover) :is(.card, .confirm-card, .items li, .files li, .selected-card, .project-actions, .diffs li, .upd-card .upd-notes, .os-row, .notes li, .tf-card, .tf-choice-btn) {
   --luci-color-surface-sunken: var(--luci-color-muzzle-900);
 }
 @media (prefers-color-scheme: dark) {
-  .luci-theme:not([data-theme="light"]) :is(.panel, .sub, .pop, .upd-banner) { --luci-color-surface-sunken: var(--luci-color-surface-raised); }
-  .luci-theme:not([data-theme="light"]) :is(.panel, .sub, .pop, .upd-banner) :is(.card, .confirm-card, .items li, .files li, .selected-card, .project-actions, .diffs li, .upd-card .upd-notes, .os-row, .notes li, .tf-card, .tf-choice-btn) {
+  .luci-theme:not([data-theme="light"]) :is(.panel, .sub, .pop, .upd-banner, .os-panel, .os-popover) { --luci-color-surface-sunken: var(--luci-color-surface-raised); }
+  .luci-theme:not([data-theme="light"]) :is(.panel, .sub, .pop, .upd-banner, .os-panel, .os-popover) :is(.card, .confirm-card, .items li, .files li, .selected-card, .project-actions, .diffs li, .upd-card .upd-notes, .os-row, .notes li, .tf-card, .tf-choice-btn) {
     --luci-color-surface-sunken: var(--luci-color-muzzle-900);
   }
 }
@@ -188,7 +189,7 @@ export const COMPONENTS_CSS = `
 .badge, .count { display: inline-flex; align-items: center; justify-content: center; height: 22px; padding: 0 var(--luci-space-8);
   border-radius: var(--luci-radius-full); font-size: var(--luci-type-micro-size); line-height: var(--luci-type-micro-line);
   font-weight: var(--luci-type-micro-weight); white-space: nowrap; }
-.badge { background: var(--luci-color-surface-sunken); color: var(--luci-color-ink); }
+.badge { gap: var(--luci-space-4); background: var(--luci-color-surface-sunken); color: var(--luci-color-ink); }
 .badge.brand { background: var(--luci-color-primary-soft); color: var(--luci-color-link); }
 .count { min-width: 22px; background: var(--luci-color-accent); color: var(--luci-color-on-accent); }
 

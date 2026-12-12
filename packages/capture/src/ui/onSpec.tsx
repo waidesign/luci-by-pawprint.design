@@ -35,6 +35,8 @@ import {
 import type { FigmaLayerEntry } from '@luci-dev/format/figma';
 import { REVIEWER_ROLES, type ReviewerRole } from '@luci-dev/format/feedback';
 import {
+  Badge,
+  Count,
   Icon,
   IconCheck,
   IconClose,
@@ -1117,21 +1119,21 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           </div>
           <div class="os-row-right">
             {meta?.origin === 'figma' && (
-              <span class="fg-chip" data-kind="imported">
+              <Badge class="fg-chip" data-kind="imported">
                 <Icon icon={IconImport} size="compact" />
                 <span>Imported from Figma</span>
-              </span>
+              </Badge>
             )}
             {figmaMatched && figmaMatched.overrides.length > 0 && (
-              <span class="fg-chip" data-kind="local-override">
+              <Badge brand class="fg-chip" data-kind="local-override">
                 <Icon icon={IconLocalOverride} size="compact" />
                 <span>Local override</span>
-              </span>
+              </Badge>
             )}
-            <span class="os-badge" data-part="on-spec-state" data-state={comp.state}>
+            <Badge class="os-badge" data-part="on-spec-state" data-state={comp.state}>
               <StateIcon state={comp.state} earned={earnedIds.has(comp.id)} />
               <span>{badgeLabel(comp)}</span>
-            </span>
+            </Badge>
             {mode === 'popover' && (
               <button
                 type="button"
@@ -1783,10 +1785,10 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                   <div class="fg-overrides-list">
                     {figmaMatched.overrides.map((ov, idx) => (
                       <div key={idx} class="fg-override-item">
-                        <span class="fg-chip" data-kind="local-override">
+                        <Badge brand class="fg-chip" data-kind="local-override">
                           <Icon icon={IconLocalOverride} size="compact" />
                           <span>Local override</span>
-                        </span>
+                        </Badge>
                         <span>{ov.part} {ov.property}: <code>{ov.localValue}</code> (Figma: <code>{ov.figmaValue}</code>) - {ov.reason}</span>
                       </div>
                     ))}
@@ -2333,9 +2335,9 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                                 <span class="os-changes-row-icon"><Icon icon={bucketIcon} size="compact" /></span>
                                 <span class="os-comp-name" data-part="changes-group-name">{group.component}</span>
                                 {group.variant && (
-                                  <span class="os-group-variant" data-part="changes-group-variant">{group.variant}</span>
+                                  <Badge class="os-group-variant" data-part="changes-group-variant"><span>{group.variant}</span></Badge>
                                 )}
-                                <span class="os-group-count" data-part="changes-group-count">{group.items.length}</span>
+                                <Count n={group.items.length} class="os-group-count" data-part="changes-group-count" />
                               </span>
                             </div>
                             {group.changeLine && (

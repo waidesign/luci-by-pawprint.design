@@ -11,8 +11,9 @@ import type { FigmaImportPayload } from '@luci-dev/format/figma';
 import { SkillRegistry } from '@luci-dev/skills';
 import { startBridge, type Bridge } from '../../cli/src/serve/bridge.js';
 import { serveApp, type AppServer } from '../../feedback/test/app.js';
-import { launch } from '../../capture/test/browser.js';
+import { captureBundle, launch } from '../../capture/test/browser.js';
 import { waitForLuciServer } from './helpers.js';
+import { GALLERY_POPOVER, GALLERY_THEMES, badgeProblems, galleryRow, openGalleryPopover, openGalleryTab, openOnSpecGallery, readGallery, setGalleryTheme, type GalleryLook } from './onSpecGallery.js';
 
 const FILE_KEY = 'SampleFileKey12345678901';
 const projects: string[] = [];
@@ -1332,6 +1333,45 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       expect(failing).toEqual([]);
     } finally {
       await ctx.close();
+    }
+  });
+});
+
+describe('Hand re-test fixes (Batch 9)', { timeout: 120_000 }, () => {
+  let galleryBundle: string;
+  beforeAll(async () => { galleryBundle = await captureBundle(); }, 60_000);
+
+  it('re-test S-9: Figma chips are kit badges and show on the panel and in cards', async () => {
+    const page = await openOnSpecGallery(browser, galleryBundle, { question: true });
+    const failing: string[] = [];
+    try {
+      const check = (where: string, chips: GalleryLook[], words: string[]) => {
+        expect(chips.map(c => c.text).sort(), where).toEqual([...words].sort());
+        for (const c of chips) {
+          failing.push(...badgeProblems(where, c));
+          const [fill, color] = c.text === 'Local override' ? ['primary-soft', 'link'] : c.text === 'Needs a match' ? ['warning-bg', 'ink'] : ['surface-sunken', 'ink'];
+          if (c.fill !== c.tokens[fill!]) failing.push(`${where} "${c.text}": fill ${c.fill}, expected ${fill} ${c.tokens[fill!]}`);
+          if (c.color !== c.tokens[color!]) failing.push(`${where} "${c.text}": text ${c.color}, expected ${color} ${c.tokens[color!]}`);
+        }
+      };
+      for (const theme of GALLERY_THEMES) {
+        await openGalleryTab(page, 'figma');
+        await setGalleryTheme(page, theme);
+        check(`${theme} Figma tab`, await readGallery(page, '[data-part="figma-panel"]', '.fg-chip'),
+          ['Imported from Figma', 'Accepted', 'Imported from Figma', 'Local override', 'Needs a match', 'Question waiting for you', 'Waiting for a build']);
+        await openGalleryTab(page, 'on-spec');
+        check(`${theme} list card`, await readGallery(page, galleryRow('g-figma'), '.fg-chip'), ['Imported from Figma', 'Local override']);
+        await openGalleryPopover(page, 'g-figma');
+        await setGalleryTheme(page, theme);
+        await page.locator(`${GALLERY_POPOVER} [data-action="why-rule"]`).click();
+        check(`${theme} pin popover with Why this rule?`, await readGallery(page, GALLERY_POPOVER, '.fg-chip'), ['Imported from Figma', 'Local override', 'Local override']);
+        // It stays open for the card too; close it for the next theme
+        await page.locator(`${GALLERY_POPOVER} [data-action="why-rule"]`).click();
+        await page.locator(`${GALLERY_POPOVER} [data-action="close-popover"]`).click();
+      }
+      expect(failing).toEqual([]);
+    } finally {
+      await page.context().close();
     }
   });
 });
