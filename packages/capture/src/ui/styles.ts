@@ -356,10 +356,13 @@ label { display: inline-flex; gap: var(--luci-space-4); align-items: center; col
 .setting-copy { display: flex; flex-direction: column; gap: var(--luci-space-4); flex: 1 1 auto; min-width: 0; }
 .setting-row > .seg { flex: none; align-self: center; }
 .settings-divider { height: 1px; margin: var(--luci-space-4) 0; border: 0; background: var(--luci-color-stroke-subtle); }
-/* Dev Settings (Lucas, 11 Dec): settings 16 apart, sections 32 apart with no divider lines, section titles in the
- * heading type, and the Tool preferences content 16 in under its tabs */
+/* Dev Settings (Lucas, 11 and 12 Dec): settings 16 apart, sections 32 apart with a divider line between them, section
+ * titles in the heading type, and the Tool preferences content 16 in under its tabs */
 .luci-theme [data-part="settings"] { gap: var(--luci-space-16); }
 .luci-theme [data-part="settings"] > .settings-section { margin-top: var(--luci-space-16); }
+/* The line sits in the middle of the 32 and adds no height to it: its margin takes back its own 1px */
+.luci-theme [data-part="settings"] > .section-divider { margin: 0 0 -1px; }
+.luci-theme [data-part="settings"] > .section-divider + .settings-section { margin-top: 0; }
 .luci-theme [data-part="settings"] .settings-section,
 .luci-theme [data-part="settings"] .settings-appearance { gap: var(--luci-space-16); }
 .luci-theme [data-part="settings"] .settings-title { font: var(--luci-type-heading-weight) var(--luci-type-heading-size)/var(--luci-type-heading-line) var(--luci-font-body); }

@@ -1895,7 +1895,7 @@ describe('Hand re-test fixes (Batch 8)', { timeout: 120_000 }, () => {
     }
   });
 
-  it('re-test U-3: Dev Settings, every On/Off toggle has its title left, the toggle right and the description under the title; settings 16 apart, sections 32 apart, no dividers, heading-size section titles, Tool preferences content indented 16; the Updates card and Keys list keep their look, light and dark', async () => {
+  it('re-test U-3: Dev Settings, every On/Off toggle has its title left, the toggle right and the description under the title; settings 16 apart, sections 32 apart, dividers between the main sections only, heading-size section titles, Tool preferences content indented 16; the Updates card and Keys list keep their look, light and dark', async () => {
     const page = await openTestPage();
     try {
       await page.evaluate(() => {
@@ -2025,7 +2025,7 @@ describe('Hand re-test fixes (Batch 8)', { timeout: 120_000 }, () => {
         const capture = await read(TOGGLES.filter(t => t[0] !== 'after-edit-blink'));
         check(capture, 'Capture');
         looks[theme] = { updCard: capture.updCard, keys: capture.keys };
-        if (capture.dividers !== 0) failing.push(`${theme}: ${capture.dividers} divider lines in Dev Settings`);
+        if (capture.dividers !== 4) failing.push(`${theme}: ${capture.dividers} divider lines in Dev Settings (expected 4, between the main sections)`);
         for (const h of capture.headings) if (h.font !== capture.heading) failing.push(`${theme}: section title ${h.text} is ${h.font}, the heading token is ${capture.heading}`);
         for (const s of capture.sectionGaps) if (s.gap !== 32) failing.push(`${theme}: ${s.name} starts ${s.gap}px after the section above (expected space-32)`);
         for (const [i, g] of capture.settingGaps.entries()) if (g !== 16) failing.push(`${theme}: On spec setting ${i + 2} is ${g}px after the one above (expected space-16)`);
@@ -2049,6 +2049,109 @@ describe('Hand re-test fixes (Batch 8)', { timeout: 120_000 }, () => {
       for (const theme of ['light', 'dark'] as const) {
         for (const k of ['updCard', 'keys'] as const) {
           if (looks[theme]?.[k] !== before[theme][k]) failing.push(`${theme}: ${k} look ${looks[theme]?.[k]}, before Batch 8 ${before[theme][k]}`);
+        }
+      }
+      expect(failing).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  });
+});
+
+describe('Hand re-test fixes (Batch 8b)', { timeout: 120_000 }, () => {
+  /** Dev Settings open in the dev toolbar, with every section shown. */
+  async function openDevSettings() {
+    const page = await openTestPage();
+    await page.evaluate(() => {
+      const L = (window as any).LuciCapture;
+      const status = {
+        currentVersion: '0.8.2', latestVersion: null, offlineOrSkipped: true, updateAvailable: false, dismissed: false, checkedAt: null, releaseNotes: null,
+        releaseUrl: 'https://example.com', preferences: { check: true, auto: false, dismissedVersion: null },
+        install: { kind: 'npm', canSelfUpdate: true, command: 'npm install -g @luci-dev/cli' }
+      };
+      const spec = { blockDone: true, hoverBadge: false, hooks: [], hookFiles: [], hookErrors: [] };
+      L.mountToolbar({
+        modes: { current: 'capture', modes: [{ id: 'capture', label: 'Capture', title: 'Capture' }], onSelect: () => {} },
+        blinkSettings: { editTrackingActive: true, supported: true },
+        onSpecSettings: {
+          getSettings: async () => spec, setSettings: async () => spec,
+          getProfile: async () => ({ role: 'Designer', saved: true }), setRole: async () => ({ role: 'Designer', saved: true })
+        },
+        updates: { getStatus: async () => status, checkNow: async () => status, setSettings: async () => status, applyUpdate: async () => ({ ok: true, command: '', message: '' }) }
+      });
+    });
+    await page.locator('button.menu-btn').click();
+    const settings = page.locator('[data-part="settings"]');
+    await settings.locator('[data-part="updates-check-toggle"]').waitFor();
+    await settings.locator('[data-part="on-spec-hover-badge-toggle"]').waitFor();
+    return { page, settings };
+  }
+
+  async function setToolbarTheme(page: Page, theme: 'light' | 'dark' | 'system', os: 'light' | 'dark') {
+    await page.emulateMedia({ colorScheme: os });
+    await page.evaluate(t => {
+      for (const el of Array.from(document.querySelector('luci-toolbar')!.shadowRoot!.querySelectorAll('.luci-theme'))) el.setAttribute('data-theme', t);
+    }, theme);
+    await page.waitForTimeout(300);
+  }
+
+  const TABS = [['feedback', 'Feedback'], ['layout', 'Layout'], ['capture', 'Capture']] as const;
+
+  it('re-test 8b G-1: Dev Settings has one thin neutral line between each pair of main sections, none inside a section, none in the Tool preferences tabs and none above Keys; the gaps stay 32 and 16, light and dark', async () => {
+    const { page, settings } = await openDevSettings();
+    try {
+      const failing: string[] = [];
+      for (const theme of ['light', 'dark'] as const) {
+        await setToolbarTheme(page, theme, theme);
+        for (const [tab, label] of TABS) {
+          await settings.locator(`[data-tool-tab="${tab}"]`).click();
+          await settings.locator(`[data-part="${tab}-settings-tab"]`).waitFor();
+          const r = await page.evaluate(() => {
+            const panel = document.querySelector('luci-toolbar')!.shadowRoot!.querySelector('[data-part="settings"]') as HTMLElement;
+            const box = (el: Element) => el.getBoundingClientRect();
+            const part = (p: string) => panel.querySelector(`[data-part="${p}"]`)!;
+            const sections: [string, Element][] = [
+              ['Appearance', part('appearance-settings')], ['On spec', part('on-spec-settings')], ['Side effect check', part('side-effect-check-setting')],
+              ['Updates', part('updates-settings')], ['Tool preferences', panel.querySelector('.setting-tools-header')!]
+            ];
+            const body = panel.querySelector('.tool-settings-body')!;
+            const probe = document.createElement('i');
+            probe.style.background = 'var(--luci-color-stroke-subtle)';
+            panel.appendChild(probe);
+            const subtle = getComputedStyle(probe).backgroundColor;
+            probe.remove();
+            const lines = Array.from(panel.querySelectorAll('hr'));
+            const gap = (a: Element, b: Element) => Math.round(box(b).top - box(a).bottom);
+            return {
+              subtle, total: lines.length,
+              inside: [...sections, ['the tab', body] as [string, Element]].filter(([, el]) => el.querySelector('hr')).map(([name]) => name),
+              pairs: sections.slice(1).map(([name, el], i) => {
+                const [prevName, prev] = sections[i]!;
+                const between = lines.filter(l => box(l).top >= box(prev).bottom && box(l).bottom <= box(el).top);
+                const l = between[0];
+                return {
+                  name: `${prevName} / ${name}`, count: between.length, gap: gap(prev, el),
+                  line: l ? { fill: getComputedStyle(l).backgroundColor, height: box(l).height, above: gap(prev, l), full: Math.abs(box(l).left - box(el).left) < 1 && Math.abs(box(l).right - box(el).right) < 1 } : null
+                };
+              }),
+              aboveAppearance: gap(part('connected-project'), sections[0]![1]),
+              belowHeader: gap(sections[4]![1], body)
+            };
+          });
+          const where = `${theme} ${label} tab`;
+          if (r.total !== 4) failing.push(`${where}: ${r.total} lines in Dev Settings (expected 4)`);
+          for (const name of r.inside) failing.push(`${where}: a line inside ${name}`);
+          for (const p of r.pairs) {
+            if (p.count !== 1) failing.push(`${where}: ${p.count} lines between ${p.name} (expected 1)`);
+            if (p.gap !== 32) failing.push(`${where}: ${p.name} gap ${p.gap} (expected 32, as before)`);
+            if (!p.line) continue;
+            if (p.line.fill !== r.subtle) failing.push(`${where}: ${p.name} line ${p.line.fill}, expected stroke-subtle ${r.subtle}`);
+            if (p.line.height !== 1) failing.push(`${where}: ${p.name} line is ${p.line.height} high (expected 1)`);
+            if (p.line.above !== 16) failing.push(`${where}: ${p.name} line is ${p.line.above} under the section above (expected 16, the middle)`);
+            if (!p.line.full) failing.push(`${where}: ${p.name} line is not as wide as the section`);
+          }
+          if (r.aboveAppearance !== 16) failing.push(`${where}: Appearance is ${r.aboveAppearance} under the project card (expected 16, as before)`);
+          if (r.belowHeader !== 16) failing.push(`${where}: the tab contents are ${r.belowHeader} under the tabs (expected 16, as before)`);
         }
       }
       expect(failing).toEqual([]);

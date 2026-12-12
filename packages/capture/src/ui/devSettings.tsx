@@ -629,6 +629,7 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
 
       {props.onSpecSettings && (
         <>
+          <hr class="settings-divider section-divider" />
           <div class="stack settings-section" data-part="on-spec-settings">
             <span class="field-label settings-title">On spec</span>
             <label class="field-stack">
@@ -802,6 +803,7 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
 
       {props.blinkSettings && (
         <>
+          <hr class="settings-divider section-divider" />
           {/* Its own section with no section title (Lucas, 11 Dec); the notes sit under the row */}
           <div class="settings-section" data-part="side-effect-check-setting">
             <div class="stack">
@@ -840,7 +842,14 @@ export function DevSettingsPanel(props: DevSettingsPanelProps) {
         </>
       )}
 
-      {props.updates && <UpdatesSettingsSection updates={props.updates} />}
+      {props.updates && (
+        <>
+          <hr class="settings-divider section-divider" />
+          <UpdatesSettingsSection updates={props.updates} />
+        </>
+      )}
+
+      <hr class="settings-divider section-divider" />
 
       {/* Tool tabs bar */}
       <div class="setting-tools-header settings-section">
