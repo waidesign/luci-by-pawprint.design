@@ -101,6 +101,8 @@ export const FEEDBACK_CSS = `${TOOLBAR_CSS}
 .luci-theme .link-button { min-height: 0; padding: 0; text-decoration: underline; font-weight: 500; }
 .luci-theme .link-button:hover { background: transparent; }
 .footer, .danger, .plan-footer { padding-top: var(--luci-space-12); border-top: 1px solid var(--luci-color-stroke-subtle); }
+/* Dev Settings has no line inside a section (Lucas, 12 Dec): the one above Clear all notes goes, its space stays */
+.tool-settings-body > .danger { border-top-color: transparent; }
 
 /* Layout mode: overlays on the page */
 .sel { position: fixed; z-index: 2147483643; pointer-events: none; border: 2px solid var(--luci-color-pick); }

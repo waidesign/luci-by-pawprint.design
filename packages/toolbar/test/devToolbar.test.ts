@@ -713,6 +713,67 @@ describe('dev toolbar with luci serve (M6 Done when, automated)', { timeout: 90_
     await ctx.close();
   });
 
+  it('re-test 8b G-5: in Dev Settings there is no line above Clear all notes, the gap above it is as before, and the dividers between the main sections stay, light and dark', async () => {
+    const ctx = await context(bridge.url);
+    try {
+      const page = await open(ctx, '/');
+      await page.click('luci-feedback [data-action="settings"]');
+      const settings = page.locator('luci-feedback [data-part="settings"]');
+      for (const part of ['on-spec-settings', 'side-effect-check-setting', 'updates-settings', 'feedback-settings-tab']) await settings.locator(`[data-part="${part}"]`).waitFor();
+      const failing: string[] = [];
+      for (const theme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: theme });
+        await page.evaluate(t => {
+          for (const el of Array.from(document.querySelector('luci-feedback')!.shadowRoot!.querySelectorAll('.luci-theme'))) el.setAttribute('data-theme', t);
+        }, theme);
+        await page.waitForTimeout(300);
+        const r = await settings.evaluate(panel => {
+          const box = (el: Element) => el.getBoundingClientRect();
+          const probe = document.createElement('i');
+          probe.style.background = 'var(--luci-color-stroke-subtle)';
+          panel.appendChild(probe);
+          const subtle = getComputedStyle(probe).backgroundColor;
+          probe.remove();
+          const tab = panel.querySelector('[data-part="feedback-settings-tab"]')!;
+          const button = tab.querySelector('[data-action="clear-all"]')!;
+          const row = button.parentElement!;
+          const above = row.previousElementSibling!;
+          const seen = (width: string, style: string, color: string) => parseFloat(width) > 0 && style !== 'none' && !/^(transparent|rgba\(.*, 0\))$/.test(color);
+          const top = getComputedStyle(row), bottom = getComputedStyle(above);
+          const sections: [string, Element][] = [
+            ['On spec', panel.querySelector('[data-part="on-spec-settings"]')!], ['Side effect check', panel.querySelector('[data-part="side-effect-check-setting"]')!],
+            ['Updates', panel.querySelector('[data-part="updates-settings"]')!], ['Tool preferences', panel.querySelector('.setting-tools-header')!]
+          ];
+          return {
+            subtle,
+            words: (button.textContent ?? '').trim(),
+            line: seen(top.borderTopWidth, top.borderTopStyle, top.borderTopColor) ? top.borderTopColor : null,
+            lineBelowWebhook: seen(bottom.borderBottomWidth, bottom.borderBottomStyle, bottom.borderBottomColor),
+            rules: tab.querySelectorAll('hr').length,
+            gap: box(button).top - box(above).bottom,
+            dividers: panel.querySelectorAll('hr').length,
+            sections: sections.map(([name, el]) => {
+              const l = el.previousElementSibling!;
+              return { name, isLine: l.matches('hr.section-divider'), height: box(l).height, fill: getComputedStyle(l).backgroundColor };
+            })
+          };
+        });
+        if (r.words !== 'Clear all notes') failing.push(`${theme}: the button says "${r.words}"`);
+        if (r.line) failing.push(`${theme}: a line above Clear all notes, ${r.line}`);
+        if (r.lineBelowWebhook || r.rules) failing.push(`${theme}: another line above Clear all notes`);
+        // space-16 between the settings, then the row's own 1 and space-12
+        if (Math.abs(r.gap - 29) > 0.5) failing.push(`${theme}: the gap above Clear all notes is ${r.gap} (expected 29, as before)`);
+        if (r.dividers !== 4) failing.push(`${theme}: ${r.dividers} section dividers (expected 4)`);
+        for (const s of r.sections) {
+          if (!s.isLine || s.height !== 1 || s.fill !== r.subtle) failing.push(`${theme}: no 1px stroke-subtle divider above ${s.name}`);
+        }
+      }
+      expect(failing).toEqual([]);
+    } finally {
+      await ctx.close();
+    }
+  });
+
   it('B-66: devToolbar forwards saveCheck() return value so auto-recheck announces resolved feedback IDs', async () => {
     const ctx = await context(bridge.url);
     const page = await open(ctx, '/');
