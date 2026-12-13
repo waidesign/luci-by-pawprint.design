@@ -6197,5 +6197,68 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       if (!long!.insideCard || long!.height !== 22) failing.push(`a long variant name: ${long!.height} high, inside the card: ${long!.insideCard}`);
       expect(failing).toEqual([]);
     });
+
+    it('re-test S-12: the Changes headings use the heading token and the change line the code token, and nothing passes the panel edge', async () => {
+      const page = await openOnSpecGallery(browser, await captureBundle());
+      cleanups.push(() => page.context().close());
+      const failing: string[] = [];
+      await openGalleryTab(page, 'changes');
+      for (const theme of GALLERY_THEMES) {
+        await setGalleryTheme(page, theme);
+        const r = await page.evaluate(() => {
+          const lc = (window as any).__lc;
+          const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+          const panel = root.querySelector('[data-part="changes-panel"]') as HTMLElement;
+          const token = (prop: string) => getComputedStyle(panel).getPropertyValue(prop).trim();
+          const probe = document.createElement('span');
+          probe.style.color = 'var(--luci-color-ink)';
+          probe.style.fontFamily = 'var(--luci-font-code)';
+          panel.appendChild(probe);
+          const ink = getComputedStyle(probe).color;
+          const codeFamily = getComputedStyle(probe).fontFamily;
+          probe.remove();
+          const edge = panel.getBoundingClientRect();
+          const look = (el: HTMLElement) => {
+            const cs = getComputedStyle(el);
+            const b = el.getBoundingClientRect();
+            return {
+              text: (el.textContent ?? '').trim(),
+              font: `${cs.fontSize}/${cs.lineHeight} ${cs.fontWeight}`,
+              family: cs.fontFamily,
+              color: cs.color,
+              ratio: lc.contrast(el),
+              inside: b.left >= edge.left - 0.5 && b.right <= edge.right + 0.5 && el.scrollWidth <= el.clientWidth
+            };
+          };
+          return {
+            ink,
+            heading: `${token('--luci-type-heading-size')}/${token('--luci-type-heading-line')} ${token('--luci-type-heading-weight')}`,
+            code: `${token('--luci-type-code-size')}/${token('--luci-type-code-line')} ${token('--luci-type-code-weight')}`,
+            codeFamily,
+            headings: Array.from(panel.querySelectorAll('.os-changes-heading')).map(e => look(e as HTMLElement)),
+            lines: Array.from(panel.querySelectorAll('[data-part="changes-group-change"]')).map(e => look(e as HTMLElement))
+          };
+        });
+        expect(r.heading, 'heading token').toBe('16px/24px 600');
+        expect(r.code, 'code token').toBe('14px/22px 500');
+        expect(r.headings.map(h => h.text.slice(0, 20)), `${theme}: headings`).toEqual(['Side effects (2)', 'Asked for (2)', 'Moved along (1)', '1 change not checked']);
+        expect(r.lines.length, `${theme}: change lines`).toBe(2);
+        for (const h of r.headings) {
+          const at = `${theme} heading "${h.text.slice(0, 30)}"`;
+          if (h.font !== r.heading) failing.push(`${at}: ${h.font}, expected the heading token ${r.heading}`);
+          if (h.color !== r.ink) failing.push(`${at}: colour ${h.color}, expected ink ${r.ink}`);
+          if (h.ratio < 4.5) failing.push(`${at}: ${h.ratio}:1 (needs 4.5:1)`);
+          if (!h.inside) failing.push(`${at}: passes the panel edge`);
+        }
+        for (const l of r.lines) {
+          const at = `${theme} change line "${l.text.slice(0, 30)}"`;
+          if (l.font !== r.code) failing.push(`${at}: ${l.font}, expected the code token ${r.code}`);
+          if (l.family !== r.codeFamily) failing.push(`${at}: font ${l.family}, expected ${r.codeFamily}`);
+          if (l.ratio < 4.5) failing.push(`${at}: ${l.ratio}:1 (needs 4.5:1)`);
+          if (!l.inside) failing.push(`${at}: passes the panel edge`);
+        }
+      }
+      expect(failing).toEqual([]);
+    });
   });
 });

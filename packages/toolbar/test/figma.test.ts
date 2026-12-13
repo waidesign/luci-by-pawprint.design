@@ -1419,4 +1419,54 @@ describe('Hand re-test fixes (Batch 9)', { timeout: 120_000 }, () => {
     }
     expect(failing).toEqual([]);
   });
+
+  it('re-test S-12: Figma section headings use the heading token', async () => {
+    const page = await openOnSpecGallery(browser, galleryBundle, { question: true });
+    const failing: string[] = [];
+    try {
+      await openGalleryTab(page, 'figma');
+      for (const theme of GALLERY_THEMES) {
+        await setGalleryTheme(page, theme);
+        const r = await page.evaluate(() => {
+          const lc = (window as any).__lc;
+          const panel = document.querySelector('luci-on-spec')!.shadowRoot!.querySelector('[data-part="figma-panel"]') as HTMLElement;
+          const token = (prop: string) => getComputedStyle(panel).getPropertyValue(prop).trim();
+          const probe = document.createElement('span');
+          probe.style.color = 'var(--luci-color-ink)';
+          panel.appendChild(probe);
+          const ink = getComputedStyle(probe).color;
+          probe.remove();
+          const look = (el: Element) => {
+            const cs = getComputedStyle(el);
+            return { text: (el.textContent ?? '').trim(), font: `${cs.fontSize}/${cs.lineHeight} ${cs.fontWeight}`, color: cs.color, ratio: lc.contrast(el) };
+          };
+          return {
+            ink,
+            heading: `${token('--luci-type-heading-size')}/${token('--luci-type-heading-line')} ${token('--luci-type-heading-weight')}`,
+            small: `${token('--luci-type-small-size')}/${token('--luci-type-small-line')} 600`,
+            titles: Array.from(panel.querySelectorAll('.fg-section-title')).map(look),
+            labels: Array.from(panel.querySelectorAll('.fg-group-label')).map(look)
+          };
+        });
+        expect(r.heading, 'heading token').toBe('16px/24px 600');
+        expect(r.small, 'small token at 600').toBe('14px/22px 600');
+        expect(r.titles.map(t => t.text), `${theme}: section headings`).toEqual(['Question waiting for you (1)', 'Re-import diff (2 to review)', 'Imported rules (4)']);
+        expect(r.labels.map(l => l.text), `${theme}: diff group labels`).toEqual(['Components changed (2)', 'Needs a match (1)']);
+        for (const t of r.titles) {
+          if (t.font !== r.heading) failing.push(`${theme} heading "${t.text}": ${t.font}, expected the heading token ${r.heading}`);
+          if (t.color !== r.ink) failing.push(`${theme} heading "${t.text}": colour ${t.color}, expected ink ${r.ink}`);
+          if (t.ratio < 4.5) failing.push(`${theme} heading "${t.text}": ${t.ratio}:1 (needs 4.5:1)`);
+        }
+        // One step below the heading: small at 600, in ink (Lucas's answer 7)
+        for (const l of r.labels) {
+          if (l.font !== r.small) failing.push(`${theme} group label "${l.text}": ${l.font}, expected small at 600 ${r.small}`);
+          if (l.color !== r.ink) failing.push(`${theme} group label "${l.text}": colour ${l.color}, expected ink ${r.ink}`);
+          if (l.ratio < 4.5) failing.push(`${theme} group label "${l.text}": ${l.ratio}:1 (needs 4.5:1)`);
+        }
+      }
+      expect(failing).toEqual([]);
+    } finally {
+      await page.context().close();
+    }
+  });
 });
