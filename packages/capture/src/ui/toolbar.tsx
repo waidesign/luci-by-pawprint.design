@@ -365,7 +365,7 @@ function ProjectActions(props: {
   return (
     <div class="project-actions" data-part="project-actions">
       <div class="project-actions-row">
-        {props.save && (
+        {props.save && !saveState.confirmRemove && (
           <button
             type="button"
             class={`btn-secondary btn-sm${isSavedCurrent ? ' btn-with-ico' : ''}`}

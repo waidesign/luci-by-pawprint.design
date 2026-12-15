@@ -1138,6 +1138,111 @@ describe('extension branding, settings panel and the brand kit themes', { timeou
       await page.context().close();
     }
   });
+
+  it('re-test 10b-fix unsave: Saved to project hides while the remove confirm is open and comes back after Cancel, the confirm still stands out, and Remove works as before, light, dark and system', async () => {
+    const page = await open('css-variables');
+    try {
+      await page.evaluate(() => {
+        (window as any).toolbar?.destroy();
+        (window as any).toolbar = (window as any).LuciCapture.mountToolbar({
+          settings: { style: 'luci' },
+          saveToProject: async (f: string) => ({ path: '.luci/design/' + f, replaced: true }),
+          unsaveFromProject: async (f: string) => ({ removed: true, file: f })
+        });
+      });
+
+      await page.click('button[data-tool="component"]');
+      await page.click('.button >> nth=0', { force: true });
+      const one = page.locator('[data-output="one"]');
+      if (await one.count()) await one.click();
+      const actions = page.locator('[data-part="project-actions"]');
+      await actions.waitFor();
+
+      const saveBtn = actions.locator('[data-action="save-to-project"]');
+      const unsaveBtn = actions.locator('[data-action="unsave-from-project"]');
+      const confirmBox = actions.locator('[data-part="unsave-confirm-box"]');
+      const removeBtn = confirmBox.locator('[data-action="confirm-unsave"]');
+      const cancelBtn = confirmBox.locator('button', { hasText: 'Cancel' });
+      const unsavedMsg = actions.locator('[data-part="unsaved"]');
+
+      for (const [theme, os] of [['light', 'light'], ['dark', 'dark'], ['system', 'dark']] as const) {
+        await page.emulateMedia({ colorScheme: os });
+        await page.click('[data-action="settings"]');
+        await page.click(`[data-theme-choice="${theme}"]`);
+        await page.click('[data-action="settings"]');
+
+        await saveBtn.click();
+        await unsaveBtn.waitFor();
+        expect(await saveBtn.isVisible(), `${theme} save-to-project visible after save`).toBe(true);
+        expect(await saveBtn.isDisabled(), `${theme} save-to-project disabled after save`).toBe(true);
+        expect(await saveBtn.getAttribute('data-saved'), `${theme} save-to-project data-saved after save`).toBe('true');
+        expect(await saveBtn.innerText(), `${theme} save-to-project text after save`).toBe('Saved to project');
+
+        await unsaveBtn.click();
+        await confirmBox.waitFor();
+        await page.waitForTimeout(300);
+
+        expect(await saveBtn.isVisible(), `${theme} save-to-project hidden while confirm open`).toBe(false);
+        expect(await confirmBox.isVisible(), `${theme} unsave-confirm-box visible`).toBe(true);
+        expect(await confirmBox.innerText(), `${theme} unsave-confirm-box text`).toContain('Remove this saved file from your project?');
+        expect(await removeBtn.isVisible(), `${theme} confirm Remove button visible`).toBe(true);
+        expect(await removeBtn.innerText(), `${theme} confirm Remove button text`).toBe('Remove');
+        expect(await cancelBtn.isVisible(), `${theme} confirm Cancel button visible`).toBe(true);
+        expect(await cancelBtn.innerText(), `${theme} confirm Cancel button text`).toBe('Cancel');
+
+        const got = await page.evaluate(() => {
+          const root = document.querySelector('luci-toolbar')!.shadowRoot!;
+          const box = root.querySelector('[data-part="unsave-confirm-box"]') as HTMLElement;
+          const ccs = getComputedStyle(box);
+
+          let ancestorBg: string | null = null;
+          for (let cur = box.parentElement; cur; cur = cur.parentElement) {
+            const bg = getComputedStyle(cur).backgroundColor;
+            if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') {
+              ancestorBg = bg;
+              break;
+            }
+          }
+
+          const probe = document.createElement('span');
+          probe.style.backgroundColor = 'var(--luci-color-surface-raised)';
+          root.querySelector('.luci-theme')!.appendChild(probe);
+          const surfaceRaised = getComputedStyle(probe).backgroundColor;
+          probe.remove();
+
+          return {
+            confirmBg: ccs.backgroundColor,
+            ancestorBg,
+            surfaceRaised
+          };
+        });
+        expect(got.confirmBg, `${theme} unsave-confirm-box vs ancestor`).not.toBe(got.ancestorBg);
+        if (theme === 'light') {
+          expect(got.confirmBg, 'light unsave-confirm-box vs surface-raised').toBe(got.surfaceRaised);
+        }
+
+        await cancelBtn.click();
+        expect(await confirmBox.count(), `${theme} unsave-confirm-box gone after Cancel`).toBe(0);
+        expect(await saveBtn.isVisible(), `${theme} save-to-project visible after Cancel`).toBe(true);
+        expect(await saveBtn.isDisabled(), `${theme} save-to-project disabled after Cancel`).toBe(true);
+        expect(await saveBtn.getAttribute('data-saved'), `${theme} save-to-project data-saved after Cancel`).toBe('true');
+        expect(await saveBtn.innerText(), `${theme} save-to-project text after Cancel`).toBe('Saved to project');
+        expect(await unsaveBtn.isVisible(), `${theme} unsave-from-project visible after Cancel`).toBe(true);
+
+        await unsaveBtn.click();
+        await confirmBox.waitFor();
+        await removeBtn.click();
+        await unsavedMsg.waitFor();
+        expect(await unsavedMsg.innerText(), `${theme} unsaved message`).toBe('Removed from project');
+        expect(await saveBtn.isVisible(), `${theme} save-to-project visible after Remove`).toBe(true);
+        expect(await saveBtn.isDisabled(), `${theme} save-to-project enabled after Remove`).toBe(false);
+        expect(await saveBtn.getAttribute('data-saved'), `${theme} save-to-project has no data-saved after Remove`).toBeNull();
+        expect(await confirmBox.count(), `${theme} unsave-confirm-box gone after Remove`).toBe(0);
+      }
+    } finally {
+      await page.context().close();
+    }
+  });
 });
 
 
