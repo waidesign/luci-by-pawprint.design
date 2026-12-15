@@ -3152,4 +3152,305 @@ describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
       await page.context().close();
     }
   });
+
+  it('re-test 10b-fix2 title: every On spec card shows one title line, name | "page text", or the name alone with no page text, wrapping between words, in the list card and the pin popover, and the pin label matches, light, dark and system', async () => {
+    const page = await openOnSpecGallery(browser, galleryBundle);
+    const failing: string[] = [];
+    const AT = '2026-12-11T04:00:00.000Z';
+    const mkComp = (id: string, name: string, state: SpecComponent['state'], more: Partial<SpecComponent> = {}): SpecComponent => ({
+      id, name, selector: `#${id}`, page: '/', state,
+      ruleFile: state === 'no-rule' ? null : `.luci/design/example-com.component.${id}.design.md`,
+      checkedAt: AT, widthsChecked: [375, 1440], matches: 3, fixRounds: 0, needsHuman: false,
+      differences: state === 'drift'
+        ? [{ kind: 'style', part: 'container', property: 'padding', expected: '24px', actual: '12px', comment: 'padding 12px, rule says 24px', priority: 'medium' }]
+        : [],
+      ...more
+    });
+    const makeGalleryComponents = (driftName: string): SpecComponent[] => [
+      mkComp('g-on', 'Primary button', 'on-spec'),
+      mkComp('g-drift', driftName, 'drift'),
+      mkComp('g-norule', 'Intro text', 'no-rule'),
+      mkComp('g-excused', 'Site nav', 'excused', { excuse: { reason: 'Kept for launch', role: 'Designer', at: AT } as SpecComponent['excuse'] }),
+      mkComp('g-figma', 'Figma button', 'drift'),
+      mkComp('g-ambiguous', 'Plan', 'no-rule', { reason: 'ambiguous-rule' })
+    ];
+
+    const CARDS: ReadonlyArray<{ id: string; expectedTitle: string }> = [
+      { id: 'g-on', expectedTitle: 'Primary button | "Buy now"' },
+      { id: 'g-drift', expectedTitle: 'Book button | "Book a bench"' },
+      { id: 'g-norule', expectedTitle: 'Intro text' },
+      { id: 'g-excused', expectedTitle: 'Site nav' },
+      { id: 'g-figma', expectedTitle: 'Figma button' },
+      { id: 'g-ambiguous', expectedTitle: 'Plan' }
+    ];
+
+    const checkCardTitle = async (where: string, scope: string, id: string, expectedTitle: string, checkPin: boolean) => {
+      const res = await page.evaluate(({ s, compId, needPin }) => {
+        const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+        const card = root.querySelector(s) as HTMLElement | null;
+        if (!card) return null;
+
+        const meta = card.querySelector('.os-row-top .os-comp-meta') as HTMLElement | null;
+        const names = meta ? (Array.from(meta.querySelectorAll('.os-comp-name')) as HTMLElement[]) : [];
+        const nameEl = names[0] ?? null;
+        const snippetCount = card.querySelectorAll('.os-comp-snippet').length;
+
+        const extraVisibleText: string[] = [];
+        if (meta) {
+          for (const el of Array.from(meta.querySelectorAll('*')) as HTMLElement[]) {
+            if (nameEl && (el.contains(nameEl) || nameEl.contains(el))) continue;
+            const r = el.getBoundingClientRect();
+            const text = (el.textContent ?? '').trim();
+            if (r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden' && text.length > 0) {
+              extraVisibleText.push(`${el.tagName.toLowerCase()}${el.className ? '.' + el.className.trim().replace(/\s+/g, '.') : ''} "${text}"`);
+            }
+          }
+          const containers: HTMLElement[] = [meta];
+          for (const el of Array.from(meta.querySelectorAll('*')) as HTMLElement[]) {
+            if (nameEl && el !== nameEl && el.contains(nameEl)) containers.push(el);
+          }
+          for (const container of containers) {
+            for (const child of Array.from(container.childNodes)) {
+              if (child.nodeType !== Node.TEXT_NODE) continue;
+              const text = (child.textContent ?? '').trim();
+              if (!text) continue;
+              const range = document.createRange();
+              range.selectNodeContents(child);
+              const rects = Array.from(range.getClientRects());
+              if (rects.some(r => r.width > 0 && r.height > 0)) {
+                extraVisibleText.push(`#text "${text}"`);
+              }
+            }
+          }
+        }
+
+        let nameHeight: number | null = null;
+        let lineHeight: number | null = null;
+        if (nameEl) {
+          nameHeight = nameEl.getBoundingClientRect().height;
+          lineHeight = parseFloat(getComputedStyle(nameEl).lineHeight);
+        }
+
+        let pinInfo: { found: boolean; ariaLabel: string | null; title: string | null; badgeWord: string | null } | null = null;
+        if (needPin) {
+          const badgeEl = card.querySelector('[data-part="on-spec-state"]') as HTMLElement | null;
+          const pinEl = root.querySelector(`[data-part="on-spec-pin"][data-component-id="${compId}"]`) as HTMLElement | null;
+          pinInfo = {
+            found: Boolean(pinEl),
+            ariaLabel: pinEl?.getAttribute('aria-label') ?? null,
+            title: pinEl?.getAttribute('title') ?? null,
+            badgeWord: badgeEl ? (badgeEl.textContent ?? '').trim() : null
+          };
+        }
+
+        return {
+          hasMeta: Boolean(meta),
+          nameCount: names.length,
+          nameText: nameEl?.textContent ?? null,
+          snippetCount,
+          extraVisibleText,
+          nameHeight,
+          lineHeight,
+          pinInfo
+        };
+      }, { s: scope, compId: id, needPin: checkPin });
+
+      if (!res) {
+        failing.push(`${where}: card not found (${scope})`);
+        return;
+      }
+      if (!res.hasMeta) {
+        failing.push(`${where}: missing .os-row-top .os-comp-meta`);
+      } else {
+        if (res.nameCount !== 1) {
+          failing.push(`${where}: expected 1 .os-comp-name inside .os-row-top .os-comp-meta, got ${res.nameCount}`);
+        }
+        if (res.nameText !== expectedTitle) {
+          failing.push(`${where}: .os-comp-name textContent ${JSON.stringify(res.nameText)}, expected ${JSON.stringify(expectedTitle)}`);
+        }
+        if (res.extraVisibleText.length > 0) {
+          failing.push(`${where}: unexpected visible text element(s) inside .os-comp-meta: ${res.extraVisibleText.join(', ')}`);
+        }
+        if (res.nameHeight === null || res.lineHeight === null || !Number.isFinite(res.lineHeight)) {
+          failing.push(`${where}: could not measure .os-comp-name height (${res.nameHeight}) or line-height (${res.lineHeight})`);
+        } else if (res.nameHeight > res.lineHeight + 0.5) {
+          failing.push(`${where}: .os-comp-name height ${res.nameHeight} exceeds single line-height ${res.lineHeight} + 0.5`);
+        }
+      }
+      if (res.snippetCount !== 0) {
+        failing.push(`${where}: found ${res.snippetCount} .os-comp-snippet element(s), expected 0`);
+      }
+      if (res.pinInfo) {
+        if (!res.pinInfo.badgeWord) {
+          failing.push(`${where}: missing [data-part="on-spec-state"] badge text`);
+        } else if (!res.pinInfo.found) {
+          failing.push(`${where}: missing pin [data-part="on-spec-pin"][data-component-id="${id}"]`);
+        } else {
+          const expectedPinLabel = `${expectedTitle}: ${res.pinInfo.badgeWord}`;
+          if (res.pinInfo.ariaLabel !== expectedPinLabel) {
+            failing.push(`${where}: pin aria-label ${JSON.stringify(res.pinInfo.ariaLabel)}, expected ${JSON.stringify(expectedPinLabel)}`);
+          }
+          if (res.pinInfo.title !== expectedPinLabel) {
+            failing.push(`${where}: pin title ${JSON.stringify(res.pinInfo.title)}, expected ${JSON.stringify(expectedPinLabel)}`);
+          }
+        }
+      }
+    };
+
+    try {
+      for (const theme of GALLERY_THEMES) {
+        await openGalleryTab(page, 'on-spec');
+        await setGalleryTheme(page, theme);
+        for (const c of CARDS) {
+          await checkCardTitle(`${theme} list card ${c.id}`, galleryRow(c.id), c.id, c.expectedTitle, true);
+        }
+        for (const c of CARDS) {
+          await openGalleryPopover(page, c.id);
+          await setGalleryTheme(page, theme);
+          await checkCardTitle(`${theme} pin popover ${c.id}`, GALLERY_POPOVER, c.id, c.expectedTitle, false);
+        }
+        await page.locator(`${GALLERY_POPOVER} [data-action="close-popover"]`).click();
+        await page.locator(GALLERY_POPOVER).waitFor({ state: 'detached' });
+      }
+
+      const LONG_NAME = 'Studio membership booking button';
+      const LONG_TEXT = 'Reserve a quiet studio bench';
+      const LONG_TITLE = `${LONG_NAME} | "${LONG_TEXT}"`;
+
+      await openGalleryTab(page, 'on-spec');
+      await page.evaluate(({ text, components }) => {
+        const el = document.getElementById('g-drift');
+        if (el) el.textContent = text;
+        (window as unknown as { __handle: { update: (n: unknown) => void } }).__handle.update({
+          state: { version: 1, taskKey: 'gallery', updatedAt: '2026-12-11T04:00:00.000Z', widths: [375, 1440], components }
+        });
+      }, { text: LONG_TEXT, components: makeGalleryComponents(LONG_NAME) });
+
+      await expect.poll(async () => page.evaluate((sel) => {
+        const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+        return root.querySelector(`${sel} .os-comp-name`)?.textContent ?? '';
+      }, galleryRow('g-drift'))).toBe(LONG_TITLE);
+
+      for (const theme of GALLERY_THEMES) {
+        await openGalleryPopover(page, 'g-drift');
+        await setGalleryTheme(page, theme);
+        await page.evaluate((sel) => {
+          const pop = document.querySelector('luci-on-spec')!.shadowRoot!.querySelector(sel) as HTMLElement | null;
+          if (pop) pop.style.width = '296px';
+        }, GALLERY_POPOVER);
+        await page.waitForTimeout(100);
+
+        const longRes = await page.evaluate((sel) => {
+          const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+          const card = root.querySelector(sel) as HTMLElement | null;
+          if (!card) return null;
+          const nameEl = card.querySelector('.os-row-top .os-comp-meta .os-comp-name') as HTMLElement | null;
+          if (!nameEl) return { hasName: false as const };
+
+          const cardCs = getComputedStyle(card);
+          const contentRight = card.getBoundingClientRect().right - parseFloat(cardCs.borderRightWidth) - parseFloat(cardCs.paddingRight);
+          const nameRect = nameEl.getBoundingClientRect();
+          const nameCs = getComputedStyle(nameEl);
+          const lineHeight = parseFloat(nameCs.lineHeight);
+
+          const textNodes: { node: Text; start: number; end: number }[] = [];
+          const walker = document.createTreeWalker(nameEl, NodeFilter.SHOW_TEXT);
+          let fullText = '';
+          let cur: Node | null;
+          while ((cur = walker.nextNode())) {
+            const s = cur.textContent ?? '';
+            if (s.length > 0) {
+              textNodes.push({ node: cur as Text, start: fullText.length, end: fullText.length + s.length });
+              fullText += s;
+            }
+          }
+          const pointAt = (offset: number, isEnd: boolean) => {
+            for (const entry of textNodes) {
+              if (isEnd ? offset > entry.start && offset <= entry.end : offset >= entry.start && offset < entry.end) {
+                return { node: entry.node, offset: offset - entry.start };
+              }
+            }
+            return null;
+          };
+
+          const wordFailures: string[] = [];
+          let pos = 0;
+          for (const word of fullText.split(' ')) {
+            const start = pos;
+            const end = pos + word.length;
+            pos = end + 1;
+            if (!word) continue;
+            const startPt = pointAt(start, false);
+            const endPt = pointAt(end, true);
+            if (!startPt || !endPt) {
+              wordFailures.push(`${JSON.stringify(word)} (missing text range)`);
+              continue;
+            }
+            const wr = document.createRange();
+            wr.setStart(startPt.node, startPt.offset);
+            wr.setEnd(endPt.node, endPt.offset);
+            const nonEmptyRects = Array.from(wr.getClientRects()).filter(r => r.width > 0);
+            if (nonEmptyRects.length !== 1) {
+              wordFailures.push(`${JSON.stringify(word)} (${nonEmptyRects.length} rects)`);
+            }
+          }
+
+          return {
+            hasName: true as const,
+            textContent: nameEl.textContent ?? '',
+            height: nameRect.height,
+            lineHeight,
+            scrollWidth: nameEl.scrollWidth,
+            clientWidth: nameEl.clientWidth,
+            nameRight: nameRect.right,
+            contentRight,
+            textOverflow: nameCs.textOverflow,
+            overflowX: nameCs.overflowX,
+            wordFailures
+          };
+        }, GALLERY_POPOVER);
+
+        const where = `${theme} pin popover (296px) g-drift`;
+        if (!longRes) {
+          failing.push(`${where}: card not found`);
+        } else if (!longRes.hasName) {
+          failing.push(`${where}: missing .os-comp-name`);
+        } else {
+          if (longRes.textContent !== LONG_TITLE) {
+            failing.push(`${where}: .os-comp-name textContent ${JSON.stringify(longRes.textContent)}, expected ${JSON.stringify(LONG_TITLE)}`);
+          }
+          if (!Number.isFinite(longRes.lineHeight) || longRes.height <= longRes.lineHeight + 0.5) {
+            failing.push(`${where}: .os-comp-name height ${longRes.height} did not wrap past line-height ${longRes.lineHeight} + 0.5`);
+          }
+          if (longRes.scrollWidth > longRes.clientWidth) {
+            failing.push(`${where}: .os-comp-name scrollWidth ${longRes.scrollWidth} > clientWidth ${longRes.clientWidth}`);
+          }
+          if (longRes.nameRight > longRes.contentRight + 0.5) {
+            failing.push(`${where}: .os-comp-name right ${longRes.nameRight} > card content right ${longRes.contentRight}`);
+          }
+          if (longRes.textOverflow === 'ellipsis' && longRes.overflowX !== 'visible') {
+            failing.push(`${where}: .os-comp-name has CSS cut (text-overflow: ${longRes.textOverflow}, overflow-x: ${longRes.overflowX})`);
+          }
+          if (longRes.wordFailures.length > 0) {
+            failing.push(`${where}: word(s) did not sit on one line: ${longRes.wordFailures.join(', ')}`);
+          }
+        }
+
+        await page.locator(`${GALLERY_POPOVER} [data-action="close-popover"]`).click();
+        await page.locator(GALLERY_POPOVER).waitFor({ state: 'detached' });
+      }
+
+      await page.evaluate(({ text, components }) => {
+        const el = document.getElementById('g-drift');
+        if (el) el.textContent = text;
+        (window as unknown as { __handle: { update: (n: unknown) => void } }).__handle.update({
+          state: { version: 1, taskKey: 'gallery', updatedAt: '2026-12-11T04:00:00.000Z', widths: [375, 1440], components }
+        });
+      }, { text: 'Book a bench', components: makeGalleryComponents('Book button') });
+
+      expect(failing).toEqual([]);
+    } finally {
+      await page.context().close();
+    }
+  });
 });

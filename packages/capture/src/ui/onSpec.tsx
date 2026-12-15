@@ -1092,6 +1092,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
     const isWhyOpen = whyOpenId === comp.id;
     const isEditingThis = activeAction?.id === comp.id;
     const showSnippet = snippet && snippet.toLowerCase() !== comp.name.toLowerCase();
+    const title = showSnippet ? `${comp.name} | "${snippet}"` : comp.name;
     const hasLiveEl = pinById.has(comp.id);
     const showNoRuleActions = isPlainNoRule && (showOpenFigmaQuestions || isAmbiguous || (isLowConfidenceFigma && Boolean(figmaCandidate)) || !matchesRemovedUndo(comp));
     const showDriftActions = comp.state === 'drift';
@@ -1151,13 +1152,11 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 data-tip-align="left"
                 onClick={() => locateComponent(comp)}
               >
-                <span class="os-comp-name">{comp.name}</span>
-                {showSnippet && <span class="os-comp-snippet">{snippet}</span>}
+                <span class="os-comp-name">{title}</span>
               </button>
             ) : (
               <div class="os-comp-heading" data-tip={comp.selector} data-tip-align="left">
-                <span class="os-comp-name">{comp.name}</span>
-                {showSnippet && <span class="os-comp-snippet">{snippet}</span>}
+                <span class="os-comp-name">{title}</span>
               </div>
             )}
           </div>
@@ -1825,7 +1824,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
         const pinTop = clamp(rect.top - 14, 8, vh - 36);
         const isSelected = selectedPinId === comp.id;
         const diffCount = comp.state === 'drift' ? comp.differences.length : 0;
-        const label = `${comp.name}${snippet && snippet.toLowerCase() !== comp.name.toLowerCase() ? ` (${snippet})` : ''}: ${badgeLabel(comp)}`;
+        const label = `${comp.name}${snippet && snippet.toLowerCase() !== comp.name.toLowerCase() ? ` | "${snippet}"` : ''}: ${badgeLabel(comp)}`;
 
         return (
           <button

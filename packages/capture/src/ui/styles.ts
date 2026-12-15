@@ -700,7 +700,8 @@ ${SPINNER_CSS}
 }
 .luci-theme button.os-comp-link::before { display: none; }
 .os-comp-name { font-weight: 600; color: var(--luci-color-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.os-comp-snippet { font-size: var(--luci-type-small-size); line-height: var(--luci-type-small-line); color: var(--luci-color-ink-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+/* On spec card title (Lucas, 15 Dec, Batch 10b-fix2): one line, name | "page text", wrapping between words */
+.os-comp-meta .os-comp-name { overflow: visible; text-overflow: clip; white-space: normal; }
 .os-comp-sel { font: var(--luci-type-code-weight) var(--luci-type-micro-size)/var(--luci-type-micro-line) var(--luci-font-code); color: var(--luci-color-ink-secondary); overflow-wrap: anywhere; }
 .os-on-spec-line { display: flex; align-items: center; justify-content: space-between; gap: var(--luci-space-8); flex-wrap: wrap; }
 /* On spec badges, Figma chips and the Changes variant are kit badges (Lucas, 12 Dec, S-9): here only what the kit has no rule for, long words cut inside narrow cards and the status fills */
