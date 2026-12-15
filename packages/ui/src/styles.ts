@@ -167,14 +167,15 @@ export const COMPONENTS_CSS = `
  * raised card it keeps the sunken step, muzzle-900 (Lucas, 11 Dec, S-3b). Light is unchanged. The Updates card
  * and the Keys list follow this rule like any other sunken area (Lucas, 12 Dec). So do the On spec panel and
  * the pin popover, here and for confirm cards above (Lucas, 12 Dec, S-9).
+ * The Capture file row follows it too (Lucas, 15 Dec, Batch 10a).
  */
 .luci-theme[data-theme="dark"] :is(.panel, .sub, .pop, .upd-banner, .os-panel, .os-popover) { --luci-color-surface-sunken: var(--luci-color-surface-raised); }
-.luci-theme[data-theme="dark"] :is(.panel, .sub, .pop, .upd-banner, .os-panel, .os-popover) :is(.card, .confirm-card, .items li, .files li, .selected-card, .project-actions, .diffs li, .upd-card .upd-notes, .os-row, .notes li, .tf-card, .tf-choice-btn) {
+.luci-theme[data-theme="dark"] :is(.panel, .sub, .pop, .upd-banner, .os-panel, .os-popover) :is(.card, .confirm-card, .items li, .files li, .selected-card, .project-actions, .diffs li, .upd-card .upd-notes, .os-row, .notes li, .tf-card, .tf-choice-btn, .file-row) {
   --luci-color-surface-sunken: var(--luci-color-muzzle-900);
 }
 @media (prefers-color-scheme: dark) {
   .luci-theme:not([data-theme="light"]) :is(.panel, .sub, .pop, .upd-banner, .os-panel, .os-popover) { --luci-color-surface-sunken: var(--luci-color-surface-raised); }
-  .luci-theme:not([data-theme="light"]) :is(.panel, .sub, .pop, .upd-banner, .os-panel, .os-popover) :is(.card, .confirm-card, .items li, .files li, .selected-card, .project-actions, .diffs li, .upd-card .upd-notes, .os-row, .notes li, .tf-card, .tf-choice-btn) {
+  .luci-theme:not([data-theme="light"]) :is(.panel, .sub, .pop, .upd-banner, .os-panel, .os-popover) :is(.card, .confirm-card, .items li, .files li, .selected-card, .project-actions, .diffs li, .upd-card .upd-notes, .os-row, .notes li, .tf-card, .tf-choice-btn, .file-row) {
     --luci-color-surface-sunken: var(--luci-color-muzzle-900);
   }
 }

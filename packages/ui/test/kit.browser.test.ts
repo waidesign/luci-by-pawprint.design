@@ -306,8 +306,8 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 60_000 }, () => {
   const S3B_CAPTURE = `
     <div class="panel result-panel" data-part="output">
       <div class="panel-body">
-        <div class="file-row" data-place="capture output .file-row" data-dark="raised"><div class="file">button.design.md</div>
-          <span class="scope-pill badge" data-place="capture output .scope-pill.badge" data-dark="raised">component</span></div>
+        <div class="file-row" data-card data-place="capture output .file-row" data-dark="raised" data-light="raised"><div class="file">button.design.md</div>
+          <span class="scope-pill badge" data-place="capture output .scope-pill.badge" data-dark="sunken">component</span></div>
         <div class="stack" data-part="file-view-box"><span class="row"><code>card.design.md</code></span><pre class="preview" data-place="capture output pre.preview" data-dark="raised">x</pre></div>
         <div class="stack" data-part="states-summary"><div class="states-list"><span class="state detected" data-place="capture output .state" data-dark="raised">Hover</span></div></div>
       </div>
@@ -833,5 +833,49 @@ describe('Hand re-test fixes (Batch 9)', { timeout: 60_000 }, () => {
     } finally {
       await page.close();
     }
+  });
+});
+
+describe('Hand re-test fixes (Batch 10)', { timeout: 60_000 }, () => {
+  it('re-test scope pill: the Capture scope pill stands out from its file row, light, dark and system', async () => {
+    const failing: string[] = [];
+    for (const [theme, os] of [['light', 'light'], ['dark', 'dark'], ['system', 'dark']] as const) {
+      const page = await openKit(os);
+      try {
+        await page.addScriptTag({ content: CONTRAST_HELPERS });
+        const got = await page.evaluate(({ css, t }) => {
+          const w = window as any;
+          const host = document.createElement('div');
+          const root = host.attachShadow({ mode: 'open' });
+          root.innerHTML = `<style>${css}</style><div class="luci-theme" data-theme="${t}"><div class="panel result-panel" role="dialog" aria-label="Capture file"><div class="panel-body"><div class="file-row"><div class="file" data-part="file-name">example-com.component.button.design.md</div><span class="scope-pill badge">component</span></div></div></div></div>`;
+          document.body.appendChild(host);
+          const panel = root.querySelector('.panel')!;
+          const row = root.querySelector('.file-row')!;
+          const file = root.querySelector('[data-part="file-name"]')!;
+          const pill = root.querySelector('.scope-pill')!;
+          const pillCs = getComputedStyle(pill);
+          return {
+            panelFill: getComputedStyle(panel).backgroundColor,
+            rowFill: getComputedStyle(row).backgroundColor,
+            pillFill: pillCs.backgroundColor,
+            pillContrast: w.__contrast(pill) as number,
+            fileContrast: w.__contrast(file) as number,
+            height: pill.getBoundingClientRect().height,
+            padding: pillCs.padding,
+            font: `${pillCs.fontSize}/${pillCs.lineHeight} ${pillCs.fontWeight}`
+          };
+        }, { css: TOOLBAR_CSS, t: theme });
+        const fills = `pill ${got.pillFill}, row ${got.rowFill}, panel ${got.panelFill}`;
+        if (got.pillFill === got.rowFill) failing.push(`${theme}: the pill's fill is the row's fill (${fills})`);
+        if (got.pillContrast < 4.5) failing.push(`${theme}: pill contrast ${got.pillContrast}:1 (needs 4.5:1; ${fills})`);
+        if (got.fileContrast < 4.5) failing.push(`${theme}: file name contrast ${got.fileContrast}:1 (needs 4.5:1; ${fills})`);
+        if (got.height !== 22) failing.push(`${theme}: pill ${got.height} high, expected 22 (${fills})`);
+        if (got.padding !== '0px 8px') failing.push(`${theme}: pill padding ${got.padding}, expected 0px 8px (${fills})`);
+        if (got.font !== '12px/20px 600') failing.push(`${theme}: pill text ${got.font}, expected 12px/20px 600 (${fills})`);
+      } finally {
+        await page.close();
+      }
+    }
+    expect(failing).toEqual([]);
   });
 });
