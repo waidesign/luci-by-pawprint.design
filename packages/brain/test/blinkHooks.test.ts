@@ -59,12 +59,31 @@ function makeProject(): string {
   return dir;
 }
 
+function rootSeparator(root: string): string {
+  return /^[A-Za-z]:/.test(root) ? '\\' : '/';
+}
+
 function replaceProjectRoot(value: unknown, root: string): unknown {
   if (typeof value === 'string') {
-    return value
-      .replaceAll('<PROJECT_ROOT>', root)
-      .replaceAll('<TRANSCRIPT_PATH>', `${root}\\transcript.jsonl`)
-      .replaceAll('<SCRATCHPAD_DIR>', `${root}\\scratch`);
+    const sep = rootSeparator(root);
+    if (sep === '\\') {
+      return value
+        .replaceAll('<PROJECT_ROOT>', root)
+        .replaceAll('<TRANSCRIPT_PATH>', `${root}\\transcript.jsonl`)
+        .replaceAll('<SCRATCHPAD_DIR>', `${root}\\scratch`);
+    }
+    return value.replace(
+      /(<PROJECT_ROOT>|<TRANSCRIPT_PATH>|<SCRATCHPAD_DIR>)((?:\\[^\s"']*)?)/g,
+      (_match, placeholder: string, rest: string) => {
+        const base =
+          placeholder === '<PROJECT_ROOT>'
+            ? root
+            : placeholder === '<TRANSCRIPT_PATH>'
+              ? `${root}${sep}transcript.jsonl`
+              : `${root}${sep}scratch`;
+        return base + rest.replaceAll('\\', sep);
+      }
+    );
   }
   if (Array.isArray(value)) return value.map(v => replaceProjectRoot(v, root));
   if (value && typeof value === 'object') {
@@ -184,7 +203,8 @@ describe('blink-hook.mjs with real Claude Code payloads (v0.9 §3.4)', () => {
     expect(badJsonRes.stderr).toBe('');
 
     const traversalPayload = loadPayload('post-tool-use-edit.json', dir);
-    (traversalPayload['tool_input'] as Record<string, unknown>)['file_path'] = `${dir}\\..\\x`;
+    const sep = rootSeparator(dir);
+    (traversalPayload['tool_input'] as Record<string, unknown>)['file_path'] = `${dir}${sep}..${sep}x`;
     const traversalRes = runBlinkHook(dir, traversalPayload);
     expect(traversalRes.status).toBe(0);
     expect(traversalRes.stdout).toBe('');
@@ -274,7 +294,8 @@ describe('blink-hook.mjs phases: before an edit, after it, and at the end of the
 
     const psPost = loadPayload('post-tool-use-powershell.json', dir);
     const bashPost = { ...psPost, tool_name: 'Bash' };
-    const readPre = { ...psPre, tool_name: 'Read', tool_input: { file_path: `${dir}\\src\\Card.css` } };
+    const sep = rootSeparator(dir);
+    const readPre = { ...psPre, tool_name: 'Read', tool_input: { file_path: `${dir}${sep}src${sep}Card.css` } };
 
     for (const res of [
       runBlinkHook(dir, psPre, ['--phase', 'pre']),
