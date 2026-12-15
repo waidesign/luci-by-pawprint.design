@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Browser, Page } from 'playwright';
-import { BLINK_TEXT } from '@luci-dev/format/capture';
+import { BLINK_TEXT, type BlinkSummary } from '@luci-dev/format/capture';
 import { captureBundle, launch } from '../../capture/test/browser.js';
 import {
   buildToolbarBundle,
@@ -227,6 +227,72 @@ async function cardIdsOf(page: Page, selectors: readonly string[]): Promise<(str
     const el = document.querySelector(s);
     return el && el.classList.contains('studio-card') ? el.getAttribute('data-card-id') : null;
   }), [...selectors]);
+}
+
+async function logBlinkDiagnostics(
+  app: Awaited<ReturnType<typeof openFixtureApp>>,
+  summary: BlinkSummary,
+  label: string,
+  selectors: readonly string[]
+): Promise<void> {
+  try {
+    let pageFacts: unknown;
+    try {
+      pageFacts = await app.page.evaluate((sels: string[]) => {
+        const round1 = (n: number): number => Math.round(n * 10) / 10;
+        const elements: Record<string, {
+          rect: { top: number; left: number; width: number; height: number };
+          fontFamily: string;
+          lineHeight: string;
+        } | null> = {};
+        for (const s of sels) {
+          const el = document.querySelector(s);
+          if (!el) {
+            elements[s] = null;
+            continue;
+          }
+          const r = el.getBoundingClientRect();
+          const cs = getComputedStyle(el);
+          elements[s] = {
+            rect: {
+              top: round1(r.top),
+              left: round1(r.left),
+              width: round1(r.width),
+              height: round1(r.height)
+            },
+            fontFamily: cs.fontFamily,
+            lineHeight: cs.lineHeight
+          };
+        }
+        const fonts: { family: string; status: string }[] = [];
+        document.fonts.forEach((f) => {
+          fonts.push({ family: f.family, status: f.status });
+        });
+        return {
+          innerWidth: window.innerWidth,
+          innerHeight: window.innerHeight,
+          scrollHeight: document.documentElement.scrollHeight,
+          scrollY: window.scrollY,
+          platform: navigator.platform,
+          elements,
+          fontsStatus: document.fonts.status,
+          fonts
+        };
+      }, [...selectors]);
+    } catch (err) {
+      console.log('blink-diagnostics', label, err instanceof Error ? err.message : String(err));
+      return;
+    }
+
+    console.log('blink-diagnostics', label, JSON.stringify({
+      page: pageFacts,
+      counts: summary.counts,
+      summaryLine: summary.summaryLine,
+      findings: findingsText(summary)
+    }));
+  } catch (err) {
+    console.log('blink-diagnostics', label, err instanceof Error ? err.message : String(err));
+  }
 }
 
 describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120_000 }, () => {
@@ -1173,6 +1239,7 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       }]);
 
       const summary = app.summary()!;
+      await logBlinkDiagnostics(app, summary, 'plain-html-outside-react', ['#plain-html-box', '#badge-btn', '#fixture-root']);
       expect(summary.counts.sideEffects).toBe(0);
       expect(summary.counts.notChecked).toBeGreaterThan(0);
       expect(findingsText(summary)).toContain('plain-html-box');
@@ -1459,6 +1526,13 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
         }
       }]);
       const summary = app.summary()!;
+      await logBlinkDiagnostics(app, summary, 'lazy-image-and-late-fonts', [
+        '#late-font-text',
+        '#lazy-img',
+        '#badge-btn',
+        '#fixture-root > div:nth-of-type(10)',
+        '#fixture-root > div:nth-of-type(10) > div:nth-of-type(1)'
+      ]);
       expect(summary.counts.sideEffects).toBe(0);
       expect(summary.counts.notChecked).toBe(0);
       expect(summary.counts.askedFor).toBeGreaterThan(0);
