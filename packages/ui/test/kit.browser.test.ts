@@ -545,7 +545,7 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 60_000 }, () => {
           const themed = document.createElement('div');
           themed.className = 'luci-theme';
           themed.setAttribute('data-theme', t);
-          themed.innerHTML = html + '<i data-probe="on-spec" style="background: var(--luci-color-success-100)"></i><i data-probe="drift" style="background: var(--luci-color-warning-100)"></i>';
+          themed.innerHTML = html + '<i data-probe="on-spec" style="background: var(--luci-color-accent)"></i><i data-probe="drift" style="background: var(--luci-color-warning-100)"></i>';
           root.append(style, themed);
           document.body.appendChild(host);
           const probe = (s: string) => getComputedStyle(themed.querySelector(`[data-probe="${s}"]`)!).backgroundColor;
@@ -573,16 +573,16 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 60_000 }, () => {
     for (const [theme, os] of [['dark', 'dark'], ['system', 'dark']] as const) {
       for (const b of await read(theme, os)) {
         const where = `${theme} (OS ${os}) ${b.what}`;
-        if (b.fill !== b.want) failing.push(`${where}: fill ${b.fill}, expected the solid -100 fill ${b.want}`);
+        if (b.fill !== b.want) failing.push(`${where}: fill ${b.fill}, expected the solid ${b.state === 'drift' ? '-100 ' : ''}fill ${b.want}`);
         if (b.textRatio < 4.5) failing.push(`${where}: text ${b.textRatio}:1 (needs 4.5:1)`);
         if (b.iconRatio < 3) failing.push(`${where}: icon ${b.iconRatio}:1 (needs 3:1)`);
       }
     }
-    // Light: the -100 fill
+    // Light: solid fills (accent for On spec, warning-100 for Drift)
     for (const b of await read('light', 'light')) {
-      const mix = b.state === 'drift' ? 'rgb(254, 237, 201)' : 'rgb(223, 243, 213)';
+      const mix = b.state === 'drift' ? 'rgb(254, 237, 201)' : 'rgb(180, 212, 60)';
       if (b.fill !== mix) failing.push(`light ${b.what}: fill ${b.fill}, expected ${mix}`);
-      // The word is Charcoal, the status colour is on the icon (Batch 9 S-10, Lucas, 12 Dec)
+      // The word is Charcoal; the status colour is on the Drift icon (Batch 9 S-10, Lucas, 12 Dec) and Charcoal on the On spec icon (Batch 10a-fix, Lucas, 15 Dec)
       const text = 'rgb(43, 43, 43)';
       if (b.text !== text) failing.push(`light ${b.what}: text ${b.text}, expected ${text}`);
       if (b.textRatio < 4.5) failing.push(`light ${b.what}: text ${b.textRatio}:1 (needs 4.5:1)`);

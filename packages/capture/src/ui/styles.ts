@@ -702,9 +702,9 @@ ${SPINNER_CSS}
 /* On spec badges, Figma chips and the Changes variant are kit badges (Lucas, 12 Dec, S-9): here only what the kit has no rule for, long words cut inside narrow cards and the status fills */
 .os-badge, .fg-chip, .os-group-variant { min-width: 0; max-width: 100%; overflow: hidden; }
 .os-badge > span, .fg-chip > span, .os-group-variant > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* On spec and Drift: solid -100 fills in both themes, as the pins (Lucas, 11 Dec); the status colour on the icon, the word in Charcoal (Lucas, 12 Dec, S-10) */
-.os-badge[data-state="on-spec"] { background: var(--luci-color-success-100); color: var(--luci-color-muzzle-900); }
-.os-badge[data-state="on-spec"] .icon { color: var(--luci-color-success-700); }
+/* On spec: Collar Lime with a Charcoal icon and word in both themes (Lucas, 15 Dec, Batch 10a-fix). Drift: the solid -100 fill in both themes, as the pins (Lucas, 11 Dec); the status colour on the icon, the word in Charcoal (Lucas, 12 Dec, S-10) */
+.os-badge[data-state="on-spec"] { background: var(--luci-color-accent); color: var(--luci-color-on-accent); }
+.os-badge[data-state="on-spec"] .icon { color: var(--luci-color-on-accent); }
 .os-badge[data-state="drift"] { background: var(--luci-color-warning-100); color: var(--luci-color-muzzle-900); }
 .os-badge[data-state="drift"] .icon { color: var(--luci-color-warning-700); }
 .os-badge[data-state="no-rule"] { color: var(--luci-color-ink-secondary); }

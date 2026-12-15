@@ -2130,17 +2130,19 @@ describe('Hand re-test fixes (Batch 9)', { timeout: 120_000 }, () => {
     }
   });
 
-  it('re-test S-10: On spec and Drift badges and pins use status tokens, with no mixed colours', async () => {
+  it('re-test S-10: On spec badge uses accent tokens, and Drift badge and the pins use status tokens, with no mixed colours', async () => {
     const page = await openOnSpecGallery(browser, galleryBundle);
     const failing: string[] = [];
     try {
       const STATUS = [['g-on', 'success'], ['g-drift', 'warning']] as const;
       const badge = async (where: string, scope: string, status: string) => {
         const [b] = await readGallery(page, scope, STATE_BADGE);
-        // The status colour on the icon, the word in Charcoal, on the solid -100 fill in both themes (Lucas, 12 Dec)
+        const fillToken = status === 'success' ? 'accent' : `${status}-100`;
+        const iconToken = status === 'success' ? 'on-accent' : `${status}-700`;
+        // Word in Charcoal in both themes; On spec uses accent fill with on-accent icon (Lucas, 15 Dec), Drift uses warning-700 icon on warning-100 fill (Lucas, 12 Dec)
         if (b!.color !== b!.tokens['muzzle-900']) failing.push(`${where} ${b!.text}: word ${b!.color}, expected muzzle-900 ${b!.tokens['muzzle-900']}`);
-        if (b!.icon!.color !== b!.tokens[`${status}-700`]) failing.push(`${where} ${b!.text}: icon ${b!.icon!.color}, expected ${status}-700 ${b!.tokens[`${status}-700`]}`);
-        if (b!.fill !== b!.tokens[`${status}-100`]) failing.push(`${where} ${b!.text}: fill ${b!.fill}, expected ${status}-100 ${b!.tokens[`${status}-100`]}`);
+        if (b!.icon!.color !== b!.tokens[iconToken]) failing.push(`${where} ${b!.text}: icon ${b!.icon!.color}, expected ${iconToken} ${b!.tokens[iconToken]}`);
+        if (b!.fill !== b!.tokens[fillToken]) failing.push(`${where} ${b!.text}: fill ${b!.fill}, expected ${fillToken} ${b!.tokens[fillToken]}`);
         failing.push(...badgeProblems(where, b!));
       };
       /** The pins on the page and, once it shows, the Re-check failed button. */
@@ -2479,6 +2481,55 @@ describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
         await checkFigmaPath(`${theme} figma tab`);
       }
 
+      expect(failing).toEqual([]);
+    } finally {
+      await page.context().close();
+    }
+  });
+
+  it('re-test 10a-fix: the On spec badge is Collar Lime with a Charcoal icon and word, in the list card and the pin popover, light, dark and system', async () => {
+    const page = await openOnSpecGallery(browser, galleryBundle);
+    const failing: string[] = [];
+    const STATE_BADGE = '[data-part="on-spec-state"]';
+    try {
+      const checkOnSpec = async (where: string, scope: string) => {
+        const [b, ...more] = await readGallery(page, scope, STATE_BADGE);
+        if (!b) {
+          failing.push(`${where}: missing On spec badge`);
+          return;
+        }
+        if (more.length > 0) failing.push(`${where}: expected 1 badge, got ${more.length + 1}`);
+        if (b.fill !== b.tokens['accent']) failing.push(`${where}: fill ${b.fill}, expected accent ${b.tokens['accent']}`);
+        if (b.color !== b.tokens['on-accent']) failing.push(`${where}: word ${b.color}, expected on-accent ${b.tokens['on-accent']}`);
+        if (!b.icon) {
+          failing.push(`${where}: missing badge icon`);
+        } else {
+          if (b.icon.color !== b.tokens['on-accent']) failing.push(`${where}: icon ${b.icon.color}, expected on-accent ${b.tokens['on-accent']}`);
+          if (b.icon.ratio < 8) failing.push(`${where}: icon contrast ${b.icon.ratio}:1 (needs 8:1)`);
+        }
+        if (b.ratio < 8) failing.push(`${where}: word contrast ${b.ratio}:1 (needs 8:1)`);
+        failing.push(...badgeProblems(where, b));
+      };
+
+      for (const theme of GALLERY_THEMES) {
+        await openGalleryTab(page, 'on-spec');
+        await setGalleryTheme(page, theme);
+        await checkOnSpec(`${theme} list card g-on`, galleryRow('g-on'));
+
+        const [drift] = await readGallery(page, galleryRow('g-drift'), STATE_BADGE);
+        if (!drift) {
+          failing.push(`${theme} list card g-drift: missing Drift badge`);
+        } else {
+          if (drift.fill !== drift.tokens['warning-100']) failing.push(`${theme} list card g-drift: fill ${drift.fill}, expected warning-100 ${drift.tokens['warning-100']}`);
+          if (!drift.icon) failing.push(`${theme} list card g-drift: missing badge icon`);
+          else if (drift.icon.color !== drift.tokens['warning-700']) failing.push(`${theme} list card g-drift: icon ${drift.icon.color}, expected warning-700 ${drift.tokens['warning-700']}`);
+        }
+
+        await openGalleryPopover(page, 'g-on');
+        await setGalleryTheme(page, theme);
+        await checkOnSpec(`${theme} pin popover g-on`, GALLERY_POPOVER);
+        await page.locator(`${GALLERY_POPOVER} [data-action="close-popover"]`).click();
+      }
       expect(failing).toEqual([]);
     } finally {
       await page.context().close();
