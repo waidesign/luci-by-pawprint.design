@@ -2004,7 +2004,6 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           {!anyPointing && (
             <div class="os-head">
             <h2 class="os-title">
-              <Icon icon={IconOnSpec} size="content" />
               <span>Blink</span>
             </h2>
             <div class="os-head-actions">

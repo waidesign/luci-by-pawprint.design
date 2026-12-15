@@ -1475,7 +1475,7 @@ describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
   let galleryBundle: string;
   beforeAll(async () => { galleryBundle = await captureBundle(); }, 60_000);
 
-  it('re-test S-15: the Point at it banner is one kit confirm card with the select icon and Cancel, from a card and from the Figma tab', async () => {
+  it('re-test S-15: the Point at it banner is one kit confirm card with no icon and Cancel, from a card and from the Figma tab', async () => {
     const BANNER = '[data-part="figma-pointing-banner"]';
     const BANNER_TEXT = 'Hover and click the matching element. Press ↑ to select the element around it. Esc cancels.';
     const failing: string[] = [];
@@ -1510,7 +1510,6 @@ describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
           const btns = Array.from(banner.querySelectorAll('button'));
           return {
             svgCount: svgs.length,
-            svgIcon: svgs[0] ? (/lucide-(mouse-pointer-click)\b/.exec(svgs[0].getAttribute('class') ?? '')?.[1] ?? 'other') : 'none',
             buttons: btns.map(b => ({
               text: (b.textContent ?? '').trim(),
               action: b.getAttribute('data-action'),
@@ -1532,8 +1531,8 @@ describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
           continue;
         }
 
-        if (dom.svgCount !== 1 || dom.svgIcon !== 'mouse-pointer-click') {
-          failing.push(`${where}: expected 1 IconSelect (lucide-mouse-pointer-click) svg, got count=${dom.svgCount} icon=${dom.svgIcon}`);
+        if (dom.svgCount !== 0) {
+          failing.push(`${where}: expected no icon in the banner, got ${dom.svgCount} svg`);
         }
 
         const labels = await readGallery(page, BANNER, '.os-sub');

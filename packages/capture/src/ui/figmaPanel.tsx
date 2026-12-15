@@ -179,12 +179,9 @@ export function PointingBanner({ onCancel }: { onCancel: () => void }) {
   return (
     <div class="confirm-card fg-pointing-banner" data-part="figma-pointing-banner">
       <div class="os-row-top">
-        <div class="fg-chip-row">
-          <Icon icon={IconSelect} size="compact" />
-          <p class="os-sub">
-            <strong>Hover and click the matching element. Press ↑ to select the element around it. Esc cancels.</strong>
-          </p>
-        </div>
+        <p class="os-sub">
+          <strong>Hover and click the matching element. Press ↑ to select the element around it. Esc cancels.</strong>
+        </p>
         <button
           type="button"
           class="btn-ghost btn-sm"

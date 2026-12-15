@@ -2254,7 +2254,7 @@ describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
   let galleryBundle: string;
   beforeAll(async () => { galleryBundle = await captureBundle(); }, 60_000);
 
-  it('re-test Blink title: the panel heading and its dialog label read Blink, the tab, Close and pill keep On spec', async () => {
+  it('re-test Blink title: the panel heading reads Blink with no icon, its dialog label reads Blink, the tab, Close and pill keep On spec', async () => {
     const page = await openOnSpecGallery(browser, galleryBundle);
     const failing: string[] = [];
     try {
@@ -2298,14 +2298,14 @@ describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
             closeLabel: close?.getAttribute('aria-label') ?? null,
             closeTip: close?.getAttribute('data-tip') ?? null,
             pill: pill
-              ? { text: pill.textContent?.trim() ?? '', ariaLabel: pill.getAttribute('aria-label') ?? '', tip: pill.getAttribute('data-tip') ?? '' }
+              ? { text: pill.textContent?.trim() ?? '', ariaLabel: pill.getAttribute('aria-label') ?? '', tip: pill.getAttribute('data-tip') ?? '', svgCount: pill.querySelectorAll('svg').length }
               : null
           };
         });
 
         if (snap.panelLabel !== 'Blink') failing.push(`${theme} panel aria-label: "${snap.panelLabel}", expected "Blink"`);
         if (snap.titleText !== 'Blink') failing.push(`${theme} .os-title text: "${snap.titleText}", expected "Blink"`);
-        if (snap.titleSvgCount !== 1) failing.push(`${theme} .os-title svg count: ${snap.titleSvgCount}, expected 1`);
+        if (snap.titleSvgCount !== 0) failing.push(`${theme} .os-title svg count: ${snap.titleSvgCount}, expected 0`);
         if (snap.tabText !== 'On spec') failing.push(`${theme} tab text: "${snap.tabText}", expected "On spec"`);
         if (snap.tablistLabel !== 'On spec views') failing.push(`${theme} tablist aria-label: "${snap.tablistLabel}", expected "On spec views"`);
         if (snap.closeLabel !== 'Close On spec') failing.push(`${theme} close aria-label: "${snap.closeLabel}", expected "Close On spec"`);
@@ -2316,6 +2316,7 @@ describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
           if (snap.pill.text.includes('Blink')) failing.push(`${theme} pill text "${snap.pill.text}" contains "Blink"`);
           if (snap.pill.ariaLabel.includes('Blink')) failing.push(`${theme} pill aria-label "${snap.pill.ariaLabel}" contains "Blink"`);
           if (!snap.pill.tip.startsWith('On spec:')) failing.push(`${theme} pill data-tip "${snap.pill.tip}" does not start with "On spec:"`);
+          if (snap.pill.svgCount !== 1) failing.push(`${theme} pill svg count: ${snap.pill.svgCount}, expected 1`);
         }
         if (!snap.titleStyle || !snap.ink) {
           failing.push(`${theme} .os-title style or panel ink missing`);
