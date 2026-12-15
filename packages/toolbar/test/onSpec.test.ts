@@ -2249,3 +2249,86 @@ describe('Hand re-test fixes (Batch 9)', { timeout: 120_000 }, () => {
     expect(failing).toEqual([]);
   });
 });
+
+describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
+  let galleryBundle: string;
+  beforeAll(async () => { galleryBundle = await captureBundle(); }, 60_000);
+
+  it('re-test Blink title: the panel heading and its dialog label read Blink, the tab, Close and pill keep On spec', async () => {
+    const page = await openOnSpecGallery(browser, galleryBundle);
+    const failing: string[] = [];
+    try {
+      await openGalleryTab(page, 'on-spec');
+      await setGalleryTheme(page, 'light');
+      const lightTitle = await page.evaluate(() => {
+        const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+        const cs = getComputedStyle(root.querySelector('.os-title')!);
+        return { fontSize: cs.fontSize, lineHeight: cs.lineHeight, fontWeight: cs.fontWeight };
+      });
+
+      for (const theme of GALLERY_THEMES) {
+        await setGalleryTheme(page, theme);
+        const snap = await page.evaluate(() => {
+          const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+          const panel = root.querySelector('[data-part="on-spec-panel"]');
+          const title = panel?.querySelector('.os-title') ?? null;
+          const tab = panel?.querySelector('[data-tab="on-spec"]') ?? null;
+          const tablist = panel?.querySelector('[role="tablist"]') ?? null;
+          const close = panel?.querySelector('[data-action="close-on-spec"]') ?? null;
+          const pill = root.querySelector('[data-part="on-spec-pill"]');
+          let ink: string | null = null;
+          if (panel) {
+            const probe = document.createElement('span');
+            probe.style.color = 'var(--luci-color-ink)';
+            panel.appendChild(probe);
+            ink = getComputedStyle(probe).color;
+            probe.remove();
+          }
+          const titleCs = title ? getComputedStyle(title) : null;
+          return {
+            panelLabel: panel?.getAttribute('aria-label') ?? null,
+            titleText: title?.textContent?.trim() ?? null,
+            titleSvgCount: title ? title.querySelectorAll('svg').length : 0,
+            titleStyle: titleCs
+              ? { fontSize: titleCs.fontSize, lineHeight: titleCs.lineHeight, fontWeight: titleCs.fontWeight, color: titleCs.color }
+              : null,
+            ink,
+            tabText: tab?.textContent?.trim() ?? null,
+            tablistLabel: tablist?.getAttribute('aria-label') ?? null,
+            closeLabel: close?.getAttribute('aria-label') ?? null,
+            closeTip: close?.getAttribute('data-tip') ?? null,
+            pill: pill
+              ? { text: pill.textContent?.trim() ?? '', ariaLabel: pill.getAttribute('aria-label') ?? '', tip: pill.getAttribute('data-tip') ?? '' }
+              : null
+          };
+        });
+
+        if (snap.panelLabel !== 'Blink') failing.push(`${theme} panel aria-label: "${snap.panelLabel}", expected "Blink"`);
+        if (snap.titleText !== 'Blink') failing.push(`${theme} .os-title text: "${snap.titleText}", expected "Blink"`);
+        if (snap.titleSvgCount !== 1) failing.push(`${theme} .os-title svg count: ${snap.titleSvgCount}, expected 1`);
+        if (snap.tabText !== 'On spec') failing.push(`${theme} tab text: "${snap.tabText}", expected "On spec"`);
+        if (snap.tablistLabel !== 'On spec views') failing.push(`${theme} tablist aria-label: "${snap.tablistLabel}", expected "On spec views"`);
+        if (snap.closeLabel !== 'Close On spec') failing.push(`${theme} close aria-label: "${snap.closeLabel}", expected "Close On spec"`);
+        if (snap.closeTip !== 'Close On spec panel') failing.push(`${theme} close data-tip: "${snap.closeTip}", expected "Close On spec panel"`);
+        if (!snap.pill) {
+          failing.push(`${theme} pill: missing`);
+        } else {
+          if (snap.pill.text.includes('Blink')) failing.push(`${theme} pill text "${snap.pill.text}" contains "Blink"`);
+          if (snap.pill.ariaLabel.includes('Blink')) failing.push(`${theme} pill aria-label "${snap.pill.ariaLabel}" contains "Blink"`);
+          if (!snap.pill.tip.startsWith('On spec:')) failing.push(`${theme} pill data-tip "${snap.pill.tip}" does not start with "On spec:"`);
+        }
+        if (!snap.titleStyle || !snap.ink) {
+          failing.push(`${theme} .os-title style or panel ink missing`);
+        } else {
+          if (snap.titleStyle.fontSize !== lightTitle.fontSize) failing.push(`${theme} .os-title fontSize: ${snap.titleStyle.fontSize}, expected ${lightTitle.fontSize}`);
+          if (snap.titleStyle.lineHeight !== lightTitle.lineHeight) failing.push(`${theme} .os-title lineHeight: ${snap.titleStyle.lineHeight}, expected ${lightTitle.lineHeight}`);
+          if (snap.titleStyle.fontWeight !== lightTitle.fontWeight) failing.push(`${theme} .os-title fontWeight: ${snap.titleStyle.fontWeight}, expected ${lightTitle.fontWeight}`);
+          if (snap.titleStyle.color !== snap.ink) failing.push(`${theme} .os-title color: ${snap.titleStyle.color}, expected ink ${snap.ink}`);
+        }
+      }
+      expect(failing).toEqual([]);
+    } finally {
+      await page.context().close();
+    }
+  });
+});

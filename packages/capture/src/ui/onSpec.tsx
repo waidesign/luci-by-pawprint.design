@@ -2000,12 +2000,12 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
       )}
 
       {open && (
-        <div class="os-panel" role="dialog" aria-label="On spec" data-part="on-spec-panel" data-side={side} data-pointing={anyPointing ? 'true' : undefined}>
+        <div class="os-panel" role="dialog" aria-label="Blink" data-part="on-spec-panel" data-side={side} data-pointing={anyPointing ? 'true' : undefined}>
           {!anyPointing && (
             <div class="os-head">
             <h2 class="os-title">
               <Icon icon={IconOnSpec} size="content" />
-              <span>On spec</span>
+              <span>Blink</span>
             </h2>
             <div class="os-head-actions">
               <button
