@@ -358,7 +358,14 @@ describe('Blink compares at the end of the agent turn (real Vite and React)', { 
 
   it('leaves out a ticking clock, and a menu the person opens during the turn is no side effect', async () => {
     const app = await openApp('?clock');
-    await app.page.waitForTimeout(2_000);
+    // Wait until #clock is marked as page activity in the rolling baseline before the turn
+    await expect.poll(() => app.page.evaluate(() => {
+      const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+      if (!raw) return false;
+      const parsed = JSON.parse(raw) as { elements?: unknown[][] };
+      const clockEl = parsed.elements?.find(el => el[4] === '#clock');
+      return clockEl?.[22] === 1;
+    }), { timeout: 15_000 }).toBe(true);
     app.before('src/Card.css');
     await app.page.click('#menu-button');
     await app.page.locator('#menu-list').waitFor();
