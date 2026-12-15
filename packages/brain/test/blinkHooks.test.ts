@@ -226,6 +226,38 @@ describe('blink-hook.mjs with real Claude Code payloads (v0.9 §3.4)', () => {
     expect(resolveBlinkHookFile('e:\\blink-app', eUpperInput)).toBe('notes.ipynb');
     expect(resolveBlinkHookFile('e:\\blink-app', 'E:\\other\\src\\Button.tsx')).toBeNull();
   });
+
+  it('records an edit when the project path goes through a symlink, and nothing when the path leaves the project', () => {
+    const realDir = makeProject();
+    writeBlinkShim(realDir);
+
+    const linkParent = fs.mkdtempSync(path.join(os.tmpdir(), 'luci-blink-link-'));
+    temps.push(linkParent);
+    const linkDir = path.join(linkParent, 'project');
+    try {
+      fs.symlinkSync(realDir, linkDir, 'junction');
+    } catch (err) {
+      console.warn(`OS could not make a link so the test stops here: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+
+    const payload = loadPayload('post-tool-use-edit.json', linkDir);
+    payload['cwd'] = linkDir;
+    const editRes = runBlinkHook(linkDir, payload);
+    expect(editRes.status).toBe(0);
+    expect(editRes.stdout).toBe('');
+    expect(editRes.stderr).toBe('');
+
+    (payload['tool_input'] as Record<string, unknown>)['file_path'] = path.join(linkDir, '..', 'outside.tsx');
+    const outsideRes = runBlinkHook(linkDir, payload);
+    expect(outsideRes.status).toBe(0);
+    expect(outsideRes.stdout).toBe('');
+    expect(outsideRes.stderr).toBe('');
+
+    const records = readRecords(realDir);
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ file: 'src/Button.tsx', agent: 'claude', tool: 'Edit' });
+  });
 });
 
 describe('blink-hook.mjs phases: before an edit, after it, and at the end of the turn', () => {
