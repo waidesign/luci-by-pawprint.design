@@ -697,7 +697,7 @@ ${SPINNER_CSS}
 .luci-theme button.os-comp-link::before { display: none; }
 .os-comp-name { font-weight: 600; color: var(--luci-color-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .os-comp-snippet { font-size: var(--luci-type-small-size); line-height: var(--luci-type-small-line); color: var(--luci-color-ink-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.os-comp-sel { font: var(--luci-type-code-weight) 12px/1.4 var(--luci-font-code); color: var(--luci-color-ink-secondary); word-break: break-all; }
+.os-comp-sel { font: var(--luci-type-code-weight) 12px/1.4 var(--luci-font-code); color: var(--luci-color-ink-secondary); overflow-wrap: anywhere; }
 .os-on-spec-line { display: flex; align-items: center; justify-content: space-between; gap: var(--luci-space-8); flex-wrap: wrap; }
 /* On spec badges, Figma chips and the Changes variant are kit badges (Lucas, 12 Dec, S-9): here only what the kit has no rule for, long words cut inside narrow cards and the status fills */
 .os-badge, .fg-chip, .os-group-variant { min-width: 0; max-width: 100%; overflow: hidden; }

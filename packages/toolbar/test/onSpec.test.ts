@@ -2331,4 +2331,156 @@ describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
       await page.context().close();
     }
   });
+
+  it('re-test role line: Your current role breaks between words, and long paths still stay inside their card', async () => {
+    const page = await openOnSpecGallery(browser, galleryBundle);
+    const failing: string[] = [];
+    try {
+      const checkWhy = async (where: string, scope: string, mustWrap: boolean) => {
+        const whyBtn = page.locator(`${scope} [data-action="why-rule"]`);
+        const whyCard = page.locator(`${scope} [data-part="why-rule-card"]`);
+        if ((await whyCard.count()) === 0) {
+          await whyBtn.click();
+          await whyCard.waitFor();
+        }
+        const res = await whyCard.evaluate(card => {
+          const sels = Array.from(card.querySelectorAll('.os-comp-sel')) as HTMLElement[];
+          const roleEl = sels.find(el => (el.textContent ?? '').trim().startsWith('Your current role:')) ?? null;
+          const selectorEl = sels.find(el => (el.textContent ?? '').trim().startsWith('Selector:')) ?? null;
+
+          let roleLines = 0;
+          const splitWords: string[] = [];
+          if (roleEl) {
+            const textNodes: { node: Text; start: number; end: number }[] = [];
+            const walker = document.createTreeWalker(roleEl, NodeFilter.SHOW_TEXT);
+            let fullText = '';
+            let cur: Node | null;
+            while ((cur = walker.nextNode())) {
+              const s = cur.textContent ?? '';
+              if (s.length > 0) {
+                textNodes.push({ node: cur as Text, start: fullText.length, end: fullText.length + s.length });
+                fullText += s;
+              }
+            }
+            const pointAt = (offset: number, isEnd: boolean) => {
+              for (const entry of textNodes) {
+                if (isEnd ? offset > entry.start && offset <= entry.end : offset >= entry.start && offset < entry.end) {
+                  return { node: entry.node, offset: offset - entry.start };
+                }
+              }
+              return null;
+            };
+            const distinctTops = (range: Range) => {
+              const tops: number[] = [];
+              for (const r of Array.from(range.getClientRects())) {
+                if (r.width > 0.1 && r.height > 0.1 && !tops.some(t => Math.abs(t - r.top) < 2)) {
+                  tops.push(r.top);
+                }
+              }
+              return tops.length;
+            };
+
+            const fullRange = document.createRange();
+            fullRange.selectNodeContents(roleEl);
+            roleLines = distinctTops(fullRange);
+
+            const wordRe = /\S+/g;
+            let m: RegExpExecArray | null;
+            while ((m = wordRe.exec(fullText)) !== null) {
+              const startPt = pointAt(m.index, false);
+              const endPt = pointAt(m.index + m[0].length, true);
+              if (!startPt || !endPt) continue;
+              const wr = document.createRange();
+              wr.setStart(startPt.node, startPt.offset);
+              wr.setEnd(endPt.node, endPt.offset);
+              if (distinctTops(wr) > 1) splitWords.push(m[0]);
+            }
+          }
+
+          const cardRect = card.getBoundingClientRect();
+          let selectorRight: number | null = null;
+          if (selectorEl) {
+            const sr = document.createRange();
+            sr.selectNodeContents(selectorEl);
+            selectorRight = Math.max(
+              selectorEl.getBoundingClientRect().right,
+              ...Array.from(sr.getClientRects()).map(r => r.right)
+            );
+          }
+
+          return {
+            hasRoleEl: Boolean(roleEl),
+            roleText: roleEl?.textContent?.trim() ?? '',
+            roleLines,
+            splitWords,
+            hasSelectorEl: Boolean(selectorEl),
+            selectorRight,
+            cardRight: cardRect.right
+          };
+        });
+
+        if (!res.hasRoleEl) {
+          failing.push(`${where}: missing .os-comp-sel starting with "Your current role:"`);
+        } else {
+          if (mustWrap && res.roleLines < 2) {
+            failing.push(`${where}: role line "${res.roleText}" took ${res.roleLines} line(s), expected >= 2`);
+          }
+          if (res.splitWords.length > 0) {
+            failing.push(`${where}: role line (${res.roleLines} line(s)) split word(s): ${res.splitWords.join(', ')}`);
+          }
+        }
+        if (!res.hasSelectorEl || res.selectorRight === null) {
+          failing.push(`${where}: missing .os-comp-sel starting with "Selector:"`);
+        } else if (res.selectorRight > res.cardRight + 0.5) {
+          failing.push(`${where}: Selector line right ${res.selectorRight} passes Why card right ${res.cardRight}`);
+        }
+      };
+
+      const checkFigmaPath = async (where: string) => {
+        const figmaFile = '.luci/design/example-com.component.g-figma.design.md';
+        const res = await page.evaluate((target) => {
+          const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+          const rows = Array.from(root.querySelectorAll('[data-part="figma-rule-row"]'));
+          for (const row of rows) {
+            const sel = Array.from(row.querySelectorAll('.os-comp-sel')).find(
+              el => (el.textContent ?? '').trim() === target
+            );
+            if (sel) {
+              const sr = document.createRange();
+              sr.selectNodeContents(sel);
+              const maxRight = Math.max(
+                sel.getBoundingClientRect().right,
+                ...Array.from(sr.getClientRects()).map(r => r.right)
+              );
+              return { found: true, selRight: maxRight, rowRight: row.getBoundingClientRect().right };
+            }
+          }
+          return { found: false, selRight: 0, rowRight: 0 };
+        }, figmaFile);
+        if (!res.found) {
+          failing.push(`${where}: missing [data-part="figma-rule-row"] .os-comp-sel holding "${figmaFile}"`);
+        } else if (res.selRight > res.rowRight + 0.5) {
+          failing.push(`${where}: Figma rule path right ${res.selRight} passes row right ${res.rowRight}`);
+        }
+      };
+
+      for (const theme of GALLERY_THEMES) {
+        await openGalleryTab(page, 'on-spec');
+        await setGalleryTheme(page, theme);
+        await checkWhy(`${theme} list card`, galleryRow('g-on'), false);
+
+        await openGalleryPopover(page, 'g-on');
+        await setGalleryTheme(page, theme);
+        await checkWhy(`${theme} pin popover`, GALLERY_POPOVER, true);
+
+        await openGalleryTab(page, 'figma');
+        await setGalleryTheme(page, theme);
+        await checkFigmaPath(`${theme} figma tab`);
+      }
+
+      expect(failing).toEqual([]);
+    } finally {
+      await page.context().close();
+    }
+  });
 });
