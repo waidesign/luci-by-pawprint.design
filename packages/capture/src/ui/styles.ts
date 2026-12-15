@@ -416,15 +416,17 @@ label { display: inline-flex; gap: var(--luci-space-4); align-items: center; col
 .file-row { display: flex; align-items: center; justify-content: space-between; gap: var(--luci-space-8); padding: var(--luci-space-8) var(--luci-space-12); border-radius: var(--luci-radius-md); background: var(--luci-color-surface-raised); }
 .scope-pill { flex: none; }
 .actions { gap: var(--luci-space-8); }
-/* Grouped project actions (Save to project + Unsave/Remove + Make it a rule), separate from the 4 icon actions */
+/* Project actions (Save to project, Remove, Make it a rule): no box of its own (Lucas, 15 Dec, Batch 10b) */
 .project-actions {
   display: flex;
   flex-direction: column;
   gap: var(--luci-space-8);
-  padding: var(--luci-space-12);
-  border-radius: var(--luci-radius-lg);
-  background: var(--luci-color-surface-raised);
-  border: 1px solid var(--luci-color-stroke-subtle);
+}
+/* In light the unsave confirm card uses raised so it stands out on the sunken file section (Lucas, 15 Dec, Batch 10b); dark keeps surface */
+.luci-theme .project-actions .confirm-card { background: var(--luci-color-surface-raised); }
+.luci-theme[data-theme="dark"] .project-actions .confirm-card { background: var(--luci-color-surface); }
+@media (prefers-color-scheme: dark) {
+  .luci-theme:not([data-theme="light"]) .project-actions .confirm-card { background: var(--luci-color-surface); }
 }
 .project-actions-row { display: flex; align-items: center; gap: var(--luci-space-8); flex-wrap: wrap; }
 .project-actions-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--luci-space-8); flex-wrap: wrap; font-size: var(--luci-type-small-size); }
@@ -895,7 +897,7 @@ ${SPINNER_CSS}
   align-items: center;
   justify-content: flex-end;
   gap: var(--luci-space-8);
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 `;
 

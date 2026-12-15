@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
 import type { Browser } from 'playwright';
+import { BLINK_TEXT, type BlinkClassificationResult, type RuleMeta, type SpecComponent } from '@luci-dev/format/capture';
 import { DesignStore, FigmaStore, SpecStore, initProject, installedAgentHooks, readOnSpecConfig, readUpdatePreferences, readUserRole } from '@luci-dev/brain';
 import { SkillRegistry } from '@luci-dev/skills';
 import { startBridge } from '../../cli/src/serve/bridge.js';
@@ -2529,6 +2530,406 @@ describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
         await setGalleryTheme(page, theme);
         await checkOnSpec(`${theme} pin popover g-on`, GALLERY_POPOVER);
         await page.locator(`${GALLERY_POPOVER} [data-action="close-popover"]`).click();
+      }
+      expect(failing).toEqual([]);
+    } finally {
+      await page.context().close();
+    }
+  });
+
+  it('re-test S-14: every card has its title row first, dividers, and its own buttons in right-aligned rows at the bottom, in the list card and the pin popover', async () => {
+    const page = await openOnSpecGallery(browser, galleryBundle);
+    const failing: string[] = [];
+    const CARD_ACTIONS = ['why-rule', 'remove-rule-open', 'excuse-open', 'update-rule-open', 'send-back-open', 'add-rule', 'change-figma-match', 'open-figma-questions'];
+
+    const checkCard = async (
+      where: string,
+      scope: string,
+      opts: {
+        topDivider: boolean;
+        rows: readonly (readonly string[])[];
+        decisionBarFirstRow?: boolean;
+        challenged?: boolean;
+      }
+    ) => {
+      const res = await page.evaluate(({ s, cardActions }) => {
+        const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+        const card = root.querySelector(s) as HTMLElement | null;
+        if (!card) return null;
+        const cs = getComputedStyle(card);
+        const contentRight = card.getBoundingClientRect().right - parseFloat(cs.borderRightWidth) - parseFloat(cs.paddingRight);
+        const children = Array.from(card.children) as HTMLElement[];
+        const firstIsTop = Boolean(children[0]?.matches('.os-row-top'));
+        const secondIsDivider = Boolean(children[1]?.matches('hr.os-group-divider'));
+
+        let tailCount = 0;
+        for (let i = children.length - 1; i >= 0; i--) {
+          if (children[i]!.matches('div.os-group-actions')) tailCount++;
+          else break;
+        }
+        const tailRows = tailCount > 0 ? children.slice(children.length - tailCount) : [];
+        const beforeTail = tailCount > 0 ? children[children.length - tailCount - 1] ?? null : null;
+        const dividerBeforeTail = Boolean(beforeTail?.matches('hr.os-group-divider'));
+
+        const actionSet = new Set(cardActions);
+        const allCardButtons = Array.from(card.querySelectorAll('button[data-action]'))
+          .filter(b => actionSet.has(b.getAttribute('data-action') ?? ''));
+        const strayButtons = allCardButtons
+          .filter(b => !tailRows.some(r => r.contains(b)))
+          .map(b => b.getAttribute('data-action') ?? '');
+
+        const rowInfo = tailRows.map(row => {
+          const btns = Array.from(row.querySelectorAll('button[data-action]')) as HTMLElement[];
+          const lastBtn = btns[btns.length - 1] ?? null;
+          return {
+            part: row.getAttribute('data-part'),
+            actions: btns.map(b => b.getAttribute('data-action') ?? ''),
+            lastRight: lastBtn ? lastBtn.getBoundingClientRect().right : null
+          };
+        });
+
+        const banner = card.querySelector('[data-part="challenge-banner"]') as HTMLElement | null;
+        const bannerIdx = banner ? children.indexOf(banner) : -1;
+        const beforeTailIdx = beforeTail ? children.indexOf(beforeTail) : -1;
+        const contentIdx = children.findIndex(el =>
+          el.matches('.os-on-spec-line, .os-diffs, [data-part="excuse-reason"], [data-part="variant-checked-as"], [data-part="widths-checked"], [data-part="width-not-checked-note"], [data-part="no-rule-reason"]')
+        );
+        const bannerButtons = banner
+          ? Array.from(banner.querySelectorAll('button[data-action]')).map(b => b.getAttribute('data-action') ?? '')
+          : [];
+
+        return {
+          contentRight,
+          firstIsTop,
+          secondIsDivider,
+          dividerBeforeTail,
+          strayButtons,
+          rowInfo,
+          banner: banner ? {
+            directChild: bannerIdx >= 0,
+            afterContent: contentIdx >= 0 && bannerIdx > contentIdx,
+            beforeBottomDivider: beforeTailIdx >= 0 && bannerIdx < beforeTailIdx,
+            buttons: bannerButtons
+          } : null
+        };
+      }, { s: scope, cardActions: CARD_ACTIONS });
+
+      if (!res) {
+        failing.push(`${where}: card not found (${scope})`);
+        return;
+      }
+      if (!res.firstIsTop) failing.push(`${where}: first element child is not .os-row-top`);
+      if (opts.topDivider && !res.secondIsDivider) failing.push(`${where}: second element child is not hr.os-group-divider`);
+      if (!opts.topDivider && res.secondIsDivider) failing.push(`${where}: unexpected hr.os-group-divider after .os-row-top`);
+      if (res.strayButtons.length > 0) failing.push(`${where}: card button(s) outside bottom div.os-group-actions: ${res.strayButtons.join(', ')}`);
+      if (!res.dividerBeforeTail) failing.push(`${where}: missing bottom hr.os-group-divider right before div.os-group-actions`);
+
+      const gotRows = res.rowInfo.map(r => r.actions);
+      if (JSON.stringify(gotRows) !== JSON.stringify(opts.rows)) {
+        failing.push(`${where}: action rows ${JSON.stringify(gotRows)}, expected ${JSON.stringify(opts.rows)}`);
+      }
+      if (opts.decisionBarFirstRow && res.rowInfo[0]?.part !== 'decision-bar') {
+        failing.push(`${where}: first action row data-part="${res.rowInfo[0]?.part}", expected "decision-bar"`);
+      }
+      for (let i = 0; i < res.rowInfo.length; i++) {
+        const r = res.rowInfo[i]!;
+        if (r.lastRight === null) {
+          failing.push(`${where}: action row ${i} has no buttons`);
+        } else if (Math.abs(r.lastRight - res.contentRight) > 1) {
+          failing.push(`${where}: action row ${i} last button right ${r.lastRight}, expected card content right ${res.contentRight}`);
+        }
+      }
+      if (opts.challenged) {
+        if (!res.banner) {
+          failing.push(`${where}: missing challenge banner`);
+        } else {
+          if (!res.banner.directChild || !res.banner.afterContent || !res.banner.beforeBottomDivider) {
+            failing.push(`${where}: challenge banner not placed after content and before bottom divider`);
+          }
+          if (JSON.stringify(res.banner.buttons) !== JSON.stringify(['challenge-update-rule', 'mark-reviewed'])) {
+            failing.push(`${where}: challenge banner buttons ${JSON.stringify(res.banner.buttons)}`);
+          }
+        }
+      }
+    };
+
+    const ruledRows = [['why-rule', 'remove-rule-open']] as const;
+    const driftRows = [['excuse-open', 'update-rule-open', 'send-back-open'], ['why-rule', 'remove-rule-open']] as const;
+    const initialCases: ReadonlyArray<{ id: string; label: string; topDivider: boolean; rows: readonly (readonly string[])[]; decisionBarFirstRow?: boolean }> = [
+      { id: 'g-on', label: 'On spec', topDivider: true, rows: ruledRows },
+      { id: 'g-drift', label: 'Drift', topDivider: true, rows: driftRows, decisionBarFirstRow: true },
+      { id: 'g-norule', label: 'No rule', topDivider: false, rows: [['add-rule']] },
+      { id: 'g-excused', label: 'Excused', topDivider: true, rows: ruledRows },
+      { id: 'g-figma', label: 'Figma drift', topDivider: true, rows: driftRows, decisionBarFirstRow: true },
+      { id: 'g-ambiguous', label: 'ambiguous No rule', topDivider: false, rows: [['change-figma-match']] }
+    ];
+
+    try {
+      for (const theme of GALLERY_THEMES) {
+        await openGalleryTab(page, 'on-spec');
+        await setGalleryTheme(page, theme);
+        for (const c of initialCases) {
+          await checkCard(`${theme} list card ${c.label}`, galleryRow(c.id), c);
+        }
+        for (const c of initialCases) {
+          await openGalleryPopover(page, c.id);
+          await setGalleryTheme(page, theme);
+          await checkCard(`${theme} pin popover ${c.label}`, GALLERY_POPOVER, c);
+        }
+        await page.locator(`${GALLERY_POPOVER} [data-action="close-popover"]`).click();
+      }
+
+      // Update gallery state for Width not checked (g-norule) and a challenged card (g-on)
+      const AT = '2026-12-11T04:00:00.000Z';
+      const mkComp = (id: string, name: string, state: SpecComponent['state'], more: Partial<SpecComponent> = {}): SpecComponent => ({
+        id, name, selector: `#${id}`, page: '/', state,
+        ruleFile: state === 'no-rule' ? null : `.luci/design/example-com.component.${id}.design.md`,
+        checkedAt: AT, widthsChecked: [375, 1440], matches: 3, fixRounds: 0, needsHuman: false,
+        differences: state === 'drift'
+          ? [{ kind: 'style', part: 'container', property: 'padding', expected: '24px', actual: '12px', comment: 'padding 12px, rule says 24px', priority: 'medium' }]
+          : [],
+        ...more
+      });
+      const updatedComponents: SpecComponent[] = [
+        mkComp('g-on', 'Primary button', 'on-spec'),
+        mkComp('g-drift', 'Book button', 'drift'),
+        mkComp('g-norule', 'Intro text', 'no-rule', {
+          ruleFile: '.luci/design/example-com.component.g-norule.design.md',
+          widthsChecked: [],
+          reason: 'width-not-checked',
+          note: "Not checked at 375px: Luci couldn't load this width. Not checked at 1440px: Luci couldn't load this width."
+        }),
+        mkComp('g-excused', 'Site nav', 'excused', { excuse: { reason: 'Kept for launch', role: 'Designer', at: AT } as SpecComponent['excuse'] }),
+        mkComp('g-figma', 'Figma button', 'drift'),
+        mkComp('g-ambiguous', 'Plan', 'no-rule', { reason: 'ambiguous-rule' })
+      ];
+      const updatedRulesMeta: Record<string, RuleMeta> = {
+        'example-com.component.g-on.design.md': {
+          origin: 'capture',
+          originDetail: 'https://example.com',
+          confirmedByRole: 'Designer',
+          confirmedAt: AT,
+          history: [
+            { kind: 'created', role: 'Designer', at: AT },
+            { kind: 'excuse', role: 'Designer', at: AT, reason: 'Challenge 1' },
+            { kind: 'excuse', role: 'Designer', at: AT, reason: 'Challenge 2' },
+            { kind: 'excuse', role: 'Designer', at: AT, reason: 'Challenge 3' }
+          ]
+        },
+        'example-com.component.g-drift.design.md': {
+          origin: 'capture', originDetail: 'https://example.com', confirmedByRole: 'Designer', confirmedAt: AT,
+          history: [{ kind: 'created', role: 'Designer', at: AT }]
+        },
+        'example-com.component.g-norule.design.md': {
+          origin: 'capture', originDetail: 'https://example.com', confirmedByRole: 'Designer', confirmedAt: AT,
+          history: [{ kind: 'created', role: 'Designer', at: AT }]
+        },
+        'example-com.component.g-figma.design.md': {
+          origin: 'figma', originDetail: 'https://www.figma.com/design/SampleFileKey12345678901?node-id=10-10', confirmedByRole: 'Designer', confirmedAt: AT,
+          history: [{ kind: 'created', role: 'Designer', at: AT }]
+        }
+      };
+      await page.evaluate(({ components, rulesMeta }) => {
+        (window as unknown as { __handle: { update: (n: unknown) => void } }).__handle.update({
+          state: { version: 1, taskKey: 'gallery', updatedAt: '2026-12-11T04:00:00.000Z', widths: [375, 1440], components },
+          rulesMeta
+        });
+      }, { components: updatedComponents, rulesMeta: updatedRulesMeta });
+
+      const updatedCases = [
+        { id: 'g-norule', label: 'Width not checked', topDivider: true, rows: ruledRows, challenged: false },
+        { id: 'g-on', label: 'Challenged', topDivider: true, rows: ruledRows, challenged: true }
+      ] as const;
+
+      for (const theme of GALLERY_THEMES) {
+        await openGalleryTab(page, 'on-spec');
+        await setGalleryTheme(page, theme);
+        for (const c of updatedCases) {
+          await checkCard(`${theme} list card ${c.label}`, galleryRow(c.id), c);
+        }
+        for (const c of updatedCases) {
+          await openGalleryPopover(page, c.id);
+          await setGalleryTheme(page, theme);
+          await checkCard(`${theme} pin popover ${c.label}`, GALLERY_POPOVER, c);
+        }
+        await page.locator(`${GALLERY_POPOVER} [data-action="close-popover"]`).click();
+      }
+
+      expect(failing).toEqual([]);
+    } finally {
+      await page.context().close();
+    }
+  });
+
+  it('re-test S-14: an open box sits just above the card\'s bottom button row, in the list card and the pin popover', async () => {
+    const failing: string[] = [];
+    const CARD_ACTIONS = ['why-rule', 'remove-rule-open', 'excuse-open', 'update-rule-open', 'send-back-open', 'add-rule', 'change-figma-match', 'open-figma-questions'];
+
+    const checkBoxPlacement = async (page: import('playwright').Page, where: string, scope: string, box: string) => {
+      const res = await page.evaluate(({ s, b, cardActions }) => {
+        const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+        const card = root.querySelector(s) as HTMLElement | null;
+        if (!card) return { error: 'card not found' };
+        const boxEl = card.querySelector(`[data-part="${b}"]`) as HTMLElement | null;
+        if (!boxEl) return { error: `${b} not found` };
+        const children = Array.from(card.children) as HTMLElement[];
+        const idx = children.indexOf(boxEl);
+        if (idx < 0) return { error: `${b} is not a direct child of the card` };
+        const after = children.slice(idx + 1);
+        const actionSet = new Set(cardActions);
+        const hasCardButtons = Array.from(card.querySelectorAll('button[data-action]'))
+          .some(btn => actionSet.has(btn.getAttribute('data-action') ?? ''));
+        return {
+          hasCardButtons,
+          afterTags: after.map(el => `${el.tagName.toLowerCase()}${el.className ? '.' + el.className.split(/\s+/).join('.') : ''}`)
+        };
+      }, { s: scope, b: box, cardActions: CARD_ACTIONS });
+
+      if ('error' in res) {
+        failing.push(`${where} ${box}: ${res.error}`);
+        return;
+      }
+      if (!res.hasCardButtons) {
+        if (res.afterTags.length !== 0) {
+          failing.push(`${where} ${box}: card has no buttons, expected box to be last child, found after: ${res.afterTags.join(', ')}`);
+        }
+      } else {
+        const valid = res.afterTags.length >= 2
+          && res.afterTags[0]!.startsWith('hr.') && res.afterTags[0]!.includes('os-group-divider')
+          && res.afterTags.slice(1).every(t => t.startsWith('div.') && t.includes('os-group-actions'));
+        if (!valid) {
+          failing.push(`${where} ${box}: expected [hr.os-group-divider, ...div.os-group-actions] after box, got ${JSON.stringify(res.afterTags)}`);
+        }
+      }
+    };
+
+    for (const { id, action, box } of GALLERY_BOXES) {
+      const page = await openOnSpecGallery(browser, galleryBundle);
+      try {
+        await openGalleryTab(page, 'on-spec');
+        await page.locator(`${galleryRow(id)} [data-action="${action}"]`).click();
+        await page.locator(`${galleryRow(id)} [data-part="${box}"]`).waitFor();
+        for (const theme of GALLERY_THEMES) {
+          await setGalleryTheme(page, theme);
+          await checkBoxPlacement(page, `${theme} list card (${id})`, galleryRow(id), box);
+        }
+        await openGalleryPopover(page, id);
+        const inPopover = page.locator(`${GALLERY_POPOVER} [data-part="${box}"]`);
+        if ((await inPopover.count()) === 0) await page.locator(`${GALLERY_POPOVER} [data-action="${action}"]`).click();
+        await inPopover.waitFor();
+        for (const theme of GALLERY_THEMES) {
+          await setGalleryTheme(page, theme);
+          await checkBoxPlacement(page, `${theme} pin popover (${id})`, GALLERY_POPOVER, box);
+        }
+      } finally {
+        await page.context().close();
+      }
+    }
+    expect(failing).toEqual([]);
+  });
+
+  it('re-test S-14: Moved along and shared rows put their buttons in a right-aligned row, and grouped Changes rows keep their buttons on one line', async () => {
+    const page = await openOnSpecGallery(browser, galleryBundle);
+    const failing: string[] = [];
+    const LONG_FILE = 'src/components/membership/plans/StudioMembershipPlanSelectionCard.css';
+    const change = (n: string) => ({ selector: `#g-${n}`, structuralKey: `k-${n}` });
+    const classificationWithShared: BlinkClassificationResult = {
+      status: 'side-effects',
+      summaryLine: null,
+      changesNotChecked: true,
+      partlyChecked: false,
+      canShowCleanLine: false,
+      sideEffects: ['card-1', 'card-2'].map(n => ({ ...change(n), kind: 'rule' as const, name: 'Card', component: 'Card', reason: BLINK_TEXT.sharedComponentM1('Card'), descendantCount: 0 })),
+      askedFor: ['btn-1', 'btn-2'].map(n => ({ ...change(n), name: 'Button' })),
+      movedAlong: [{ ...change('moved'), name: 'Helper caption', reason: BLINK_TEXT.movedReason('Button', '8px down'), causeName: 'Button' }],
+      externalNotChecked: [],
+      unattributedNotChecked: [{ ...change('untraced'), name: 'Untraced', untracedFile: LONG_FILE }],
+      sharedPageChanges: [{ selector: '#g-untraced', structuralKey: 'k-shared', name: 'Shared banner', sourceFile: 'src/styles/tokens.css' }],
+      itemMetaByKey: Object.fromEntries([
+        ...['card-1', 'card-2'].map(n => [`k-${n}`, { component: 'Card', componentRoot: true, changeSummary: 'border-top-width 1px → 2px, border-right-width 1px → 2px, background-color rgb(255, 255, 255) → rgb(219, 234, 254)' }]),
+        ...['btn-1', 'btn-2'].map(n => [`k-${n}`, { component: 'Button', componentRoot: true, changeSummary: 'padding 8px 14px → 10px 18px' }])
+      ])
+    };
+
+    try {
+      await page.evaluate((classification) => {
+        (window as unknown as { __handle: { update: (n: unknown) => void } }).__handle.update({
+          blink: { enabled: true, supported: true, editTrackingActive: true, classification }
+        });
+      }, classificationWithShared);
+      await openGalleryTab(page, 'changes');
+
+      for (const theme of GALLERY_THEMES) {
+        await setGalleryTheme(page, theme);
+        const res = await page.evaluate(() => {
+          const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+          const checkFlatRows = (listSel: string) => {
+            const rows = Array.from(root.querySelectorAll(`${listSel} > [data-part="changes-row"]`)) as HTMLElement[];
+            return rows.map((row, idx) => {
+              const cs = getComputedStyle(row);
+              const contentRight = row.getBoundingClientRect().right - parseFloat(cs.borderRightWidth) - parseFloat(cs.paddingRight);
+              const last = row.lastElementChild as HTMLElement | null;
+              const lastIsGroupActions = Boolean(last?.matches('div.os-group-actions'));
+              const btns = lastIsGroupActions ? Array.from(last!.querySelectorAll('button[data-action]')) as HTMLElement[] : [];
+              const actions = btns.map(b => b.getAttribute('data-action') ?? '');
+              const lastBtn = btns[btns.length - 1] ?? null;
+              return {
+                idx,
+                lastIsGroupActions,
+                actions,
+                leftoverOsActions: row.querySelectorAll('.os-actions').length,
+                lastRight: lastBtn ? lastBtn.getBoundingClientRect().right : null,
+                contentRight
+              };
+            });
+          };
+
+          const groups = Array.from(root.querySelectorAll('.os-changes-group')) as HTMLElement[];
+          const grouped = groups.map((g, idx) => {
+            const actionsEl = g.querySelector('div.os-group-actions');
+            const tops = actionsEl
+              ? Array.from(actionsEl.querySelectorAll('button')).map(b => b.getBoundingClientRect().top)
+              : [];
+            return { idx, hasGroupActions: Boolean(actionsEl), tops };
+          });
+
+          return {
+            movedAlong: checkFlatRows('[data-part="changes-moved-along-list"]'),
+            shared: checkFlatRows('[data-part="changes-shared-changes-list"]'),
+            grouped
+          };
+        });
+
+        for (const [kind, rows] of [['Moved along', res.movedAlong], ['Shared', res.shared]] as const) {
+          if (rows.length === 0) {
+            failing.push(`${theme} ${kind}: no rows rendered`);
+          }
+          for (const r of rows) {
+            const at = `${theme} ${kind} row ${r.idx}`;
+            if (!r.lastIsGroupActions) failing.push(`${at}: last element child is not div.os-group-actions`);
+            if (JSON.stringify(r.actions) !== JSON.stringify(['blink-show-on-page', 'blink-peek'])) {
+              failing.push(`${at}: actions ${JSON.stringify(r.actions)}, expected ["blink-show-on-page","blink-peek"]`);
+            }
+            if (r.leftoverOsActions !== 0) failing.push(`${at}: ${r.leftoverOsActions} .os-actions left in row`);
+            if (r.lastRight === null) failing.push(`${at}: missing buttons`);
+            else if (Math.abs(r.lastRight - r.contentRight) > 1) {
+              failing.push(`${at}: last button right ${r.lastRight}, expected row content right ${r.contentRight}`);
+            }
+          }
+        }
+
+        if (res.grouped.length === 0) failing.push(`${theme} grouped: no .os-changes-group rows rendered`);
+        for (const g of res.grouped) {
+          const at = `${theme} grouped row ${g.idx}`;
+          if (!g.hasGroupActions || g.tops.length === 0) {
+            failing.push(`${at}: missing div.os-group-actions buttons`);
+          } else {
+            const firstTop = g.tops[0]!;
+            if (g.tops.some(t => Math.abs(t - firstTop) > 1)) {
+              failing.push(`${at}: buttons wrapped onto multiple lines (tops: ${g.tops.join(', ')})`);
+            }
+          }
+        }
       }
       expect(failing).toEqual([]);
     } finally {

@@ -1051,6 +1051,93 @@ describe('extension branding, settings panel and the brand kit themes', { timeou
     expect(await page.locator('[data-part="basket"]').count()).toBe(0);
     await page.context().close();
   });
+
+  it('re-test S-14: Save to project has no box of its own, and the unsave confirm stands out from the file section, light, dark and system', async () => {
+    const page = await open('css-variables');
+    try {
+      await page.evaluate(() => {
+        (window as any).toolbar?.destroy();
+        (window as any).toolbar = (window as any).LuciCapture.mountToolbar({
+          settings: { style: 'luci' },
+          saveToProject: async (f: string) => ({ path: '.luci/design/' + f, replaced: true }),
+          unsaveFromProject: async (f: string) => ({ removed: true, file: f })
+        });
+      });
+
+      await page.click('button[data-tool="component"]');
+      await page.click('.button >> nth=0', { force: true });
+      const one = page.locator('[data-output="one"]');
+      if (await one.count()) await one.click();
+      await page.locator('[data-part="project-actions"]').waitFor();
+
+      for (const [theme, os] of [['light', 'light'], ['dark', 'dark'], ['system', 'dark']] as const) {
+        await page.emulateMedia({ colorScheme: os });
+        await page.click('[data-action="settings"]');
+        await page.click(`[data-theme-choice="${theme}"]`);
+        await page.click('[data-action="settings"]');
+
+        await page.click('[data-action="save-to-project"]');
+        await page.locator('[data-action="unsave-from-project"]').waitFor();
+        await page.click('[data-action="unsave-from-project"]');
+        await page.locator('[data-part="unsave-confirm-box"]').waitFor();
+        await page.waitForTimeout(300);
+
+        const got = await page.evaluate(() => {
+          const root = document.querySelector('luci-toolbar')!.shadowRoot!;
+          const actions = root.querySelector('[data-part="project-actions"]') as HTMLElement;
+          const confirmBox = root.querySelector('[data-part="unsave-confirm-box"]') as HTMLElement;
+          const acs = getComputedStyle(actions);
+          const ccs = getComputedStyle(confirmBox);
+
+          let ancestorBg: string | null = null;
+          for (let cur = confirmBox.parentElement; cur; cur = cur.parentElement) {
+            const bg = getComputedStyle(cur).backgroundColor;
+            if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') {
+              ancestorBg = bg;
+              break;
+            }
+          }
+
+          const probe = document.createElement('span');
+          probe.style.backgroundColor = 'var(--luci-color-surface-raised)';
+          root.querySelector('.luci-theme')!.appendChild(probe);
+          const surfaceRaised = getComputedStyle(probe).backgroundColor;
+          probe.remove();
+
+          return {
+            actions: {
+              backgroundColor: acs.backgroundColor,
+              borderTopWidth: acs.borderTopWidth,
+              borderRightWidth: acs.borderRightWidth,
+              borderBottomWidth: acs.borderBottomWidth,
+              borderLeftWidth: acs.borderLeftWidth,
+              padding: acs.padding,
+              flexDirection: acs.flexDirection,
+              rowGap: acs.rowGap
+            },
+            confirmBg: ccs.backgroundColor,
+            ancestorBg,
+            surfaceRaised
+          };
+        });
+
+        expect(got.actions.backgroundColor, `${theme} project-actions background`).toBe('rgba(0, 0, 0, 0)');
+        expect(got.actions.borderTopWidth, `${theme} project-actions borderTopWidth`).toBe('0px');
+        expect(got.actions.borderRightWidth, `${theme} project-actions borderRightWidth`).toBe('0px');
+        expect(got.actions.borderBottomWidth, `${theme} project-actions borderBottomWidth`).toBe('0px');
+        expect(got.actions.borderLeftWidth, `${theme} project-actions borderLeftWidth`).toBe('0px');
+        expect(got.actions.padding, `${theme} project-actions padding`).toBe('0px');
+        expect(got.actions.flexDirection, `${theme} project-actions flexDirection`).toBe('column');
+        expect(got.actions.rowGap, `${theme} project-actions rowGap`).toBe('8px');
+        expect(got.confirmBg, `${theme} unsave-confirm-box vs ancestor`).not.toBe(got.ancestorBg);
+        if (theme === 'light') {
+          expect(got.confirmBg, 'light unsave-confirm-box vs surface-raised').toBe(got.surfaceRaised);
+        }
+      }
+    } finally {
+      await page.context().close();
+    }
+  });
 });
 
 

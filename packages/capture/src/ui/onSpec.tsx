@@ -1068,6 +1068,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           )
         ) ?? null;
     const isWidthNotChecked = comp.reason === 'width-not-checked';
+    const isPlainNoRule = comp.state === 'no-rule' && !isWidthNotChecked;
     const isLowConfidenceFigma = comp.state === 'no-rule' && comp.reason === 'low-confidence-match' && figmaCandidate !== null;
     const waitingLayerKey = waitingFigmaRule?.layerKey ?? null;
     const figmaLayerIsMatched = figmaCandidate !== null && figmaCandidate.status === 'matched';
@@ -1092,6 +1093,49 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
     const isEditingThis = activeAction?.id === comp.id;
     const showSnippet = snippet && snippet.toLowerCase() !== comp.name.toLowerCase();
     const hasLiveEl = pinById.has(comp.id);
+    const showNoRuleActions = isPlainNoRule && (showOpenFigmaQuestions || isAmbiguous || (isLowConfidenceFigma && Boolean(figmaCandidate)) || !matchesRemovedUndo(comp));
+    const showDriftActions = comp.state === 'drift';
+    const showRuledActions = (comp.state === 'on-spec' || comp.state === 'excused' || isWidthNotChecked) && Boolean(comp.ruleFile);
+    const hasCardActions = showDriftActions || showRuledActions || showNoRuleActions;
+
+    const renderRuleButtons = () => {
+      const showWhyTip = comp.state === 'on-spec' || comp.state === 'drift';
+      return (
+        <>
+          <button
+            type="button"
+            class="btn-ghost btn-sm"
+            data-action="why-rule"
+            {...(showWhyTip ? {
+              'data-tip': 'Inspect where this saved rule came from and its decision history',
+              'data-tip-pos': 'above',
+              'data-tip-align': 'right'
+            } : {})}
+            aria-expanded={isWhyOpen}
+            onClick={() => {
+              dismissRemovedUndo();
+              setWhyOpenId(isWhyOpen ? null : comp.id);
+            }}
+          >
+            Why this rule?
+          </button>
+          {callbacks.onRemoveRule && (
+            <button
+              type="button"
+              class="btn-danger-text btn-sm"
+              data-action="remove-rule-open"
+              data-tip="Delete this rule file and its history entry"
+              data-tip-pos="above"
+              data-tip-align="right"
+              disabled={busy}
+              onClick={() => openAction({ id: comp.id, kind: 'remove' })}
+            >
+              Remove rule
+            </button>
+          )}
+        </>
+      );
+    };
 
     return (
       <>
@@ -1148,47 +1192,11 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           </div>
         </div>
 
-        {/* Rule added · Undo sits in its own card, between the card's content and its rule actions (Lucas, 11 Dec) */}
-        {matchesAddedUndo(comp) && renderAddedUndoBanner()}
+        {!isPlainNoRule && <hr class="os-group-divider" />}
 
         {comp.state === 'on-spec' && (
           <>
-            <div class="os-on-spec-line">
-              <p class="os-sub">{SPEC_MATCHES_PHRASE}</p>
-              {comp.ruleFile && (
-                <div class="os-actions">
-                  <button
-                    type="button"
-                    class="btn-ghost btn-sm"
-                    data-action="why-rule"
-                    data-tip="Inspect where this saved rule came from and its decision history"
-                    data-tip-pos="above"
-                    data-tip-align={mode === 'popover' ? 'left' : undefined}
-                    aria-expanded={isWhyOpen}
-                    onClick={() => {
-                      dismissRemovedUndo();
-                      setWhyOpenId(isWhyOpen ? null : comp.id);
-                    }}
-                  >
-                    Why this rule?
-                  </button>
-                  {callbacks.onRemoveRule && (
-                    <button
-                      type="button"
-                      class="btn-danger-text btn-sm"
-                      data-action="remove-rule-open"
-                      data-tip="Delete this rule file and its history entry"
-                      data-tip-pos="above"
-                      data-tip-align="right"
-                      disabled={busy}
-                      onClick={() => openAction({ id: comp.id, kind: 'remove' })}
-                    >
-                      Remove rule
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
+            <p class="os-sub">{SPEC_MATCHES_PHRASE}</p>
             {comp.variant && <p class="os-sub" data-part="variant-checked-as">Checked as {comp.variant}</p>}
             {comp.widthsChecked.length > 0 && (
               <p class="os-sub" data-part="widths-checked">Checked at {comp.widthsChecked.map(w => `${w}px`).join(', ')}</p>
@@ -1219,89 +1227,6 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
               </ul>
             )}
             {comp.note && <p class="os-sub" data-part="width-not-checked-note">{comp.note}</p>}
-            <div class="os-actions" data-part="decision-bar">
-              <button
-                type="button"
-                class="btn-secondary btn-sm"
-                data-action="excuse-open"
-                data-tip="Allow this drift with a required reason (records your role and clears the gate for this item)"
-                data-tip-pos="above"
-                data-tip-align="left"
-                onClick={() => {
-                  openAction({ id: comp.id, kind: 'excuse' });
-                  setExcuseReason('');
-                }}
-              >
-                Excuse
-              </button>
-              {comp.ruleFile && (
-                <button
-                  type="button"
-                  class="btn-secondary btn-sm"
-                  data-action="update-rule-open"
-                  data-tip="Replace the saved .design.md rule with this component's current live styles"
-                  data-tip-pos="above"
-                  data-tip-align="left"
-                  onClick={() => {
-                    const firstDiff = comp.differences[0];
-                    setOverrideMode(false);
-                    setCopiedFigmaLink(false);
-                    setOverridePart(firstDiff?.part || 'container');
-                    setOverrideProp(firstDiff?.property || 'padding');
-                    setOverrideVal(firstDiff?.actual || '');
-                    setOverrideReason('');
-                    openAction({ id: comp.id, kind: 'update' });
-                  }}
-                >
-                  Update rule
-                </button>
-              )}
-              <button
-                type="button"
-                class="btn-secondary btn-sm"
-                data-action="send-back-open"
-                data-tip="Queue a Feedback fix note for your agent and reset its 2 automatic fix rounds"
-                data-tip-pos="above"
-                onClick={() => {
-                  openAction({ id: comp.id, kind: 'send-back' });
-                  setSendBackNote('');
-                }}
-              >
-                Send back
-              </button>
-              {comp.ruleFile && (
-                <>
-                  <button
-                    type="button"
-                    class="btn-ghost btn-sm"
-                    data-action="why-rule"
-                    data-tip="Inspect where this saved rule came from and its decision history"
-                    data-tip-pos="above"
-                    data-tip-align="left"
-                    aria-expanded={isWhyOpen}
-                    onClick={() => {
-                      dismissRemovedUndo();
-                      setWhyOpenId(isWhyOpen ? null : comp.id);
-                    }}
-                  >
-                    Why this rule?
-                  </button>
-                  {callbacks.onRemoveRule && (
-                    <button
-                      type="button"
-                      class="btn-danger-text btn-sm"
-                      data-action="remove-rule-open"
-                      data-tip="Delete this rule file and its history entry"
-                      data-tip-pos="above"
-                      disabled={busy}
-                      onClick={() => openAction({ id: comp.id, kind: 'remove' })}
-                    >
-                      Remove rule
-                    </button>
-                  )}
-                </>
-              )}
-            </div>
           </>
         )}
 
@@ -1315,149 +1240,19 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
               <p class="os-sub" data-part="widths-checked">Checked at {comp.widthsChecked.map(w => `${w}px`).join(', ')}</p>
             )}
             {comp.note && <p class="os-sub" data-part="width-not-checked-note">{comp.note}</p>}
-            {comp.ruleFile && (
-              <div class="os-actions">
-                <button
-                  type="button"
-                  class="btn-ghost btn-sm"
-                  data-action="why-rule"
-                  aria-expanded={isWhyOpen}
-                  onClick={() => {
-                    dismissRemovedUndo();
-                    setWhyOpenId(isWhyOpen ? null : comp.id);
-                  }}
-                >
-                  Why this rule?
-                </button>
-                {callbacks.onRemoveRule && (
-                  <button
-                    type="button"
-                    class="btn-danger-text btn-sm"
-                    data-action="remove-rule-open"
-                    data-tip="Delete this rule file and its history entry"
-                    data-tip-pos="above"
-                    disabled={busy}
-                    onClick={() => openAction({ id: comp.id, kind: 'remove' })}
-                  >
-                    Remove rule
-                  </button>
-                )}
-              </div>
-            )}
           </>
         )}
 
         {isWidthNotChecked && (
-          <div class="os-actions">
-            <p class="os-sub" data-part="width-not-checked-note">
-              {comp.note || formatWidthNotCheckedNote(state.widths)}
-            </p>
-            {comp.ruleFile && (
-              <>
-                <button
-                  type="button"
-                  class="btn-ghost btn-sm"
-                  data-action="why-rule"
-                  aria-expanded={isWhyOpen}
-                  onClick={() => {
-                    dismissRemovedUndo();
-                    setWhyOpenId(isWhyOpen ? null : comp.id);
-                  }}
-                >
-                  Why this rule?
-                </button>
-                {callbacks.onRemoveRule && (
-                  <button
-                    type="button"
-                    class="btn-danger-text btn-sm"
-                    data-action="remove-rule-open"
-                    data-tip="Delete this rule file and its history entry"
-                    data-tip-pos="above"
-                    disabled={busy}
-                    onClick={() => openAction({ id: comp.id, kind: 'remove' })}
-                  >
-                    Remove rule
-                  </button>
-                )}
-              </>
-            )}
-          </div>
+          <p class="os-sub" data-part="width-not-checked-note">
+            {comp.note || formatWidthNotCheckedNote(state.widths)}
+          </p>
         )}
 
-        {/* No rule: the reason, then the subtle divider, then the one button at the card's bottom-right (Lucas, 11 Dec).
-            While Rule removed shows, its Add a new rule stands in for Add a rule?, so the card hides its own. */}
-        {comp.state === 'no-rule' && !isWidthNotChecked && <p class="os-sub" data-part="no-rule-reason">{noRuleReasonText}</p>}
-        {comp.state === 'no-rule' && !isWidthNotChecked && (showOpenFigmaQuestions || isAmbiguous || (isLowConfidenceFigma && figmaCandidate) || !matchesRemovedUndo(comp)) && (
-          <>
-          <hr class="os-group-divider" />
-          <div class="os-group-actions">
-            {showOpenFigmaQuestions ? (
-              <button
-                type="button"
-                class="btn-secondary btn-sm btn-with-ico"
-                data-action="open-figma-questions"
-                disabled={busy}
-                onClick={() => {
-                  dismissRemovedUndo();
-                  setSelectedPinId(null);
-                  setOpen(true);
-                  setPanelTab('figma');
-                }}
-              >
-                <Icon icon={IconFigmaDiff} size="compact" />
-                <span>Open Figma questions</span>
-              </button>
-            ) : isAmbiguous ? (
-              <button
-                type="button"
-                class="btn-secondary btn-sm btn-with-ico"
-                data-action="change-figma-match"
-                {...(figmaCandidate ? { 'data-layer-key': figmaCandidate.layerKey } : {})}
-                disabled={busy || (!figmaCandidate && figmaRules.length === 0) || !callbacks.onStartFigmaPicker || !callbacks.onChangeFigmaMatch}
-                onClick={() => {
-                  if (figmaCandidate) {
-                    startChangeMatchPicker(figmaCandidate);
-                  } else if (figmaRules.length > 0) {
-                    setChosenFigmaLayerKey('');
-                    openAction({ id: comp.id, kind: 'choose-figma-rule' });
-                  }
-                }}
-              >
-                <Icon icon={IconSelect} size="compact" />
-                <span>Change match</span>
-              </button>
-            ) : isLowConfidenceFigma && figmaCandidate ? (
-              <button
-                type="button"
-                class="btn-secondary btn-sm btn-with-ico"
-                data-action="change-figma-match"
-                data-layer-key={figmaCandidate.layerKey}
-                data-tip="Pick a different matching element on the page for this Figma layer"
-                data-tip-pos="above"
-                data-tip-align="right"
-                disabled={busy || !callbacks.onStartFigmaPicker || !callbacks.onChangeFigmaMatch}
-                onClick={() => startChangeMatchPicker(figmaCandidate)}
-              >
-                <Icon icon={IconSelect} size="compact" />
-                <span>Change match</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                class="btn-secondary btn-sm"
-                data-action="add-rule"
-                data-tip="Capture this component right now as a saved rule in .luci/design/"
-                data-tip-pos="above"
-                data-tip-align="right"
-                disabled={busy}
-                onClick={() => void addRuleFor(comp)}
-              >
-                Add a rule?
-              </button>
-            )}
-          </div>
-          </>
-        )}
+        {isPlainNoRule && <p class="os-sub" data-part="no-rule-reason">{noRuleReasonText}</p>}
+
+        {/* Rule added · Undo sits in its own card, between the card's content and its rule actions (Lucas, 11 Dec) */}
+        {matchesAddedUndo(comp) && renderAddedUndoBanner()}
 
         {challenge.challenged && challenge.message && comp.ruleFile && (
           <div class="os-challenge" data-part="challenge-banner">
@@ -1493,6 +1288,51 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
             </div>
           </div>
         )}
+
+        {isWhyOpen && comp.ruleFile && (
+          <div class="confirm-card os-why" data-part="why-rule-card">
+            <strong>Why this rule? (Saved history)</strong>
+            <span>Rule file: <code>{comp.ruleFile}</code></span>
+            <span class="os-comp-sel">Selector: <code>{comp.selector}</code></span>
+            {meta ? (
+              <>
+                <span>Origin: {formatRuleOrigin(meta)}</span>
+                {meta.originDetail && meta.origin === 'figma' && (
+                  <span>Figma link: <code>{meta.originDetail}</code></span>
+                )}
+                <span>Originally confirmed by: {meta.confirmedByRole} on {meta.confirmedAt.slice(0, 10)}</span>
+                {figmaMatched && figmaMatched.overrides.length > 0 && (
+                  <div class="fg-overrides-list">
+                    {figmaMatched.overrides.map((ov, idx) => (
+                      <div key={idx} class="fg-override-item">
+                        <Badge brand class="fg-chip" data-kind="local-override">
+                          <Icon icon={IconLocalOverride} size="compact" />
+                          <span>Local override</span>
+                        </Badge>
+                        <span>{ov.part} {ov.property}: <code>{ov.localValue}</code> (Figma: <code>{ov.figmaValue}</code>) - {ov.reason}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {meta.history.length > 0 && (
+                  <ul class="os-history">
+                    {meta.history.slice(-8).map((entry, idx) => (
+                      <li key={idx}>
+                        <strong>{entry.kind}</strong> ({entry.role}, {entry.at.slice(0, 10)})
+                        {entry.reason ? `: ${entry.reason}` : entry.note ? `: ${entry.note}` : ''}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            ) : (
+              <span>Origin: Saved in .luci/design/</span>
+            )}
+            <span class="os-comp-sel">Your current role: {profile.role} (used for new decisions)</span>
+          </div>
+        )}
+
+        {matchesRemovedUndo(comp) && renderRemovedUndoBanner(comp)}
 
         {isEditingThis && activeAction?.kind === 'choose-figma-rule' && figmaRules.length > 0 && (
           <div class="confirm-card" data-part="choose-figma-rule-box">
@@ -1769,47 +1609,147 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           </div>
         )}
 
-        {isWhyOpen && comp.ruleFile && (
-          <div class="confirm-card os-why" data-part="why-rule-card">
-            <strong>Why this rule? (Saved history)</strong>
-            <span>Rule file: <code>{comp.ruleFile}</code></span>
-            <span class="os-comp-sel">Selector: <code>{comp.selector}</code></span>
-            {meta ? (
+        {hasCardActions && (
+          <>
+            <hr class="os-group-divider" />
+            {showDriftActions && (
               <>
-                <span>Origin: {formatRuleOrigin(meta)}</span>
-                {meta.originDetail && meta.origin === 'figma' && (
-                  <span>Figma link: <code>{meta.originDetail}</code></span>
-                )}
-                <span>Originally confirmed by: {meta.confirmedByRole} on {meta.confirmedAt.slice(0, 10)}</span>
-                {figmaMatched && figmaMatched.overrides.length > 0 && (
-                  <div class="fg-overrides-list">
-                    {figmaMatched.overrides.map((ov, idx) => (
-                      <div key={idx} class="fg-override-item">
-                        <Badge brand class="fg-chip" data-kind="local-override">
-                          <Icon icon={IconLocalOverride} size="compact" />
-                          <span>Local override</span>
-                        </Badge>
-                        <span>{ov.part} {ov.property}: <code>{ov.localValue}</code> (Figma: <code>{ov.figmaValue}</code>) - {ov.reason}</span>
-                      </div>
-                    ))}
+                <div class="os-group-actions" data-part="decision-bar">
+                  <button
+                    type="button"
+                    class="btn-secondary btn-sm"
+                    data-action="excuse-open"
+                    data-tip="Allow this drift with a required reason (records your role and clears the gate for this item)"
+                    data-tip-pos="above"
+                    data-tip-align={comp.ruleFile ? 'left' : 'right'}
+                    onClick={() => {
+                      openAction({ id: comp.id, kind: 'excuse' });
+                      setExcuseReason('');
+                    }}
+                  >
+                    Excuse
+                  </button>
+                  {comp.ruleFile && (
+                    <button
+                      type="button"
+                      class="btn-secondary btn-sm"
+                      data-action="update-rule-open"
+                      data-tip="Replace the saved .design.md rule with this component's current live styles"
+                      data-tip-pos="above"
+                      data-tip-align="right"
+                      onClick={() => {
+                        const firstDiff = comp.differences[0];
+                        setOverrideMode(false);
+                        setCopiedFigmaLink(false);
+                        setOverridePart(firstDiff?.part || 'container');
+                        setOverrideProp(firstDiff?.property || 'padding');
+                        setOverrideVal(firstDiff?.actual || '');
+                        setOverrideReason('');
+                        openAction({ id: comp.id, kind: 'update' });
+                      }}
+                    >
+                      Update rule
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    class="btn-secondary btn-sm"
+                    data-action="send-back-open"
+                    data-tip="Queue a Feedback fix note for your agent and reset its 2 automatic fix rounds"
+                    data-tip-pos="above"
+                    data-tip-align="right"
+                    onClick={() => {
+                      openAction({ id: comp.id, kind: 'send-back' });
+                      setSendBackNote('');
+                    }}
+                  >
+                    Send back
+                  </button>
+                </div>
+                {comp.ruleFile && (
+                  <div class="os-group-actions">
+                    {renderRuleButtons()}
                   </div>
                 )}
-                {meta.history.length > 0 && (
-                  <ul class="os-history">
-                    {meta.history.slice(-8).map((entry, idx) => (
-                      <li key={idx}>
-                        <strong>{entry.kind}</strong> ({entry.role}, {entry.at.slice(0, 10)})
-                        {entry.reason ? `: ${entry.reason}` : entry.note ? `: ${entry.note}` : ''}
-                      </li>
-                    ))}
-                  </ul>
-                )}
               </>
-            ) : (
-              <span>Origin: Saved in .luci/design/</span>
             )}
-            <span class="os-comp-sel">Your current role: {profile.role} (used for new decisions)</span>
-          </div>
+
+            {!showDriftActions && showRuledActions && (
+              <div class="os-group-actions">
+                {renderRuleButtons()}
+              </div>
+            )}
+
+            {/* While Rule removed shows, its Add a new rule stands in for Add a rule?, so the card hides its own. */}
+            {showNoRuleActions && (
+              <div class="os-group-actions">
+                {showOpenFigmaQuestions ? (
+                  <button
+                    type="button"
+                    class="btn-secondary btn-sm btn-with-ico"
+                    data-action="open-figma-questions"
+                    disabled={busy}
+                    onClick={() => {
+                      dismissRemovedUndo();
+                      setSelectedPinId(null);
+                      setOpen(true);
+                      setPanelTab('figma');
+                    }}
+                  >
+                    <Icon icon={IconFigmaDiff} size="compact" />
+                    <span>Open Figma questions</span>
+                  </button>
+                ) : isAmbiguous ? (
+                  <button
+                    type="button"
+                    class="btn-secondary btn-sm btn-with-ico"
+                    data-action="change-figma-match"
+                    {...(figmaCandidate ? { 'data-layer-key': figmaCandidate.layerKey } : {})}
+                    disabled={busy || (!figmaCandidate && figmaRules.length === 0) || !callbacks.onStartFigmaPicker || !callbacks.onChangeFigmaMatch}
+                    onClick={() => {
+                      if (figmaCandidate) {
+                        startChangeMatchPicker(figmaCandidate);
+                      } else if (figmaRules.length > 0) {
+                        setChosenFigmaLayerKey('');
+                        openAction({ id: comp.id, kind: 'choose-figma-rule' });
+                      }
+                    }}
+                  >
+                    <Icon icon={IconSelect} size="compact" />
+                    <span>Change match</span>
+                  </button>
+                ) : isLowConfidenceFigma && figmaCandidate ? (
+                  <button
+                    type="button"
+                    class="btn-secondary btn-sm btn-with-ico"
+                    data-action="change-figma-match"
+                    data-layer-key={figmaCandidate.layerKey}
+                    data-tip="Pick a different matching element on the page for this Figma layer"
+                    data-tip-pos="above"
+                    data-tip-align="right"
+                    disabled={busy || !callbacks.onStartFigmaPicker || !callbacks.onChangeFigmaMatch}
+                    onClick={() => startChangeMatchPicker(figmaCandidate)}
+                  >
+                    <Icon icon={IconSelect} size="compact" />
+                    <span>Change match</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    class="btn-secondary btn-sm"
+                    data-action="add-rule"
+                    data-tip="Capture this component right now as a saved rule in .luci/design/"
+                    data-tip-pos="above"
+                    data-tip-align="right"
+                    disabled={busy}
+                    onClick={() => void addRuleFor(comp)}
+                  >
+                    Add a rule?
+                  </button>
+                )}
+              </div>
+            )}
+          </>
         )}
       </>
     );
@@ -1928,8 +1868,6 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           {errorMsg && <p class="os-sub" role="alert">{errorMsg}</p>}
           {renderRolePrompt()}
           {renderComponentBody(selectedPin.comp, selectedPin.snippet, 'popover')}
-          {/* Rule removed sits at the bottom of the card, as in the list card (Lucas, 12 Dec) */}
-          {matchesRemovedUndo(selectedPin.comp) && renderRemovedUndoBanner(selectedPin.comp)}
         </div>
       )}
 
@@ -2451,7 +2389,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                                       </span>
                                     </div>
                                     <p class="os-sub">{item.reason}</p>
-                                    <div class="os-actions">
+                                    <div class="os-group-actions">
                                       <button
                                         type="button"
                                         class="btn-secondary btn-sm"
@@ -2504,7 +2442,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                                       </span>
                                       {item.sourceFile && <span class="os-comp-sel">{item.sourceFile}</span>}
                                     </div>
-                                    <div class="os-actions">
+                                    <div class="os-group-actions">
                                       <button
                                         type="button"
                                         class="btn-secondary btn-sm"
@@ -2609,7 +2547,6 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                         onPointerLeave={() => setHoveredId(prev => (prev === comp.id ? null : prev))}
                       >
                         {renderComponentBody(comp, pin?.snippet ?? '', 'list')}
-                        {matchesRemovedUndo(comp) && renderRemovedUndoBanner(comp)}
                       </li>
                     );
                   })}
