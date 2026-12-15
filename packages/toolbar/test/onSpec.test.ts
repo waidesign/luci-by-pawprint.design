@@ -3453,4 +3453,147 @@ describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
       await page.context().close();
     }
   });
+
+  it('re-test 10b-fix2 close: in every pin popover card the Close button stays top-right with its vertical centre on the centre of the first title line, light, dark and system, and in the Figma card at 296px', async () => {
+    const page = await openOnSpecGallery(browser, galleryBundle);
+    const failing: string[] = [];
+    const CARD_IDS = ['g-on', 'g-drift', 'g-norule', 'g-excused', 'g-figma', 'g-ambiguous'] as const;
+
+    const checkClose = async (
+      theme: string,
+      id: string,
+      widthCase: 'default' | '296px',
+      checkThreeBadges = false
+    ) => {
+      const where = `${theme} pin popover (${widthCase}) ${id}`;
+      const res = await page.evaluate((sel) => {
+        const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+        const card = root.querySelector(sel) as HTMLElement | null;
+        if (!card) return null;
+
+        const cs = getComputedStyle(card);
+        const cardRect = card.getBoundingClientRect();
+        const borderTop = parseFloat(cs.borderTopWidth);
+        const borderRight = parseFloat(cs.borderRightWidth);
+        const paddingTop = parseFloat(cs.paddingTop);
+        const paddingRight = parseFloat(cs.paddingRight);
+        const contentRight = cardRect.right - borderRight - paddingRight;
+        const contentTop = cardRect.top + borderTop + paddingTop;
+        const topBorderEdge = cardRect.top + borderTop;
+
+        const topEl = card.querySelector('.os-row-top') as HTMLElement | null;
+        const allCloses = Array.from(card.querySelectorAll('[data-action="close-popover"]')) as HTMLElement[];
+        const topCloses = topEl
+          ? (Array.from(topEl.querySelectorAll('[data-action="close-popover"]')) as HTMLElement[])
+          : [];
+        const closeEl = topCloses[0] ?? null;
+        const nameEl = card.querySelector('.os-row-top .os-comp-meta .os-comp-name') as HTMLElement | null;
+        const badgesEl = card.querySelector('[data-part="on-spec-badges"]') as HTMLElement | null;
+        const badgeCount = badgesEl ? badgesEl.querySelectorAll('.os-badge, .fg-chip').length : null;
+
+        const closeRect = closeEl ? closeEl.getBoundingClientRect() : null;
+        const nameRect = nameEl ? nameEl.getBoundingClientRect() : null;
+        const nameLineHeight = nameEl ? parseFloat(getComputedStyle(nameEl).lineHeight) : null;
+        const badgesRect = badgesEl ? badgesEl.getBoundingClientRect() : null;
+
+        return {
+          contentRight,
+          contentTop,
+          topBorderEdge,
+          allCloseCount: allCloses.length,
+          topCloseCount: topCloses.length,
+          hasName: Boolean(nameEl),
+          closeRect: closeRect
+            ? {
+                top: closeRect.top,
+                bottom: closeRect.bottom,
+                right: closeRect.right,
+                width: closeRect.width,
+                height: closeRect.height
+              }
+            : null,
+          nameTop: nameRect ? nameRect.top : null,
+          nameLineHeight,
+          badgesTop: badgesRect ? badgesRect.top : null,
+          badgeCount
+        };
+      }, GALLERY_POPOVER);
+
+      if (!res) {
+        failing.push(`${where}: card not found (${GALLERY_POPOVER})`);
+        return;
+      }
+
+      if (res.allCloseCount !== 1 || res.topCloseCount !== 1 || !res.closeRect) {
+        failing.push(
+          `${where}: expected exactly 1 [data-action="close-popover"] inside .os-row-top, found ${res.topCloseCount} in .os-row-top and ${res.allCloseCount} total`
+        );
+      }
+
+      if (!res.hasName || res.nameTop === null || res.nameLineHeight === null || !Number.isFinite(res.nameLineHeight)) {
+        failing.push(`${where}: missing .os-row-top .os-comp-meta .os-comp-name or invalid line-height (${res.nameLineHeight})`);
+      } else if (res.closeRect) {
+        const closeCentre = (res.closeRect.top + res.closeRect.bottom) / 2;
+        const titleLineCentre = res.nameTop + res.nameLineHeight / 2;
+        const centreDiff = Math.abs(closeCentre - titleLineCentre);
+        if (centreDiff > 1) {
+          failing.push(
+            `${where}: Close centre ${closeCentre.toFixed(2)} vs title first line centre ${titleLineCentre.toFixed(2)} (diff ${centreDiff.toFixed(2)} > 1)`
+          );
+        }
+      }
+
+      if (res.closeRect) {
+        if (Math.abs(res.closeRect.right - res.contentRight) > 1) {
+          failing.push(
+            `${where}: Close right ${res.closeRect.right.toFixed(2)}, expected card content right ${res.contentRight.toFixed(2)}`
+          );
+        }
+        if (res.closeRect.top < res.topBorderEdge) {
+          failing.push(
+            `${where}: Close top ${res.closeRect.top.toFixed(2)} is above card top border edge ${res.topBorderEdge.toFixed(2)} (content top ${res.contentTop.toFixed(2)})`
+          );
+        }
+        if (res.badgesTop === null) {
+          failing.push(`${where}: missing [data-part="on-spec-badges"]`);
+        } else if (res.closeRect.bottom > res.badgesTop + 0.5) {
+          failing.push(
+            `${where}: Close bottom ${res.closeRect.bottom.toFixed(2)} is below badges top ${res.badgesTop.toFixed(2)} + 0.5`
+          );
+        }
+        if (Math.abs(res.closeRect.width - 32) > 0.5 || Math.abs(res.closeRect.height - 32) > 0.5) {
+          failing.push(
+            `${where}: Close size ${res.closeRect.width.toFixed(2)}x${res.closeRect.height.toFixed(2)}, expected 32x32`
+          );
+        }
+      }
+
+      if (checkThreeBadges && res.badgeCount !== 3) {
+        failing.push(`${where}: expected 3 badges (.os-badge, .fg-chip) in [data-part="on-spec-badges"], got ${res.badgeCount}`);
+      }
+    };
+
+    try {
+      for (const theme of GALLERY_THEMES) {
+        for (const id of CARD_IDS) {
+          await openGalleryPopover(page, id);
+          await setGalleryTheme(page, theme);
+          await checkClose(theme, id, 'default');
+        }
+        await openGalleryPopover(page, 'g-figma');
+        await setGalleryTheme(page, theme);
+        await page.evaluate((sel) => {
+          const pop = document.querySelector('luci-on-spec')!.shadowRoot!.querySelector(sel) as HTMLElement | null;
+          if (pop) pop.style.width = '296px';
+        }, GALLERY_POPOVER);
+        await page.waitForTimeout(100);
+        await checkClose(theme, 'g-figma', '296px', true);
+        await page.locator(`${GALLERY_POPOVER} [data-action="close-popover"]`).click();
+        await page.locator(GALLERY_POPOVER).waitFor({ state: 'detached' });
+      }
+      expect(failing).toEqual([]);
+    } finally {
+      await page.context().close();
+    }
+  });
 });
