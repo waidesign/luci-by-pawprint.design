@@ -678,8 +678,10 @@ ${SPINNER_CSS}
   border: 1px solid var(--luci-color-stroke-subtle);
   border-radius: var(--luci-radius-lg);
 }
+/* Card header (Lucas, 15 Dec, Batch 10b-fix): title and description, then the badges in a left-aligned row under them; the popover Close stays top-right on the title row */
 .os-row-top { display: flex; align-items: center; justify-content: space-between; gap: var(--luci-space-4) var(--luci-space-8); flex-wrap: wrap; min-width: 0; }
-.os-row-right { display: flex; align-items: center; justify-content: flex-end; gap: var(--luci-space-4); flex-wrap: wrap; flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.os-row-top:has(> [data-action="close-popover"]) { flex-wrap: nowrap; align-items: flex-start; }
+.os-card-badges { display: flex; align-items: center; justify-content: flex-start; gap: var(--luci-space-4); flex-wrap: wrap; min-width: 0; max-width: 100%; }
 .os-comp-meta { min-width: 0; flex: 1 1 140px; }
 .os-comp-heading { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .luci-theme button.os-comp-link {

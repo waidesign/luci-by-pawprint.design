@@ -2560,7 +2560,8 @@ describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
         const contentRight = card.getBoundingClientRect().right - parseFloat(cs.borderRightWidth) - parseFloat(cs.paddingRight);
         const children = Array.from(card.children) as HTMLElement[];
         const firstIsTop = Boolean(children[0]?.matches('.os-row-top'));
-        const secondIsDivider = Boolean(children[1]?.matches('hr.os-group-divider'));
+        const secondIsBadges = Boolean(children[1]?.matches('[data-part="on-spec-badges"]'));
+        const thirdIsDivider = Boolean(children[2]?.matches('hr.os-group-divider'));
 
         let tailCount = 0;
         for (let i = children.length - 1; i >= 0; i--) {
@@ -2601,7 +2602,8 @@ describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
         return {
           contentRight,
           firstIsTop,
-          secondIsDivider,
+          secondIsBadges,
+          thirdIsDivider,
           dividerBeforeTail,
           strayButtons,
           rowInfo,
@@ -2619,8 +2621,9 @@ describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
         return;
       }
       if (!res.firstIsTop) failing.push(`${where}: first element child is not .os-row-top`);
-      if (opts.topDivider && !res.secondIsDivider) failing.push(`${where}: second element child is not hr.os-group-divider`);
-      if (!opts.topDivider && res.secondIsDivider) failing.push(`${where}: unexpected hr.os-group-divider after .os-row-top`);
+      if (!res.secondIsBadges) failing.push(`${where}: second element child is not [data-part="on-spec-badges"]`);
+      if (opts.topDivider && !res.thirdIsDivider) failing.push(`${where}: third element child is not hr.os-group-divider`);
+      if (!opts.topDivider && res.thirdIsDivider) failing.push(`${where}: unexpected hr.os-group-divider after [data-part="on-spec-badges"]`);
       if (res.strayButtons.length > 0) failing.push(`${where}: card button(s) outside bottom div.os-group-actions: ${res.strayButtons.join(', ')}`);
       if (!res.dividerBeforeTail) failing.push(`${where}: missing bottom hr.os-group-divider right before div.os-group-actions`);
 
@@ -2930,6 +2933,219 @@ describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
             }
           }
         }
+      }
+      expect(failing).toEqual([]);
+    } finally {
+      await page.context().close();
+    }
+  });
+
+  it('re-test 10b-fix badges: every card shows its badges in a left-aligned row under the title and description, and the popover Close stays top-right on the title row, in the list card and the pin popover, light, dark and system', async () => {
+    const page = await openOnSpecGallery(browser, galleryBundle);
+    const failing: string[] = [];
+    const CARDS: ReadonlyArray<{ id: string; badges: readonly string[] }> = [
+      { id: 'g-on', badges: ['on-spec-state'] },
+      { id: 'g-drift', badges: ['on-spec-state'] },
+      { id: 'g-norule', badges: ['on-spec-state'] },
+      { id: 'g-excused', badges: ['on-spec-state'] },
+      { id: 'g-ambiguous', badges: ['on-spec-state'] },
+      { id: 'g-figma', badges: ['imported', 'local-override', 'on-spec-state'] }
+    ];
+
+    const checkCard = async (where: string, scope: string, expectedBadges: readonly string[], isPopover: boolean) => {
+      const res = await page.evaluate((s) => {
+        const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+        const card = root.querySelector(s) as HTMLElement | null;
+        if (!card) return null;
+
+        const cs = getComputedStyle(card);
+        const cardRect = card.getBoundingClientRect();
+        const contentLeft = cardRect.left + parseFloat(cs.borderLeftWidth) + parseFloat(cs.paddingLeft);
+        const contentRight = cardRect.right - parseFloat(cs.borderRightWidth) - parseFloat(cs.paddingRight);
+
+        const children = Array.from(card.children) as HTMLElement[];
+        const topEl = children[0]?.matches('.os-row-top') ? children[0]! : null;
+        const badgesRow = children[1]?.matches('[data-part="on-spec-badges"]') ? children[1]! : null;
+
+        const topStrayBadges = topEl
+          ? Array.from(topEl.querySelectorAll('.os-badge, .fg-chip')).map(
+              el => el.getAttribute('data-kind') ?? el.getAttribute('data-part') ?? el.className
+            )
+          : [];
+
+        const metaEl = (topEl?.querySelector('.os-comp-meta') as HTMLElement | null) ?? null;
+        const nameEl = (topEl?.querySelector('.os-comp-name') as HTMLElement | null) ?? null;
+
+        let badgesInfo: {
+          actualKeys: string[];
+          nonBadgeChildren: number;
+          justifyContent: string;
+          scrollWidth: number;
+          clientWidth: number;
+          top: number;
+          items: Array<{ key: string; top: number; left: number; right: number }>;
+        } | null = null;
+
+        if (badgesRow) {
+          const allChildren = Array.from(badgesRow.children) as HTMLElement[];
+          const badgeChildren = allChildren.filter(el => el.matches('.os-badge, .fg-chip'));
+          const keyOf = (el: HTMLElement) =>
+            el.matches('.fg-chip') ? (el.getAttribute('data-kind') ?? '') : (el.getAttribute('data-part') ?? '');
+          badgesInfo = {
+            actualKeys: badgeChildren.map(keyOf),
+            nonBadgeChildren: allChildren.length - badgeChildren.length,
+            justifyContent: getComputedStyle(badgesRow).justifyContent,
+            scrollWidth: badgesRow.scrollWidth,
+            clientWidth: badgesRow.clientWidth,
+            top: badgesRow.getBoundingClientRect().top,
+            items: badgeChildren.map(el => {
+              const r = el.getBoundingClientRect();
+              return { key: keyOf(el), top: r.top, left: r.left, right: r.right };
+            })
+          };
+        }
+
+        const closes = Array.from(card.querySelectorAll('[data-action="close-popover"]')) as HTMLElement[];
+        const closeEl = closes[0] ?? null;
+        const closeRect = closeEl ? closeEl.getBoundingClientRect() : null;
+        const nameRect = nameEl ? nameEl.getBoundingClientRect() : null;
+        const metaRect = metaEl ? metaEl.getBoundingClientRect() : null;
+
+        const overflowOffenders: string[] = [];
+        for (const el of Array.from(card.querySelectorAll('*'))) {
+          const r = el.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0 || getComputedStyle(el).visibility === 'hidden') continue;
+          const tol = el.matches('button.os-comp-link') ? 4 : 0.5;
+          if (r.right > contentRight + tol || r.left < contentLeft - tol) {
+            const rawClass = el.getAttribute('class')?.trim() ?? '';
+            const cls = rawClass ? `.${rawClass.replace(/\s+/g, '.')}` : '';
+            const part = el.getAttribute('data-part');
+            const action = el.getAttribute('data-action');
+            const who = [
+              `${el.tagName.toLowerCase()}${cls}`,
+              part ? `data-part="${part}"` : '',
+              action ? `data-action="${action}"` : ''
+            ].filter(Boolean).join(' ');
+            if (r.right > contentRight + tol) {
+              overflowOffenders.push(`${who} right ${r.right} > card content right ${contentRight}`);
+            }
+            if (r.left < contentLeft - tol) {
+              overflowOffenders.push(`${who} left ${r.left} < card content left ${contentLeft}`);
+            }
+          }
+        }
+
+        return {
+          contentLeft,
+          contentRight,
+          overflowOffenders,
+          firstChildDesc: children[0] ? `${children[0].tagName.toLowerCase()}.${Array.from(children[0].classList).join('.')}` : null,
+          secondChildDesc: children[1] ? (children[1].getAttribute('data-part') ?? `${children[1].tagName.toLowerCase()}.${Array.from(children[1].classList).join('.')}`) : null,
+          firstIsTop: Boolean(topEl),
+          secondIsBadges: Boolean(badgesRow),
+          topStrayBadges,
+          metaBottom: metaRect ? metaRect.bottom : null,
+          nameTop: nameRect ? nameRect.top : null,
+          nameBottom: nameRect ? nameRect.bottom : null,
+          badgesInfo,
+          closeCount: closes.length,
+          closeInTop: Boolean(topEl && closeEl && topEl.contains(closeEl)),
+          closeRect: closeRect ? { top: closeRect.top, bottom: closeRect.bottom, right: closeRect.right } : null
+        };
+      }, scope);
+
+      if (!res) {
+        failing.push(`${where}: card not found (${scope})`);
+        return;
+      }
+
+      if (!res.firstIsTop) failing.push(`${where}: first element child is ${res.firstChildDesc}, expected .os-row-top`);
+      if (!res.secondIsBadges) failing.push(`${where}: second element child is ${res.secondChildDesc}, expected [data-part="on-spec-badges"]`);
+      if (res.topStrayBadges.length > 0) {
+        failing.push(`${where}: .os-row-top still contains badge(s): ${res.topStrayBadges.join(', ')}`);
+      }
+
+      if (res.badgesInfo) {
+        if (res.badgesInfo.nonBadgeChildren > 0) {
+          failing.push(`${where}: [data-part="on-spec-badges"] has ${res.badgesInfo.nonBadgeChildren} non-badge child(ren)`);
+        }
+        if (JSON.stringify(res.badgesInfo.actualKeys) !== JSON.stringify(expectedBadges)) {
+          failing.push(`${where}: badges ${JSON.stringify(res.badgesInfo.actualKeys)}, expected ${JSON.stringify(expectedBadges)}`);
+        }
+        if (res.metaBottom === null) {
+          failing.push(`${where}: missing .os-row-top .os-comp-meta`);
+        } else if (res.badgesInfo.top < res.metaBottom - 0.5) {
+          failing.push(`${where}: badges row top ${res.badgesInfo.top} is above .os-comp-meta bottom ${res.metaBottom}`);
+        }
+        if (res.badgesInfo.justifyContent !== 'flex-start' && res.badgesInfo.justifyContent !== 'normal') {
+          failing.push(`${where}: badges row justify-content is ${res.badgesInfo.justifyContent}, expected flex-start or normal`);
+        }
+        for (const item of res.badgesInfo.items) {
+          const startsLine = !res.badgesInfo.items.some(
+            other => other !== item && Math.abs(other.top - item.top) <= 1 && other.left < item.left
+          );
+          if (startsLine && Math.abs(item.left - res.contentLeft) > 1) {
+            failing.push(`${where}: line-start badge ${item.key} left ${item.left}, expected card content left ${res.contentLeft}`);
+          }
+          if (item.right > res.contentRight + 0.5) {
+            failing.push(`${where}: badge ${item.key} right ${item.right} passes card content right ${res.contentRight}`);
+          }
+        }
+        if (res.badgesInfo.scrollWidth > res.badgesInfo.clientWidth) {
+          failing.push(`${where}: badges row overflows (${res.badgesInfo.scrollWidth} > ${res.badgesInfo.clientWidth})`);
+        }
+      }
+
+      for (const offender of res.overflowOffenders) {
+        failing.push(`${where}: visible element overflows (${offender})`);
+      }
+      const looks = await readGallery(page, scope, '[data-part="on-spec-badges"] :is(.os-badge, .fg-chip)');
+      for (const b of looks) failing.push(...badgeProblems(where, b));
+
+      if (!isPopover) {
+        if (res.closeCount !== 0) failing.push(`${where}: expected 0 [data-action="close-popover"], got ${res.closeCount}`);
+      } else {
+        if (res.closeCount !== 1) {
+          failing.push(`${where}: expected 1 [data-action="close-popover"], got ${res.closeCount}`);
+        } else if (res.closeRect) {
+          if (!res.closeInTop) failing.push(`${where}: [data-action="close-popover"] is not inside .os-row-top`);
+          if (Math.abs(res.closeRect.right - res.contentRight) > 1) {
+            failing.push(`${where}: close-popover right ${res.closeRect.right}, expected card content right ${res.contentRight}`);
+          }
+          if (res.nameTop === null || res.nameBottom === null) {
+            failing.push(`${where}: missing .os-row-top .os-comp-name`);
+          } else if (!(res.closeRect.top < res.nameBottom && res.closeRect.bottom > res.nameTop)) {
+            failing.push(`${where}: close-popover (${res.closeRect.top}..${res.closeRect.bottom}) does not overlap .os-comp-name (${res.nameTop}..${res.nameBottom})`);
+          }
+          if (res.badgesInfo && res.closeRect.bottom > res.badgesInfo.top + 0.5) {
+            failing.push(`${where}: close-popover bottom ${res.closeRect.bottom} is below badges row top ${res.badgesInfo.top}`);
+          }
+        }
+      }
+    };
+
+    try {
+      for (const theme of GALLERY_THEMES) {
+        await openGalleryTab(page, 'on-spec');
+        await setGalleryTheme(page, theme);
+        for (const c of CARDS) {
+          await checkCard(`${theme} list card ${c.id}`, galleryRow(c.id), c.badges, false);
+        }
+        for (const c of CARDS) {
+          await openGalleryPopover(page, c.id);
+          await setGalleryTheme(page, theme);
+          await checkCard(`${theme} pin popover ${c.id}`, GALLERY_POPOVER, c.badges, true);
+        }
+        await openGalleryPopover(page, 'g-figma');
+        await setGalleryTheme(page, theme);
+        await page.evaluate((sel) => {
+          const pop = document.querySelector('luci-on-spec')!.shadowRoot!.querySelector(sel) as HTMLElement | null;
+          if (pop) pop.style.width = '296px';
+        }, GALLERY_POPOVER);
+        await page.waitForTimeout(100);
+        await checkCard(`${theme} pin popover (296px) g-figma`, GALLERY_POPOVER, ['imported', 'local-override', 'on-spec-state'], true);
+        await page.locator(`${GALLERY_POPOVER} [data-action="close-popover"]`).click();
+        await page.locator(GALLERY_POPOVER).waitFor({ state: 'detached' });
       }
       expect(failing).toEqual([]);
     } finally {

@@ -1161,35 +1161,36 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
               </div>
             )}
           </div>
-          <div class="os-row-right">
-            {meta?.origin === 'figma' && (
-              <Badge class="fg-chip" data-kind="imported">
-                <Icon icon={IconImport} size="compact" />
-                <span>Imported from Figma</span>
-              </Badge>
-            )}
-            {figmaMatched && figmaMatched.overrides.length > 0 && (
-              <Badge brand class="fg-chip" data-kind="local-override">
-                <Icon icon={IconLocalOverride} size="compact" />
-                <span>Local override</span>
-              </Badge>
-            )}
-            <Badge class="os-badge" data-part="on-spec-state" data-state={comp.state}>
-              <StateIcon state={comp.state} earned={earnedIds.has(comp.id)} />
-              <span>{badgeLabel(comp)}</span>
+          {mode === 'popover' && (
+            <button
+              type="button"
+              class="btn-ghost btn-sm btn-icon"
+              data-action="close-popover"
+              aria-label="Close component check"
+              onClick={() => setSelectedPinId(null)}
+            >
+              <Icon icon={IconClose} size="compact" />
+            </button>
+          )}
+        </div>
+
+        <div class="os-card-badges" data-part="on-spec-badges">
+          {meta?.origin === 'figma' && (
+            <Badge class="fg-chip" data-kind="imported">
+              <Icon icon={IconImport} size="compact" />
+              <span>Imported from Figma</span>
             </Badge>
-            {mode === 'popover' && (
-              <button
-                type="button"
-                class="btn-ghost btn-sm btn-icon"
-                data-action="close-popover"
-                aria-label="Close component check"
-                onClick={() => setSelectedPinId(null)}
-              >
-                <Icon icon={IconClose} size="compact" />
-              </button>
-            )}
-          </div>
+          )}
+          {figmaMatched && figmaMatched.overrides.length > 0 && (
+            <Badge brand class="fg-chip" data-kind="local-override">
+              <Icon icon={IconLocalOverride} size="compact" />
+              <span>Local override</span>
+            </Badge>
+          )}
+          <Badge class="os-badge" data-part="on-spec-state" data-state={comp.state}>
+            <StateIcon state={comp.state} earned={earnedIds.has(comp.id)} />
+            <span>{badgeLabel(comp)}</span>
+          </Badge>
         </div>
 
         {!isPlainNoRule && <hr class="os-group-divider" />}

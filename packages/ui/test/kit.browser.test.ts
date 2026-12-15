@@ -561,8 +561,8 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 60_000 }, () => {
         }, {
           t: theme,
           css: `${UI_CSS}\n${ON_SPEC_CSS}`,
-          html: `<div class="os-panel" data-part="on-spec-panel"><ul class="os-list"><li class="os-row"><div class="os-row-top"><div class="os-row-right">${BADGES('panel')}</div></div></li></ul></div>`
-            + `<div class="os-popover" data-part="on-spec-popover"><div class="os-row-top"><div class="os-row-right">${BADGES('popover')}</div></div></div>`
+          html: `<div class="os-panel" data-part="on-spec-panel"><ul class="os-list"><li class="os-row"><div class="os-row-top"></div><div class="os-card-badges" data-part="on-spec-badges">${BADGES('panel')}</div></li></ul></div>`
+            + `<div class="os-popover" data-part="on-spec-popover"><div class="os-row-top"></div><div class="os-card-badges" data-part="on-spec-badges">${BADGES('popover')}</div></div>`
         });
       } finally {
         await page.close();
