@@ -57,7 +57,7 @@ import {
 } from '@luci-dev/ui';
 import { LUCI_UI_ATTRIBUTE } from '../dom.js';
 import { applyBeforePeek, restorePeek, type PeekRestore, type StyleChange } from './blinkPeek.js';
-import { FigmaPanel, type FigmaMatchedRuleView, type FigmaPanelCallbacks, type FigmaPanelData } from './figmaPanel.js';
+import { FigmaPanel, PointingBanner, type FigmaMatchedRuleView, type FigmaPanelCallbacks, type FigmaPanelData } from './figmaPanel.js';
 import { ButtonSpinner } from './loading.js';
 import { COMPACT_CSS, ON_SPEC_CSS } from './styles.js';
 import { readUiPrefs, UI_PREFS_EVENT } from './theme.js';
@@ -2126,24 +2126,12 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           )}
 
           {pointingMatch ? (
-            <div class="confirm-card fg-pointing-banner" data-part="figma-pointing-banner">
-              <div class="os-row-top">
-                <p class="os-sub">
-                  <strong>Hover and click the matching element. Press ↑ to select the element around it. Esc cancels.</strong>
-                </p>
-                <button
-                  type="button"
-                  class="btn-ghost btn-sm"
-                  data-action="figma-point-cancel"
-                  onClick={() => {
-                    setPointingMatch(null);
-                    callbacks.onCancelFigmaPicker?.();
-                  }}
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
+            <PointingBanner
+              onCancel={() => {
+                setPointingMatch(null);
+                callbacks.onCancelFigmaPicker?.();
+              }}
+            />
           ) : panelTab === 'changes' && blinkEnabled ? (
             <div class="os-changes-panel" data-part="changes-panel">
               {errorMsg && <p class="os-sub" role="alert">{errorMsg}</p>}

@@ -811,6 +811,7 @@ ${SPINNER_CSS}
 .fg-group-label { display: inline-flex; align-items: center; gap: var(--luci-space-4); font-size: var(--luci-type-small-size); line-height: var(--luci-type-small-line); font-weight: 600; color: var(--luci-color-ink); }
 .fg-diff-group { display: flex; flex-direction: column; gap: var(--luci-space-4); }
 .fg-chip-row { display: inline-flex; align-items: center; gap: var(--luci-space-4); flex-wrap: wrap; }
+.fg-pointing-banner .fg-chip-row { flex-wrap: nowrap; align-items: flex-start; }
 .fg-chip[data-kind="needs-match"] { background: var(--luci-color-warning-bg); }
 .fg-prompt { margin: 0; font-size: var(--luci-type-small-size); color: var(--luci-color-ink); }
 .fg-options { display: flex; flex-wrap: wrap; gap: var(--luci-space-4); min-width: 0; max-width: 100%; }

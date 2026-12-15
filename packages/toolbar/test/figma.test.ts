@@ -1470,3 +1470,147 @@ describe('Hand re-test fixes (Batch 9)', { timeout: 120_000 }, () => {
     }
   });
 });
+
+describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
+  let galleryBundle: string;
+  beforeAll(async () => { galleryBundle = await captureBundle(); }, 60_000);
+
+  it('re-test S-15: the Point at it banner is one kit confirm card with the select icon and Cancel, from a card and from the Figma tab', async () => {
+    const BANNER = '[data-part="figma-pointing-banner"]';
+    const BANNER_TEXT = 'Hover and click the matching element. Press ↑ to select the element around it. Esc cancels.';
+    const failing: string[] = [];
+
+    type BannerMarkup = {
+      classList: string[];
+      children: Array<{ tag: string; className: string }>;
+      buttonClass: string | null;
+    };
+    const markupByTheme = new Map<string, { card?: BannerMarkup; figma?: BannerMarkup }>();
+
+    const checkBanner = async (page: Page, way: 'card' | 'figma') => {
+      for (const theme of GALLERY_THEMES) {
+        await setGalleryTheme(page, theme);
+        const where = `${way} (${theme})`;
+
+        const boxes = await readGallery(page, '[data-part="on-spec-panel"]', BANNER);
+        if (boxes.length !== 1) {
+          failing.push(`${where}: expected 1 pointing banner, got ${boxes.length}`);
+        } else {
+          failing.push(...boxProblems(where, boxes[0]!));
+        }
+
+        const hasConfirmCard = (await page.locator(`[data-part="on-spec-panel"] ${BANNER}.confirm-card`).count()) > 0;
+        if (!hasConfirmCard) failing.push(`${where}: banner does not have class confirm-card`);
+
+        const dom = await page.evaluate((sel) => {
+          const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+          const banner = root.querySelector(sel) as HTMLElement | null;
+          if (!banner) return null;
+          const svgs = Array.from(banner.querySelectorAll('svg'));
+          const btns = Array.from(banner.querySelectorAll('button'));
+          return {
+            svgCount: svgs.length,
+            svgIcon: svgs[0] ? (/lucide-(mouse-pointer-click)\b/.exec(svgs[0].getAttribute('class') ?? '')?.[1] ?? 'other') : 'none',
+            buttons: btns.map(b => ({
+              text: (b.textContent ?? '').trim(),
+              action: b.getAttribute('data-action'),
+              className: b.getAttribute('class') ?? ''
+            })),
+            markup: {
+              classList: Array.from(banner.classList),
+              children: Array.from(banner.querySelectorAll('*')).map(el => ({
+                tag: el.tagName.toLowerCase(),
+                className: el.getAttribute('class') ?? ''
+              })),
+              buttonClass: btns[0]?.getAttribute('class') ?? null
+            }
+          };
+        }, BANNER);
+
+        if (!dom) {
+          failing.push(`${where}: pointing banner missing from DOM`);
+          continue;
+        }
+
+        if (dom.svgCount !== 1 || dom.svgIcon !== 'mouse-pointer-click') {
+          failing.push(`${where}: expected 1 IconSelect (lucide-mouse-pointer-click) svg, got count=${dom.svgCount} icon=${dom.svgIcon}`);
+        }
+
+        const labels = await readGallery(page, BANNER, '.os-sub');
+        if (labels.length !== 1) {
+          failing.push(`${where}: expected 1 .os-sub label, got ${labels.length}`);
+        } else {
+          const label = labels[0]!;
+          if (label.text !== BANNER_TEXT) {
+            failing.push(`${where}: banner text ${JSON.stringify(label.text)}, expected ${JSON.stringify(BANNER_TEXT)}`);
+          }
+          if (label.ratio < 4.5) {
+            failing.push(`${where}: banner text contrast ${label.ratio}:1 (needs 4.5:1)`);
+          }
+        }
+
+        if (dom.buttons.length !== 1) {
+          failing.push(`${where}: expected 1 button in banner, got ${dom.buttons.length}`);
+        } else {
+          const btn = dom.buttons[0]!;
+          if (btn.text !== 'Cancel') failing.push(`${where}: button text ${JSON.stringify(btn.text)}, expected "Cancel"`);
+          if (btn.action !== 'figma-point-cancel') failing.push(`${where}: button data-action ${JSON.stringify(btn.action)}, expected "figma-point-cancel"`);
+        }
+
+        const entry = markupByTheme.get(theme) ?? {};
+        entry[way] = dom.markup;
+        markupByTheme.set(theme, entry);
+      }
+    };
+
+    const cancelAndVerifyDetached = async (page: Page, way: 'card' | 'figma') => {
+      const cancelBtn = page.locator(`${BANNER} button[data-action="figma-point-cancel"]`);
+      if ((await cancelBtn.count()) !== 1) {
+        failing.push(`${way}: expected 1 Cancel button with data-action="figma-point-cancel", got ${await cancelBtn.count()}`);
+        return;
+      }
+      await cancelBtn.click();
+      await page.locator(BANNER).waitFor({ state: 'detached' });
+    };
+
+    // 1. From a card
+    const cardPage = await openOnSpecGallery(browser, galleryBundle);
+    try {
+      await openGalleryTab(cardPage, 'on-spec');
+      const row = cardPage.locator(galleryRow('g-ambiguous'));
+      await row.locator('[data-action="change-figma-match"]').click();
+      await row.locator('[data-part="choose-figma-rule-option"]').first().click();
+      await row.locator('[data-action="choose-figma-rule-confirm"]').click();
+      if ((await cardPage.locator('[data-part="on-spec-panel"]').count()) === 0) await cardPage.locator('[data-part="on-spec-pill"]').click();
+      await cardPage.locator(BANNER).waitFor();
+      await checkBanner(cardPage, 'card');
+      await cancelAndVerifyDetached(cardPage, 'card');
+    } finally {
+      await cardPage.context().close();
+    }
+
+    // 2. From the Figma tab
+    const figmaPage = await openOnSpecGallery(browser, galleryBundle, { question: true });
+    try {
+      await openGalleryTab(figmaPage, 'figma');
+      await figmaPage.locator('[data-action="figma-point-element"]').first().click();
+      if ((await figmaPage.locator('[data-part="on-spec-panel"]').count()) === 0) await figmaPage.locator('[data-part="on-spec-pill"]').click();
+      await figmaPage.locator(BANNER).waitFor();
+      await checkBanner(figmaPage, 'figma');
+      await cancelAndVerifyDetached(figmaPage, 'figma');
+    } finally {
+      await figmaPage.context().close();
+    }
+
+    for (const theme of GALLERY_THEMES) {
+      const entry = markupByTheme.get(theme);
+      if (!entry?.card || !entry?.figma) {
+        failing.push(`${theme}: missing banner markup for comparison`);
+      } else if (JSON.stringify(entry.card) !== JSON.stringify(entry.figma)) {
+        failing.push(`${theme}: card and Figma tab banner markup differ (${JSON.stringify(entry.card)} vs ${JSON.stringify(entry.figma)})`);
+      }
+    }
+
+    expect(failing).toEqual([]);
+  });
+});

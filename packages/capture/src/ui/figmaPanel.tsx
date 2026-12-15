@@ -175,6 +175,29 @@ function StatusLabel({ status }: { status: FigmaLayerStatus }) {
   );
 }
 
+export function PointingBanner({ onCancel }: { onCancel: () => void }) {
+  return (
+    <div class="confirm-card fg-pointing-banner" data-part="figma-pointing-banner">
+      <div class="os-row-top">
+        <div class="fg-chip-row">
+          <Icon icon={IconSelect} size="compact" />
+          <p class="os-sub">
+            <strong>Hover and click the matching element. Press ↑ to select the element around it. Esc cancels.</strong>
+          </p>
+        </div>
+        <button
+          type="button"
+          class="btn-ghost btn-sm"
+          data-action="figma-point-cancel"
+          onClick={onCancel}
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: FigmaPanelProps) {
   const [busy, setBusy] = useState(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
@@ -332,23 +355,13 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
       {errMsg && <p class="os-sub" role="alert">{errMsg}</p>}
 
       {(pointingQuestionId || pointingLayerKey) && (
-        <div class="os-role-prompt" data-part="figma-pointing-banner">
-          <div class="fg-chip-row">
-            <Icon icon={IconSelect} size="compact" />
-            <strong>Hover and click the matching element. Press ↑ to select the element around it. Esc cancels.</strong>
-          </div>
-          <button
-            type="button"
-            class="btn-ghost btn-sm"
-            onClick={() => {
-              callbacks.onCancelPicker?.();
-              setPointingQuestionId(null);
-              setPointingLayerKey(null);
-            }}
-          >
-            Cancel picker
-          </button>
-        </div>
+        <PointingBanner
+          onCancel={() => {
+            callbacks.onCancelPicker?.();
+            setPointingQuestionId(null);
+            setPointingLayerKey(null);
+          }}
+        />
       )}
 
       {!isCompactPointing && data.questions.length > 0 && (
