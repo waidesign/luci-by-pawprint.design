@@ -984,7 +984,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
             disabled={busy}
             onClick={() => void confirmRoleAndContinue()}
           >
-            Save role &amp; continue
+            Save role and continue
           </button>
           <button
             type="button"
@@ -1967,7 +1967,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
                 data-action="toggle-pins"
                 aria-pressed={pinsVisible}
                 aria-label={pinsVisible ? 'Hide pins on page' : 'Show pins on page'}
-                data-tip={pinsVisible ? 'Hide on-page component pins' : 'Show on-page component pins'}
+                data-tip={pinsVisible ? 'Hide pins on page' : 'Show pins on page'}
                 data-tip-align="right"
                 onClick={() => {
                   dismissRemovedUndo();

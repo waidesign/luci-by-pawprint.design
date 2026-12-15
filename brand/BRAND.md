@@ -64,6 +64,42 @@ Use these exact terms across the toolbar, CLI, MCP output, desktop app and docs.
 | `Push back` | One-click revert action on `Side effect` rows only, with no tooltip (accessible label: `Push back side effect on <Name>`). States: `Sending…`, `Sent to your agent`, `Copied. Paste it to your agent.`, `Couldn't send or copy. Select the text below and copy it.`. |
 | `Side effect check` | Dev Settings toggle, with description `Watches for changes outside the files your agent edited.`. |
 | `Waiting for you` / `Luci isn't running` | Pending-state label / disconnected `luci serve` status. |
+| `Changes not checked: the page reloaded during your agent's turn.` | `Changes` panel line. `Changes not checked: the page reloaded.` stays too (Lucas, 15 Dec). |
+| `Changes not checked: the window size changed during your agent's turn.` | `Changes` panel line. |
+| `Your agent stopped mid-turn. Luci checks after your next turn, or press Keep changes.` | `Changes` panel line. |
+| `Changes not checked: your agent edited <file>, but the page didn't update.` | `Changes` panel line. |
+| `<N> changes not checked. <file> was changed by a command, so Luci couldn't check it.` | `Changes` panel heading (singular: `1 change not checked. <file> was changed by a command, so Luci couldn't check it.`). |
+| `Luci can't check this style change from <file> yet.` | `Changes` row reason. Group heading: `<N> changes not checked. Luci can't check these style changes from <file> yet.` (singular: `1 change not checked. Luci can't check this style change from <file> yet.`). |
+| `What changed on this page (N)` | `Changes` panel section heading. |
+| `Changed differently from the other <Component>.` | Singular of `Changed differently from the other N <Component>s.`. |
+| `Rule added` / `Undo` | Rule added bar in a component card (section 8). |
+| `Add a new rule` | Action in the Rule removed bar (section 8). |
+| `Re-check` / `Checking` / `Checked` | On spec panel: the Re-check button's name, while checking and just after. Tooltips: `Re-run On spec checks right now`, `Checking…`, `Checked just now`. |
+| `Hide pins on page` / `Show pins on page` | On spec panel: the pins toggle's name and tooltip. |
+| `Copy report` / `Copied` | On spec panel: the copy button's name and tooltip. |
+| `Close On spec` / `Close On spec panel` | On spec panel: the close button's name and tooltip. |
+| `Checking components…` | On spec panel summary while checking. |
+| `<summary> · Checked just now · Role: <role>` | On spec panel summary just after a check. |
+| `No components checked yet. Save a component rule in Capture or edit a ruled component.` | On spec panel summary when no component is checked. |
+| `Widths: <widths>` | On spec panel summary: the widths checked. |
+| `Checked as <variant>` / `Checked at <widths>` | Lines in a component card. |
+| `Excuse` / `Save excuse` | Drift card action and its confirm button. Field: `Reason (required)`, placeholder `Why is this difference intentional?`. |
+| `Send back` | Drift card action. Field: `Note for your agent (optional)`. |
+| `Rule removed` / `Dismiss` | Rule removed bar (section 8) and its close button. `Rule removed` is also a Figma decision label. |
+| `Open Figma questions` / `Change match` | No rule card actions when a Figma layer waits for a match. |
+| `Inspect where this saved rule came from and its decision history` | Tooltip on `Why this rule?`. |
+| `Delete this rule file and its history entry` | Tooltip on `Remove rule`. |
+| `Capture this component right now as a saved rule in .luci/design/` | Tooltip on `Add a rule?` and `Add a new rule`. |
+| `Save role and continue` | Button in the one-time role prompt. |
+| `Custom selector or token name` / `Save answer` | Figma tab question: the custom answer field's placeholder and its button. |
+| `Accept all` | Figma tab re-import diff action. |
+| `Accepted`, `Rejected`, `Local override kept`, `Figma value used`, `Matched again`, `Rule removed`, `Kept as manual rule`, `Restored`, `Kept removed` | Figma tab: decision labels on re-import diff rows. |
+| `Imported rules (N)` | Figma tab section heading. |
+| `Needs a match` / `Waiting for a build` / `Imported from Figma` | Figma chips, icon plus word (section 9). |
+| `<N> frames · <N> layers · <N> tokens` | Figma tab count line (singular: `1 frame`, `1 layer`, `1 token`). |
+| `Tokens changed`, `Components changed`, `Renamed`, `Back in Figma`, `Removed in Luci`, `Needs a match`, `New in Figma`, `Code component moved`, `Local overrides` | Figma tab: re-import diff group names. |
+| `No Figma imports yet. Ask your agent to import a frame using get_figma_import_script and import_design.` | Figma tab empty state. It keeps the tool names (Lucas, 15 Dec). |
+| `Not built yet` / `Don't check this layer` | Answers to a Figma layer question. |
 
 ## 3. Colour
 

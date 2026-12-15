@@ -1919,7 +1919,7 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
         const failing: string[] = [];
         const expectWords: Record<string, string> = {
           'check-now': 'Re-run On spec checks right now',
-          'toggle-pins': 'Hide on-page component pins',
+          'toggle-pins': 'Hide pins on page',
           'copy-spec-report': 'Copy report',
           'close-on-spec': 'Close On spec panel',
           'why-rule': 'Inspect where this saved rule came from and its decision history',

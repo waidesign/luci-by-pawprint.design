@@ -250,3 +250,131 @@ describe('Button tooltips (accessibility and card overflow)', () => {
     expect(center.props['data-tip-align']).toBeUndefined();
   });
 });
+
+describe('Hand re-test fixes (Batch 10b)', () => {
+  it('re-test Words: the approved On spec, Figma and Changes words are in the BRAND.md Words table and in the code', () => {
+    const repo = (rel: string) => readFileSync(fileURLToPath(new URL(`../../../${rel}`, import.meta.url)), 'utf8');
+    const wordsTable = brand('BRAND.md').split('### Words')[1]!.split('## 3. Colour')[0]!;
+    const rows = wordsTable
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(line => line.startsWith('| ') && !line.startsWith('| ---') && !line.startsWith('| Term or phrase |'));
+    const firstCell = (row: string): string => {
+      const end = row.indexOf(' |', 2);
+      return end === -1 ? '' : row.slice(2, end);
+    };
+
+    const expectedFirstCells = [
+      "`Changes not checked: the page reloaded during your agent's turn.`",
+      "`Changes not checked: the window size changed during your agent's turn.`",
+      '`Your agent stopped mid-turn. Luci checks after your next turn, or press Keep changes.`',
+      "`Changes not checked: your agent edited <file>, but the page didn't update.`",
+      "`<N> changes not checked. <file> was changed by a command, so Luci couldn't check it.`",
+      "`Luci can't check this style change from <file> yet.`",
+      '`What changed on this page (N)`',
+      '`Changed differently from the other <Component>.`',
+      '`Rule added` / `Undo`',
+      '`Add a new rule`',
+      '`Re-check` / `Checking` / `Checked`',
+      '`Hide pins on page` / `Show pins on page`',
+      '`Copy report` / `Copied`',
+      '`Close On spec` / `Close On spec panel`',
+      '`Checking components…`',
+      '`<summary> · Checked just now · Role: <role>`',
+      '`No components checked yet. Save a component rule in Capture or edit a ruled component.`',
+      '`Widths: <widths>`',
+      '`Checked as <variant>` / `Checked at <widths>`',
+      '`Excuse` / `Save excuse`',
+      '`Send back`',
+      '`Rule removed` / `Dismiss`',
+      '`Open Figma questions` / `Change match`',
+      '`Inspect where this saved rule came from and its decision history`',
+      '`Delete this rule file and its history entry`',
+      '`Capture this component right now as a saved rule in .luci/design/`',
+      '`Save role and continue`',
+      '`Custom selector or token name` / `Save answer`',
+      '`Accept all`',
+      '`Accepted`, `Rejected`, `Local override kept`, `Figma value used`, `Matched again`, `Rule removed`, `Kept as manual rule`, `Restored`, `Kept removed`',
+      '`Imported rules (N)`',
+      '`Needs a match` / `Waiting for a build` / `Imported from Figma`',
+      '`<N> frames · <N> layers · <N> tokens`',
+      '`Tokens changed`, `Components changed`, `Renamed`, `Back in Figma`, `Removed in Luci`, `Needs a match`, `New in Figma`, `Code component moved`, `Local overrides`',
+      '`No Figma imports yet. Ask your agent to import a frame using get_figma_import_script and import_design.`',
+      "`Not built yet` / `Don't check this layer`"
+    ];
+
+    expect(expectedFirstCells).toHaveLength(36);
+    for (const cell of expectedFirstCells) {
+      const matching = rows.filter(r => firstCell(r) === cell);
+      expect(matching, cell).toHaveLength(1);
+      expect(matching[0], cell).not.toMatch(/!|\u2014/);
+    }
+
+    expect(wordsTable).toContain('`Changes not checked: the page reloaded.`');
+
+    const sourceChecks: Array<[string, string[]]> = [
+      ['packages/format/src/capture/blinkCollateral.ts', [
+        "Changes not checked: the page reloaded during your agent's turn.",
+        "Changes not checked: the window size changed during your agent's turn.",
+        'Your agent stopped mid-turn. Luci checks after your next turn, or press Keep changes.',
+        "but the page didn't update.",
+        "was changed by a command, so Luci couldn't check it.",
+        "Luci can't check this style change from",
+        "Luci can't check these style changes from",
+        'What changed on this page (',
+        'Changed differently from the other ${component}.'
+      ]],
+      ['packages/capture/src/ui/onSpec.tsx', [
+        'Hide pins on page',
+        'Show pins on page',
+        'Copy report',
+        'Copied',
+        'Close On spec',
+        'Close On spec panel',
+        'Re-run On spec checks right now',
+        'Checking…',
+        'Checked just now',
+        'Checking components…',
+        'No components checked yet. Save a component rule in Capture or edit a ruled component.',
+        'Widths: ',
+        'Reason (required)',
+        'Why is this difference intentional?',
+        'Save excuse',
+        'Note for your agent (optional)',
+        'Inspect where this saved rule came from and its decision history',
+        'Delete this rule file and its history entry',
+        'Capture this component right now as a saved rule in .luci/design/',
+        'Save role and continue'
+      ]],
+      ['packages/capture/src/ui/figmaPanel.tsx', [
+        'Custom selector or token name',
+        'Save answer',
+        'Accept all',
+        'Local override kept',
+        'Figma value used',
+        'Matched again',
+        'Kept as manual rule',
+        'Kept removed',
+        'Code component moved',
+        'No Figma imports yet. Ask your agent to import a frame using get_figma_import_script and import_design.'
+      ]],
+      ['packages/format/src/figma/match.ts', [
+        'Not built yet',
+        "Don't check this layer"
+      ]]
+    ];
+
+    for (const [rel, expectedStrings] of sourceChecks) {
+      const src = repo(rel);
+      for (const str of expectedStrings) {
+        expect(src, `${rel}: ${str}`).toContain(str);
+      }
+    }
+
+    const onSpecSrc = repo('packages/capture/src/ui/onSpec.tsx');
+    expect(onSpecSrc).not.toContain('Hide on-page component pins');
+    expect(onSpecSrc).not.toContain('Show on-page component pins');
+    expect(onSpecSrc).not.toContain('Save role &amp; continue');
+    expect(onSpecSrc).not.toContain('Save role & continue');
+  });
+});
