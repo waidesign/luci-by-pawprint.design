@@ -295,6 +295,45 @@ async function logBlinkDiagnostics(
   }
 }
 
+async function logBaselineHasBox(
+  app: Awaited<ReturnType<typeof openFixtureApp>>,
+  label: string
+): Promise<void> {
+  try {
+    const facts = await app.page.evaluate(() => {
+      const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+      if (raw === null) {
+        return {
+          present: false,
+          length: 0,
+          elementCount: null,
+          boxEntry: null,
+          rawMentionsBox: false,
+          topLevelKeys: [] as string[],
+          now: Date.now()
+        };
+      }
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const elements = Array.isArray(parsed?.elements) ? parsed.elements : null;
+      const boxEntry = elements
+        ? (elements.find((e: unknown) => Array.isArray(e) && e[4] === '#plain-html-box') ?? null)
+        : null;
+      return {
+        present: true,
+        length: raw.length,
+        elementCount: elements ? elements.length : null,
+        boxEntry,
+        rawMentionsBox: raw.includes('plain-html-box'),
+        topLevelKeys: parsed && typeof parsed === 'object' ? Object.keys(parsed) : [],
+        now: Date.now()
+      };
+    });
+    console.log('blink-diagnostics', label, JSON.stringify(facts));
+  } catch (err) {
+    console.log('blink-diagnostics', label, err instanceof Error ? err.message : String(err));
+  }
+}
+
 describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120_000 }, () => {
   describe('1. Trace rule and normal-flow (14 cases)', () => {
     it('1. flags Layout as a Side effect with nested Button descendants when Sidebar.css sets --accent', async () => {
@@ -1226,6 +1265,7 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
         document.body.appendChild(div);
       });
       await app.settled();
+      await logBaselineHasBox(app, 'plain-html-baseline-before-turn');
       await runAgentTurn(app, [{
         file: 'src/components/BadgeFlex.jsx',
         apply: async () => {
@@ -1239,6 +1279,7 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       }]);
 
       const summary = app.summary()!;
+      await logBaselineHasBox(app, 'plain-html-baseline-after-turn');
       await logBlinkDiagnostics(app, summary, 'plain-html-outside-react', ['#plain-html-box', '#badge-btn', '#fixture-root']);
       expect(summary.counts.sideEffects).toBe(0);
       expect(summary.counts.notChecked).toBeGreaterThan(0);
