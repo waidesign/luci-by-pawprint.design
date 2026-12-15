@@ -879,3 +879,114 @@ describe('Hand re-test fixes (Batch 10)', { timeout: 60_000 }, () => {
     expect(failing).toEqual([]);
   });
 });
+
+describe('Hand re-test fixes (Batch 10b)', { timeout: 60_000 }, () => {
+  it('re-test S-13: On spec and kit raw sizes with an exact token use the token, the same pixels, and the code lines are micro size, light, dark and system', async () => {
+    const failing: string[] = [];
+    const readDecl = (css: string, selector: string, prop: string): string | undefined => {
+      const clean = css.replace(/\/\*[\s\S]*?\*\//g, '');
+      let found: string | undefined;
+      for (const [, rawSel, rawBody] of clean.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        if (rawSel!.replace(/\s+/g, ' ').trim() !== selector) continue;
+        for (const decl of rawBody!.split(';')) {
+          const colon = decl.indexOf(':');
+          if (colon === -1) continue;
+          if (decl.slice(0, colon).trim().toLowerCase() === prop) {
+            found = decl.slice(colon + 1).replace(/\s+/g, ' ').trim();
+          }
+        }
+      }
+      return found;
+    };
+
+    const swaps: { name: string; css: string; selector: string; prop: string; want: string }[] = [
+      { name: 'ON_SPEC_CSS', css: ON_SPEC_CSS, selector: '.luci-theme button.os-pin', prop: 'padding', want: 'var(--luci-space-4) 7px' },
+      { name: 'ON_SPEC_CSS', css: ON_SPEC_CSS, selector: '.luci-theme button.os-pin::before', prop: 'inset', want: 'calc(var(--luci-space-8) * -1)' },
+      { name: 'ON_SPEC_CSS', css: ON_SPEC_CSS, selector: '.os-popover', prop: 'max-width', want: 'calc(100vw - var(--luci-space-24))' },
+      { name: 'ON_SPEC_CSS', css: ON_SPEC_CSS, selector: '.os-panel', prop: 'width', want: 'min(460px, calc(100vw - var(--luci-space-24)))' },
+      { name: 'ON_SPEC_CSS', css: ON_SPEC_CSS, selector: '.luci-theme button.os-comp-link', prop: 'padding', want: '2px var(--luci-space-4)' },
+      { name: 'ON_SPEC_CSS', css: ON_SPEC_CSS, selector: '.luci-theme button.os-comp-link', prop: 'margin', want: '-2px calc(var(--luci-space-4) * -1)' },
+      { name: 'ON_SPEC_CSS', css: ON_SPEC_CSS, selector: '.os-comp-sel', prop: 'font', want: 'var(--luci-type-code-weight) var(--luci-type-micro-size)/var(--luci-type-micro-line) var(--luci-font-code)' },
+      { name: 'UI_CSS', css: UI_CSS, selector: '.luci-theme .repo-btn', prop: 'height', want: 'var(--luci-space-32)' },
+      { name: 'UI_CSS', css: UI_CSS, selector: '.luci-theme .repo-btn .gh-mark', prop: 'width', want: 'var(--luci-space-16)' },
+      { name: 'UI_CSS', css: UI_CSS, selector: '.luci-theme .repo-btn .gh-mark', prop: 'height', want: 'var(--luci-space-16)' },
+      { name: 'UI_CSS', css: UI_CSS, selector: '.luci-theme .repo-btn .gh-mark svg', prop: 'width', want: 'var(--luci-space-16)' },
+      { name: 'UI_CSS', css: UI_CSS, selector: '.luci-theme .repo-btn .gh-mark svg', prop: 'height', want: 'var(--luci-space-16)' }
+    ];
+    for (const s of swaps) {
+      const got = readDecl(s.css, s.selector, s.prop);
+      if (got !== s.want) failing.push(`${s.name} ${s.selector} ${s.prop}: got ${JSON.stringify(got)}, expected ${JSON.stringify(s.want)}`);
+    }
+
+    for (const [theme, os] of [['light', 'light'], ['dark', 'dark'], ['system', 'dark']] as const) {
+      const page = await openKit(os);
+      try {
+        const got = await page.evaluate(({ t, onSpecCss }) => {
+          const root = (window as any).__kit as HTMLElement;
+          root.setAttribute('data-theme', t);
+          const extraStyle = document.createElement('style');
+          extraStyle.textContent = onSpecCss;
+          (root.getRootNode() as ShadowRoot).appendChild(extraStyle);
+          root.innerHTML = ''
+            + '<button type="button" class="os-pin" data-part="on-spec-pin" data-spec-state="on-spec">1</button>'
+            + '<div class="os-popover" role="dialog" aria-label="On spec: Button" data-part="on-spec-popover">Popover</div>'
+            + '<div class="os-panel" role="dialog" aria-label="Blink" data-part="on-spec-panel">'
+            + '  <ul class="os-list"><li class="os-row"><div class="os-row-top"><div class="os-comp-meta">'
+            + '    <button type="button" class="os-comp-link" data-action="locate-component"><span class="os-comp-name">Button</span></button>'
+            + '    <span class="os-comp-sel">.btn-primary</span>'
+            + '  </div></div></li></ul>'
+            + '</div>'
+            + '<a class="repo-btn" data-part="repo" href="#repo">'
+            + '  <span class="gh-mark" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"></svg></span>'
+            + '  <span class="repo-version">v0.3.0</span><span class="repo-beta">Beta</span>'
+            + '</a>'
+            + '<i data-probe="font-code" style="font-family: var(--luci-font-code)"></i>';
+          const pin = root.querySelector('.os-pin')!;
+          const pinCs = getComputedStyle(pin);
+          const pinBefore = getComputedStyle(pin, '::before');
+          const popoverCs = getComputedStyle(root.querySelector('.os-popover')!);
+          const panelCs = getComputedStyle(root.querySelector('.os-panel')!);
+          const linkCs = getComputedStyle(root.querySelector('button.os-comp-link')!);
+          const selCs = getComputedStyle(root.querySelector('.os-comp-sel')!);
+          const codeFont = getComputedStyle(root.querySelector('[data-probe="font-code"]')!).fontFamily;
+          const repoBtnCs = getComputedStyle(root.querySelector('.repo-btn')!);
+          const ghMarkCs = getComputedStyle(root.querySelector('.repo-btn .gh-mark')!);
+          const ghSvgCs = getComputedStyle(root.querySelector('.repo-btn .gh-mark svg')!);
+          return {
+            pinPadding: pinCs.padding,
+            pinBeforeInset: [pinBefore.top, pinBefore.right, pinBefore.bottom, pinBefore.left],
+            popoverMaxWidth: popoverCs.maxWidth,
+            panelWidth: panelCs.width,
+            linkPadding: linkCs.padding,
+            linkMargin: linkCs.margin,
+            selFontSize: selCs.fontSize,
+            selLineHeight: selCs.lineHeight,
+            selFontFamily: selCs.fontFamily,
+            selFontWeight: selCs.fontWeight,
+            codeFont,
+            repoBtnHeight: repoBtnCs.height,
+            ghMarkSize: [ghMarkCs.width, ghMarkCs.height],
+            ghSvgSize: [ghSvgCs.width, ghSvgCs.height]
+          };
+        }, { t: theme, onSpecCss: ON_SPEC_CSS });
+
+        if (got.pinPadding !== '4px 7px') failing.push(`${theme}: .os-pin padding ${got.pinPadding}, expected 4px 7px`);
+        if (got.pinBeforeInset.some(v => v !== '-8px')) failing.push(`${theme}: .os-pin::before inset [${got.pinBeforeInset.join(', ')}], expected -8px on all four sides`);
+        if (got.popoverMaxWidth !== '776px') failing.push(`${theme}: .os-popover max-width ${got.popoverMaxWidth}, expected 776px`);
+        if (got.panelWidth !== '460px') failing.push(`${theme}: .os-panel width ${got.panelWidth}, expected 460px`);
+        if (got.linkPadding !== '2px 4px') failing.push(`${theme}: button.os-comp-link padding ${got.linkPadding}, expected 2px 4px`);
+        if (got.linkMargin !== '-2px -4px') failing.push(`${theme}: button.os-comp-link margin ${got.linkMargin}, expected -2px -4px`);
+        if (got.selFontSize !== '12px') failing.push(`${theme}: .os-comp-sel font-size ${got.selFontSize}, expected 12px`);
+        if (got.selLineHeight !== '20px') failing.push(`${theme}: .os-comp-sel line-height ${got.selLineHeight}, expected 20px`);
+        if (got.selFontFamily !== got.codeFont) failing.push(`${theme}: .os-comp-sel font-family ${got.selFontFamily}, expected ${got.codeFont}`);
+        if (got.selFontWeight !== '500') failing.push(`${theme}: .os-comp-sel font-weight ${got.selFontWeight}, expected 500`);
+        if (got.repoBtnHeight !== '32px') failing.push(`${theme}: .repo-btn height ${got.repoBtnHeight}, expected 32px`);
+        if (got.ghMarkSize[0] !== '16px' || got.ghMarkSize[1] !== '16px') failing.push(`${theme}: .repo-btn .gh-mark ${got.ghMarkSize.join('x')}, expected 16pxx16px`);
+        if (got.ghSvgSize[0] !== '16px' || got.ghSvgSize[1] !== '16px') failing.push(`${theme}: .repo-btn .gh-mark svg ${got.ghSvgSize.join('x')}, expected 16pxx16px`);
+      } finally {
+        await page.close();
+      }
+    }
+    expect(failing).toEqual([]);
+  });
+});

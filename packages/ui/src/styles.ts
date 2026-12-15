@@ -238,7 +238,7 @@ export const COMPONENTS_CSS = `
   font-size: var(--luci-type-small-size); line-height: var(--luci-type-small-line); }
 
 /* The repository pill: GitHub's mark and Luci's version, in the code font (a link once the repository is public) */
-.luci-theme .repo-btn { position: relative; display: inline-flex; flex: none; align-items: center; gap: 6px; height: 32px; padding: 0 var(--luci-space-12);
+.luci-theme .repo-btn { position: relative; display: inline-flex; flex: none; align-items: center; gap: 6px; height: var(--luci-space-32); padding: 0 var(--luci-space-12);
   border: 1px solid var(--luci-color-stroke-subtle); border-radius: var(--luci-radius-full); background: var(--luci-color-surface-raised);
   color: var(--luci-color-ink); font: 600 13px/1 var(--luci-font-code); text-decoration: none; white-space: nowrap; }
 .luci-theme .repo-btn .repo-beta { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: var(--luci-radius-full);
@@ -246,8 +246,8 @@ export const COMPONENTS_CSS = `
 .luci-theme a.repo-btn:hover { background: var(--luci-color-ghost-hover); }
 .luci-theme a.repo-btn:focus:not(:focus-visible) { outline: none; }
 .luci-theme a.repo-btn:focus-visible { outline: 2px solid var(--luci-color-focus); outline-offset: 2px; }
-.luci-theme .repo-btn .gh-mark { display: block; width: 16px; height: 16px; line-height: 0; }
-.luci-theme .repo-btn .gh-mark svg { display: block; width: 16px; height: 16px; }
+.luci-theme .repo-btn .gh-mark { display: block; width: var(--luci-space-16); height: var(--luci-space-16); line-height: 0; }
+.luci-theme .repo-btn .gh-mark svg { display: block; width: var(--luci-space-16); height: var(--luci-space-16); }
 /* Tooltip host: relative positioning and raised z-index on hover so tooltips render above sibling elements */
 .luci-theme [data-tip] { position: relative; }
 .luci-theme [data-tip]:is(:hover, :focus-visible) { z-index: 10; }

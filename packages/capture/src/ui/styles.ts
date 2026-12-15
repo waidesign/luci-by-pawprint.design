@@ -583,7 +583,7 @@ ${SPINNER_CSS}
   gap: var(--luci-space-4);
   min-width: 28px;
   min-height: 28px;
-  padding: 4px 7px;
+  padding: var(--luci-space-4) 7px;
   border: 0;
   border-radius: var(--luci-radius-full);
   background: var(--luci-color-bar);
@@ -593,7 +593,7 @@ ${SPINNER_CSS}
   cursor: pointer;
   transition: transform var(--luci-motion-fast), background-color var(--luci-motion-fast);
 }
-.luci-theme button.os-pin::before { inset: -8px; }
+.luci-theme button.os-pin::before { inset: calc(var(--luci-space-8) * -1); }
 /* Pins sit on the app's page, whatever its colour: solid light status fills in both themes (Lucas, 11 Dec); the status colour on the icon, the number in Charcoal (Lucas, 12 Dec, S-10) */
 .luci-theme button.os-pin[data-spec-state="on-spec"] { background: var(--luci-color-success-100); color: var(--luci-color-muzzle-900); }
 .os-pin[data-spec-state="on-spec"] .icon { color: var(--luci-color-success-700); }
@@ -618,7 +618,7 @@ ${SPINNER_CSS}
   position: fixed;
   z-index: 2147483647;
   box-sizing: border-box;
-  max-width: calc(100vw - 24px);
+  max-width: calc(100vw - var(--luci-space-24));
   max-height: min(65vh, 520px);
   display: flex;
   flex-direction: column;
@@ -644,7 +644,7 @@ ${SPINNER_CSS}
   left: var(--luci-space-12);
   z-index: 2147483646;
   box-sizing: border-box;
-  width: min(460px, calc(100vw - 24px));
+  width: min(460px, calc(100vw - var(--luci-space-24)));
   max-height: min(72vh, 620px);
   display: flex;
   flex-direction: column;
@@ -688,8 +688,8 @@ ${SPINNER_CSS}
   align-items: flex-start;
   gap: 2px;
   min-height: 0;
-  padding: 2px 4px;
-  margin: -2px -4px;
+  padding: 2px var(--luci-space-4);
+  margin: -2px calc(var(--luci-space-4) * -1);
   border-radius: var(--luci-radius-sm);
   text-align: left;
   white-space: normal;
@@ -699,7 +699,7 @@ ${SPINNER_CSS}
 .luci-theme button.os-comp-link::before { display: none; }
 .os-comp-name { font-weight: 600; color: var(--luci-color-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .os-comp-snippet { font-size: var(--luci-type-small-size); line-height: var(--luci-type-small-line); color: var(--luci-color-ink-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.os-comp-sel { font: var(--luci-type-code-weight) 12px/1.4 var(--luci-font-code); color: var(--luci-color-ink-secondary); overflow-wrap: anywhere; }
+.os-comp-sel { font: var(--luci-type-code-weight) var(--luci-type-micro-size)/var(--luci-type-micro-line) var(--luci-font-code); color: var(--luci-color-ink-secondary); overflow-wrap: anywhere; }
 .os-on-spec-line { display: flex; align-items: center; justify-content: space-between; gap: var(--luci-space-8); flex-wrap: wrap; }
 /* On spec badges, Figma chips and the Changes variant are kit badges (Lucas, 12 Dec, S-9): here only what the kit has no rule for, long words cut inside narrow cards and the status fills */
 .os-badge, .fg-chip, .os-group-variant { min-width: 0; max-width: 100%; overflow: hidden; }
