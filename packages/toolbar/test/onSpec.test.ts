@@ -3596,4 +3596,52 @@ describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
       await page.context().close();
     }
   });
+
+  it('re-test 10-followup label: the pin popover screen-reader label is "On spec: " plus the title the card shows, name | "page text", or the name alone with no page text', async () => {
+    const page = await openOnSpecGallery(browser, galleryBundle);
+    const failing: string[] = [];
+    const CARDS: ReadonlyArray<{ id: string; expectedTitle: string }> = [
+      { id: 'g-on', expectedTitle: 'Primary button | "Buy now"' },
+      { id: 'g-drift', expectedTitle: 'Book button | "Book a bench"' },
+      { id: 'g-norule', expectedTitle: 'Intro text' },
+      { id: 'g-excused', expectedTitle: 'Site nav' },
+      { id: 'g-figma', expectedTitle: 'Figma button' },
+      { id: 'g-ambiguous', expectedTitle: 'Plan' }
+    ];
+
+    try {
+      for (const { id, expectedTitle } of CARDS) {
+        await openGalleryPopover(page, id);
+        const res = await page.evaluate((sel) => {
+          const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+          const popover = root.querySelector(sel) as HTMLElement | null;
+          if (!popover) return null;
+          const nameEl = popover.querySelector('.os-row-top .os-comp-meta .os-comp-name');
+          return {
+            role: popover.getAttribute('role'),
+            ariaLabel: popover.getAttribute('aria-label'),
+            titleText: nameEl?.textContent ?? null
+          };
+        }, GALLERY_POPOVER);
+
+        const expectedLabel = `On spec: ${expectedTitle}`;
+        if (!res) {
+          failing.push(`${id}: popover ${GALLERY_POPOVER} not found, expected role "dialog"`);
+          continue;
+        }
+        if (res.role !== 'dialog') {
+          failing.push(`${id}: popover role ${JSON.stringify(res.role)}, expected "dialog"`);
+        }
+        if (res.titleText !== expectedTitle) {
+          failing.push(`${id}: visible title ${JSON.stringify(res.titleText)}, expected ${JSON.stringify(expectedTitle)}`);
+        }
+        if (res.ariaLabel !== expectedLabel) {
+          failing.push(`${id}: popover aria-label ${JSON.stringify(res.ariaLabel)}, expected ${JSON.stringify(expectedLabel)}`);
+        }
+      }
+      expect(failing).toEqual([]);
+    } finally {
+      await page.context().close();
+    }
+  });
 });

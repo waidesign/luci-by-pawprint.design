@@ -172,6 +172,11 @@ function elementSnippet(el: Element | null): string {
   return raw.length > 36 ? `${raw.slice(0, 35)}…` : raw;
 }
 
+function componentTitle(name: string, snippet: string): string {
+  const showSnippet = snippet && snippet.toLowerCase() !== name.toLowerCase();
+  return showSnippet ? `${name} | "${snippet}"` : name;
+}
+
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(v, Math.max(min, max)));
 
 interface PendingRoleAction {
@@ -1091,8 +1096,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
     const challenge = getRuleChallengeStatus(meta);
     const isWhyOpen = whyOpenId === comp.id;
     const isEditingThis = activeAction?.id === comp.id;
-    const showSnippet = snippet && snippet.toLowerCase() !== comp.name.toLowerCase();
-    const title = showSnippet ? `${comp.name} | "${snippet}"` : comp.name;
+    const title = componentTitle(comp.name, snippet);
     const hasLiveEl = pinById.has(comp.id);
     const showNoRuleActions = isPlainNoRule && (showOpenFigmaQuestions || isAmbiguous || (isLowConfidenceFigma && Boolean(figmaCandidate)) || !matchesRemovedUndo(comp));
     const showDriftActions = comp.state === 'drift';
@@ -1860,7 +1864,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
         <div
           class="os-popover"
           role="dialog"
-          aria-label={`On spec: ${selectedPin.comp.name}`}
+          aria-label={`On spec: ${componentTitle(selectedPin.comp.name, selectedPin.snippet)}`}
           data-part="on-spec-popover"
           data-component-id={selectedPin.comp.id}
           style={popoverStyle}
