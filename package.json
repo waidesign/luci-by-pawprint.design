@@ -19,18 +19,18 @@
     "brand:sync": "node scripts/brand-sync.mjs"
   },
   "devDependencies": {
-    "@types/node": "18.19.130",
+    "@types/node": "26.6.12",
     "@vitejs/plugin-react": "6.3.1",
-    "@vue/compiler-sfc": "3.5.45",
+    "@vue/compiler-sfc": "3.5.47",
     "esbuild": "0.28.2",
-    "playwright": "1.64.1",
+    "playwright": "1.66.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "svelte": "5.57.3",
+    "svelte": "5.61.0",
     "typescript": "7.0.2",
-    "vite": "8.3.8",
-    "vitest": "5.1.0",
-    "vue": "3.5.45"
+    "vite": "8.4.2",
+    "vitest": "5.1.2",
+    "vue": "3.5.47"
   },
   "repository": {
     "type": "git",
