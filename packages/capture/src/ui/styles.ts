@@ -273,7 +273,7 @@ ${COMPACT_CSS}
 .files li { display: flex; gap: var(--luci-space-8); align-items: center; justify-content: space-between; padding: var(--luci-space-4) var(--luci-space-4) var(--luci-space-4) var(--luci-space-12);
   background: var(--luci-color-surface-raised); border: 1px solid var(--luci-color-stroke-subtle); border-radius: var(--luci-radius-md); }
 .files li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.files code, [data-part="file-view-box"] code { font: var(--luci-type-code-weight) 12px/1.5 var(--luci-font-code); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.files code, [data-part="file-view-box"] code { font: var(--luci-type-code-weight) var(--luci-type-micro-size)/var(--luci-type-micro-line) var(--luci-font-code); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .items textarea { grid-column: 1 / -1; min-height: var(--luci-space-40); font-size: var(--luci-type-small-size); line-height: var(--luci-type-small-line); }
 .items input { min-width: 0; }
 /* A basket item: what it is, then its name with Export and Remove in one row, then its note */
@@ -303,14 +303,14 @@ textarea.preview { flex: none; height: calc(var(--luci-space-40) * 7); min-heigh
 textarea[data-part="instructions"] { min-height: var(--luci-space-64); }
 pre.preview { margin: 0; max-height: calc(var(--luci-space-80) * 3); overflow: auto; white-space: pre-wrap; }
 pre { margin: 0; overflow: auto; padding: var(--luci-space-12); background: var(--luci-color-surface-sunken); border-radius: var(--luci-radius-sm); white-space: pre; min-height: var(--luci-space-80);
-  font: var(--luci-type-code-weight) 12px/var(--luci-type-code-line) var(--luci-font-code); }
+  font: var(--luci-type-code-weight) var(--luci-type-micro-size)/var(--luci-type-micro-line) var(--luci-font-code); }
 
 .dim { margin: 0; color: var(--luci-color-ink-secondary); font-size: var(--luci-type-small-size); line-height: var(--luci-type-small-line); font-weight: 400; }
 .hint { margin: 0; color: var(--luci-color-ink-secondary); }
 /* An error is a status message: tinted fill and the status colour, never colour alone (the words say it) */
 .error { margin: 0; padding: var(--luci-space-8) var(--luci-space-12); border-radius: var(--luci-radius-md); background: var(--luci-color-danger-bg); color: var(--luci-color-danger); font-weight: 500; }
 .row { display: flex; flex-wrap: wrap; gap: var(--luci-space-8); align-items: center; }
-.file { font: var(--luci-type-code-weight) 12px/1.5 var(--luci-font-code); color: var(--luci-color-ink-secondary); word-break: break-all; }
+.file { font: var(--luci-type-code-weight) var(--luci-type-micro-size)/var(--luci-type-micro-line) var(--luci-font-code); color: var(--luci-color-ink-secondary); word-break: break-all; }
 label { display: inline-flex; gap: var(--luci-space-4); align-items: center; color: var(--luci-color-ink-secondary); }
 
 /* Page overlays while picking: drawn over the host page, never part of it */
@@ -326,7 +326,7 @@ label { display: inline-flex; gap: var(--luci-space-4); align-items: center; col
 /* The label and the pixel swatch read like tooltips: Charcoal fill, Muzzle White text */
 .label, .swatch { position: fixed; z-index: 2147483647; pointer-events: none; padding: var(--luci-space-4) var(--luci-space-8); border-radius: var(--luci-radius-md);
   background: var(--luci-color-muzzle-900); color: var(--luci-color-muzzle-50); box-shadow: var(--luci-elevation-bar);
-  font: var(--luci-type-code-weight) 12px/1.4 var(--luci-font-code); }
+  font: var(--luci-type-code-weight) var(--luci-type-micro-size)/var(--luci-type-micro-line) var(--luci-font-code); }
 .label { max-width: 360px; white-space: pre-wrap; }
 .label .reason { display: block; color: var(--luci-color-nose-pink-300); font-family: var(--luci-font-body); }
 .swatch { display: flex; gap: var(--luci-space-8); align-items: center; }
@@ -371,7 +371,7 @@ label { display: inline-flex; gap: var(--luci-space-4); align-items: center; col
 .shortcut-list { display: grid; grid-template-columns: auto 1fr; gap: var(--luci-space-8) var(--luci-space-12); align-items: center; padding: var(--luci-space-12);
   border-radius: var(--luci-radius-md); background: var(--luci-color-surface-sunken); font-size: var(--luci-type-small-size); }
 .kbd { display: inline-block; min-width: var(--luci-space-24); padding: 2px var(--luci-space-8); border-radius: 6px; background: var(--luci-color-surface-raised); color: var(--luci-color-ink);
-  text-align: center; font: var(--luci-type-code-weight) 12px/1.4 var(--luci-font-code); }
+  text-align: center; font: var(--luci-type-code-weight) var(--luci-type-micro-size)/var(--luci-type-micro-line) var(--luci-font-code); }
 /* In dark the Keys block is raised, so its chips take the panel's own colour to stay visible on it (Lucas, 12 Dec) */
 .luci-theme[data-theme="dark"] .shortcut-list .kbd { background: var(--luci-color-surface); }
 @media (prefers-color-scheme: dark) {
@@ -387,10 +387,10 @@ label { display: inline-flex; gap: var(--luci-space-4); align-items: center; col
 .status-dot.offline { background: var(--luci-color-stroke-strong); }
 .project-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .project-name { font-weight: 600; color: var(--luci-color-ink); font-size: var(--luci-type-small-size); }
-.project-path { font-size: 11px; color: var(--luci-color-ink-secondary); word-break: break-all; }
-.project-hint { font-size: 11px; color: var(--luci-color-ink-secondary); }
+.project-path { font-size: var(--luci-type-micro-size); line-height: var(--luci-type-micro-line); color: var(--luci-color-ink-secondary); word-break: break-all; }
+.project-hint { font-size: var(--luci-type-micro-size); line-height: var(--luci-type-micro-line); color: var(--luci-color-ink-secondary); }
 .project-port-row { display: flex; align-items: center; gap: var(--luci-space-8); margin-top: var(--luci-space-4); }
-.port-input { flex: 1; min-width: 0; padding: var(--luci-space-4) var(--luci-space-8); border-radius: var(--luci-radius-sm); border: 1px solid var(--luci-color-stroke-subtle); background: var(--luci-color-surface-raised); font: var(--luci-type-code-weight) 12px/1.4 var(--luci-font-code); color: var(--luci-color-ink); }
+.port-input { flex: 1; min-width: 0; padding: var(--luci-space-4) var(--luci-space-8); border-radius: var(--luci-radius-sm); border: 1px solid var(--luci-color-stroke-subtle); background: var(--luci-color-surface-raised); font: var(--luci-type-code-weight) var(--luci-type-micro-size)/var(--luci-type-micro-line) var(--luci-font-code); color: var(--luci-color-ink); }
 
 /* DevTool tabbed settings (v0.4.4) */
 .setting-tools-header { display: flex; flex-direction: column; gap: var(--luci-space-8); }
@@ -442,7 +442,7 @@ label { display: inline-flex; gap: var(--luci-space-4); align-items: center; col
 /* Design check */
 [data-part="check-summary"] { margin: 0; }
 .row .rule { order: 1; flex-basis: 100%; max-height: 132px; overflow: auto; padding: var(--luci-space-8) var(--luci-space-12); border-radius: var(--luci-radius-md); background: var(--luci-color-surface-sunken); }
-.rule code { font: var(--luci-type-code-weight) 12px/1.5 var(--luci-font-code); white-space: pre-wrap; word-break: break-word; }
+.rule code { font: var(--luci-type-code-weight) var(--luci-type-micro-size)/var(--luci-type-micro-line) var(--luci-font-code); white-space: pre-wrap; word-break: break-word; }
 .diffs { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--luci-space-4); overflow: auto; min-height: 60px; }
 .diffs li { display: flex; flex-direction: column; gap: 2px; padding: var(--luci-space-8) var(--luci-space-12); border-radius: var(--luci-radius-md); background: var(--luci-color-surface-raised); border: 1px solid var(--luci-color-stroke-subtle); }
 .diffs li.high { background: var(--luci-color-warning-bg); color: var(--luci-color-ink); border-color: transparent; }

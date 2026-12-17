@@ -1204,4 +1204,157 @@ describe('Hand re-test fixes (Batch 10c)', { timeout: 60_000 }, () => {
     }
     expect(failing).toEqual([]);
   });
+
+  it('re-test S-13 10c type sizes: code text, project lines, count badge and repo pill use the type tokens, light, dark and system', async () => {
+    const failing: string[] = [];
+    type Sheet = 'TOOLBAR' | 'ON_SPEC' | 'KIT' | 'SPINNER';
+    const swaps: readonly [Sheet, string, string, string | readonly string[]][] = [
+      ['TOOLBAR', '.files code, [data-part="file-view-box"] code', 'font', 'var(--luci-type-code-weight) var(--luci-type-micro-size)/var(--luci-type-micro-line) var(--luci-font-code)'],
+      ['TOOLBAR', 'pre', 'font', 'var(--luci-type-code-weight) var(--luci-type-micro-size)/var(--luci-type-micro-line) var(--luci-font-code)'],
+      ['TOOLBAR', '.file', 'font', 'var(--luci-type-code-weight) var(--luci-type-micro-size)/var(--luci-type-micro-line) var(--luci-font-code)'],
+      ['TOOLBAR', '.label, .swatch', 'font', 'var(--luci-type-code-weight) var(--luci-type-micro-size)/var(--luci-type-micro-line) var(--luci-font-code)'],
+      ['TOOLBAR', '.kbd', 'font', 'var(--luci-type-code-weight) var(--luci-type-micro-size)/var(--luci-type-micro-line) var(--luci-font-code)'],
+      ['TOOLBAR', '.port-input', 'font', 'var(--luci-type-code-weight) var(--luci-type-micro-size)/var(--luci-type-micro-line) var(--luci-font-code)'],
+      ['TOOLBAR', '.rule code', 'font', 'var(--luci-type-code-weight) var(--luci-type-micro-size)/var(--luci-type-micro-line) var(--luci-font-code)'],
+      ['TOOLBAR', '.project-path', 'font-size', 'var(--luci-type-micro-size)'],
+      ['TOOLBAR', '.project-path', 'line-height', 'var(--luci-type-micro-line)'],
+      ['TOOLBAR', '.project-hint', 'font-size', 'var(--luci-type-micro-size)'],
+      ['TOOLBAR', '.project-hint', 'line-height', 'var(--luci-type-micro-line)'],
+      ['KIT', '.btn-badge', 'min-width', 'var(--luci-space-20)'],
+      ['KIT', '.btn-badge', 'height', 'var(--luci-space-20)'],
+      ['KIT', '.btn-badge', 'padding', '0 var(--luci-space-4)'],
+      ['KIT', '.btn-badge', 'font', '600 var(--luci-type-micro-size)/var(--luci-type-micro-line) var(--luci-font-body)'],
+      ['KIT', '.luci-theme .repo-btn', 'font', '600 var(--luci-type-code-size)/var(--luci-type-code-line) var(--luci-font-code)'],
+      ['KIT', '.luci-theme .repo-btn .repo-beta', 'height', 'var(--luci-space-20)'],
+      ['KIT', '.luci-theme .repo-btn .repo-beta', 'padding', '0 var(--luci-space-4)'],
+      ['KIT', '.luci-theme .repo-btn .repo-beta', 'font', '700 var(--luci-type-micro-size)/1.2 var(--luci-font-body)'],
+      ['KIT', '.luci-theme .repo-btn .repo-beta', 'margin-left', 'var(--luci-space-4)']
+    ];
+
+    const toolbarCss = TOOLBAR_CSS.replace(UI_CSS, '');
+    const sheetsFor = (sheet: Sheet): [string, string][] => {
+      if (sheet === 'TOOLBAR') return [['TOOLBAR', toolbarCss]];
+      if (sheet === 'ON_SPEC') return [['ON_SPEC', ON_SPEC_CSS]];
+      if (sheet === 'KIT') return [['KIT', UI_CSS]];
+      return [['TOOLBAR', toolbarCss], ['ON_SPEC', ON_SPEC_CSS]];
+    };
+
+    for (const [sheet, selector, prop, want] of swaps) {
+      const expected = Array.isArray(want) ? [...want] : [want];
+      for (const [sheetName, css] of sheetsFor(sheet)) {
+        const got = readAll(css, selector, prop);
+        if (got.length !== expected.length || got.some((v, i) => v !== expected[i])) {
+          failing.push(`${sheetName} ${selector} ${prop}: got ${JSON.stringify(got)}, expected ${JSON.stringify(expected)}`);
+        }
+      }
+    }
+
+    for (const [theme, os] of [['light', 'light'], ['dark', 'dark'], ['system', 'dark']] as const) {
+      const page = await openKit(os);
+      try {
+        const got = await page.evaluate(({ t, tbCss, osCss }) => {
+          const root = (window as any).__kit as HTMLElement;
+          root.setAttribute('data-theme', t);
+          const extraStyle = document.createElement('style');
+          extraStyle.textContent = `${tbCss}\n${osCss}`;
+          (root.getRootNode() as ShadowRoot).appendChild(extraStyle);
+          root.innerHTML = ''
+            + '<ul class="files"><li><span><code>a.ts</code></span></li></ul>'
+            + '<pre>code</pre>'
+            + '<div class="file">a.ts</div>'
+            + '<div class="label">tag</div>'
+            + '<div class="swatch"><span>#fff</span></div>'
+            + '<span class="kbd">Esc</span>'
+            + '<input class="port-input" value="4400">'
+            + '<div class="row"><div class="rule"><code>rule</code></div></div>'
+            + '<div class="project-card"><div class="project-info">'
+            + '  <span class="project-path">/tmp/app</span>'
+            + '  <span class="project-hint">Connected</span>'
+            + '</div></div>'
+            + '<button type="button" class="tool btn-icon" aria-label="Tool">T<span class="btn-badge">3</span></button>'
+            + '<a class="repo-btn" data-part="repo" href="#repo">'
+            + '  <span class="gh-mark" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"></svg></span>'
+            + '  <span class="repo-version">v0.3.0</span><span class="repo-beta">Beta</span>'
+            + '</a>'
+            + '<i data-probe="font-code" style="font-family: var(--luci-font-code)"></i>';
+
+          const codeFont = getComputedStyle(root.querySelector('[data-probe="font-code"]')!).fontFamily;
+          const readType = (sel: string) => {
+            const cs = getComputedStyle(root.querySelector(sel)!);
+            return { fontSize: cs.fontSize, lineHeight: cs.lineHeight, fontWeight: cs.fontWeight, fontFamily: cs.fontFamily };
+          };
+          const badgeCs = getComputedStyle(root.querySelector('.btn-badge')!);
+          const repoBtnCs = getComputedStyle(root.querySelector('.repo-btn')!);
+          const repoBetaCs = getComputedStyle(root.querySelector('.repo-btn .repo-beta')!);
+
+          return {
+            codeFont,
+            codeEls: [
+              ['.files code', readType('.files code')],
+              ['pre', readType('pre')],
+              ['.file', readType('.file')],
+              ['.label', readType('.label')],
+              ['.swatch', readType('.swatch')],
+              ['.kbd', readType('.kbd')],
+              ['input.port-input', readType('input.port-input')],
+              ['.rule code', readType('.rule code')]
+            ] as const,
+            projectPath: readType('.project-path'),
+            projectHint: readType('.project-hint'),
+            badge: {
+              width: badgeCs.width,
+              height: badgeCs.height,
+              fontSize: badgeCs.fontSize,
+              lineHeight: badgeCs.lineHeight,
+              padding: badgeCs.padding,
+              fontWeight: badgeCs.fontWeight
+            },
+            repoBtn: {
+              height: repoBtnCs.height,
+              fontSize: repoBtnCs.fontSize,
+              lineHeight: repoBtnCs.lineHeight,
+              fontWeight: repoBtnCs.fontWeight
+            },
+            repoBeta: {
+              height: repoBetaCs.height,
+              fontSize: repoBetaCs.fontSize,
+              padding: repoBetaCs.padding,
+              marginLeft: repoBetaCs.marginLeft,
+              fontWeight: repoBetaCs.fontWeight,
+              textTransform: repoBetaCs.textTransform
+            }
+          };
+        }, { t: theme, tbCss: TOOLBAR_CSS, osCss: ON_SPEC_CSS });
+
+        for (const [sel, r] of got.codeEls) {
+          if (r.fontSize !== '12px') failing.push(`${theme}: ${sel} font-size ${r.fontSize}, expected 12px`);
+          if (r.lineHeight !== '20px') failing.push(`${theme}: ${sel} line-height ${r.lineHeight}, expected 20px`);
+          if (r.fontWeight !== '500') failing.push(`${theme}: ${sel} font-weight ${r.fontWeight}, expected 500`);
+          if (r.fontFamily !== got.codeFont) failing.push(`${theme}: ${sel} font-family ${r.fontFamily}, expected ${got.codeFont}`);
+        }
+        for (const [sel, r] of [['.project-path', got.projectPath], ['.project-hint', got.projectHint]] as const) {
+          if (r.fontSize !== '12px') failing.push(`${theme}: ${sel} font-size ${r.fontSize}, expected 12px`);
+          if (r.lineHeight !== '20px') failing.push(`${theme}: ${sel} line-height ${r.lineHeight}, expected 20px`);
+        }
+        if (got.badge.width !== '20px' || got.badge.height !== '20px') failing.push(`${theme}: .btn-badge ${got.badge.width}x${got.badge.height}, expected 20pxx20px`);
+        if (got.badge.fontSize !== '12px') failing.push(`${theme}: .btn-badge font-size ${got.badge.fontSize}, expected 12px`);
+        if (got.badge.lineHeight !== '20px') failing.push(`${theme}: .btn-badge line-height ${got.badge.lineHeight}, expected 20px`);
+        if (got.badge.padding !== '0px 4px') failing.push(`${theme}: .btn-badge padding ${got.badge.padding}, expected 0px 4px`);
+        if (got.badge.fontWeight !== '600') failing.push(`${theme}: .btn-badge font-weight ${got.badge.fontWeight}, expected 600`);
+        if (got.repoBtn.height !== '32px') failing.push(`${theme}: .repo-btn height ${got.repoBtn.height}, expected 32px`);
+        if (got.repoBtn.fontSize !== '14px') failing.push(`${theme}: .repo-btn font-size ${got.repoBtn.fontSize}, expected 14px`);
+        if (got.repoBtn.lineHeight !== '22px') failing.push(`${theme}: .repo-btn line-height ${got.repoBtn.lineHeight}, expected 22px`);
+        if (got.repoBtn.fontWeight !== '600') failing.push(`${theme}: .repo-btn font-weight ${got.repoBtn.fontWeight}, expected 600`);
+        if (got.repoBeta.height !== '20px') failing.push(`${theme}: .repo-btn .repo-beta height ${got.repoBeta.height}, expected 20px`);
+        if (got.repoBeta.fontSize !== '12px') failing.push(`${theme}: .repo-btn .repo-beta font-size ${got.repoBeta.fontSize}, expected 12px`);
+        if (got.repoBeta.padding !== '0px 4px') failing.push(`${theme}: .repo-btn .repo-beta padding ${got.repoBeta.padding}, expected 0px 4px`);
+        if (got.repoBeta.marginLeft !== '4px') failing.push(`${theme}: .repo-btn .repo-beta margin-left ${got.repoBeta.marginLeft}, expected 4px`);
+        if (got.repoBeta.fontWeight !== '700') failing.push(`${theme}: .repo-btn .repo-beta font-weight ${got.repoBeta.fontWeight}, expected 700`);
+        if (got.repoBeta.textTransform !== 'uppercase') failing.push(`${theme}: .repo-btn .repo-beta text-transform ${got.repoBeta.textTransform}, expected uppercase`);
+      } finally {
+        await page.close();
+      }
+    }
+    expect(failing).toEqual([]);
+  });
 });

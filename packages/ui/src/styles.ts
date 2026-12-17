@@ -105,8 +105,8 @@ export const COMPONENTS_CSS = `
 .luci-theme [role="tablist"]:not(.seg) > [role="tab"][aria-selected="true"],
 .luci-theme [role="tablist"]:not(.seg) > [role="tab"][aria-selected="true"]:hover:not(:disabled) { background: var(--luci-color-ink); color: var(--luci-color-surface); border-color: transparent; }
 /* A small count on a button */
-.btn-badge { position: absolute; top: 0; right: 0; min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--luci-radius-full);
-  background: var(--luci-color-accent); color: var(--luci-color-on-accent); font: 600 11px/18px var(--luci-font-body); text-align: center; pointer-events: none; }
+.btn-badge { position: absolute; top: 0; right: 0; min-width: var(--luci-space-20); height: var(--luci-space-20); padding: 0 var(--luci-space-4); border-radius: var(--luci-radius-full);
+  background: var(--luci-color-accent); color: var(--luci-color-on-accent); font: 600 var(--luci-type-micro-size)/var(--luci-type-micro-line) var(--luci-font-body); text-align: center; pointer-events: none; }
 
 /* Sizes */
 .luci-theme .btn-sm { --luci-btn-h: 32px; --luci-btn-font: var(--luci-type-small-size); --luci-btn-line: var(--luci-type-small-line); --luci-btn-pad: var(--luci-space-12); }
@@ -240,9 +240,9 @@ export const COMPONENTS_CSS = `
 /* The repository pill: GitHub's mark and Luci's version, in the code font (a link once the repository is public) */
 .luci-theme .repo-btn { position: relative; display: inline-flex; flex: none; align-items: center; gap: 6px; height: var(--luci-space-32); padding: 0 var(--luci-space-12);
   border: 1px solid var(--luci-color-stroke-subtle); border-radius: var(--luci-radius-full); background: var(--luci-color-surface-raised);
-  color: var(--luci-color-ink); font: 600 13px/1 var(--luci-font-code); text-decoration: none; white-space: nowrap; }
-.luci-theme .repo-btn .repo-beta { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: var(--luci-radius-full);
-  background: var(--luci-color-primary-soft); color: var(--luci-color-link); font: 700 10px/1.2 var(--luci-font-body); text-transform: uppercase; letter-spacing: 0.04em; margin-left: 2px; }
+  color: var(--luci-color-ink); font: 600 var(--luci-type-code-size)/var(--luci-type-code-line) var(--luci-font-code); text-decoration: none; white-space: nowrap; }
+.luci-theme .repo-btn .repo-beta { display: inline-flex; align-items: center; height: var(--luci-space-20); padding: 0 var(--luci-space-4); border-radius: var(--luci-radius-full);
+  background: var(--luci-color-primary-soft); color: var(--luci-color-link); font: 700 var(--luci-type-micro-size)/1.2 var(--luci-font-body); text-transform: uppercase; letter-spacing: 0.04em; margin-left: var(--luci-space-4); }
 .luci-theme a.repo-btn:hover { background: var(--luci-color-ghost-hover); }
 .luci-theme a.repo-btn:focus:not(:focus-visible) { outline: none; }
 .luci-theme a.repo-btn:focus-visible { outline: 2px solid var(--luci-color-focus); outline-offset: 2px; }
