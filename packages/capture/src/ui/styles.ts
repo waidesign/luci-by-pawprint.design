@@ -7,16 +7,16 @@ import { UI_CSS } from '@luci-dev/ui';
 
 /** Compact, as the kit gives for the toolbar panel: 32 px buttons, small labels, small body text. Every devtool panel loads it. */
 export const COMPACT_CSS = `
-.luci-theme { --luci-btn-h: 32px; --luci-btn-font: var(--luci-type-small-size); --luci-btn-line: var(--luci-type-small-line); --luci-btn-pad: var(--luci-space-12);
+.luci-theme { --luci-btn-h: var(--luci-space-32); --luci-btn-font: var(--luci-type-small-size); --luci-btn-line: var(--luci-type-small-line); --luci-btn-pad: var(--luci-space-12);
   font-size: var(--luci-type-small-size); line-height: var(--luci-type-small-line); }
 `;
 
 /** The kit spinner (ButtonSpinner and Loading): the toolbar and the On spec panel both load it. */
 const SPINNER_CSS = `
 /* Spins with transform only: the browser keeps it moving off the page's main thread, even while Luci reads a heavy page */
-.spinner { flex: none; width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--luci-color-stroke-strong); border-top-color: var(--luci-color-primary);
+.spinner { flex: none; width: var(--luci-space-16); height: var(--luci-space-16); border-radius: 50%; border: 2px solid var(--luci-color-stroke-strong); border-top-color: var(--luci-color-primary);
   animation: luci-spin 0.8s linear infinite; will-change: transform; }
-button .spinner { display: inline-block; width: 12px; height: 12px; vertical-align: -2px; }
+button .spinner { display: inline-block; width: var(--luci-space-12); height: var(--luci-space-12); vertical-align: -2px; }
 @keyframes luci-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
 `;
@@ -36,8 +36,8 @@ ${COMPACT_CSS}
   flex-direction: column;
   align-items: flex-end;
   gap: var(--luci-space-8);
-  max-width: calc(100vw - 24px);
-  max-height: calc(100vh - 24px);
+  max-width: calc(100vw - var(--luci-space-24));
+  max-height: calc(100vh - var(--luci-space-24));
   /* The column itself is see-through: only the pill and the cards take the pointer */
   pointer-events: none;
 }
@@ -58,7 +58,7 @@ ${COMPACT_CSS}
   flex-wrap: wrap;
   align-items: center;
   gap: 2px;
-  max-width: calc(100vw - 24px);
+  max-width: calc(100vw - var(--luci-space-24));
   padding: var(--luci-space-8);
   border-radius: 32px;
   background: var(--luci-color-bar);
@@ -79,14 +79,14 @@ ${COMPACT_CSS}
 .luci-theme .shell[data-h="right"] { align-items: flex-end; }
 .luci-theme .shell[data-movable] > .bar { cursor: grab; touch-action: none; }
 .luci-theme .shell[data-moving] > .bar, .luci-theme .shell[data-moving] > .bar * { cursor: grabbing; user-select: none; }
-.luci-theme .shell[data-v="bottom"] > .bar [data-tip]:not([data-tip-align])::after { top: auto; bottom: calc(100% + var(--luci-space-8)); transform: translate(-50%, 4px); }
+.luci-theme .shell[data-v="bottom"] > .bar [data-tip]:not([data-tip-align])::after { top: auto; bottom: calc(100% + var(--luci-space-8)); transform: translate(-50%, var(--luci-space-4)); }
 .luci-theme .shell[data-v="bottom"] > .bar [data-tip]:not([data-tip-align]):is(:hover, :focus-visible)::after { transform: translate(-50%, 0); }
-.luci-theme .shell[data-v="bottom"] > .bar [data-tip][data-tip-align="left"]::after { top: auto; bottom: calc(100% + var(--luci-space-8)); left: 0; right: auto; transform: translate(0, 4px); }
+.luci-theme .shell[data-v="bottom"] > .bar [data-tip][data-tip-align="left"]::after { top: auto; bottom: calc(100% + var(--luci-space-8)); left: 0; right: auto; transform: translate(0, var(--luci-space-4)); }
 .luci-theme .shell[data-v="bottom"] > .bar [data-tip][data-tip-align="left"]:is(:hover, :focus-visible)::after { transform: translate(0, 0); }
-.luci-theme .shell[data-v="bottom"] > .bar [data-tip][data-tip-align="right"]::after { top: auto; bottom: calc(100% + var(--luci-space-8)); left: auto; right: 0; transform: translate(0, 4px); }
+.luci-theme .shell[data-v="bottom"] > .bar [data-tip][data-tip-align="right"]::after { top: auto; bottom: calc(100% + var(--luci-space-8)); left: auto; right: 0; transform: translate(0, var(--luci-space-4)); }
 .luci-theme .shell[data-v="bottom"] > .bar [data-tip][data-tip-align="right"]:is(:hover, :focus-visible)::after { transform: translate(0, 0); }
-.luci-theme .bar button { --luci-btn-h: 40px; color: var(--luci-color-bar-ink); }
-.luci-theme .bar .tool, .luci-theme .bar .menu-btn { --luci-btn-h: 48px; }
+.luci-theme .bar button { --luci-btn-h: var(--luci-space-40); color: var(--luci-color-bar-ink); }
+.luci-theme .bar .tool, .luci-theme .bar .menu-btn { --luci-btn-h: var(--luci-size-toolbar-button); }
 .luci-theme .bar button:hover:not(:disabled) { background: var(--luci-color-bar-hover); }
 .luci-theme .bar button:disabled { color: var(--luci-color-muzzle-500); }
 .luci-theme .bar button[aria-pressed="true"],
@@ -95,9 +95,9 @@ ${COMPACT_CSS}
 .luci-theme .bar .btn-primary:hover:not(:disabled) { background: var(--luci-color-primary-hover); }
 /* Disabled on Charcoal: only the icon dims, so it never looks like an "on" state */
 .luci-theme .bar .btn-primary:disabled { background: transparent; color: var(--luci-color-muzzle-500); }
-.bar-sep { flex: none; width: 1px; height: 24px; margin: 0 2px; background: var(--luci-color-bar-stroke); }
+.bar-sep { flex: none; width: 1px; height: var(--luci-space-24); margin: 0 2px; background: var(--luci-color-bar-stroke); }
 /* Luci's head: the menu button */
-.luci-theme .bar .menu-btn { display: inline-flex; align-items: center; justify-content: center; width: 48px; padding: 0; cursor: pointer; }
+.luci-theme .bar .menu-btn { display: inline-flex; align-items: center; justify-content: center; width: var(--luci-size-toolbar-button); padding: 0; cursor: pointer; }
 .luci-theme .bar .menu-btn .luci-avatar { transition: background-color var(--luci-motion-fast); }
 .luci-theme .bar .menu-btn:is(:hover, [aria-pressed="true"]) { background: transparent; }
 .luci-theme .bar .menu-btn:hover .luci-avatar { background: var(--luci-color-primary-hover); }
@@ -127,40 +127,40 @@ ${COMPACT_CSS}
  * hint's place while it is open. --luci-bar-h is the bar's measured height (it can wrap), so a card
  * never opens under it. The extension sets none of this (its bar keeps its own place).
  */
-:host([data-h="right"]) :is(.shell, .bar:not(.shell > .bar), .sub:not(.shell > .sub), .panel:not(.shell > .panel), .menu) { left: auto; right: var(--luci-x, 12px); }
-:host([data-h="left"]) :is(.shell, .bar:not(.shell > .bar), .sub:not(.shell > .sub), .panel:not(.shell > .panel), .menu) { right: auto; left: var(--luci-x, 12px); }
+:host([data-h="right"]) :is(.shell, .bar:not(.shell > .bar), .sub:not(.shell > .sub), .panel:not(.shell > .panel), .menu) { left: auto; right: var(--luci-x, var(--luci-space-12)); }
+:host([data-h="left"]) :is(.shell, .bar:not(.shell > .bar), .sub:not(.shell > .sub), .panel:not(.shell > .panel), .menu) { right: auto; left: var(--luci-x, var(--luci-space-12)); }
 :host([data-h="right"]) .shell { align-items: flex-end; }
 :host([data-h="left"]) .shell { align-items: flex-start; }
-:host([data-v="bottom"]) :is(.shell, .bar:not(.shell > .bar)) { top: auto; bottom: var(--luci-y, 12px); }
+:host([data-v="bottom"]) :is(.shell, .bar:not(.shell > .bar)) { top: auto; bottom: var(--luci-y, var(--luci-space-12)); }
 :host([data-v="bottom"]) .shell { flex-direction: column-reverse; }
-:host([data-v="bottom"]) :is(.sub:not(.shell > .sub), .panel:not(.shell > .panel)) { top: auto; bottom: calc(var(--luci-y, 12px) + var(--luci-bar-h, 64px) + 8px); }
-:host([data-v="bottom"]) .menu { top: auto; bottom: calc(var(--luci-y, 12px) + var(--luci-bar-h, 64px)); }
-:host([data-v="top"]) :is(.shell, .bar:not(.shell > .bar)) { bottom: auto; top: var(--luci-y, 12px); }
-:host([data-v="top"]) :is(.sub:not(.shell > .sub), .panel:not(.shell > .panel)) { bottom: auto; top: calc(var(--luci-y, 12px) + var(--luci-bar-h, 64px) + 8px); }
-:host([data-v="top"]) .menu { bottom: auto; top: calc(var(--luci-y, 12px) + var(--luci-bar-h, 64px)); }
-:host([data-v]) .shell { max-height: calc(100vh - var(--luci-y, 12px) - 12px); }
-:host([data-v]) .panel:not(.shell > .panel) { max-height: min(72vh, calc(100vh - var(--luci-y, 12px) - var(--luci-bar-h, 64px) - 32px)); }
-:host([data-v]) .layout-panel:not(.shell > .panel) { max-height: min(80vh, calc(100vh - var(--luci-y, 12px) - var(--luci-bar-h, 64px) - 32px)); }
+:host([data-v="bottom"]) :is(.sub:not(.shell > .sub), .panel:not(.shell > .panel)) { top: auto; bottom: calc(var(--luci-y, var(--luci-space-12)) + var(--luci-bar-h, var(--luci-space-64)) + var(--luci-space-8)); }
+:host([data-v="bottom"]) .menu { top: auto; bottom: calc(var(--luci-y, var(--luci-space-12)) + var(--luci-bar-h, var(--luci-space-64))); }
+:host([data-v="top"]) :is(.shell, .bar:not(.shell > .bar)) { bottom: auto; top: var(--luci-y, var(--luci-space-12)); }
+:host([data-v="top"]) :is(.sub:not(.shell > .sub), .panel:not(.shell > .panel)) { bottom: auto; top: calc(var(--luci-y, var(--luci-space-12)) + var(--luci-bar-h, var(--luci-space-64)) + var(--luci-space-8)); }
+:host([data-v="top"]) .menu { bottom: auto; top: calc(var(--luci-y, var(--luci-space-12)) + var(--luci-bar-h, var(--luci-space-64))); }
+:host([data-v]) .shell { max-height: calc(100vh - var(--luci-y, var(--luci-space-12)) - var(--luci-space-12)); }
+:host([data-v]) .panel:not(.shell > .panel) { max-height: min(72vh, calc(100vh - var(--luci-y, var(--luci-space-12)) - var(--luci-bar-h, var(--luci-space-64)) - var(--luci-space-32))); }
+:host([data-v]) .layout-panel:not(.shell > .panel) { max-height: min(80vh, calc(100vh - var(--luci-y, var(--luci-space-12)) - var(--luci-bar-h, var(--luci-space-64)) - var(--luci-space-32))); }
 :host([data-v]) .luci-theme:has(> .panel) > .sub:not([role="alert"]) { display: none; }
 :host([data-v="bottom"]) :is(.sub, .panel, .menu) { animation: luci-rise var(--luci-motion-base, 200ms) both; }
 :host([data-v="top"]) :is(.sub, .panel, .menu) { animation: luci-drop var(--luci-motion-base, 200ms) both; }
-@keyframes luci-rise { from { opacity: 0; transform: translateY(8px); } }
-@keyframes luci-drop { from { opacity: 0; transform: translateY(-8px); } }
+@keyframes luci-rise { from { opacity: 0; transform: translateY(var(--luci-space-8)); } }
+@keyframes luci-drop { from { opacity: 0; transform: translateY(calc(var(--luci-space-8) * -1)); } }
 @media (prefers-reduced-motion: reduce) { :host([data-v]) :is(.sub, .panel, .menu) { animation: none; } }
-:host([data-v="bottom"]) .bar [data-tip]:not([data-tip-align])::after { top: auto; bottom: calc(100% + var(--luci-space-8)); transform: translate(-50%, 4px); }
+:host([data-v="bottom"]) .bar [data-tip]:not([data-tip-align])::after { top: auto; bottom: calc(100% + var(--luci-space-8)); transform: translate(-50%, var(--luci-space-4)); }
 :host([data-v="bottom"]) .bar [data-tip]:not([data-tip-align]):is(:hover, :focus-visible)::after { transform: translate(-50%, 0); }
-:host([data-v="bottom"]) .bar [data-tip][data-tip-align="left"]::after { top: auto; bottom: calc(100% + var(--luci-space-8)); left: 0; right: auto; transform: translate(0, 4px); }
+:host([data-v="bottom"]) .bar [data-tip][data-tip-align="left"]::after { top: auto; bottom: calc(100% + var(--luci-space-8)); left: 0; right: auto; transform: translate(0, var(--luci-space-4)); }
 :host([data-v="bottom"]) .bar [data-tip][data-tip-align="left"]:is(:hover, :focus-visible)::after { transform: translate(0, 0); }
-:host([data-v="bottom"]) .bar [data-tip][data-tip-align="right"]::after { top: auto; bottom: calc(100% + var(--luci-space-8)); left: auto; right: 0; transform: translate(0, 4px); }
+:host([data-v="bottom"]) .bar [data-tip][data-tip-align="right"]::after { top: auto; bottom: calc(100% + var(--luci-space-8)); left: auto; right: 0; transform: translate(0, var(--luci-space-4)); }
 :host([data-v="bottom"]) .bar [data-tip][data-tip-align="right"]:is(:hover, :focus-visible)::after { transform: translate(0, 0); }
 /* The dev toolbar's bar can be dragged by its own background, a separator or Luci */
 :host([data-v]) .bar { cursor: grab; touch-action: none; }
 :host([data-v]) .bar button, :host([data-v]) .bar .menu-btn { cursor: pointer; }
 :host([data-moving]) .bar, :host([data-moving]) .bar * { cursor: grabbing; user-select: none; }
 /* New page's canvas covers the window: its tools and its panel keep clear of the bar */
-:host([data-v="bottom"]) .wf { padding-bottom: calc(var(--luci-y, 12px) + var(--luci-bar-h, 64px) + 12px); }
+:host([data-v="bottom"]) .wf { padding-bottom: calc(var(--luci-y, var(--luci-space-12)) + var(--luci-bar-h, var(--luci-space-64)) + var(--luci-space-12)); }
 :host([data-v="bottom"]) .wf-tools { padding-top: var(--luci-space-12); }
-:host([data-v="top"]) .wf-tools { padding-top: calc(var(--luci-y, 12px) + var(--luci-bar-h, 64px) + 12px); }
+:host([data-v="top"]) .wf-tools { padding-top: calc(var(--luci-y, var(--luci-space-12)) + var(--luci-bar-h, var(--luci-space-64)) + var(--luci-space-12)); }
 :host([data-v="top"]) .panel[data-part="sketch-panel"]:not(.shell > .panel) { top: auto; bottom: var(--luci-space-12); }
 
 /*
@@ -170,7 +170,7 @@ ${COMPACT_CSS}
  * from the bar, above it (or below a bar dragged to the top).
  */
 @media (max-width: 639px) {
-  :host([data-v]) :is(.shell, .bar:not(.shell > .bar), .sub:not(.shell > .sub), .panel:not(.shell > .panel), .menu) { left: 8px; right: 8px; }
+  :host([data-v]) :is(.shell, .bar:not(.shell > .bar), .sub:not(.shell > .sub), .panel:not(.shell > .panel), .menu) { left: var(--luci-space-8); right: var(--luci-space-8); }
   :host([data-v]) :is(.sub:not(.shell > .sub), .panel:not(.shell > .panel)) { width: auto; }
   :host([data-v]) .shell { align-items: stretch; max-width: none; }
   :host([data-v]) .shell > :is(.sub, .panel) { width: auto; }
@@ -182,12 +182,12 @@ ${COMPACT_CSS}
   :host([data-v]) .bar > .bar-sep:not(.modes + .bar-sep) { display: none; }
   :host([data-v]) .bar .modes { flex: 1 1 auto; margin: 0 var(--luci-space-4); }
   :host([data-v]) .bar .modes button { flex: 1 1 0; padding-inline: var(--luci-space-8); }
-  :host([data-v]) .luci-theme .bar :is(.tool, .split .caret) { --luci-btn-h: 44px; }
+  :host([data-v]) .luci-theme .bar :is(.tool, .split .caret) { --luci-btn-h: var(--luci-size-touch-target); }
   /* Where notes go, as its dot only (the words stay as its label) */
-  :host([data-v]) .bar .conn { width: 28px; height: 44px; justify-content: center; padding: 0; font-size: 0; }
+  :host([data-v]) .bar .conn { width: 28px; height: var(--luci-size-touch-target); justify-content: center; padding: 0; font-size: 0; }
   :host([data-v]) .bar .conn::before { width: 10px; height: 10px; }
   /* Layout's inspector leaves the top of the page in view, where the selected element can be */
-  :host([data-v]) .layout-panel:not(.shell > .panel) { max-height: min(45vh, calc(100vh - var(--luci-y, 12px) - var(--luci-bar-h, 64px) - 32px)); }
+  :host([data-v]) .layout-panel:not(.shell > .panel) { max-height: min(45vh, calc(100vh - var(--luci-y, var(--luci-space-12)) - var(--luci-bar-h, var(--luci-space-64)) - var(--luci-space-32))); }
   /* The basket as its icon and count (its label still says "Basket, n items") */
   :host([data-v]) .luci-theme .bar .basket-pill { gap: var(--luci-space-4); padding: 0 var(--luci-space-12) 0 var(--luci-space-8); }
   :host([data-v]) .bar .basket-full { display: none; }
@@ -201,14 +201,14 @@ ${COMPACT_CSS}
   top: 84px;
   right: var(--luci-space-12);
   z-index: 2147483646;
-  width: min(420px, calc(100vw - 24px));
+  width: min(420px, calc(100vw - var(--luci-space-24)));
   display: flex;
   flex-direction: column;
   gap: var(--luci-space-8);
   padding: var(--luci-space-12) var(--luci-space-16);
 }
 /* In the column, cards drop the stand-alone z-index (flex items honour it even unpositioned) */
-.shell > .sub { position: static; z-index: auto; width: min(560px, calc(100vw - 24px)); }
+.shell > .sub { position: static; z-index: auto; width: min(calc(var(--luci-space-80) * 7), calc(100vw - var(--luci-space-24))); }
 .sub p { margin: 0; }
 .sub.with-luci { flex-direction: row; align-items: center; gap: var(--luci-space-16); }
 /* Luci beside a hint inside a card (Layout: placing, new page) */
@@ -221,7 +221,7 @@ ${COMPACT_CSS}
   right: var(--luci-space-12);
   bottom: var(--luci-space-12);
   z-index: 2147483646;
-  width: min(480px, calc(100vw - 24px));
+  width: min(calc(var(--luci-space-80) * 6), calc(100vw - var(--luci-space-24)));
   max-height: min(72vh, 660px);
   display: flex;
   flex-direction: column;
@@ -230,7 +230,7 @@ ${COMPACT_CSS}
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.shell > .panel { position: static; z-index: auto; width: min(560px, calc(100vw - 24px)); max-height: none; flex: 0 1 auto; min-height: 0; }
+.shell > .panel { position: static; z-index: auto; width: min(calc(var(--luci-space-80) * 7), calc(100vw - var(--luci-space-24))); max-height: none; flex: 0 1 auto; min-height: 0; }
 .panel > * { flex-shrink: 0; }
 .panel > .items, .panel > .diffs { flex-shrink: 1; }
 .panel h2 { margin: 0; font: var(--luci-type-title-weight) var(--luci-type-title-size)/var(--luci-type-title-line) var(--luci-font-display); }
@@ -263,7 +263,7 @@ ${COMPACT_CSS}
 /* Segmented control */
 .seg { display: inline-flex; align-self: flex-start; gap: var(--luci-space-4); padding: var(--luci-space-4); background: var(--luci-color-surface-sunken); border-radius: var(--luci-radius-full); }
 .luci-theme .seg button { min-height: 28px; padding: 5px var(--luci-space-12); }
-.seg button::before { inset: -8px 0; }
+.seg button::before { inset: calc(var(--luci-space-8) * -1) 0; }
 
 /* Lists: basket items, section files */
 .items { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--luci-space-8); overflow: auto; }
@@ -274,7 +274,7 @@ ${COMPACT_CSS}
   background: var(--luci-color-surface-raised); border: 1px solid var(--luci-color-stroke-subtle); border-radius: var(--luci-radius-md); }
 .files li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .files code, [data-part="file-view-box"] code { font: var(--luci-type-code-weight) 12px/1.5 var(--luci-font-code); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.items textarea { grid-column: 1 / -1; min-height: 40px; font-size: var(--luci-type-small-size); line-height: var(--luci-type-small-line); }
+.items textarea { grid-column: 1 / -1; min-height: var(--luci-space-40); font-size: var(--luci-type-small-size); line-height: var(--luci-type-small-line); }
 .items input { min-width: 0; }
 /* A basket item: what it is, then its name with Export and Remove in one row, then its note */
 .items .meta { grid-column: 1; color: var(--luci-color-ink-secondary); font-size: var(--luci-type-small-size); }
@@ -298,11 +298,11 @@ ${COMPACT_CSS}
 .stack { display: flex; flex-direction: column; align-items: stretch; gap: var(--luci-space-8); }
 
 /* The file preview: code you can edit and drag taller */
-textarea.preview { flex: none; height: 280px; min-height: 120px; max-height: 70vh; padding: var(--luci-space-12); white-space: pre; overflow: auto;
+textarea.preview { flex: none; height: calc(var(--luci-space-40) * 7); min-height: calc(var(--luci-space-40) * 3); max-height: 70vh; padding: var(--luci-space-12); white-space: pre; overflow: auto;
   background: var(--luci-color-surface-raised); font: var(--luci-type-code-weight) var(--luci-type-code-size)/var(--luci-type-code-line) var(--luci-font-code); }
-textarea[data-part="instructions"] { min-height: 64px; }
-pre.preview { margin: 0; max-height: 240px; overflow: auto; white-space: pre-wrap; }
-pre { margin: 0; overflow: auto; padding: var(--luci-space-12); background: var(--luci-color-surface-sunken); border-radius: var(--luci-radius-sm); white-space: pre; min-height: 80px;
+textarea[data-part="instructions"] { min-height: var(--luci-space-64); }
+pre.preview { margin: 0; max-height: calc(var(--luci-space-80) * 3); overflow: auto; white-space: pre-wrap; }
+pre { margin: 0; overflow: auto; padding: var(--luci-space-12); background: var(--luci-color-surface-sunken); border-radius: var(--luci-radius-sm); white-space: pre; min-height: var(--luci-space-80);
   font: var(--luci-type-code-weight) 12px/var(--luci-type-code-line) var(--luci-font-code); }
 
 .dim { margin: 0; color: var(--luci-color-ink-secondary); font-size: var(--luci-type-small-size); line-height: var(--luci-type-small-line); font-weight: 400; }
@@ -330,9 +330,9 @@ label { display: inline-flex; gap: var(--luci-space-4); align-items: center; col
 .label { max-width: 360px; white-space: pre-wrap; }
 .label .reason { display: block; color: var(--luci-color-nose-pink-300); font-family: var(--luci-font-body); }
 .swatch { display: flex; gap: var(--luci-space-8); align-items: center; }
-.chip { width: 16px; height: 16px; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--luci-color-bar-stroke); }
+.chip { width: var(--luci-space-16); height: var(--luci-space-16); border-radius: 4px; box-shadow: inset 0 0 0 1px var(--luci-color-bar-stroke); }
 /* Pixel mode's loupe: the pixels around the pointer, 8 times larger, the picked one framed */
-.loupe { position: fixed; z-index: 2147483647; pointer-events: none; width: 120px; height: 120px; border-radius: 50%; image-rendering: pixelated;
+.loupe { position: fixed; z-index: 2147483647; pointer-events: none; width: calc(var(--luci-space-40) * 3); height: calc(var(--luci-space-40) * 3); border-radius: 50%; image-rendering: pixelated;
   background: var(--luci-color-muzzle-900); box-shadow: 0 0 0 3px var(--luci-color-muzzle-50), var(--luci-shadow-float); }
 
 /* State pills */
@@ -370,7 +370,7 @@ label { display: inline-flex; gap: var(--luci-space-4); align-items: center; col
 .luci-theme .dev-settings > .tool-settings-body { gap: var(--luci-space-16); padding-inline: var(--luci-space-16); }
 .shortcut-list { display: grid; grid-template-columns: auto 1fr; gap: var(--luci-space-8) var(--luci-space-12); align-items: center; padding: var(--luci-space-12);
   border-radius: var(--luci-radius-md); background: var(--luci-color-surface-sunken); font-size: var(--luci-type-small-size); }
-.kbd { display: inline-block; min-width: 24px; padding: 2px var(--luci-space-8); border-radius: 6px; background: var(--luci-color-surface-raised); color: var(--luci-color-ink);
+.kbd { display: inline-block; min-width: var(--luci-space-24); padding: 2px var(--luci-space-8); border-radius: 6px; background: var(--luci-color-surface-raised); color: var(--luci-color-ink);
   text-align: center; font: var(--luci-type-code-weight) 12px/1.4 var(--luci-font-code); }
 /* In dark the Keys block is raised, so its chips take the panel's own colour to stay visible on it (Lucas, 12 Dec) */
 .luci-theme[data-theme="dark"] .shortcut-list .kbd { background: var(--luci-color-surface); }
@@ -381,7 +381,7 @@ label { display: inline-flex; gap: var(--luci-space-4); align-items: center; col
 /* Connected project status (v0.4.4) */
 .project-card { display: flex; flex-direction: column; gap: var(--luci-space-8); padding: var(--luci-space-12); border-radius: var(--luci-radius-md); background: var(--luci-color-surface-sunken); }
 .project-header { display: flex; align-items: flex-start; gap: var(--luci-space-8); }
-.status-dot { flex: none; width: 8px; height: 8px; margin-top: 5px; border-radius: 50%; }
+.status-dot { flex: none; width: var(--luci-space-8); height: var(--luci-space-8); margin-top: 5px; border-radius: 50%; }
 .status-dot.online { background: var(--luci-color-success); box-shadow: 0 0 0 2px var(--luci-color-success-bg); }
 .status-dot.warning, .status-dot.amber { background: var(--luci-color-warning); box-shadow: 0 0 0 2px var(--luci-color-warning-bg); }
 .status-dot.offline { background: var(--luci-color-stroke-strong); }
@@ -390,7 +390,7 @@ label { display: inline-flex; gap: var(--luci-space-4); align-items: center; col
 .project-path { font-size: 11px; color: var(--luci-color-ink-secondary); word-break: break-all; }
 .project-hint { font-size: 11px; color: var(--luci-color-ink-secondary); }
 .project-port-row { display: flex; align-items: center; gap: var(--luci-space-8); margin-top: var(--luci-space-4); }
-.port-input { flex: 1; min-width: 0; padding: 4px var(--luci-space-8); border-radius: var(--luci-radius-sm); border: 1px solid var(--luci-color-stroke-subtle); background: var(--luci-color-surface-raised); font: var(--luci-type-code-weight) 12px/1.4 var(--luci-font-code); color: var(--luci-color-ink); }
+.port-input { flex: 1; min-width: 0; padding: var(--luci-space-4) var(--luci-space-8); border-radius: var(--luci-radius-sm); border: 1px solid var(--luci-color-stroke-subtle); background: var(--luci-color-surface-raised); font: var(--luci-type-code-weight) 12px/1.4 var(--luci-font-code); color: var(--luci-color-ink); }
 
 /* DevTool tabbed settings (v0.4.4) */
 .setting-tools-header { display: flex; flex-direction: column; gap: var(--luci-space-8); }
@@ -399,7 +399,7 @@ label { display: inline-flex; gap: var(--luci-space-4); align-items: center; col
 .tool-settings-body { display: flex; flex-direction: column; gap: var(--luci-space-12); }
 .swatches { display: flex; gap: var(--luci-space-8); flex-wrap: wrap; }
 .luci-theme .swatches button { width: 28px; min-height: 28px; height: 28px; padding: 0; border-radius: 50%; border: 0; cursor: pointer; }
-.luci-theme .swatches button::before { inset: -8px; }
+.luci-theme .swatches button::before { inset: calc(var(--luci-space-8) * -1); }
 .luci-theme .swatches button[aria-pressed="true"] { outline: 2px solid var(--luci-color-focus); outline-offset: 2px; }
 
 /* The selected element and its tips */
@@ -437,7 +437,7 @@ label { display: inline-flex; gap: var(--luci-space-4); align-items: center; col
 .upd-card-top { display: flex; align-items: center; justify-content: space-between; gap: var(--luci-space-8); flex-wrap: wrap; }
 .upd-status-text { font-weight: 600; font-size: var(--luci-type-small-size); color: var(--luci-color-ink); }
 .upd-notes { display: flex; flex-direction: column; gap: var(--luci-space-4); padding: var(--luci-space-8) var(--luci-space-12); border-radius: var(--luci-radius-md); background: var(--luci-color-surface-raised); border: 1px solid var(--luci-color-stroke-subtle); font-size: var(--luci-type-small-size); }
-.upd-notes-body { margin: 0; font: var(--luci-type-small-weight) var(--luci-type-small-size)/var(--luci-type-small-line) var(--luci-font-body); white-space: pre-wrap; word-break: break-word; color: var(--luci-color-ink); max-height: 160px; overflow-y: auto; }
+.upd-notes-body { margin: 0; font: var(--luci-type-small-weight) var(--luci-type-small-size)/var(--luci-type-small-line) var(--luci-font-body); white-space: pre-wrap; word-break: break-word; color: var(--luci-color-ink); max-height: calc(var(--luci-space-80) * 2); overflow-y: auto; }
 
 /* Design check */
 [data-part="check-summary"] { margin: 0; }
@@ -790,7 +790,7 @@ ${SPINNER_CSS}
   top: var(--luci-space-12);
   right: var(--luci-space-12);
   z-index: 2147483646;
-  width: min(360px, calc(100vw - 24px));
+  width: min(360px, calc(100vw - var(--luci-space-24)));
   display: flex;
   flex-direction: column;
   gap: var(--luci-space-8);

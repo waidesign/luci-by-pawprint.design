@@ -990,3 +990,218 @@ describe('Hand re-test fixes (Batch 10b)', { timeout: 60_000 }, () => {
     expect(failing).toEqual([]);
   });
 });
+
+describe('Hand re-test fixes (Batch 10c)', { timeout: 60_000 }, () => {
+  const readAll = (css: string, selector: string, prop: string): string[] => {
+    const clean = css.replace(/\/\*[\s\S]*?\*\//g, '');
+    const wantSel = selector.replace(/\s+/g, ' ').trim();
+    const wantProp = prop.toLowerCase();
+    const out: string[] = [];
+    const collect = (body: string) => {
+      for (const decl of body.split(';')) {
+        const colon = decl.indexOf(':');
+        if (colon === -1) continue;
+        if (decl.slice(0, colon).trim().toLowerCase() === wantProp) {
+          out.push(decl.slice(colon + 1).replace(/\s+/g, ' ').trim());
+        }
+      }
+    };
+    if (wantSel.startsWith('@keyframes')) {
+      for (const [, rawKf, rawKfBody] of clean.matchAll(/(@keyframes\s+[^{]+)\{((?:[^{}]*|\{[^{}]*\})*)\}/g)) {
+        if (rawKf!.replace(/\s+/g, ' ').trim() !== wantSel) continue;
+        for (const [, rawStep, rawBody] of rawKfBody!.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+          if (rawStep!.replace(/\s+/g, ' ').trim() !== 'from') continue;
+          collect(rawBody!);
+        }
+      }
+      return out;
+    }
+    for (const [, rawSel, rawBody] of clean.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (rawSel!.replace(/\s+/g, ' ').trim() !== wantSel) continue;
+      collect(rawBody!);
+    }
+    return out;
+  };
+
+  it('re-test S-13 10c exact token swaps and widths: every value is the same pixels, light, dark and system', async () => {
+    const failing: string[] = [];
+    type Sheet = 'TOOLBAR' | 'ON_SPEC' | 'KIT' | 'SPINNER';
+    const swaps: readonly [Sheet, string, string, string | readonly string[]][] = [
+      ['TOOLBAR', '.luci-theme', '--luci-btn-h', 'var(--luci-space-32)'],
+      ['SPINNER', '.spinner', 'width', 'var(--luci-space-16)'],
+      ['SPINNER', '.spinner', 'height', 'var(--luci-space-16)'],
+      ['SPINNER', 'button .spinner', 'width', 'var(--luci-space-12)'],
+      ['SPINNER', 'button .spinner', 'height', 'var(--luci-space-12)'],
+      ['TOOLBAR', '.shell', 'max-width', 'calc(100vw - var(--luci-space-24))'],
+      ['TOOLBAR', '.shell', 'max-height', 'calc(100vh - var(--luci-space-24))'],
+      ['TOOLBAR', '.bar', 'max-width', 'calc(100vw - var(--luci-space-24))'],
+      ['TOOLBAR', '.luci-theme .shell[data-v="bottom"] > .bar [data-tip]:not([data-tip-align])::after', 'transform', 'translate(-50%, var(--luci-space-4))'],
+      ['TOOLBAR', '.luci-theme .shell[data-v="bottom"] > .bar [data-tip][data-tip-align="left"]::after', 'transform', 'translate(0, var(--luci-space-4))'],
+      ['TOOLBAR', '.luci-theme .shell[data-v="bottom"] > .bar [data-tip][data-tip-align="right"]::after', 'transform', 'translate(0, var(--luci-space-4))'],
+      ['TOOLBAR', '.luci-theme .bar button', '--luci-btn-h', 'var(--luci-space-40)'],
+      ['TOOLBAR', '.luci-theme .bar .tool, .luci-theme .bar .menu-btn', '--luci-btn-h', 'var(--luci-size-toolbar-button)'],
+      ['TOOLBAR', '.bar-sep', 'height', 'var(--luci-space-24)'],
+      ['TOOLBAR', '.luci-theme .bar .menu-btn', 'width', 'var(--luci-size-toolbar-button)'],
+      ['TOOLBAR', ':host([data-h="right"]) :is(.shell, .bar:not(.shell > .bar), .sub:not(.shell > .sub), .panel:not(.shell > .panel), .menu)', 'right', 'var(--luci-x, var(--luci-space-12))'],
+      ['TOOLBAR', ':host([data-h="left"]) :is(.shell, .bar:not(.shell > .bar), .sub:not(.shell > .sub), .panel:not(.shell > .panel), .menu)', 'left', 'var(--luci-x, var(--luci-space-12))'],
+      ['TOOLBAR', ':host([data-v="bottom"]) :is(.shell, .bar:not(.shell > .bar))', 'bottom', 'var(--luci-y, var(--luci-space-12))'],
+      ['TOOLBAR', ':host([data-v="bottom"]) :is(.sub:not(.shell > .sub), .panel:not(.shell > .panel))', 'bottom', 'calc(var(--luci-y, var(--luci-space-12)) + var(--luci-bar-h, var(--luci-space-64)) + var(--luci-space-8))'],
+      ['TOOLBAR', ':host([data-v="bottom"]) .menu', 'bottom', 'calc(var(--luci-y, var(--luci-space-12)) + var(--luci-bar-h, var(--luci-space-64)))'],
+      ['TOOLBAR', ':host([data-v="top"]) :is(.shell, .bar:not(.shell > .bar))', 'top', 'var(--luci-y, var(--luci-space-12))'],
+      ['TOOLBAR', ':host([data-v="top"]) :is(.sub:not(.shell > .sub), .panel:not(.shell > .panel))', 'top', 'calc(var(--luci-y, var(--luci-space-12)) + var(--luci-bar-h, var(--luci-space-64)) + var(--luci-space-8))'],
+      ['TOOLBAR', ':host([data-v="top"]) .menu', 'top', 'calc(var(--luci-y, var(--luci-space-12)) + var(--luci-bar-h, var(--luci-space-64)))'],
+      ['TOOLBAR', ':host([data-v]) .shell', 'max-height', 'calc(100vh - var(--luci-y, var(--luci-space-12)) - var(--luci-space-12))'],
+      ['TOOLBAR', ':host([data-v]) .panel:not(.shell > .panel)', 'max-height', 'min(72vh, calc(100vh - var(--luci-y, var(--luci-space-12)) - var(--luci-bar-h, var(--luci-space-64)) - var(--luci-space-32)))'],
+      ['TOOLBAR', ':host([data-v]) .layout-panel:not(.shell > .panel)', 'max-height', ['min(80vh, calc(100vh - var(--luci-y, var(--luci-space-12)) - var(--luci-bar-h, var(--luci-space-64)) - var(--luci-space-32)))', 'min(45vh, calc(100vh - var(--luci-y, var(--luci-space-12)) - var(--luci-bar-h, var(--luci-space-64)) - var(--luci-space-32)))']],
+      ['TOOLBAR', '@keyframes luci-rise', 'transform', 'translateY(var(--luci-space-8))'],
+      ['TOOLBAR', '@keyframes luci-drop', 'transform', 'translateY(calc(var(--luci-space-8) * -1))'],
+      ['TOOLBAR', ':host([data-v="bottom"]) .bar [data-tip]:not([data-tip-align])::after', 'transform', 'translate(-50%, var(--luci-space-4))'],
+      ['TOOLBAR', ':host([data-v="bottom"]) .bar [data-tip][data-tip-align="left"]::after', 'transform', 'translate(0, var(--luci-space-4))'],
+      ['TOOLBAR', ':host([data-v="bottom"]) .bar [data-tip][data-tip-align="right"]::after', 'transform', 'translate(0, var(--luci-space-4))'],
+      ['TOOLBAR', ':host([data-v="bottom"]) .wf', 'padding-bottom', 'calc(var(--luci-y, var(--luci-space-12)) + var(--luci-bar-h, var(--luci-space-64)) + var(--luci-space-12))'],
+      ['TOOLBAR', ':host([data-v="top"]) .wf-tools', 'padding-top', 'calc(var(--luci-y, var(--luci-space-12)) + var(--luci-bar-h, var(--luci-space-64)) + var(--luci-space-12))'],
+      ['TOOLBAR', ':host([data-v]) :is(.shell, .bar:not(.shell > .bar), .sub:not(.shell > .sub), .panel:not(.shell > .panel), .menu)', 'left', 'var(--luci-space-8)'],
+      ['TOOLBAR', ':host([data-v]) :is(.shell, .bar:not(.shell > .bar), .sub:not(.shell > .sub), .panel:not(.shell > .panel), .menu)', 'right', 'var(--luci-space-8)'],
+      ['TOOLBAR', ':host([data-v]) .luci-theme .bar :is(.tool, .split .caret)', '--luci-btn-h', 'var(--luci-size-touch-target)'],
+      ['TOOLBAR', ':host([data-v]) .bar .conn', 'height', 'var(--luci-size-touch-target)'],
+      ['TOOLBAR', '.sub', 'width', 'min(420px, calc(100vw - var(--luci-space-24)))'],
+      ['TOOLBAR', '.shell > .sub', 'width', 'min(calc(var(--luci-space-80) * 7), calc(100vw - var(--luci-space-24)))'],
+      ['TOOLBAR', '.panel', 'width', 'min(calc(var(--luci-space-80) * 6), calc(100vw - var(--luci-space-24)))'],
+      ['TOOLBAR', '.shell > .panel', 'width', 'min(calc(var(--luci-space-80) * 7), calc(100vw - var(--luci-space-24)))'],
+      ['TOOLBAR', '.seg button::before', 'inset', 'calc(var(--luci-space-8) * -1) 0'],
+      ['TOOLBAR', '.items textarea', 'min-height', 'var(--luci-space-40)'],
+      ['TOOLBAR', 'textarea.preview', 'height', 'calc(var(--luci-space-40) * 7)'],
+      ['TOOLBAR', 'textarea.preview', 'min-height', 'calc(var(--luci-space-40) * 3)'],
+      ['TOOLBAR', 'textarea[data-part="instructions"]', 'min-height', 'var(--luci-space-64)'],
+      ['TOOLBAR', 'pre.preview', 'max-height', 'calc(var(--luci-space-80) * 3)'],
+      ['TOOLBAR', 'pre', 'min-height', 'var(--luci-space-80)'],
+      ['TOOLBAR', '.chip', 'width', 'var(--luci-space-16)'],
+      ['TOOLBAR', '.chip', 'height', 'var(--luci-space-16)'],
+      ['TOOLBAR', '.loupe', 'width', 'calc(var(--luci-space-40) * 3)'],
+      ['TOOLBAR', '.loupe', 'height', 'calc(var(--luci-space-40) * 3)'],
+      ['TOOLBAR', '.kbd', 'min-width', 'var(--luci-space-24)'],
+      ['TOOLBAR', '.status-dot', 'width', 'var(--luci-space-8)'],
+      ['TOOLBAR', '.status-dot', 'height', 'var(--luci-space-8)'],
+      ['TOOLBAR', '.port-input', 'padding', 'var(--luci-space-4) var(--luci-space-8)'],
+      ['TOOLBAR', '.luci-theme .swatches button::before', 'inset', 'calc(var(--luci-space-8) * -1)'],
+      ['TOOLBAR', '.upd-notes-body', 'max-height', 'calc(var(--luci-space-80) * 2)'],
+      ['ON_SPEC', '.upd-banner', 'width', 'min(360px, calc(100vw - var(--luci-space-24)))']
+    ];
+
+    const toolbarCss = TOOLBAR_CSS.replace(UI_CSS, '');
+    const sheetsFor = (sheet: Sheet): [string, string][] => {
+      if (sheet === 'TOOLBAR') return [['TOOLBAR', toolbarCss]];
+      if (sheet === 'ON_SPEC') return [['ON_SPEC', ON_SPEC_CSS]];
+      if (sheet === 'KIT') return [['KIT', UI_CSS]];
+      return [['TOOLBAR', toolbarCss], ['ON_SPEC', ON_SPEC_CSS]];
+    };
+
+    for (const [sheet, selector, prop, want] of swaps) {
+      const expected = Array.isArray(want) ? [...want] : [want];
+      for (const [sheetName, css] of sheetsFor(sheet)) {
+        const got = readAll(css, selector, prop);
+        if (got.length !== expected.length || got.some((v, i) => v !== expected[i])) {
+          failing.push(`${sheetName} ${selector} ${prop}: got ${JSON.stringify(got)}, expected ${JSON.stringify(expected)}`);
+        }
+      }
+    }
+
+    for (const [theme, os] of [['light', 'light'], ['dark', 'dark'], ['system', 'dark']] as const) {
+      const page = await openKit(os);
+      try {
+        const got = await page.evaluate(({ t, tbCss, osCss }) => {
+          const root = (window as any).__kit as HTMLElement;
+          root.setAttribute('data-theme', t);
+          const extraStyle = document.createElement('style');
+          extraStyle.textContent = `${tbCss}\n${osCss}`;
+          (root.getRootNode() as ShadowRoot).appendChild(extraStyle);
+          root.innerHTML = ''
+            + '<div class="bar" role="toolbar">'
+            + '  <button type="button" class="tool btn-icon" aria-label="Tool">T</button>'
+            + '  <span class="bar-sep"></span>'
+            + '  <button type="button" class="menu-btn" aria-label="Menu">M</button>'
+            + '</div>'
+            + '<div class="panel" id="solo-panel">'
+            + '  <textarea class="preview"></textarea>'
+            + '  <pre class="preview">x</pre>'
+            + '  <div class="project-header"><span class="status-dot online"></span></div>'
+            + '  <span class="kbd">Esc</span>'
+            + '  <div class="loading"><span class="spinner" id="solo-spinner"></span></div>'
+            + '  <button type="button"><span class="spinner" id="btn-spinner"></span></button>'
+            + '</div>'
+            + '<div class="sub" id="solo-sub">Hint</div>'
+            + '<div class="shell">'
+            + '  <div class="sub" id="shell-sub">Hint</div>'
+            + '  <div class="panel" id="shell-panel">Panel</div>'
+            + '</div>'
+            + '<div class="upd-banner" role="status">Update</div>'
+            + '<span class="chip" style="display: block"></span>'
+            + '<div class="loupe"></div>';
+
+          const barCs = getComputedStyle(root.querySelector('.bar')!);
+          const toolCs = getComputedStyle(root.querySelector('.bar .tool.btn-icon')!);
+          const menuCs = getComputedStyle(root.querySelector('.bar .menu-btn')!);
+          const sepCs = getComputedStyle(root.querySelector('.bar-sep')!);
+          const soloPanelCs = getComputedStyle(root.querySelector('#solo-panel')!);
+          const shellPanelCs = getComputedStyle(root.querySelector('#shell-panel')!);
+          const soloSubCs = getComputedStyle(root.querySelector('#solo-sub')!);
+          const shellSubCs = getComputedStyle(root.querySelector('#shell-sub')!);
+          const bannerCs = getComputedStyle(root.querySelector('.upd-banner')!);
+          const textareaCs = getComputedStyle(root.querySelector('textarea.preview')!);
+          const preCs = getComputedStyle(root.querySelector('pre.preview')!);
+          const chipCs = getComputedStyle(root.querySelector('.chip')!);
+          const loupeCs = getComputedStyle(root.querySelector('.loupe')!);
+          const dotCs = getComputedStyle(root.querySelector('.project-header .status-dot')!);
+          const kbdCs = getComputedStyle(root.querySelector('.kbd')!);
+          const soloSpinnerCs = getComputedStyle(root.querySelector('#solo-spinner')!);
+          const btnSpinnerCs = getComputedStyle(root.querySelector('#btn-spinner')!);
+
+          return {
+            barMaxWidth: barCs.maxWidth,
+            toolSize: [toolCs.width, toolCs.height],
+            menuWidth: menuCs.width,
+            sepHeight: sepCs.height,
+            soloPanelWidth: soloPanelCs.width,
+            shellPanelWidth: shellPanelCs.width,
+            soloSubWidth: soloSubCs.width,
+            shellSubWidth: shellSubCs.width,
+            bannerWidth: bannerCs.width,
+            textareaHeight: textareaCs.height,
+            textareaMinHeight: textareaCs.minHeight,
+            preMaxHeight: preCs.maxHeight,
+            preMinHeight: preCs.minHeight,
+            chipSize: [chipCs.width, chipCs.height],
+            loupeSize: [loupeCs.width, loupeCs.height],
+            dotSize: [dotCs.width, dotCs.height],
+            kbdMinWidth: kbdCs.minWidth,
+            soloSpinnerSize: [soloSpinnerCs.width, soloSpinnerCs.height],
+            btnSpinnerSize: [btnSpinnerCs.width, btnSpinnerCs.height]
+          };
+        }, { t: theme, tbCss: TOOLBAR_CSS, osCss: ON_SPEC_CSS });
+
+        if (got.barMaxWidth !== '776px') failing.push(`${theme}: .bar max-width ${got.barMaxWidth}, expected 776px`);
+        if (got.toolSize[0] !== '48px' || got.toolSize[1] !== '48px') failing.push(`${theme}: .bar .tool.btn-icon ${got.toolSize.join('x')}, expected 48pxx48px`);
+        if (got.menuWidth !== '48px') failing.push(`${theme}: .bar .menu-btn width ${got.menuWidth}, expected 48px`);
+        if (got.sepHeight !== '24px') failing.push(`${theme}: .bar-sep height ${got.sepHeight}, expected 24px`);
+        if (got.soloPanelWidth !== '480px') failing.push(`${theme}: .panel width ${got.soloPanelWidth}, expected 480px`);
+        if (got.shellPanelWidth !== '560px') failing.push(`${theme}: .shell > .panel width ${got.shellPanelWidth}, expected 560px`);
+        if (got.soloSubWidth !== '420px') failing.push(`${theme}: .sub width ${got.soloSubWidth}, expected 420px`);
+        if (got.shellSubWidth !== '560px') failing.push(`${theme}: .shell > .sub width ${got.shellSubWidth}, expected 560px`);
+        if (got.bannerWidth !== '360px') failing.push(`${theme}: .upd-banner width ${got.bannerWidth}, expected 360px`);
+        if (got.textareaHeight !== '280px') failing.push(`${theme}: textarea.preview height ${got.textareaHeight}, expected 280px`);
+        if (got.textareaMinHeight !== '120px') failing.push(`${theme}: textarea.preview min-height ${got.textareaMinHeight}, expected 120px`);
+        if (got.preMaxHeight !== '240px') failing.push(`${theme}: pre.preview max-height ${got.preMaxHeight}, expected 240px`);
+        if (got.preMinHeight !== '80px') failing.push(`${theme}: pre.preview min-height ${got.preMinHeight}, expected 80px`);
+        if (got.chipSize[0] !== '16px' || got.chipSize[1] !== '16px') failing.push(`${theme}: .chip ${got.chipSize.join('x')}, expected 16pxx16px`);
+        if (got.loupeSize[0] !== '120px' || got.loupeSize[1] !== '120px') failing.push(`${theme}: .loupe ${got.loupeSize.join('x')}, expected 120pxx120px`);
+        if (got.dotSize[0] !== '8px' || got.dotSize[1] !== '8px') failing.push(`${theme}: .status-dot ${got.dotSize.join('x')}, expected 8pxx8px`);
+        if (got.kbdMinWidth !== '24px') failing.push(`${theme}: .kbd min-width ${got.kbdMinWidth}, expected 24px`);
+        if (got.soloSpinnerSize[0] !== '16px' || got.soloSpinnerSize[1] !== '16px') failing.push(`${theme}: .spinner ${got.soloSpinnerSize.join('x')}, expected 16pxx16px`);
+        if (got.btnSpinnerSize[0] !== '12px' || got.btnSpinnerSize[1] !== '12px') failing.push(`${theme}: button .spinner ${got.btnSpinnerSize.join('x')}, expected 12pxx12px`);
+      } finally {
+        await page.close();
+      }
+    }
+    expect(failing).toEqual([]);
+  });
+});
