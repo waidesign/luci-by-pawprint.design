@@ -25,11 +25,13 @@ export const FEEDBACK_CSS = `${TOOLBAR_CSS}
 /* Placed with transform: the buttons' press nudge must not move markers or handles */
 .luci-theme .marker, .luci-theme .marker:active { transform: translate(-50%, -50%); transition: background-color var(--luci-motion-fast); }
 .luci-theme .handle:active, .luci-theme .ins:active { transform: none; }
-.luci-theme .marker:hover { background: var(--marker); filter: brightness(1.08); }
+.luci-theme .marker:hover:not(:disabled) { background: var(--marker); filter: brightness(1.08); }
 /* Copied: Muzzle White with a ring in the marker's own colour, so it stays recognisable */
 .luci-theme .marker.copied { background: var(--luci-color-muzzle-50); color: var(--luci-color-muzzle-900); box-shadow: inset 0 0 0 2px var(--marker), var(--luci-shadow-float); }
+.luci-theme .marker.copied:hover:not(:disabled) { background: var(--luci-color-muzzle-50); }
 /* Markers sit on the app's page: solid light done fill in both themes (Lucas, 11 Dec) */
 .luci-theme .marker.done { background: var(--luci-color-success-100); color: var(--luci-color-success-700); }
+.luci-theme .marker.done:hover:not(:disabled) { background: var(--luci-color-success-100); }
 .marker.lost { opacity: 0.6; }
 
 /* The note popover */

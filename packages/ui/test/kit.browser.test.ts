@@ -262,6 +262,82 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 60_000 }, () => {
     expect(dark).toEqual(light);
   });
 
+  it('re-test 11 pin hover: each Feedback pin keeps its own fill when hovered, light, dark and system', async () => {
+    const failing: string[] = [];
+    for (const [theme, os] of [['light', 'light'], ['dark', 'dark'], ['system', 'dark']] as const) {
+      const page = await browser.newPage({ viewport: { width: 800, height: 600 }, colorScheme: os });
+      try {
+        await page.setContent('<!doctype html><html><body style="background: #ffffff"></body></html>');
+        const expected = await page.evaluate(({ t, css }) => {
+          const host = document.createElement('div');
+          const root = host.attachShadow({ mode: 'open' });
+          const style = document.createElement('style');
+          style.textContent = css;
+          const themed = document.createElement('div');
+          themed.className = 'luci-theme';
+          themed.setAttribute('data-theme', t);
+          themed.innerHTML = ''
+            + '<button type="button" id="open" class="marker" style="left: 40px; top: 40px">1</button>'
+            + '<button type="button" id="copied" class="marker copied" style="left: 100px; top: 40px">2</button>'
+            + '<button type="button" id="done" class="marker done" style="left: 160px; top: 40px">3</button>'
+            + '<button type="button" id="own" class="marker" style="left: 220px; top: 40px; --marker: var(--luci-color-primary)">4</button>'
+            + '<span hidden data-probe="open" style="background: var(--marker)"></span>'
+            + '<span hidden data-probe="copied" style="background: var(--luci-color-muzzle-50)"></span>'
+            + '<span hidden data-probe="done" style="background: var(--luci-color-success-100)"></span>'
+            + '<span hidden data-probe="own" style="background: var(--luci-color-primary)"></span>';
+          root.append(style, themed);
+          document.body.appendChild(host);
+          const probe = (name: string) => getComputedStyle(themed.querySelector(`[data-probe="${name}"]`)!).backgroundColor;
+          return {
+            open: probe('open'),
+            copied: probe('copied'),
+            done: probe('done'),
+            own: probe('own')
+          };
+        }, { t: theme, css: FEEDBACK_CSS });
+
+        const readPin = (id: string) => page.locator(`#${id}`).evaluate(el => {
+          const cs = getComputedStyle(el);
+          return {
+            backgroundColor: cs.backgroundColor,
+            color: cs.color,
+            boxShadow: cs.boxShadow,
+            filter: cs.filter
+          };
+        });
+
+        for (const id of ['open', 'copied', 'done', 'own'] as const) {
+          const wantFill = expected[id];
+          await page.mouse.move(790, 590);
+          const rest = await readPin(id);
+          await page.locator(`#${id}`).hover();
+          await page.waitForTimeout(300);
+          const hovered = await readPin(id);
+
+          const label = `${theme} (OS ${os}) #${id}`;
+          if (rest.backgroundColor !== wantFill) {
+            failing.push(`${label} at rest: fill ${rest.backgroundColor}, expected ${wantFill}`);
+          }
+          if (hovered.backgroundColor !== wantFill) {
+            failing.push(`${label} hovered: fill ${hovered.backgroundColor}, expected ${wantFill}`);
+          }
+          if (hovered.color !== rest.color) {
+            failing.push(`${label} hovered: color ${hovered.color}, expected ${rest.color}`);
+          }
+          if (hovered.boxShadow !== rest.boxShadow) {
+            failing.push(`${label} hovered: boxShadow ${hovered.boxShadow}, expected ${rest.boxShadow}`);
+          }
+          if (hovered.filter !== 'brightness(1.08)') {
+            failing.push(`${label} hovered: filter ${hovered.filter}, expected brightness(1.08)`);
+          }
+        }
+      } finally {
+        await page.close();
+      }
+    }
+    expect(failing).toEqual([]);
+  });
+
   it('re-test S-4: a high Design check difference keeps its text and secondary line at 4.5:1 on the warning fill, in light and dark', async () => {
     const failing: string[] = [];
     // data-theme light and dark, and system with the OS in dark (the media query path)
