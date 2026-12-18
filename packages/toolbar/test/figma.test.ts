@@ -628,11 +628,13 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
             const cs = getComputedStyle(el, '::after');
             const m = new DOMMatrix(cs.transform === 'none' ? undefined : cs.transform);
             const left = r.left + parseFloat(own.borderLeftWidth) + parseFloat(cs.left) + m.m41;
+            const cut = Array.from(el.querySelectorAll('.fg-opt-label, .fg-opt-detail')).some(s => s.scrollWidth > s.clientWidth);
             return {
               id: el.getAttribute('data-option-id'),
               title: el.getAttribute('title'),
               tip: el.getAttribute('data-tip'),
               name: el.getAttribute('aria-label'),
+              cut,
               overflow: own.overflow,
               inside: left >= panel.left - 1 && left + parseFloat(cs.width) <= panel.right + 1,
               below: r.top + parseFloat(own.borderTopWidth) + parseFloat(cs.top) + m.m42 + parseFloat(cs.height) > panel.bottom + 1,
@@ -643,11 +645,13 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
         for (const o of opts) {
           const where = `${theme} option ${o.id}`;
           if (o.title !== null) failing.push(`${where}: native title "${o.title}"`);
-          if (!o.tip || o.tip !== o.name) failing.push(`${where}: tooltip ${JSON.stringify(o.tip)}, accessible name ${JSON.stringify(o.name)}`);
+          if (!o.name) failing.push(`${where}: accessible name is empty (${JSON.stringify(o.name)})`);
+          if (o.cut && o.tip !== o.name) failing.push(`${where}: cut-off option tooltip ${JSON.stringify(o.tip)}, accessible name ${JSON.stringify(o.name)}`);
+          if (!o.cut && o.tip !== null) failing.push(`${where}: non-cut option tooltip ${JSON.stringify(o.tip)}, expected none`);
           if (o.overflow === 'hidden') failing.push(`${where}: the button clips its own tooltip (overflow hidden)`);
-          if (!o.inside) failing.push(`${where}: the tooltip is cut off by the panel`);
+          if (o.tip !== null && !o.inside) failing.push(`${where}: the tooltip is cut off by the panel`);
         }
-        for (const o of opts) if (o.below) failing.push(`${theme} option ${o.id}: the tooltip is cut off at the panel's bottom edge (${o.bottom})`);
+        for (const o of opts) if (o.tip !== null && o.below) failing.push(`${theme} option ${o.id}: the tooltip is cut off at the panel's bottom edge (${o.bottom})`);
         const long = opts.find(o => o.id === 'cand-long');
         if (long?.tip !== `${longLabel} · 92% · ${longDetail}`) failing.push(`${theme}: long option tooltip ${JSON.stringify(long?.tip)}`);
       }
@@ -1611,5 +1615,144 @@ describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
     }
 
     expect(failing).toEqual([]);
+  });
+
+  it('re-test 11 Figma tooltip: a cut-off answer shows its full text above the button and clear of Point at it, an answer that fits has no tooltip, names stay, light, dark and system', async () => {
+    const longLabel = 'VeryLongEnterpriseBillingSummaryCardComponentWithExtremelyVerboseNamespacePathForTestingTruncationBehavior';
+    const longDetail = 'src/components/billing/enterprise/EnterpriseBillingSummaryCardWithExtraLongFileName.tsx';
+    const midLabel = 'FeaturedMembershipPlanSummaryCard';
+    const expectedById: Record<string, string> = {
+      'cand-long': `${longLabel} · 92% · ${longDetail}`,
+      'cand-mid': midLabel,
+      skip: 'Not built yet',
+      ignore: "Don't check this layer"
+    };
+
+    const page = await openOnSpecGallery(browser, galleryBundle, { question: true });
+    try {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await openGalleryTab(page, 'figma');
+      await page.evaluate(({ ll, ld, ml }) => {
+        (window as any).__handle.update({
+          figma: {
+            status: {
+              filesCount: 1, framesCount: 1, layersCount: 4, tokensCount: 2,
+              questionsCount: 1, pendingDiffCount: 0, overridesCount: 0, orphanedCount: 0, waitingCount: 0,
+              matchedRules: []
+            },
+            questions: [{
+              id: 'q1', kind: 'layer-match', fileKey: 'SampleFileKey12345678901', frameNodeId: '10:1', targetId: 'layer-3',
+              prompt: 'Which component is "Hero banner"?',
+              options: [
+                { id: 'cand-long', label: ll, detail: ld, score: 0.92, value: '.long-card' },
+                { id: 'cand-mid', label: ml },
+                { id: 'skip', label: 'Not built yet' },
+                { id: 'ignore', label: "Don't check this layer" }
+              ],
+              allowPointOnPage: true,
+              createdAt: '2026-12-11T04:00:00.000Z'
+            }],
+            pendingDiff: null,
+            layerSizes: {}
+          }
+        });
+      }, { ll: longLabel, ld: longDetail, ml: midLabel });
+      await page.locator('[data-action="figma-answer-option"][data-option-id="cand-long"]').waitFor();
+
+      const failing: string[] = [];
+      for (const theme of GALLERY_THEMES) {
+        await setGalleryTheme(page, theme);
+        const snap = await page.evaluate(() => {
+          const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+          const boxOf = (r: DOMRect) => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+          const panel = boxOf(root.querySelector('[data-part="on-spec-panel"]')!.getBoundingClientRect());
+          const point = boxOf(root.querySelector('[data-action="figma-point-element"]')!.getBoundingClientRect());
+          const options = Array.from(root.querySelectorAll('[data-action="figma-answer-option"]')).map(el => {
+            const r = el.getBoundingClientRect();
+            const tip = el.getAttribute('data-tip');
+            let tipBox: { left: number; top: number; right: number; bottom: number } | null = null;
+            if (tip !== null) {
+              const own = getComputedStyle(el);
+              const cs = getComputedStyle(el, '::after');
+              const m = new DOMMatrix(cs.transform === 'none' ? undefined : cs.transform);
+              const left = r.left + parseFloat(own.borderLeftWidth) + parseFloat(cs.left) + m.m41;
+              const top = r.top + parseFloat(own.borderTopWidth) + parseFloat(cs.top) + m.m42;
+              tipBox = {
+                left,
+                top,
+                right: left + parseFloat(cs.width),
+                bottom: top + parseFloat(cs.height)
+              };
+            }
+            const cut = Array.from(el.querySelectorAll('.fg-opt-label, .fg-opt-detail')).some(s => s.scrollWidth > s.clientWidth);
+            return {
+              id: el.getAttribute('data-option-id') ?? '',
+              tip,
+              tipPos: el.getAttribute('data-tip-pos'),
+              name: el.getAttribute('aria-label'),
+              cut,
+              btn: boxOf(r),
+              tipBox
+            };
+          });
+          return { panel, point, options };
+        });
+
+        const byId = new Map(snap.options.map(o => [o.id, o]));
+        for (const [id, full] of Object.entries(expectedById)) {
+          const o = byId.get(id);
+          if (!o) {
+            failing.push(`${theme}: missing option ${id}`);
+            continue;
+          }
+          const where = `${theme} option ${id}`;
+          if (o.name !== full) failing.push(`${where}: aria-label ${JSON.stringify(o.name)}, expected ${JSON.stringify(full)}`);
+          if (id === 'cand-long') {
+            if (!o.cut) failing.push(`${where}: expected cut-off label or detail`);
+            if (o.tip !== full) failing.push(`${where}: data-tip ${JSON.stringify(o.tip)}, expected ${JSON.stringify(full)}`);
+            if (o.tipPos !== 'above') failing.push(`${where}: data-tip-pos ${JSON.stringify(o.tipPos)}, expected "above"`);
+            if (!o.tipBox) {
+              failing.push(`${where}: missing tooltip box`);
+            } else {
+              if (o.tipBox.bottom > o.btn.top) {
+                failing.push(`${where}: tooltip bottom ${Math.round(o.tipBox.bottom)} > button top ${Math.round(o.btn.top)}`);
+              }
+              const overlapsPoint =
+                o.tipBox.left < snap.point.right &&
+                o.tipBox.right > snap.point.left &&
+                o.tipBox.top < snap.point.bottom &&
+                o.tipBox.bottom > snap.point.top;
+              if (overlapsPoint) failing.push(`${where}: tooltip overlaps "Point at it"`);
+              const insidePanel =
+                o.tipBox.left >= snap.panel.left - 1 &&
+                o.tipBox.right <= snap.panel.right + 1 &&
+                o.tipBox.top >= snap.panel.top - 1 &&
+                o.tipBox.bottom <= snap.panel.bottom + 1;
+              if (!insidePanel) failing.push(`${where}: tooltip outside panel`);
+            }
+          } else {
+            if (o.cut) failing.push(`${where}: expected option to fit without truncation`);
+            if (o.tip !== null) failing.push(`${where}: unexpected data-tip ${JSON.stringify(o.tip)}`);
+            if (o.tipPos !== null) failing.push(`${where}: unexpected data-tip-pos ${JSON.stringify(o.tipPos)}`);
+          }
+        }
+      }
+      expect(failing).toEqual([]);
+
+      const midBtn = page.locator('[data-action="figma-answer-option"][data-option-id="cand-mid"]');
+      await page.setViewportSize({ width: 320, height: 800 });
+      await expect.poll(async () => ({
+        tip: await midBtn.getAttribute('data-tip'),
+        pos: await midBtn.getAttribute('data-tip-pos')
+      })).toEqual({ tip: midLabel, pos: 'above' });
+
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await expect.poll(async () => ({
+        tip: await midBtn.getAttribute('data-tip'),
+        pos: await midBtn.getAttribute('data-tip-pos')
+      })).toEqual({ tip: null, pos: null });
+    } finally {
+      await page.context().close();
+    }
   });
 });

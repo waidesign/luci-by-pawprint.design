@@ -5,7 +5,7 @@
  * accept/reject decisions belong to the human reviewer.
  */
 import { h } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import {
   FIGMA_ERROR_CODES,
   type FigmaDiffGroup,
@@ -15,7 +15,8 @@ import {
   type FigmaLayerStatus,
   type FigmaMatchHow,
   type FigmaPendingDiff,
-  type FigmaQuestion
+  type FigmaQuestion,
+  type FigmaQuestionOption
 } from '@luci-dev/format/figma';
 import type { ReviewerRole } from '@luci-dev/format/feedback';
 import {
@@ -195,6 +196,70 @@ export function PointingBanner({ onCancel }: { onCancel: () => void }) {
   );
 }
 
+// The tooltip only repeats a label that is fully readable, and a cut-off name still needs its full text (decision of 1 Dec).
+function FigmaAnswerOption({
+  doc,
+  questionId,
+  opt,
+  busy,
+  onSelect
+}: {
+  doc: Document;
+  questionId: string;
+  opt: FigmaQuestionOption;
+  busy: boolean;
+  onSelect: () => void;
+}) {
+  const btnRef = useRef<HTMLButtonElement | null>(null);
+  const labelRef = useRef<HTMLSpanElement | null>(null);
+  const detailRef = useRef<HTMLSpanElement | null>(null);
+  const [cutOff, setCutOff] = useState(false);
+
+  const scoreText = typeof opt.score === 'number' ? `${Math.round(opt.score * 100)}%` : '';
+  const fullText = [opt.label, scoreText, opt.detail].filter(Boolean).join(' · ');
+
+  useLayoutEffect(() => {
+    const measure = () => {
+      const labelEl = labelRef.current;
+      const detailEl = detailRef.current;
+      const next =
+        (labelEl !== null && labelEl.scrollWidth > labelEl.clientWidth) ||
+        (detailEl !== null && detailEl.scrollWidth > detailEl.clientWidth);
+      setCutOff(prev => (prev === next ? prev : next));
+    };
+    measure();
+    const RO = (doc.defaultView as unknown as { ResizeObserver?: typeof ResizeObserver } | null)?.ResizeObserver;
+    const btnEl = btnRef.current;
+    if (!RO || !btnEl) return;
+    const observer = new RO(measure);
+    observer.observe(btnEl);
+    if (labelRef.current) observer.observe(labelRef.current);
+    if (detailRef.current) observer.observe(detailRef.current);
+    return () => observer.disconnect();
+  }, [doc, opt.label, opt.score, opt.detail]);
+
+  return (
+    <button
+      ref={btnRef}
+      type="button"
+      class="btn-secondary btn-sm fg-option-btn"
+      data-action="figma-answer-option"
+      data-question-id={questionId}
+      data-option-id={opt.id}
+      {...(cutOff ? { 'data-tip': fullText, 'data-tip-pos': 'above' } : {})}
+      aria-label={fullText}
+      disabled={busy}
+      onClick={onSelect}
+    >
+      <span ref={labelRef} class="fg-opt-label">{opt.label}</span>
+      {typeof opt.score === 'number' && (
+        <span class="fg-score">{scoreText}</span>
+      )}
+      {opt.detail && <span ref={detailRef} class="fg-opt-detail">{opt.detail}</span>}
+    </button>
+  );
+}
+
 export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: FigmaPanelProps) {
   const [busy, setBusy] = useState(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
@@ -371,30 +436,16 @@ export function FigmaPanel({ doc, data, role, callbacks, onPointingChange }: Fig
               <li key={q.id} class="os-row" data-part="figma-question-card" data-question-id={q.id}>
                 <p class="fg-prompt">{q.prompt}</p>
                 <div class="fg-options">
-                  {q.options.map(opt => {
-                    const scoreText = typeof opt.score === 'number' ? `${Math.round(opt.score * 100)}%` : '';
-                    const fullText = [opt.label, scoreText, opt.detail].filter(Boolean).join(' · ');
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        class="btn-secondary btn-sm fg-option-btn"
-                        data-action="figma-answer-option"
-                        data-question-id={q.id}
-                        data-option-id={opt.id}
-                        data-tip={fullText}
-                        aria-label={fullText}
-                        disabled={busy}
-                        onClick={() => void answer(q, opt.id, opt.value)}
-                      >
-                        <span class="fg-opt-label">{opt.label}</span>
-                        {typeof opt.score === 'number' && (
-                          <span class="fg-score">{scoreText}</span>
-                        )}
-                        {opt.detail && <span class="fg-opt-detail">{opt.detail}</span>}
-                      </button>
-                    );
-                  })}
+                  {q.options.map(opt => (
+                    <FigmaAnswerOption
+                      key={opt.id}
+                      doc={doc}
+                      questionId={q.id}
+                      opt={opt}
+                      busy={busy}
+                      onSelect={() => void answer(q, opt.id, opt.value)}
+                    />
+                  ))}
                   {q.allowPointOnPage && (
                     <button
                       type="button"
