@@ -338,6 +338,95 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 60_000 }, () => {
     expect(failing).toEqual([]);
   });
 
+  it('re-test 11 choice hover: a Team Feedback choice button takes the secondary hover fill, different from the panel behind it, light, dark and system', async () => {
+    const failing: string[] = [];
+    for (const [theme, os] of [['light', 'light'], ['dark', 'dark'], ['system', 'dark']] as const) {
+      const page = await browser.newPage({ viewport: { width: 800, height: 600 }, colorScheme: os });
+      try {
+        await page.setContent('<!doctype html><html><body style="background: #ffffff"></body></html>');
+        const expected = await page.evaluate(({ t, css }) => {
+          const host = document.createElement('div');
+          const root = host.attachShadow({ mode: 'open' });
+          const style = document.createElement('style');
+          style.textContent = css;
+          const themed = document.createElement('div');
+          themed.className = 'luci-theme';
+          themed.setAttribute('data-theme', t);
+          themed.innerHTML = ''
+            + '<div class="panel" id="panel" style="top: 100px; bottom: auto"><div class="tf-choices">'
+            + '<button type="button" id="primary" class="tf-choice-btn primary"><span class="tf-choice-title">Review a site</span><span class="tf-choice-sub">sub</span></button>'
+            + '<button type="button" id="choice" class="tf-choice-btn"><span class="tf-choice-title">Capture designs</span><span class="tf-choice-sub">sub</span></button>'
+            + '</div></div>'
+            + '<span hidden data-probe="raised" style="background: var(--luci-color-surface-raised)"></span>'
+            + '<span hidden data-probe="secondary-hover" style="background: var(--luci-color-secondary-hover)"></span>'
+            + '<span hidden data-probe="primary" style="background: var(--luci-color-primary)"></span>'
+            + '<span hidden data-probe="primary-hover" style="background: var(--luci-color-primary-hover)"></span>';
+          root.append(style, themed);
+          document.body.appendChild(host);
+          const probe = (name: string) => getComputedStyle(themed.querySelector(`[data-probe="${name}"]`)!).backgroundColor;
+          return {
+            panel: getComputedStyle(themed.querySelector('#panel')!).backgroundColor,
+            raised: probe('raised'),
+            secondaryHover: probe('secondary-hover'),
+            primary: probe('primary'),
+            primaryHover: probe('primary-hover')
+          };
+        }, { t: theme, css: FEEDBACK_CSS });
+
+        const readBtn = (id: string) => page.locator(`#${id}`).evaluate(el => {
+          const cs = getComputedStyle(el);
+          const rect = el.getBoundingClientRect();
+          return {
+            backgroundColor: cs.backgroundColor,
+            color: cs.color,
+            width: rect.width,
+            height: rect.height
+          };
+        });
+
+        const checks = [
+          { id: 'primary', restFill: expected.primary, hoverFill: expected.primaryHover, distinctFromPanel: false },
+          { id: 'choice', restFill: expected.raised, hoverFill: expected.secondaryHover, distinctFromPanel: true }
+        ] as const;
+
+        for (const { id, restFill, hoverFill, distinctFromPanel } of checks) {
+          await page.mouse.move(790, 590);
+          await page.waitForTimeout(300);
+          const rest = await readBtn(id);
+          await page.locator(`#${id}`).hover();
+          await page.waitForTimeout(300);
+          const hovered = await readBtn(id);
+
+          const label = `${theme} (OS ${os}) #${id}`;
+          if (rest.backgroundColor !== restFill) {
+            failing.push(`${label} at rest: fill ${rest.backgroundColor}, expected ${restFill}`);
+          }
+          if (hovered.backgroundColor !== hoverFill) {
+            failing.push(`${label} hovered: fill ${hovered.backgroundColor}, expected ${hoverFill}`);
+          }
+          if (distinctFromPanel && hovered.backgroundColor === expected.panel) {
+            failing.push(`${label} hovered: fill ${hovered.backgroundColor} matches panel ${expected.panel}`);
+          }
+          if (distinctFromPanel && hovered.backgroundColor === rest.backgroundColor) {
+            failing.push(`${label} hovered: fill ${hovered.backgroundColor} matches rest fill`);
+          }
+          if (hovered.color !== rest.color) {
+            failing.push(`${label} hovered: color ${hovered.color}, expected ${rest.color}`);
+          }
+          if (hovered.width !== rest.width) {
+            failing.push(`${label} hovered: width ${hovered.width}, expected ${rest.width}`);
+          }
+          if (hovered.height !== rest.height) {
+            failing.push(`${label} hovered: height ${hovered.height}, expected ${rest.height}`);
+          }
+        }
+      } finally {
+        await page.close();
+      }
+    }
+    expect(failing).toEqual([]);
+  });
+
   it('re-test S-4: a high Design check difference keeps its text and secondary line at 4.5:1 on the warning fill, in light and dark', async () => {
     const failing: string[] = [];
     // data-theme light and dark, and system with the OS in dark (the media query path)

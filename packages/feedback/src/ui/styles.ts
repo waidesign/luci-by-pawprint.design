@@ -198,7 +198,7 @@ export const FEEDBACK_CSS = `${TOOLBAR_CSS}
 .tf-choices { display: flex; flex-direction: column; gap: var(--luci-space-8); }
 .luci-theme .tf-choice-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; min-height: 56px; padding: var(--luci-space-12) var(--luci-space-16);
   border-radius: var(--luci-radius-lg); background: var(--luci-color-surface-raised); color: var(--luci-color-ink); text-align: left; white-space: normal; }
-.luci-theme .tf-choice-btn:hover { background: var(--luci-color-surface-sunken); }
+.luci-theme .tf-choice-btn:hover:not(:disabled) { background: var(--luci-color-secondary-hover); }
 .luci-theme .tf-choice-btn.primary { background: var(--luci-color-primary); color: var(--luci-color-on-primary); }
 .luci-theme .tf-choice-btn.primary:hover { background: var(--luci-color-primary-hover); }
 .tf-choice-title { font-weight: 600; font-size: var(--luci-type-body-size, 14px); }
