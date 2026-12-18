@@ -639,9 +639,9 @@ describe('picking never lets the page react (user report: picking a button follo
     const events = () => page.evaluate(() => (window as unknown as { pageEvents: string[] }).pageEvents.filter(e => !e.endsWith(':LUCI-TOOLBAR')));
     for (const id of ['press-link', 'window-click', 'submit', 'tap']) {
       await page.click('button[data-tool="component"]');
-      await page.hover(`#${id}`, { force: true });
+      await page.hover(`#${id}`, { force: true, position: { x: 24, y: 24 } });
       expect(await label(page)).toMatch(/^(a|button) /);
-      await page.click(`#${id}`, { force: true });
+      await page.click(`#${id}`, { force: true, position: { x: 24, y: 24 } });
       expect(await page.locator('[data-part="selected-name"]').innerText(), id).toMatch(/^(a \(link\)|button)$/);
       await page.click('[data-output="one"]');
       expect(await preview(page), id).toContain('scope: component');

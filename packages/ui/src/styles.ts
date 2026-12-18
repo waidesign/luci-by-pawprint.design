@@ -238,7 +238,7 @@ export const COMPONENTS_CSS = `
   font-size: var(--luci-type-small-size); line-height: var(--luci-type-small-line); }
 
 /* The repository pill: GitHub's mark and Luci's version, in the code font (a link once the repository is public) */
-.luci-theme .repo-btn { position: relative; display: inline-flex; flex: none; align-items: center; gap: 6px; height: var(--luci-space-32); padding: 0 var(--luci-space-12);
+.luci-theme .repo-btn { position: relative; display: inline-flex; flex: none; align-items: center; gap: var(--luci-space-8); height: var(--luci-space-32); padding: 0 var(--luci-space-12);
   border: 1px solid var(--luci-color-stroke-subtle); border-radius: var(--luci-radius-full); background: var(--luci-color-surface-raised);
   color: var(--luci-color-ink); font: 600 var(--luci-type-code-size)/var(--luci-type-code-line) var(--luci-font-code); text-decoration: none; white-space: nowrap; }
 .luci-theme .repo-btn .repo-beta { display: inline-flex; align-items: center; height: var(--luci-space-20); padding: 0 var(--luci-space-4); border-radius: var(--luci-radius-full);

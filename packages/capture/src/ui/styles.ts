@@ -57,7 +57,7 @@ ${COMPACT_CSS}
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  gap: var(--luci-space-4);
   max-width: calc(100vw - var(--luci-space-24));
   padding: var(--luci-space-8);
   border-radius: 32px;
@@ -95,7 +95,7 @@ ${COMPACT_CSS}
 .luci-theme .bar .btn-primary:hover:not(:disabled) { background: var(--luci-color-primary-hover); }
 /* Disabled on Charcoal: only the icon dims, so it never looks like an "on" state */
 .luci-theme .bar .btn-primary:disabled { background: transparent; color: var(--luci-color-muzzle-500); }
-.bar-sep { flex: none; width: 1px; height: var(--luci-space-24); margin: 0 2px; background: var(--luci-color-bar-stroke); }
+.bar-sep { flex: none; width: 1px; height: var(--luci-space-24); margin: 0 var(--luci-space-4); background: var(--luci-color-bar-stroke); }
 /* Luci's head: the menu button */
 .luci-theme .bar .menu-btn { display: inline-flex; align-items: center; justify-content: center; width: var(--luci-size-toolbar-button); padding: 0; cursor: pointer; }
 .luci-theme .bar .menu-btn .luci-avatar { transition: background-color var(--luci-motion-fast); }
@@ -174,7 +174,7 @@ ${COMPACT_CSS}
   :host([data-v]) :is(.sub:not(.shell > .sub), .panel:not(.shell > .panel)) { width: auto; }
   :host([data-v]) .shell { align-items: stretch; max-width: none; }
   :host([data-v]) .shell > :is(.sub, .panel) { width: auto; }
-  :host([data-v]) .bar { justify-content: space-between; row-gap: var(--luci-space-4); column-gap: 0; padding: 6px; border-radius: var(--luci-radius-xl); max-width: none; }
+  :host([data-v]) .bar { justify-content: space-between; row-gap: var(--luci-space-4); column-gap: 0; padding: var(--luci-space-8); border-radius: var(--luci-radius-xl); max-width: none; }
   :host([data-v]) .bar > * { order: 3; }
   :host([data-v]) .bar > :is(.menu-btn, .modes) { order: 0; }
   :host([data-v]) .bar > [data-action="close"] { order: 1; }
@@ -184,8 +184,8 @@ ${COMPACT_CSS}
   :host([data-v]) .bar .modes button { flex: 1 1 0; padding-inline: var(--luci-space-8); }
   :host([data-v]) .luci-theme .bar :is(.tool, .split .caret) { --luci-btn-h: var(--luci-size-touch-target); }
   /* Where notes go, as its dot only (the words stay as its label) */
-  :host([data-v]) .bar .conn { width: 28px; height: var(--luci-size-touch-target); justify-content: center; padding: 0; font-size: 0; }
-  :host([data-v]) .bar .conn::before { width: 10px; height: 10px; }
+  :host([data-v]) .bar .conn { width: calc(var(--luci-space-4) * 7); height: var(--luci-size-touch-target); justify-content: center; padding: 0; font-size: 0; }
+  :host([data-v]) .bar .conn::before { width: var(--luci-space-8); height: var(--luci-space-8); }
   /* Layout's inspector leaves the top of the page in view, where the selected element can be */
   :host([data-v]) .layout-panel:not(.shell > .panel) { max-height: min(45vh, calc(100vh - var(--luci-y, var(--luci-space-12)) - var(--luci-bar-h, var(--luci-space-64)) - var(--luci-space-32))); }
   /* The basket as its icon and count (its label still says "Basket, n items") */
@@ -198,7 +198,7 @@ ${COMPACT_CSS}
 .sub, .panel { background: var(--luci-color-surface); border-radius: var(--luci-radius-xl); box-shadow: var(--luci-elevation); }
 .sub {
   position: fixed;
-  top: 84px;
+  top: calc(var(--luci-space-12) * 7);
   right: var(--luci-space-12);
   z-index: 2147483646;
   width: min(420px, calc(100vw - var(--luci-space-24)));
@@ -262,7 +262,7 @@ ${COMPACT_CSS}
 
 /* Segmented control */
 .seg { display: inline-flex; align-self: flex-start; gap: var(--luci-space-4); padding: var(--luci-space-4); background: var(--luci-color-surface-sunken); border-radius: var(--luci-radius-full); }
-.luci-theme .seg button { min-height: 28px; padding: 5px var(--luci-space-12); }
+.luci-theme .seg button { min-height: var(--luci-space-32); padding: var(--luci-space-4) var(--luci-space-12); }
 .seg button::before { inset: calc(var(--luci-space-8) * -1) 0; }
 
 /* Lists: basket items, section files */
@@ -283,7 +283,7 @@ ${COMPACT_CSS}
 /* Automatic design check (v0.4) */
 .check-watch { gap: var(--luci-space-8); font-size: var(--luci-type-small-size); color: var(--luci-color-ink); }
 /* Screenshot mode (v0.4): the hint card is where an image is dropped */
-.sub.image-drop { outline: 2px dashed var(--luci-color-stroke-subtle); outline-offset: -6px; }
+.sub.image-drop { outline: 2px dashed var(--luci-color-stroke-subtle); outline-offset: calc(var(--luci-space-8) * -1); }
 /* Compare mode (v0.4): What, A, B */
 .compare-scroll { max-height: 50vh; overflow: auto; border-radius: var(--luci-radius-md); background: var(--luci-color-surface-sunken); }
 .compare { width: 100%; min-width: 100%; table-layout: fixed; border-collapse: collapse; font-size: var(--luci-type-small-size); line-height: var(--luci-type-small-line); }
@@ -337,12 +337,12 @@ label { display: inline-flex; gap: var(--luci-space-4); align-items: center; col
 
 /* State pills */
 .states-list { display: flex; flex-wrap: wrap; gap: var(--luci-space-4); }
-.state { display: inline-flex; align-items: center; gap: var(--luci-space-4); height: 26px; padding: 0 var(--luci-space-12); border-radius: var(--luci-radius-full);
+.state { display: inline-flex; align-items: center; gap: var(--luci-space-4); height: var(--luci-space-24); padding: 0 var(--luci-space-12); border-radius: var(--luci-radius-full);
   background: var(--luci-color-surface-sunken); color: var(--luci-color-ink); font-size: var(--luci-type-small-size); font-weight: 500; }
 .state.default { background: var(--luci-color-primary-soft); color: var(--luci-color-link); font-weight: 600; }
 .state.missing { background: transparent; color: var(--luci-color-ink-secondary); border: 1px dashed var(--luci-color-stroke-strong); }
 .manual-row { display: flex; align-items: center; justify-content: space-between; gap: var(--luci-space-12); }
-.section-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.section-copy { display: flex; flex-direction: column; gap: var(--luci-space-4); min-width: 0; flex: 1; }
 .manual-actions { display: inline-flex; align-items: center; gap: var(--luci-space-8); flex: none; }
 
 /* Settings and the 2-column export settings */
@@ -370,7 +370,7 @@ label { display: inline-flex; gap: var(--luci-space-4); align-items: center; col
 .luci-theme .dev-settings > .tool-settings-body { gap: var(--luci-space-16); padding-inline: var(--luci-space-16); }
 .shortcut-list { display: grid; grid-template-columns: auto 1fr; gap: var(--luci-space-8) var(--luci-space-12); align-items: center; padding: var(--luci-space-12);
   border-radius: var(--luci-radius-md); background: var(--luci-color-surface-sunken); font-size: var(--luci-type-small-size); }
-.kbd { display: inline-block; min-width: var(--luci-space-24); padding: 2px var(--luci-space-8); border-radius: 6px; background: var(--luci-color-surface-raised); color: var(--luci-color-ink);
+.kbd { display: inline-block; min-width: var(--luci-space-24); padding: var(--luci-space-4) var(--luci-space-8); border-radius: var(--luci-radius-sm); background: var(--luci-color-surface-raised); color: var(--luci-color-ink);
   text-align: center; font: var(--luci-type-code-weight) var(--luci-type-micro-size)/var(--luci-type-micro-line) var(--luci-font-code); }
 /* In dark the Keys block is raised, so its chips take the panel's own colour to stay visible on it (Lucas, 12 Dec) */
 .luci-theme[data-theme="dark"] .shortcut-list .kbd { background: var(--luci-color-surface); }
@@ -381,11 +381,11 @@ label { display: inline-flex; gap: var(--luci-space-4); align-items: center; col
 /* Connected project status (v0.4.4) */
 .project-card { display: flex; flex-direction: column; gap: var(--luci-space-8); padding: var(--luci-space-12); border-radius: var(--luci-radius-md); background: var(--luci-color-surface-sunken); }
 .project-header { display: flex; align-items: flex-start; gap: var(--luci-space-8); }
-.status-dot { flex: none; width: var(--luci-space-8); height: var(--luci-space-8); margin-top: 5px; border-radius: 50%; }
+.status-dot { flex: none; width: var(--luci-space-8); height: var(--luci-space-8); margin-top: var(--luci-space-4); border-radius: 50%; }
 .status-dot.online { background: var(--luci-color-success); box-shadow: 0 0 0 2px var(--luci-color-success-bg); }
 .status-dot.warning, .status-dot.amber { background: var(--luci-color-warning); box-shadow: 0 0 0 2px var(--luci-color-warning-bg); }
 .status-dot.offline { background: var(--luci-color-stroke-strong); }
-.project-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.project-info { display: flex; flex-direction: column; gap: var(--luci-space-4); min-width: 0; flex: 1; }
 .project-name { font-weight: 600; color: var(--luci-color-ink); font-size: var(--luci-type-small-size); }
 .project-path { font-size: var(--luci-type-micro-size); line-height: var(--luci-type-micro-line); color: var(--luci-color-ink-secondary); word-break: break-all; }
 .project-hint { font-size: var(--luci-type-micro-size); line-height: var(--luci-type-micro-line); color: var(--luci-color-ink-secondary); }
@@ -398,7 +398,7 @@ label { display: inline-flex; gap: var(--luci-space-4); align-items: center; col
 .tool-tabs button { flex: 1 1 0; text-align: center; justify-content: center; }
 .tool-settings-body { display: flex; flex-direction: column; gap: var(--luci-space-12); }
 .swatches { display: flex; gap: var(--luci-space-8); flex-wrap: wrap; }
-.luci-theme .swatches button { width: 28px; min-height: 28px; height: 28px; padding: 0; border-radius: 50%; border: 0; cursor: pointer; }
+.luci-theme .swatches button { width: calc(var(--luci-space-4) * 7); min-height: calc(var(--luci-space-4) * 7); height: calc(var(--luci-space-4) * 7); padding: 0; border-radius: 50%; border: 0; cursor: pointer; }
 .luci-theme .swatches button::before { inset: calc(var(--luci-space-8) * -1); }
 .luci-theme .swatches button[aria-pressed="true"] { outline: 2px solid var(--luci-color-focus); outline-offset: 2px; }
 
@@ -444,7 +444,7 @@ label { display: inline-flex; gap: var(--luci-space-4); align-items: center; col
 .row .rule { order: 1; flex-basis: 100%; max-height: 132px; overflow: auto; padding: var(--luci-space-8) var(--luci-space-12); border-radius: var(--luci-radius-md); background: var(--luci-color-surface-sunken); }
 .rule code { font: var(--luci-type-code-weight) var(--luci-type-micro-size)/var(--luci-type-micro-line) var(--luci-font-code); white-space: pre-wrap; word-break: break-word; }
 .diffs { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--luci-space-4); overflow: auto; min-height: 60px; }
-.diffs li { display: flex; flex-direction: column; gap: 2px; padding: var(--luci-space-8) var(--luci-space-12); border-radius: var(--luci-radius-md); background: var(--luci-color-surface-raised); border: 1px solid var(--luci-color-stroke-subtle); }
+.diffs li { display: flex; flex-direction: column; gap: var(--luci-space-4); padding: var(--luci-space-8) var(--luci-space-12); border-radius: var(--luci-radius-md); background: var(--luci-color-surface-raised); border: 1px solid var(--luci-color-stroke-subtle); }
 .diffs li.high { background: var(--luci-color-warning-bg); color: var(--luci-color-ink); border-color: transparent; }
 .diffs li.high .dim { color: var(--luci-color-muzzle-700); }
 /* In dark the warning fill is see-through: ink-secondary reaches 4.42:1 there, muzzle-200 keeps the line secondary at 4.5:1 or better */
@@ -453,7 +453,7 @@ label { display: inline-flex; gap: var(--luci-space-4); align-items: center; col
   .luci-theme:not([data-theme="light"]) .diffs li.high .dim { color: var(--luci-color-muzzle-200); }
 }
 .diffs label { align-items: flex-start; gap: var(--luci-space-8); color: inherit; }
-.diffs input { flex: none; margin: 3px 0 0; }
+.diffs input { flex: none; margin: var(--luci-space-4) 0 0; }
 .diffs .dim { padding-left: 21px; }
 
 /* Screenshot diff overlay (v0.4.4) */
@@ -547,8 +547,8 @@ ${SPINNER_CSS}
   display: inline-flex;
   align-items: center;
   gap: var(--luci-space-8);
-  min-height: 36px;
-  padding: 6px var(--luci-space-16) 6px var(--luci-space-12);
+  min-height: var(--luci-space-40);
+  padding: var(--luci-space-8) var(--luci-space-16) var(--luci-space-8) var(--luci-space-12);
   border: 0;
   border-radius: var(--luci-radius-full);
   background: var(--luci-color-bar);
@@ -581,9 +581,9 @@ ${SPINNER_CSS}
   align-items: center;
   justify-content: center;
   gap: var(--luci-space-4);
-  min-width: 28px;
-  min-height: 28px;
-  padding: var(--luci-space-4) 7px;
+  min-width: calc(var(--luci-space-4) * 7);
+  min-height: calc(var(--luci-space-4) * 7);
+  padding: var(--luci-space-4) var(--luci-space-8);
   border: 0;
   border-radius: var(--luci-radius-full);
   background: var(--luci-color-bar);
@@ -619,7 +619,7 @@ ${SPINNER_CSS}
   z-index: 2147483647;
   box-sizing: border-box;
   max-width: calc(100vw - var(--luci-space-24));
-  max-height: min(65vh, 520px);
+  max-height: min(65vh, calc(var(--luci-space-40) * 13));
   display: flex;
   flex-direction: column;
   gap: var(--luci-space-8);
@@ -685,15 +685,15 @@ ${SPINNER_CSS}
 .os-row-top > [data-action="close-popover"] { margin-block: calc((var(--luci-type-small-line) - var(--luci-btn-h)) / 2); }
 .os-card-badges { display: flex; align-items: center; justify-content: flex-start; gap: var(--luci-space-4); flex-wrap: wrap; min-width: 0; max-width: 100%; }
 .os-comp-meta { min-width: 0; flex: 1 1 140px; }
-.os-comp-heading { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.os-comp-heading { display: flex; flex-direction: column; gap: var(--luci-space-4); min-width: 0; }
 .luci-theme button.os-comp-link {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  gap: var(--luci-space-4);
   min-height: 0;
-  padding: 2px var(--luci-space-4);
-  margin: -2px calc(var(--luci-space-4) * -1);
+  padding: var(--luci-space-4);
+  margin: calc(var(--luci-space-4) * -1);
   border-radius: var(--luci-radius-sm);
   text-align: left;
   white-space: normal;
@@ -721,7 +721,7 @@ ${SPINNER_CSS}
 .confirm-card input:not([type="radio"]):not([type="checkbox"]) {
   width: 100%;
   box-sizing: border-box;
-  padding: 6px var(--luci-space-8);
+  padding: var(--luci-space-8);
   border: 1px solid var(--luci-color-stroke-subtle);
   border-radius: var(--luci-radius-sm);
   background: var(--luci-color-surface-raised);
@@ -777,7 +777,7 @@ ${SPINNER_CSS}
   display: inline-flex;
   align-items: center;
   gap: var(--luci-space-4);
-  padding: 3px var(--luci-space-8);
+  padding: var(--luci-space-4) var(--luci-space-8);
   border-radius: var(--luci-radius-full);
   background: var(--luci-color-bar);
   color: var(--luci-color-bar-ink);
@@ -883,7 +883,7 @@ ${SPINNER_CSS}
 .os-group-item-main {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--luci-space-4);
   min-width: 0;
   flex: 1;
 }

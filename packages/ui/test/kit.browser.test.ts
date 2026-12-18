@@ -900,12 +900,12 @@ describe('Hand re-test fixes (Batch 10b)', { timeout: 60_000 }, () => {
     };
 
     const swaps: { name: string; css: string; selector: string; prop: string; want: string }[] = [
-      { name: 'ON_SPEC_CSS', css: ON_SPEC_CSS, selector: '.luci-theme button.os-pin', prop: 'padding', want: 'var(--luci-space-4) 7px' },
+      { name: 'ON_SPEC_CSS', css: ON_SPEC_CSS, selector: '.luci-theme button.os-pin', prop: 'padding', want: 'var(--luci-space-4) var(--luci-space-8)' },
       { name: 'ON_SPEC_CSS', css: ON_SPEC_CSS, selector: '.luci-theme button.os-pin::before', prop: 'inset', want: 'calc(var(--luci-space-8) * -1)' },
       { name: 'ON_SPEC_CSS', css: ON_SPEC_CSS, selector: '.os-popover', prop: 'max-width', want: 'calc(100vw - var(--luci-space-24))' },
       { name: 'ON_SPEC_CSS', css: ON_SPEC_CSS, selector: '.os-panel', prop: 'width', want: 'min(460px, calc(100vw - var(--luci-space-24)))' },
-      { name: 'ON_SPEC_CSS', css: ON_SPEC_CSS, selector: '.luci-theme button.os-comp-link', prop: 'padding', want: '2px var(--luci-space-4)' },
-      { name: 'ON_SPEC_CSS', css: ON_SPEC_CSS, selector: '.luci-theme button.os-comp-link', prop: 'margin', want: '-2px calc(var(--luci-space-4) * -1)' },
+      { name: 'ON_SPEC_CSS', css: ON_SPEC_CSS, selector: '.luci-theme button.os-comp-link', prop: 'padding', want: 'var(--luci-space-4)' },
+      { name: 'ON_SPEC_CSS', css: ON_SPEC_CSS, selector: '.luci-theme button.os-comp-link', prop: 'margin', want: 'calc(var(--luci-space-4) * -1)' },
       { name: 'ON_SPEC_CSS', css: ON_SPEC_CSS, selector: '.os-comp-sel', prop: 'font', want: 'var(--luci-type-code-weight) var(--luci-type-micro-size)/var(--luci-type-micro-line) var(--luci-font-code)' },
       { name: 'UI_CSS', css: UI_CSS, selector: '.luci-theme .repo-btn', prop: 'height', want: 'var(--luci-space-32)' },
       { name: 'UI_CSS', css: UI_CSS, selector: '.luci-theme .repo-btn .gh-mark', prop: 'width', want: 'var(--luci-space-16)' },
@@ -970,12 +970,12 @@ describe('Hand re-test fixes (Batch 10b)', { timeout: 60_000 }, () => {
           };
         }, { t: theme, onSpecCss: ON_SPEC_CSS });
 
-        if (got.pinPadding !== '4px 7px') failing.push(`${theme}: .os-pin padding ${got.pinPadding}, expected 4px 7px`);
+        if (got.pinPadding !== '4px 8px') failing.push(`${theme}: .os-pin padding ${got.pinPadding}, expected 4px 8px`);
         if (got.pinBeforeInset.some(v => v !== '-8px')) failing.push(`${theme}: .os-pin::before inset [${got.pinBeforeInset.join(', ')}], expected -8px on all four sides`);
         if (got.popoverMaxWidth !== '776px') failing.push(`${theme}: .os-popover max-width ${got.popoverMaxWidth}, expected 776px`);
         if (got.panelWidth !== '460px') failing.push(`${theme}: .os-panel width ${got.panelWidth}, expected 460px`);
-        if (got.linkPadding !== '2px 4px') failing.push(`${theme}: button.os-comp-link padding ${got.linkPadding}, expected 2px 4px`);
-        if (got.linkMargin !== '-2px -4px') failing.push(`${theme}: button.os-comp-link margin ${got.linkMargin}, expected -2px -4px`);
+        if (got.linkPadding !== '4px') failing.push(`${theme}: button.os-comp-link padding ${got.linkPadding}, expected 4px`);
+        if (got.linkMargin !== '-4px') failing.push(`${theme}: button.os-comp-link margin ${got.linkMargin}, expected -4px`);
         if (got.selFontSize !== '12px') failing.push(`${theme}: .os-comp-sel font-size ${got.selFontSize}, expected 12px`);
         if (got.selLineHeight !== '20px') failing.push(`${theme}: .os-comp-sel line-height ${got.selLineHeight}, expected 20px`);
         if (got.selFontFamily !== got.codeFont) failing.push(`${theme}: .os-comp-sel font-family ${got.selFontFamily}, expected ${got.codeFont}`);
@@ -1351,6 +1351,289 @@ describe('Hand re-test fixes (Batch 10c)', { timeout: 60_000 }, () => {
         if (got.repoBeta.marginLeft !== '4px') failing.push(`${theme}: .repo-btn .repo-beta margin-left ${got.repoBeta.marginLeft}, expected 4px`);
         if (got.repoBeta.fontWeight !== '700') failing.push(`${theme}: .repo-btn .repo-beta font-weight ${got.repoBeta.fontWeight}, expected 700`);
         if (got.repoBeta.textTransform !== 'uppercase') failing.push(`${theme}: .repo-btn .repo-beta text-transform ${got.repoBeta.textTransform}, expected uppercase`);
+      } finally {
+        await page.close();
+      }
+    }
+    expect(failing).toEqual([]);
+  });
+
+  it('re-test S-13 10c odd sizes: gaps, paddings and control sizes use the space tokens, and only the agreed values stay raw, light, dark and system', async () => {
+    const failing: string[] = [];
+    type Sheet = 'TOOLBAR' | 'ON_SPEC' | 'KIT' | 'SPINNER';
+    const swaps: readonly [Sheet, string, string, string | readonly string[]][] = [
+      ['TOOLBAR', '.bar', 'gap', 'var(--luci-space-4)'],
+      ['TOOLBAR', '.section-copy', 'gap', 'var(--luci-space-4)'],
+      ['TOOLBAR', '.project-info', 'gap', 'var(--luci-space-4)'],
+      ['TOOLBAR', '.diffs li', 'gap', 'var(--luci-space-4)'],
+      ['ON_SPEC', '.os-comp-heading', 'gap', 'var(--luci-space-4)'],
+      ['ON_SPEC', '.luci-theme button.os-comp-link', 'gap', 'var(--luci-space-4)'],
+      ['ON_SPEC', '.os-group-item-main', 'gap', 'var(--luci-space-4)'],
+      ['TOOLBAR', '.bar-sep', 'margin', '0 var(--luci-space-4)'],
+      ['TOOLBAR', '.kbd', 'padding', 'var(--luci-space-4) var(--luci-space-8)'],
+      ['TOOLBAR', '.kbd', 'border-radius', 'var(--luci-radius-sm)'],
+      ['ON_SPEC', '.luci-theme button.os-comp-link', 'padding', 'var(--luci-space-4)'],
+      ['ON_SPEC', '.luci-theme button.os-comp-link', 'margin', 'calc(var(--luci-space-4) * -1)'],
+      ['TOOLBAR', '.diffs input', 'margin', 'var(--luci-space-4) 0 0'],
+      ['ON_SPEC', '.os-hover-badge', 'padding', 'var(--luci-space-4) var(--luci-space-8)'],
+      ['TOOLBAR', '.luci-theme .seg button', 'padding', 'var(--luci-space-4) var(--luci-space-12)'],
+      ['TOOLBAR', '.luci-theme .seg button', 'min-height', 'var(--luci-space-32)'],
+      ['TOOLBAR', '.status-dot', 'margin-top', 'var(--luci-space-4)'],
+      ['TOOLBAR', ':host([data-v]) .bar', 'padding', 'var(--luci-space-8)'],
+      ['ON_SPEC', '.luci-theme button.os-pill', 'padding', 'var(--luci-space-8) var(--luci-space-16) var(--luci-space-8) var(--luci-space-12)'],
+      ['ON_SPEC', '.luci-theme button.os-pill', 'min-height', 'var(--luci-space-40)'],
+      ['ON_SPEC', '.confirm-card input:not([type="radio"]):not([type="checkbox"])', 'padding', 'var(--luci-space-8)'],
+      ['KIT', '.luci-theme .repo-btn', 'gap', 'var(--luci-space-8)'],
+      ['ON_SPEC', '.luci-theme button.os-pin', 'padding', 'var(--luci-space-4) var(--luci-space-8)'],
+      ['ON_SPEC', '.luci-theme button.os-pin', 'min-width', 'calc(var(--luci-space-4) * 7)'],
+      ['ON_SPEC', '.luci-theme button.os-pin', 'min-height', 'calc(var(--luci-space-4) * 7)'],
+      ['TOOLBAR', ':host([data-v]) .bar .conn', 'width', 'calc(var(--luci-space-4) * 7)'],
+      ['TOOLBAR', '.luci-theme .swatches button', 'width', 'calc(var(--luci-space-4) * 7)'],
+      ['TOOLBAR', '.luci-theme .swatches button', 'min-height', 'calc(var(--luci-space-4) * 7)'],
+      ['TOOLBAR', '.luci-theme .swatches button', 'height', 'calc(var(--luci-space-4) * 7)'],
+      ['TOOLBAR', '.sub', 'top', 'calc(var(--luci-space-12) * 7)'],
+      ['TOOLBAR', '.state', 'height', 'var(--luci-space-24)'],
+      ['TOOLBAR', ':host([data-v]) .bar .conn::before', 'width', 'var(--luci-space-8)'],
+      ['TOOLBAR', ':host([data-v]) .bar .conn::before', 'height', 'var(--luci-space-8)'],
+      ['TOOLBAR', '.sub.image-drop', 'outline-offset', 'calc(var(--luci-space-8) * -1)'],
+      ['ON_SPEC', '.os-popover', 'max-height', 'min(65vh, calc(var(--luci-space-40) * 13))']
+    ];
+
+    const toolbarCss = TOOLBAR_CSS.replace(UI_CSS, '');
+    const sheetsFor = (sheet: Sheet): [string, string][] => {
+      if (sheet === 'TOOLBAR') return [['TOOLBAR', toolbarCss]];
+      if (sheet === 'ON_SPEC') return [['ON_SPEC', ON_SPEC_CSS]];
+      if (sheet === 'KIT') return [['KIT', UI_CSS]];
+      return [['TOOLBAR', toolbarCss], ['ON_SPEC', ON_SPEC_CSS]];
+    };
+
+    for (const [sheet, selector, prop, want] of swaps) {
+      const expected = Array.isArray(want) ? [...want] : [want];
+      for (const [sheetName, css] of sheetsFor(sheet)) {
+        const got = readAll(css, selector, prop);
+        if (got.length !== expected.length || got.some((v, i) => v !== expected[i])) {
+          failing.push(`${sheetName} ${selector} ${prop}: got ${JSON.stringify(got)}, expected ${JSON.stringify(expected)}`);
+        }
+      }
+    }
+
+    const rawPxList = (css: string, filterSel?: Set<string>): string[] => {
+      const clean = css.replace(/\/\*[\s\S]*?\*\//g, '');
+      const seen = new Set<string>();
+      for (const [, rawSel, rawBody] of clean.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        const sel = rawSel!.replace(/\s+/g, ' ').trim();
+        if (filterSel && !filterSel.has(sel)) continue;
+        for (const decl of rawBody!.split(';')) {
+          const colon = decl.indexOf(':');
+          if (colon === -1) continue;
+          const prop = decl.slice(0, colon).trim().toLowerCase();
+          const val = decl.slice(colon + 1).replace(/\s+/g, ' ').trim();
+          if (/\d(\.\d+)?px/.test(val)) seen.add(`${sel} | ${prop}: ${val}`);
+        }
+      }
+      return [...seen].sort();
+    };
+
+    const wantToolbarRaw = [
+      '.bar | border-radius: 32px',
+      '.bar-sep | width: 1px',
+      '.blink-ring | box-shadow: 0 0 0 2px var(--luci-color-primary), 0 0 0 6px color-mix(in srgb, var(--luci-color-primary) 24%, transparent)',
+      '.chip | border-radius: 4px',
+      '.chip | box-shadow: inset 0 0 0 1px var(--luci-color-bar-stroke)',
+      '.compare tr + tr td | border-top: 1px solid var(--luci-color-stroke-subtle)',
+      '.diff-overlay | box-shadow: 0 0 0 2px var(--luci-color-primary), var(--luci-shadow-float)',
+      '.diff-section | border-top: 1px solid var(--luci-color-stroke-subtle)',
+      '.diff-split-line | width: 2px',
+      '.diffs .dim | padding-left: 21px',
+      '.diffs li | border: 1px solid var(--luci-color-stroke-subtle)',
+      '.diffs | min-height: 60px',
+      '.files li | border: 1px solid var(--luci-color-stroke-subtle)',
+      '.highlight | border-radius: 2px',
+      '.highlight | border: 2px solid var(--luci-color-pick)',
+      '.highlight.locked | border-width: 2px',
+      '.items li | border: 1px solid var(--luci-color-stroke-subtle)',
+      '.label | max-width: 360px',
+      '.loupe | box-shadow: 0 0 0 3px var(--luci-color-muzzle-50), var(--luci-shadow-float)',
+      '.luci-theme .dev-settings > .section-divider | margin: 0 0 -1px',
+      '.luci-theme .swatches button[aria-pressed="true"] | outline-offset: 2px',
+      '.luci-theme .swatches button[aria-pressed="true"] | outline: 2px solid var(--luci-color-focus)',
+      '.panel | max-height: min(72vh, 660px)',
+      '.port-input | border: 1px solid var(--luci-color-stroke-subtle)',
+      '.row .rule | max-height: 132px',
+      '.selected-card | border: 1px solid var(--luci-color-stroke-subtle)',
+      '.settings-divider | height: 1px',
+      '.spinner | border: 2px solid var(--luci-color-stroke-strong)',
+      '.state.missing | border: 1px dashed var(--luci-color-stroke-strong)',
+      '.status-dot.online | box-shadow: 0 0 0 2px var(--luci-color-success-bg)',
+      '.status-dot.warning, .status-dot.amber | box-shadow: 0 0 0 2px var(--luci-color-warning-bg)',
+      '.sub | width: min(420px, calc(100vw - var(--luci-space-24)))',
+      '.sub.image-drop | outline: 2px dashed var(--luci-color-stroke-subtle)',
+      '.upd-notes | border: 1px solid var(--luci-color-stroke-subtle)',
+      'button .spinner | vertical-align: -2px'
+    ];
+    const wantOnSpecRaw = [
+      '.confirm-card input:not([type="radio"]):not([type="checkbox"]) | border: 1px solid var(--luci-color-stroke-subtle)',
+      '.highlight.os-highlight | border: 2px solid var(--luci-color-pick)',
+      '.luci-theme button.os-pill:focus-visible | outline-offset: 2px',
+      '.luci-theme button.os-pill:focus-visible | outline: 2px solid var(--luci-color-focus)',
+      '.luci-theme button.os-pin:focus-visible | outline-offset: 2px',
+      '.luci-theme button.os-pin:focus-visible | outline: 2px solid var(--luci-color-focus)',
+      '.luci-theme button.os-pin[data-selected="true"] | box-shadow: 0 0 0 2px var(--luci-color-focus), var(--luci-shadow-float)',
+      '.os-comp-meta | flex: 1 1 140px',
+      '.os-group-divider | border-top: 1px solid var(--luci-color-stroke-subtle)',
+      '.os-panel | bottom: 56px',
+      '.os-panel | max-height: min(72vh, 620px)',
+      '.os-panel | width: min(460px, calc(100vw - var(--luci-space-24)))',
+      '.os-popover | border: 1px solid var(--luci-color-stroke-subtle)',
+      '.os-radio-choice | border: 1px solid var(--luci-color-stroke-subtle)',
+      '.os-row | border: 1px solid var(--luci-color-stroke-subtle)',
+      '.os-sr-only | height: 1px',
+      '.os-sr-only | margin: -1px',
+      '.os-sr-only | width: 1px',
+      '.os-tabs | border-bottom: 1px solid var(--luci-color-stroke-subtle)',
+      '.spinner | border: 2px solid var(--luci-color-stroke-strong)',
+      '.upd-banner | border: 1px solid var(--luci-color-stroke-subtle)',
+      '.upd-banner | width: min(360px, calc(100vw - var(--luci-space-24)))',
+      '.upd-notes-body | max-height: 140px',
+      '0% | transform: translateY(-2px) scale(0.92)',
+      'button .spinner | vertical-align: -2px'
+    ];
+    const wantKitRaw = [
+      '.luci-theme .repo-btn | border: 1px solid var(--luci-color-stroke-subtle)'
+    ];
+
+    const checkRaw = (label: string, got: string[], want: string[]) => {
+      const gotSet = new Set(got);
+      const wantSet = new Set(want);
+      for (const line of got) if (!wantSet.has(line)) failing.push(`${label} unexpected raw px: ${line}`);
+      for (const line of want) if (!gotSet.has(line)) failing.push(`${label} missing agreed raw px: ${line}`);
+    };
+    checkRaw('TOOLBAR', rawPxList(toolbarCss), wantToolbarRaw);
+    checkRaw('ON_SPEC', rawPxList(ON_SPEC_CSS), wantOnSpecRaw);
+    checkRaw('KIT', rawPxList(UI_CSS, new Set(['.btn-badge', '.luci-theme .repo-btn', '.luci-theme .repo-btn .repo-beta'])), wantKitRaw);
+    if (!TOOLBAR_CSS.includes('@media (max-width: 639px)')) failing.push('TOOLBAR_CSS is missing @media (max-width: 639px)');
+
+    for (const [theme, os] of [['light', 'light'], ['dark', 'dark'], ['system', 'dark']] as const) {
+      const page = await openKit(os);
+      try {
+        const got = await page.evaluate(({ t, tbCss, osCss }) => {
+          const root = (window as any).__kit as HTMLElement;
+          root.setAttribute('data-theme', t);
+          const extraStyle = document.createElement('style');
+          extraStyle.textContent = `${tbCss}\n${osCss}`;
+          (root.getRootNode() as ShadowRoot).appendChild(extraStyle);
+          root.innerHTML = ''
+            + '<div class="bar" role="toolbar">'
+            + '  <button type="button" class="tool btn-icon" aria-label="Tool">T</button>'
+            + '  <span class="bar-sep"></span>'
+            + '</div>'
+            + '<div class="panel">'
+            + '  <div class="seg" role="group"><button type="button">On</button></div>'
+            + '  <div class="manual-row"><div class="section-copy"><span>Title</span><span>Sub</span></div></div>'
+            + '  <div class="project-header"><span class="status-dot online"></span></div>'
+            + '  <span class="kbd">Esc</span>'
+            + '  <span class="state">Hover</span>'
+            + '  <div class="swatches"><button type="button" aria-pressed="true"></button></div>'
+            + '  <ul class="diffs"><li class="high"><label><input type="checkbox"><span>Diff</span></label><span class="dim">kind</span></li></ul>'
+            + '</div>'
+            + '<button type="button" class="os-pill">On spec</button>'
+            + '<button type="button" class="os-pin">1</button>'
+            + '<button type="button" class="os-comp-link">Button</button>'
+            + '<div class="sub image-drop">Drop</div>'
+            + '<div class="os-popover"><div style="height: 800px">Tall</div></div>';
+
+          const barCs = getComputedStyle(root.querySelector('.bar')!);
+          const sepCs = getComputedStyle(root.querySelector('.bar-sep')!);
+          const segBtn = root.querySelector('.seg button')!;
+          const segBtnCs = getComputedStyle(segBtn);
+          const pill = root.querySelector('button.os-pill')!;
+          const pillCs = getComputedStyle(pill);
+          const pinCs = getComputedStyle(root.querySelector('button.os-pin')!);
+          const compLinkCs = getComputedStyle(root.querySelector('button.os-comp-link')!);
+          const kbdCs = getComputedStyle(root.querySelector('.kbd')!);
+          const stateCs = getComputedStyle(root.querySelector('.state')!);
+          const dotCs = getComputedStyle(root.querySelector('.status-dot')!);
+          const swatchCs = getComputedStyle(root.querySelector('.swatches button')!);
+          const diffLiCs = getComputedStyle(root.querySelector('.diffs li')!);
+          const secCopyCs = getComputedStyle(root.querySelector('.section-copy')!);
+          const diffInputCs = getComputedStyle(root.querySelector('.diffs input')!);
+          const diffDimCs = getComputedStyle(root.querySelector('.diffs .dim')!);
+          const subDropCs = getComputedStyle(root.querySelector('.sub.image-drop')!);
+          const popover = root.querySelector('.os-popover')!;
+          const popoverCs = getComputedStyle(popover);
+
+          return {
+            barRowGap: barCs.rowGap,
+            barColGap: barCs.columnGap,
+            sepMargin: sepCs.margin,
+            segBtnHeight: segBtn.getBoundingClientRect().height,
+            segBtnPadding: segBtnCs.padding,
+            pillHeight: pill.getBoundingClientRect().height,
+            pillPadding: pillCs.padding,
+            pillMinHeight: pillCs.minHeight,
+            pinPadding: pinCs.padding,
+            pinMinWidth: pinCs.minWidth,
+            pinMinHeight: pinCs.minHeight,
+            compLinkPadding: compLinkCs.padding,
+            compLinkMargin: compLinkCs.margin,
+            kbdPadding: kbdCs.padding,
+            kbdRadius: kbdCs.borderRadius,
+            stateHeight: stateCs.height,
+            dotMarginTop: dotCs.marginTop,
+            swatchSize: [swatchCs.width, swatchCs.height],
+            diffLiRowGap: diffLiCs.rowGap,
+            secCopyRowGap: secCopyCs.rowGap,
+            diffInputMarginTop: diffInputCs.marginTop,
+            diffDimPaddingLeft: diffDimCs.paddingLeft,
+            subDropOutlineOffset: subDropCs.outlineOffset,
+            subDropTop: subDropCs.top,
+            popoverMaxH600: popoverCs.maxHeight,
+            popoverRectH600: popover.getBoundingClientRect().height
+          };
+        }, { t: theme, tbCss: TOOLBAR_CSS, osCss: ON_SPEC_CSS });
+
+        await page.setViewportSize({ width: 800, height: 1000 });
+        const pop1000 = await page.evaluate(() => {
+          const root = (window as any).__kit as HTMLElement;
+          const popover = root.querySelector('.os-popover')!;
+          return {
+            maxH: getComputedStyle(popover).maxHeight,
+            rectH: popover.getBoundingClientRect().height
+          };
+        });
+
+        if (got.barRowGap !== '4px' || got.barColGap !== '4px') failing.push(`${theme}: .bar gap ${got.barRowGap} / ${got.barColGap}, expected 4px / 4px`);
+        if (got.sepMargin !== '0px 4px') failing.push(`${theme}: .bar-sep margin ${got.sepMargin}, expected 0px 4px`);
+        if (got.segBtnHeight !== 32) failing.push(`${theme}: .seg button height ${got.segBtnHeight}, expected 32`);
+        if (got.segBtnPadding !== '4px 12px') failing.push(`${theme}: .seg button padding ${got.segBtnPadding}, expected 4px 12px`);
+        if (got.pillHeight !== 40) failing.push(`${theme}: button.os-pill height ${got.pillHeight}, expected 40`);
+        if (got.pillPadding !== '8px 16px 8px 12px') failing.push(`${theme}: button.os-pill padding ${got.pillPadding}, expected 8px 16px 8px 12px`);
+        if (got.pillMinHeight !== '40px') failing.push(`${theme}: button.os-pill min-height ${got.pillMinHeight}, expected 40px`);
+        if (got.pinPadding !== '4px 8px') failing.push(`${theme}: button.os-pin padding ${got.pinPadding}, expected 4px 8px`);
+        if (got.pinMinWidth !== '28px' || got.pinMinHeight !== '28px') failing.push(`${theme}: button.os-pin min ${got.pinMinWidth}x${got.pinMinHeight}, expected 28pxx28px`);
+        if (got.compLinkPadding !== '4px') failing.push(`${theme}: button.os-comp-link padding ${got.compLinkPadding}, expected 4px`);
+        if (got.compLinkMargin !== '-4px') failing.push(`${theme}: button.os-comp-link margin ${got.compLinkMargin}, expected -4px`);
+        if (got.kbdPadding !== '4px 8px') failing.push(`${theme}: .kbd padding ${got.kbdPadding}, expected 4px 8px`);
+        if (got.kbdRadius !== '8px') failing.push(`${theme}: .kbd border-radius ${got.kbdRadius}, expected 8px`);
+        if (got.stateHeight !== '24px') failing.push(`${theme}: .state height ${got.stateHeight}, expected 24px`);
+        if (got.dotMarginTop !== '4px') failing.push(`${theme}: .status-dot margin-top ${got.dotMarginTop}, expected 4px`);
+        if (got.swatchSize[0] !== '28px' || got.swatchSize[1] !== '28px') failing.push(`${theme}: .swatches button ${got.swatchSize.join('x')}, expected 28pxx28px`);
+        if (got.diffLiRowGap !== '4px') failing.push(`${theme}: .diffs li row-gap ${got.diffLiRowGap}, expected 4px`);
+        if (got.secCopyRowGap !== '4px') failing.push(`${theme}: .section-copy row-gap ${got.secCopyRowGap}, expected 4px`);
+        if (got.diffInputMarginTop !== '4px') failing.push(`${theme}: .diffs input margin-top ${got.diffInputMarginTop}, expected 4px`);
+        if (got.diffDimPaddingLeft !== '21px') failing.push(`${theme}: .diffs .dim padding-left ${got.diffDimPaddingLeft}, expected 21px`);
+        if (got.subDropOutlineOffset !== '-8px') failing.push(`${theme}: .sub.image-drop outline-offset ${got.subDropOutlineOffset}, expected -8px`);
+        if (got.subDropTop !== '84px') failing.push(`${theme}: .sub.image-drop top ${got.subDropTop}, expected 84px`);
+        if (got.popoverMaxH600.endsWith('px')) {
+          if (got.popoverMaxH600 !== '390px') failing.push(`${theme}: .os-popover max-height at 600 ${got.popoverMaxH600}, expected 390px`);
+        } else if (Math.round(got.popoverRectH600) !== 390) {
+          failing.push(`${theme}: .os-popover height at 600 ${got.popoverRectH600}, expected 390`);
+        }
+        if (pop1000.maxH.endsWith('px')) {
+          if (pop1000.maxH !== '520px') failing.push(`${theme}: .os-popover max-height at 1000 ${pop1000.maxH}, expected 520px`);
+        } else if (Math.round(pop1000.rectH) !== 520) {
+          failing.push(`${theme}: .os-popover height at 1000 ${pop1000.rectH}, expected 520`);
+        }
       } finally {
         await page.close();
       }
