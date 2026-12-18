@@ -1358,9 +1358,13 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
     const addBtns = Array.from(scope.querySelectorAll('[data-action="add-rule"]'));
     const addBtn = addBtns[0] ?? null;
     const group = addBtn?.closest('.os-group-actions') ?? null;
-    const hr = scope.querySelector('hr.os-group-divider');
+    const hrs = Array.from(scope.querySelectorAll('hr.os-group-divider'));
+    const hr = hrs[0] ?? null;
+    const actionDivider = group?.previousElementSibling?.matches('hr.os-group-divider')
+      ? group.previousElementSibling
+      : null;
     const othersBottom = Math.max(0, ...Array.from(scope.querySelectorAll('*'))
-      .filter(el => visible(el) && el !== hr && !(group && (el === group || group.contains(el))))
+      .filter(el => visible(el) && !hrs.includes(el) && !(group && (el === group || group.contains(el))))
       .map(el => el.getBoundingClientRect().bottom));
 
     const added = scope.querySelector('[data-part="rule-added-undo"]');
@@ -1377,7 +1381,7 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
         right: addBtn.getBoundingClientRect().right,
         bottom: addBtn.getBoundingClientRect().bottom,
         ratio: lc.contrast(addBtn),
-        underDivider: Boolean(group && hr && group.previousElementSibling === hr && reason && follows(reason, hr))
+        underDivider: Boolean(group && actionDivider && reason && follows(reason, actionDivider))
       } : null,
       dividerCount: scope.querySelectorAll('hr.os-group-divider').length,
       dividerColor: hr ? getComputedStyle(hr).borderTopColor : null,
@@ -1444,13 +1448,13 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
 
   type Card = NonNullable<Awaited<ReturnType<typeof readCard>>>;
 
-  /** A No rule card: the reason, then the divider, then its one button at the card's bottom-right. */
+  /** A No rule card: the badges, a divider, the reason, a divider, then its one button at the card's bottom-right. */
   const noRuleCardProblems = (where: string, c: Card) => {
     const out: string[] = [];
     if (!c.reasonShown) out.push(`${where}: the reason text is missing`);
     if (c.addRuleCount !== 1 || !c.addRule) { out.push(`${where}: ${c.addRuleCount} Add a rule? buttons (expected 1)`); return out; }
     if (!c.addRule.underDivider) out.push(`${where}: Add a rule? is not in a row of its own under a divider after the reason`);
-    if (c.dividerCount !== 1) out.push(`${where}: ${c.dividerCount} dividers (expected 1)`);
+    if (c.dividerCount !== 2) out.push(`${where}: ${c.dividerCount} dividers (expected 2)`);
     if (c.dividerColor !== c.strokeSubtle) out.push(`${where}: divider ${c.dividerColor}, expected stroke-subtle ${c.strokeSubtle}`);
     if (Math.abs(c.addRule.right - c.contentRight) > 1) out.push(`${where}: Add a rule? right edge ${c.addRule.right}, card content right edge ${c.contentRight}`);
     if (c.addRule.bottom < c.othersBottom - 1) out.push(`${where}: something sits below Add a rule? (bottom ${c.addRule.bottom}, lowest other ${c.othersBottom})`);
@@ -1478,12 +1482,12 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
     return out;
   };
 
-  /** The card right after Remove rule: the reason stays, its own Add a rule? and divider are gone, and the pale red bar. */
+  /** The card right after Remove rule: the reason stays, the divider under the badges stays, its own Add a rule? and the divider above it are gone, and the pale red bar. */
   const removedCardProblems = (where: string, c: Card) => {
     const out: string[] = [];
     if (!c.reasonShown) out.push(`${where}: the reason text is missing`);
     if (c.addRuleCount !== 0) out.push(`${where}: the card still shows its own Add a rule?`);
-    if (c.dividerCount !== 0) out.push(`${where}: the card still shows the divider row`);
+    if (c.dividerCount !== 1) out.push(`${where}: ${c.dividerCount} dividers (expected 1)`);
     if (c.removedCount !== 1 || !c.removed) { out.push(`${where}: ${c.removedCount} Rule removed bars (expected 1)`); return out; }
     const r = c.removed;
     if (!/\bstatus-msg\b/.test(r.cls) || !/\bdanger\b/.test(r.cls)) out.push(`${where}: classes "${r.cls}" (expected status-msg danger)`);
@@ -2661,10 +2665,10 @@ describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
     const initialCases: ReadonlyArray<{ id: string; label: string; topDivider: boolean; rows: readonly (readonly string[])[]; decisionBarFirstRow?: boolean }> = [
       { id: 'g-on', label: 'On spec', topDivider: true, rows: ruledRows },
       { id: 'g-drift', label: 'Drift', topDivider: true, rows: driftRows, decisionBarFirstRow: true },
-      { id: 'g-norule', label: 'No rule', topDivider: false, rows: [['add-rule']] },
+      { id: 'g-norule', label: 'No rule', topDivider: true, rows: [['add-rule']] },
       { id: 'g-excused', label: 'Excused', topDivider: true, rows: ruledRows },
       { id: 'g-figma', label: 'Figma drift', topDivider: true, rows: driftRows, decisionBarFirstRow: true },
-      { id: 'g-ambiguous', label: 'ambiguous No rule', topDivider: false, rows: [['change-figma-match']] }
+      { id: 'g-ambiguous', label: 'ambiguous No rule', topDivider: true, rows: [['change-figma-match']] }
     ];
 
     try {
@@ -2755,6 +2759,115 @@ describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
           await setGalleryTheme(page, theme);
           await checkCard(`${theme} pin popover ${c.label}`, GALLERY_POPOVER, c);
         }
+        await page.locator(`${GALLERY_POPOVER} [data-action="close-popover"]`).click();
+      }
+
+      expect(failing).toEqual([]);
+    } finally {
+      await page.context().close();
+    }
+  });
+
+  it('re-test 11 No rule divider: a plain No rule card has the same two dividers as every other card, in the list card and the pin popover, light, dark and system', async () => {
+    const page = await openOnSpecGallery(browser, galleryBundle);
+    const failing: string[] = [];
+    const IDS = ['g-excused', 'g-norule', 'g-ambiguous'] as const;
+    type DividerSnap = {
+      className: string;
+      height: string;
+      borderTopWidth: string;
+      borderTopStyle: string;
+      borderTopColor: string;
+      backgroundColor: string;
+      marginTop: string;
+      marginBottom: string;
+    };
+    const DIVIDER_PROPS: ReadonlyArray<keyof DividerSnap> = [
+      'className',
+      'height',
+      'borderTopWidth',
+      'borderTopStyle',
+      'borderTopColor',
+      'backgroundColor',
+      'marginTop',
+      'marginBottom'
+    ];
+
+    const readDividers = (scope: string) =>
+      page.evaluate((s) => {
+        const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+        const card = root.querySelector(s) as HTMLElement | null;
+        if (!card) return null;
+        const children = Array.from(card.children) as HTMLElement[];
+        const badgesIdx = children.findIndex(el => el.matches('[data-part="on-spec-badges"]'));
+        const firstAfterBadges = badgesIdx >= 0 && Boolean(children[badgesIdx + 1]?.matches('hr.os-group-divider'));
+        const hrs = children.filter((el): el is HTMLHRElement => el.tagName.toLowerCase() === 'hr');
+        const dividers = hrs.map(hr => {
+          const cs = getComputedStyle(hr);
+          return {
+            className: hr.className,
+            height: cs.height,
+            borderTopWidth: cs.borderTopWidth,
+            borderTopStyle: cs.borderTopStyle,
+            borderTopColor: cs.borderTopColor,
+            backgroundColor: cs.backgroundColor,
+            marginTop: cs.marginTop,
+            marginBottom: cs.marginBottom
+          };
+        });
+        return { hrCount: hrs.length, firstAfterBadges, dividers };
+      }, scope);
+
+    const checkPlace = (
+      where: string,
+      snaps: Record<(typeof IDS)[number], Awaited<ReturnType<typeof readDividers>>>
+    ) => {
+      for (const id of IDS) {
+        const res = snaps[id];
+        if (!res) {
+          failing.push(`${where} ${id}: card not found`);
+          continue;
+        }
+        if (res.hrCount !== 2) {
+          failing.push(`${where} ${id}: expected 2 direct child hr dividers, got ${res.hrCount}`);
+        }
+        if (!res.firstAfterBadges) {
+          failing.push(`${where} ${id}: element right after [data-part="on-spec-badges"] is not hr.os-group-divider`);
+        }
+      }
+      const ref = snaps['g-excused']?.dividers[0];
+      if (!ref) return;
+      for (const id of ['g-norule', 'g-ambiguous'] as const) {
+        const res = snaps[id];
+        if (!res) continue;
+        res.dividers.forEach((div, idx) => {
+          for (const prop of DIVIDER_PROPS) {
+            if (div[prop] !== ref[prop]) {
+              failing.push(`${where} ${id} divider[${idx}] ${prop}: ${JSON.stringify(div[prop])}, expected ${JSON.stringify(ref[prop])} (matching g-excused)`);
+            }
+          }
+        });
+      }
+    };
+
+    try {
+      for (const theme of GALLERY_THEMES) {
+        await openGalleryTab(page, 'on-spec');
+        await setGalleryTheme(page, theme);
+        const listSnaps = {
+          'g-excused': await readDividers(galleryRow('g-excused')),
+          'g-norule': await readDividers(galleryRow('g-norule')),
+          'g-ambiguous': await readDividers(galleryRow('g-ambiguous'))
+        };
+        checkPlace(`${theme} list card`, listSnaps);
+
+        const popoverSnaps = {} as Record<(typeof IDS)[number], Awaited<ReturnType<typeof readDividers>>>;
+        for (const id of IDS) {
+          await openGalleryPopover(page, id);
+          await setGalleryTheme(page, theme);
+          popoverSnaps[id] = await readDividers(GALLERY_POPOVER);
+        }
+        checkPlace(`${theme} pin popover`, popoverSnaps);
         await page.locator(`${GALLERY_POPOVER} [data-action="close-popover"]`).click();
       }
 

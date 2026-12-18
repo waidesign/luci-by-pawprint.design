@@ -1196,7 +1196,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           </Badge>
         </div>
 
-        {!isPlainNoRule && <hr class="os-group-divider" />}
+        <hr class="os-group-divider" />
 
         {comp.state === 'on-spec' && (
           <>
