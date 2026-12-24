@@ -224,8 +224,8 @@ importers:
         specifier: 4.0.2
         version: 4.0.2
       preact:
-        specifier: 10.29.8
-        version: 10.29.8
+        specifier: 11.3.0
+        version: 11.3.0
     devDependencies:
       '@types/culori':
         specifier: 4.0.1
@@ -280,8 +280,8 @@ importers:
         specifier: workspace:*
         version: link:../ui
       preact:
-        specifier: 10.29.8
-        version: 10.29.8
+        specifier: 11.3.0
+        version: 11.3.0
 
   packages/format:
     dependencies:
@@ -308,8 +308,8 @@ importers:
         specifier: workspace:*
         version: link:../skills
       '@modelcontextprotocol/sdk':
-        specifier: 1.32.2
-        version: 1.32.2(zod@4.6.7)
+        specifier: 1.32.3
+        version: 1.32.3(zod@4.6.7)
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -338,11 +338,11 @@ importers:
   packages/ui:
     dependencies:
       lucide-preact:
-        specifier: 1.72.0
-        version: 1.72.0(preact@10.29.8)
+        specifier: 1.94.0
+        version: 1.94.0(preact@11.3.0)
       preact:
-        specifier: 10.29.8
-        version: 10.29.8
+        specifier: 11.3.0
+        version: 11.3.0
 
 packages:
 
@@ -566,8 +566,8 @@ packages:
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
 
-  '@modelcontextprotocol/sdk@1.32.2':
-    resolution: {integrity: sha512-SWsVtH/0vULSQStoZ6xxH2K09Li8fXYTMC64ZeogCdpZ3XSi1eCPOByV1OpuJxuI3OcmHhosDWYyii07tpPsLw==}
+  '@modelcontextprotocol/sdk@1.32.3':
+    resolution: {integrity: sha512-S6tReHTa9RR8WYYnofFPnLG4nqKWAQV6Oso4565HRMaPf0UwwMnfjM1SM+7wwVWhnleXTxuf0C1C6CAqUjE90w==}
     engines: {node: '>=18'}
     peerDependencies:
       '@cfworker/json-schema': ^4.1.1
@@ -1477,8 +1477,8 @@ packages:
   lodash.merge@4.6.2:
     resolution: {integrity: sha512-0KpjqXRVvrYyCsX1swR/XTK0va6VQkQM6MNo7PqW77ByjAhoARA8EfrP1N4+KlKj8YS0ZUCtRT/YUuhyYDujIQ==}
 
-  lucide-preact@1.72.0:
-    resolution: {integrity: sha512-VgfNlXjlv24CBcuydAByLXiOBA3SjGg5Sn/oCndq+FHQ8q2TDQ3jNV7AtdK2br34aGclukSuO3NP9tc/XSKuug==}
+  lucide-preact@1.94.0:
+    resolution: {integrity: sha512-Zl2oOFM66jHaTjdEcF6F5MGWHgij+4SdGyi23kRJS6wz+dnLpZOYKo37MrooD7Usg7PkeYbOuYOggpucpRRzfQ==}
     peerDependencies:
       preact: ^10.27.2 || ^11.0.0-0
 
@@ -1617,10 +1617,10 @@ packages:
     resolution: {integrity: sha512-LJlKCCAUFKOuZxipUdYw1NzIITEsPcgyOG9LkvRJvuKj/bRzbuRY0ARXvL0pWGpsZvn8jku+LMep2eU0seHp8g==}
     engines: {node: ^10 || ^12 || >=14}
 
-  preact@10.29.8:
-    resolution: {integrity: sha512-ej2aVZ+vZ8WO7tvlQWRM9N63A0KzF9q4mWJfDUHgYaIofWY9hu74QdnQrjoPMmZi2/nZ5gN0bJCQF49xQqx09Q==}
+  preact@11.3.0:
+    resolution: {integrity: sha512-wVrk8JgYg6prRFvdGssPI+ZDFNKc5sAlihtovQ/9ZiLYgqctQMGCzlXuPUeYuAO7WwjTPLhvsrD+xMrHZqdKfg==}
     peerDependencies:
-      preact-render-to-string: '>=5'
+      preact-render-to-string: '>=6.7.0'
     peerDependenciesMeta:
       preact-render-to-string:
         optional: true
@@ -2161,7 +2161,7 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  '@modelcontextprotocol/sdk@1.32.2(zod@4.6.7)':
+  '@modelcontextprotocol/sdk@1.32.3(zod@4.6.7)':
     dependencies:
       '@hono/node-server': 2.1.7(hono@4.13.18)
       ajv: 8.20.0
@@ -2940,9 +2940,9 @@ snapshots:
 
   lodash.merge@4.6.2: {}
 
-  lucide-preact@1.72.0(preact@10.29.8):
+  lucide-preact@1.94.0(preact@11.3.0):
     dependencies:
-      preact: 10.29.8
+      preact: 11.3.0
 
   magic-string@0.30.21:
     dependencies:
@@ -3061,7 +3061,7 @@ snapshots:
       picocolors: 1.1.1
       source-map-js: 1.2.2
 
-  preact@10.29.8: {}
+  preact@11.3.0: {}
 
   proxy-addr@2.0.8:
     dependencies:
