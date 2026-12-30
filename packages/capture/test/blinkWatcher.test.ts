@@ -1471,6 +1471,40 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
       return { ...env, serve, logs, start, showAResult };
     };
 
+    it('saves a kept preview result again as finished once the turn has ended', async () => {
+      const t = setup();
+      const saved = () => JSON.parse(t.storage.getItem(RESULT_KEY)!) as { preview?: boolean; classification: { status: string } };
+      const watcher = t.start();
+      await watcher.run();
+      // One edit is in, a second one has waited over 2 minutes for an answer: a preview, saved as one
+      t.serve.records = [
+        { phase: 'pre', file: 'src/SharedCard.tsx', serverAt: 20_000, toolUseId: 'a', session: 's' },
+        { phase: 'post', file: 'src/SharedCard.tsx', serverAt: 20_100, toolUseId: 'a', session: 's' },
+        { phase: 'pre', file: 'src/App.tsx', serverAt: 30_000, toolUseId: 'b', session: 's' }
+      ];
+      t.serve.serverNow = 30_500;
+      await watcher.run();
+      t.primaryEl.setComputed('background-color', 'rgb(219, 234, 254)');
+      t.serve.serverNow = 150_000;
+      expect((await watcher.run()).preview).toBe(true);
+      expect(saved().preview).toBe(true);
+
+      // The page is back as it was, `luci serve` restarted without its old records, and the second edit is
+      // declined: the finished turn has nothing of its own to show, so it keeps the preview's result
+      t.primaryEl.setComputed('background-color', 'rgb(255, 255, 255)');
+      t.serve.records = [
+        { phase: 'pre', file: 'src/App.tsx', serverAt: 160_000, toolUseId: 'c', session: 's' },
+        { phase: 'stop', serverAt: 161_000, session: 's' }
+      ];
+      t.serve.serverNow = 161_500;
+      const finished = await watcher.run();
+      expect(finished.classification?.status).toBe('clean');
+      expect(finished.preview).toBe(false);
+      expect(saved().classification.status).toBe('clean');
+      expect(saved().preview).toBeUndefined();
+      watcher.stop();
+    });
+
     it('shows the result again after a toolbar restart when no edit record came in since', async () => {
       const t = setup();
       const first = t.start();

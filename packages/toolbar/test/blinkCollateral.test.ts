@@ -4016,7 +4016,8 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
           await fetch(`/studio.svg?fill=${i}`);
         }
       });
-      expect(await app.page.evaluate(() => performance.getEntriesByType('resource').length)).toBeGreaterThanOrEqual(250);
+      // Chrome lists a file a moment after its fetch ends
+      await expect.poll(() => app.page.evaluate(() => performance.getEntriesByType('resource').length)).toBeGreaterThanOrEqual(250);
 
       await runAgentTurn(app, [{
         file: 'src/components/Button.css',
