@@ -420,6 +420,12 @@ function OnSpecView({ doc, store, callbacks, storage }: OnSpecViewProps) {
   const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [layoutTick, setLayoutTick] = useState(0);
+  // "Show on page" can move the panel to the other side, until it closes
+  const [panelAway, setPanelAway] = useState(false);
+  const panelSide = panelAway ? (side === 'left' ? 'right' : 'left') : side;
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const clearPanelRef = useRef<() => void>(() => {});
+  useEffect(() => () => clearPanelRef.current(), []);
 
   // Track newly earned On spec IDs & drift transitions
   const prevStatesRef = useRef<Map<string, SpecStateKind>>(new Map());
@@ -675,6 +681,31 @@ function OnSpecView({ doc, store, callbacks, storage }: OnSpecViewProps) {
     }
   }, [open]);
 
+  /** Once the scroll has settled: the panel moves to the other side if it covers this element's pin there. */
+  const uncover = (el: Element) => {
+    clearPanelRef.current();
+    let frame = 0, still = 0, last = '';
+    clearPanelRef.current = () => win.cancelAnimationFrame(frame);
+    const step = () => {
+      const r = el.getBoundingClientRect();
+      const now = `${r.left} ${r.top}`;
+      still = now === last ? still + 1 : 0;
+      last = now;
+      if (still < 6) { frame = win.requestAnimationFrame(step); return; }
+      const panel = panelRef.current?.getBoundingClientRect();
+      if (!panel) return;
+      // Its pin, or the element itself when it has none
+      const id = components.find(c => findLiveElement(doc, c.selector) === el)?.id;
+      const pin = Array.from((panelRef.current!.getRootNode() as ShadowRoot).querySelectorAll('[data-part="on-spec-pin"]')).find(p => p.getAttribute('data-component-id') === id);
+      const target = pin?.getBoundingClientRect() ?? r;
+      const covered = (left: number) => target.bottom <= panel.top || target.top >= panel.bottom ? 0
+        : Math.max(0, Math.min(target.right, left + panel.width) - Math.max(target.left, left));
+      const here = covered(panel.left);
+      if (here > 0 && covered(win.innerWidth - panel.right) < here) setPanelAway(away => !away);
+    };
+    frame = win.requestAnimationFrame(step);
+  };
+
   const showElementsOnPage = (selectors: readonly string[]) => {
     const valid = selectors.filter(Boolean);
     if (valid.length === 0) return;
@@ -692,6 +723,7 @@ function OnSpecView({ doc, store, callbacks, storage }: OnSpecViewProps) {
         // ignore scrollIntoView errors
       }
       setLayoutTick(t => t + 1);
+      uncover(firstEl);
     }
   };
 
@@ -1867,6 +1899,13 @@ function OnSpecView({ doc, store, callbacks, storage }: OnSpecViewProps) {
     const height = pillVisible ? pillRef.current?.offsetHeight ?? 0 : 0;
     callbacks.onPillRoom?.(height ? height + PILL_GAP : 0);
   }, [pillVisible]);
+  // "Checking…" over the open panel: the panel opens past it, like the toolbar's cards, until it closes
+  const [pastPill, setPastPill] = useState(false);
+  useLayoutEffect(() => {
+    if (!open) { setPastPill(false); setPanelAway(false); return; }
+    const pill = pillVisible ? pillRef.current?.getBoundingClientRect() : undefined, panel = panelRef.current?.getBoundingClientRect();
+    if (pill && panel && pill.left < panel.right && panel.left < pill.right) setPastPill(true);
+  }, [open, pillVisible, panelSide]);
 
   useEffect(() => {
     if (!blinkEnabled && panelTab === 'changes') {
@@ -2050,7 +2089,7 @@ function OnSpecView({ doc, store, callbacks, storage }: OnSpecViewProps) {
       )}
 
       {open && (
-        <div class="os-panel" role="dialog" aria-label="Blink" data-part="on-spec-panel" data-side={side} data-pointing={anyPointing ? 'true' : undefined}>
+        <div class="os-panel" role="dialog" aria-label="Blink" data-part="on-spec-panel" ref={panelRef} data-side={panelSide} data-past-pill={pastPill ? 'true' : undefined} data-pointing={anyPointing ? 'true' : undefined}>
           {!anyPointing && (
             <div class="os-head">
             <h2 class="os-title">

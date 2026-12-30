@@ -688,13 +688,15 @@ ${SPINNER_CSS}
 @media (max-width: 639px) { .luci-theme :is(.os-popover, .os-row) [data-tip]::after { max-width: calc(var(--luci-space-80) * 2); } }
 
 .os-panel {
+  /* Clear of the dev toolbar, with the same sums as its own panels */
+  --luci-panel-offset: calc(var(--luci-y, var(--luci-space-12)) + var(--luci-bar-h, var(--luci-space-64)) + var(--luci-panel-gap, var(--luci-space-8)));
   position: fixed;
-  bottom: 56px;
+  bottom: var(--luci-panel-offset);
   left: var(--luci-space-12);
   z-index: 2147483646;
   box-sizing: border-box;
   width: min(460px, calc(100vw - var(--luci-space-24)));
-  max-height: min(72vh, 620px);
+  max-height: min(72vh, 620px, calc(100vh - var(--luci-panel-offset) - var(--luci-space-24)));
   display: flex;
   flex-direction: column;
   gap: var(--luci-space-12);
@@ -709,6 +711,9 @@ ${SPINNER_CSS}
   font-family: var(--luci-font-body);
 }
 .os-panel[data-side="right"] { left: auto; right: var(--luci-space-12); }
+:host([data-v="top"]) .os-panel { bottom: auto; top: var(--luci-panel-offset); }
+/* "Checking…" shows beside the toolbar where the panel would open: past it too */
+.os-panel[data-past-pill] { --luci-panel-gap: calc(var(--luci-space-40) + var(--luci-space-16)); }
 .os-head { display: flex; align-items: center; justify-content: space-between; gap: var(--luci-space-8); flex-wrap: nowrap; }
 .os-title { display: inline-flex; align-items: center; gap: var(--luci-space-8); margin: 0; white-space: nowrap; font: var(--luci-type-title-weight) var(--luci-type-title-size)/var(--luci-type-title-line) var(--luci-font-display); }
 .os-head-actions { display: inline-flex; align-items: center; gap: var(--luci-space-4); flex-wrap: nowrap; flex: none; }

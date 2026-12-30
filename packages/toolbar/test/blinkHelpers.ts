@@ -16,7 +16,7 @@ import { SkillRegistry } from '@luci-dev/skills';
 import { type BlinkSummary } from '@luci-dev/format/capture';
 import { startBridge, type Bridge } from '../../cli/src/serve/bridge.js';
 import { waitForLuciServer } from './helpers.js';
-import { clickBlink, waitForResult } from './blinkPanel.js';
+import { clickBlink } from './blinkPanel.js';
 
 export const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 export const CLAUDE_PAYLOAD_FIXTURES = path.join(REPO_ROOT, 'packages', 'brain', 'test', 'fixtures', 'claude-code-payloads');
@@ -349,7 +349,12 @@ export async function openFixtureApp(opts: OpenFixtureOptions) {
   const settled = async (targetPage: Page = page) => {
     await targetPage.locator('[data-action="annotate"]').waitFor({ timeout: 30_000 });
     if (opts.withSpecRule) {
-      await waitForResult(targetPage, 30_000);
+      // The rule is for h1 and h2: once an app without one has rendered, its saved result goes and none comes
+      await targetPage.waitForFunction(() => {
+        const live = document.querySelector('luci-on-spec')?.shadowRoot?.querySelector('[data-part="pill-live"]');
+        if (!live) return false;
+        return /[^…]$/.test((live.textContent ?? '').trim()) || Boolean(document.querySelector('#root > *') && !document.querySelector('h1, h2'));
+      }, null, { timeout: 30_000 });
     }
     if (opts.startServer !== false && fixtureKind === 'react-vite' && !opts.mismatchHtml) {
       await targetPage.waitForFunction(

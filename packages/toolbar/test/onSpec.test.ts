@@ -1747,6 +1747,8 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
         expect(list!.ruleFile, `${theme} list card: the rule file line`).toContain(longFile);
         failing.push(...list!.problems.map(x => `${theme} list card: ${x}`));
 
+        // The full panel, clear of the toolbar (11 panel place), reaches this pin: closed first
+        await clickBlink(p.page);
         await p.page.locator(`[data-part="on-spec-pin"][data-component-id="${p.compId}"]`).click();
         const pop = p.page.locator('[data-part="on-spec-popover"]');
         await pop.waitFor();
@@ -3789,6 +3791,138 @@ describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
       expect(failing).toEqual([]);
     } finally {
       await page.context().close();
+    }
+  });
+});
+
+describe('Blink panel place (Batch 11, answers 8 and 9)', { timeout: 120_000 }, () => {
+  let galleryBundle: string;
+  beforeAll(async () => { galleryBundle = await captureBundle(); }, 60_000);
+
+  type Box = { x: number; y: number; width: number; height: number };
+  const apart = (a: Box, b: Box) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+
+  it('re-test 11 panel place: the panel opens on the side away from the toolbar, clear of its height at the bottom and at the top, also while Checking… shows', async () => {
+    process.env['LUCI_HOME'] = makeTempDir('luci-place-home-');
+    const dir = makeTempDir('luci-place-');
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'demo' }));
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+    new DesignStore(dir).save('example-com.component.primary-cta.design.md', SAMPLE_CTA_RULE);
+    const bridge = await startBridge({ projectDir: dir, port: 0 });
+    await waitForLuciServer(bridge.url);
+    const failing: string[] = [];
+    try {
+      for (const width of [1280, 800]) for (const v of ['bottom', 'top']) for (const dock of ['right', 'left']) {
+        const at = `${width} ${v} ${dock}`;
+        const ctx = await browser.newContext({ viewport: { width, height: 800 } });
+        await ctx.addInitScript({ content: `localStorage.setItem('luci.ui', ${JSON.stringify(JSON.stringify({ theme: 'light', dock, greeted: true, devPlace: { h: dock, v, x: 12, y: 12 } }))});\nwindow.__LUCI_BRIDGE__ = ${JSON.stringify(bridge.url)};\n${bundle}` });
+        const page = await ctx.newPage();
+        await page.goto(`${app.origin}/`, { waitUntil: 'load' });
+        await waitForResult(page, 15_000);
+        await clickBlink(page);
+        const panel = page.locator('[data-part="on-spec-panel"]');
+        await panel.waitFor();
+        await page.waitForTimeout(400);
+        const bar = (await page.locator('luci-feedback .bar').boundingBox())!, box = (await panel.boundingBox())!;
+        const gap = v === 'top' ? box.y - (bar.y + bar.height) : bar.y - (box.y + box.height);
+        if (Math.abs(gap - 8) > 0.6) failing.push(`${at}: ${gap} px between the panel and the bar, expected 8`);
+        const edge = dock === 'left' ? width - (box.x + box.width) : box.x;
+        if (Math.abs(edge - 12) > 0.6) failing.push(`${at}: ${edge} px from the side away from the toolbar, expected 12`);
+        if (box.y < 0 || box.y + box.height > 800) failing.push(`${at}: outside the window ${JSON.stringify(box)}`);
+
+        let release = () => {};
+        const held = new Promise<void>(resolve => { release = resolve; });
+        await page.route('**/design', async route => { await held; await route.continue(); });
+        await page.locator('[data-action="check-now"]').click();
+        await page.locator('[data-part="result-pill"]').waitFor();
+        const pill = (await page.locator('[data-part="result-pill"]').boundingBox())!, past = (await panel.boundingBox())!;
+        if (!apart(pill, past)) failing.push(`${at}: Checking… ${JSON.stringify(pill)} is over the panel ${JSON.stringify(past)}`);
+        release();
+        await ctx.close();
+      }
+    } finally {
+      await bridge.close();
+    }
+    expect(failing).toEqual([]);
+  });
+
+  it('re-test 11 panel place: Show on page moves the panel to the other side only when it covers that pin, at 1280x800', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await ctx.newPage();
+    try {
+      await page.setContent(`<!doctype html><html><body style="margin:0;height:4000px">
+        <div id="under" style="position:absolute;left:40px;top:1500px;width:260px;height:40px">Under the panel</div>
+        <div id="wide" style="position:absolute;left:40px;top:2200px;width:860px;height:40px">Its pin is past the panel</div>
+        <div id="far" style="position:absolute;left:600px;top:2900px;width:120px;height:40px">Between the two sides</div>
+      </body></html>`);
+      await page.addScriptTag({ content: galleryBundle });
+      await page.evaluate(() => {
+        const noop = async () => {};
+        const parts = ['under', 'wide', 'far', 'gone-1', 'gone-2', 'gone-3'];
+        (window as any).__handle = (window as any).LuciCapture.mountOnSpec({
+          initial: {
+            state: {
+              version: 1, taskKey: 't', updatedAt: '2026-12-30T08:00:00.000Z', widths: [1280],
+              components: parts.slice(0, 3).map(id => ({
+                id, name: id, selector: `#${id}`, page: location.pathname, state: 'drift', ruleFile: null, checkedAt: '2026-12-30T08:00:00.000Z',
+                widthsChecked: [1280], matches: 0, fixRounds: 0, needsHuman: false,
+                differences: [{ kind: 'style', part: 'root', property: 'padding-top', expected: '16px', actual: '12px', comment: 'padding-top', priority: 'medium' }]
+              }))
+            },
+            rulesMeta: {}, report: '', settings: { blockDone: true, hoverBadge: false }, profile: { role: 'Designer', saved: true },
+            blink: {
+              enabled: true, supported: true, editTrackingActive: true,
+              classification: {
+                status: 'side-effects', summaryLine: '6 side effects', changesNotChecked: false, partlyChecked: false, canShowCleanLine: false,
+                sideEffects: parts.map((id, i) => ({ name: id, selector: `#${id}`, structuralKey: id, kind: 'rule', reason: `Reason ${i}`, sourceFile: `src/${id}.css`, descendantCount: 0 })),
+                askedFor: [], movedAlong: [], externalNotChecked: [], unattributedNotChecked: []
+              }
+            }
+          },
+          callbacks: { onExcuse: noop, onUpdateRule: noop, onSendBack: noop, onMarkReviewed: noop, onAddRule: async () => undefined, onCheckNow: noop, onSaveRole: noop }
+        });
+      });
+      const panel = page.locator('[data-part="on-spec-panel"]');
+      const left = async () => Math.round((await panel.boundingBox())!.x);
+      const show = async (id: string) => {
+        await page.locator(`[data-action="blink-show-on-page"][aria-label="Show ${id} on page"]`).click();
+        await page.waitForFunction(sel => { const r = document.querySelector(sel)!.getBoundingClientRect(); return Math.abs(r.top + r.height / 2 - innerHeight / 2) < 2; }, `#${id}`);
+        await page.waitForTimeout(400);
+      };
+      const pinCovered = async (id: string) => {
+        const pin = (await page.locator(`[data-part="on-spec-pin"][data-component-id="${id}"]`).boundingBox())!;
+        return !apart(pin, (await panel.boundingBox())!);
+      };
+      await clickBlink(page);
+      await panel.waitFor();
+      expect(await left()).toBe(12);
+
+      // The panel is over part of this element, not over its pin: it stays
+      await show('wide');
+      expect(await left()).toBe(12);
+      expect(await pinCovered('wide')).toBe(false);
+      await show('far');
+      expect(await left()).toBe(12);
+      // Over the pin: it moves to the other side, and the pin can be seen
+      await show('under');
+      expect(await left()).toBe(1280 - 460 - 12);
+      expect(await pinCovered('under')).toBe(false);
+      // There it stays for a pin it does not cover, and moves back for one it does
+      await show('far');
+      expect(await left()).toBe(1280 - 460 - 12);
+      await show('wide');
+      expect(await left()).toBe(12);
+
+      // Closed and opened again, it is back on its own side
+      await show('under');
+      expect(await left()).toBe(1280 - 460 - 12);
+      await clickBlink(page);
+      await panel.waitFor({ state: 'detached' });
+      await clickBlink(page);
+      await panel.waitFor();
+      expect(await left()).toBe(12);
+    } finally {
+      await ctx.close();
     }
   });
 });
