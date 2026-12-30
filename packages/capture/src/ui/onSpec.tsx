@@ -148,8 +148,8 @@ export interface OnSpecMountOptions {
   doc?: Document;
   initial: OnSpecStateView;
   callbacks: OnSpecCallbacks;
-  /** Where the results the person has seen are kept, for a reload. */
-  storage?: StorageLike;
+  /** Where the results the person has seen are kept, for a reload. Never named "storage": the extension's build imports its own for that name. */
+  seenStore?: StorageLike;
 }
 
 export interface OnSpecHandle {
@@ -250,7 +250,7 @@ interface OnSpecViewProps {
   doc: Document;
   store: OnSpecStore;
   callbacks: OnSpecCallbacks;
-  storage?: StorageLike | undefined;
+  seenStore?: StorageLike | undefined;
 }
 
 const CHANGES_LANDMARK_NAMES: Readonly<Record<string, string>> = {
@@ -373,7 +373,7 @@ interface ChangesGroup {
   differentFromOtherCount: number;
 }
 
-function OnSpecView({ doc, store, callbacks, storage }: OnSpecViewProps) {
+function OnSpecView({ doc, store, callbacks, seenStore }: OnSpecViewProps) {
   const win = doc.defaultView ?? window;
   const [snap, setSnap] = useState<ExternalSnapshot>(() => store.get());
   useEffect(() => store.subscribe(() => setSnap(store.get())), [store]);
@@ -1871,7 +1871,7 @@ function OnSpecView({ doc, store, callbacks, storage }: OnSpecViewProps) {
     query?.addEventListener?.('change', sync);
     return () => query?.removeEventListener?.('change', sync);
   }, [win]);
-  const [seenResults, setSeenResults] = useState(() => readSeenResults(storage));
+  const [seenResults, setSeenResults] = useState(() => readSeenResults(seenStore));
   const page = win.location.pathname;
   const resultKey = useMemo(() => shortHash(JSON.stringify([
     pillLabel,
@@ -1882,9 +1882,9 @@ function OnSpecView({ doc, store, callbacks, storage }: OnSpecViewProps) {
     figma?.pendingDiff?.items
   ])), [pillLabel, components, blinkResult, blink?.peekStylesByKey, figma]);
   const markResultSeen = () => {
-    const next = { ...readSeenResults(storage), [page]: resultKey };
+    const next = { ...readSeenResults(seenStore), [page]: resultKey };
     setSeenResults(next);
-    try { storage?.setItem(SEEN_RESULT_KEY, JSON.stringify(next)); } catch { /* shown again after a reload */ }
+    try { seenStore?.setItem(SEEN_RESULT_KEY, JSON.stringify(next)); } catch { /* shown again after a reload */ }
   };
   useEffect(() => {
     if (open && seenResults[page] !== resultKey) markResultSeen();
@@ -2756,7 +2756,7 @@ export function mountOnSpec(options: OnSpecMountOptions): OnSpecHandle {
   };
 
   // Mount Preact root ONCE; all subsequent updates flow through React/Preact state via `store`
-  render(<OnSpecView doc={doc} store={store} callbacks={options.callbacks} storage={options.storage} />, mountEl);
+  render(<OnSpecView doc={doc} store={store} callbacks={options.callbacks} seenStore={options.seenStore} />, mountEl);
 
   return {
     host,

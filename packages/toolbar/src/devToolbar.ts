@@ -686,7 +686,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         onBlinkButton: setBlinkButton,
         onPillRoom: (px) => { pillRoom = px; if (current) applyPlace(current.host); }
       },
-      storage
+      seenStore: storage
     });
     onSpecUi = ui;
     if (current) applyPlace(current.host);
