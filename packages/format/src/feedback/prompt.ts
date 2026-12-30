@@ -6,7 +6,7 @@
 import { partText, sizeText, wireframeLines } from './parts.js';
 import { sanitizeReviewerInline } from './review.js';
 import { byRef, parseRef, type DetailLevel, type FeedbackItem, type LayoutChange, type SourceLocation } from './schema.js';
-import { UI_DATA_LINE } from '../untrusted.js';
+import { oneLine, quote, UI_DATA_LINE } from '../untrusted.js';
 
 export interface PromptOptions {
   /** How much each item says about its element (default "standard"). */
@@ -14,14 +14,7 @@ export interface PromptOptions {
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-/** A quoted string on one line: inner quotes escaped, line breaks kept as "\n"-free continuation. */
-const quote = (text: string) => `"${text.trim().replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\s*\n\s*/g, ' / ')}"`;
 const short = (text: string, max = 120) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
-/**
- * A single-line field (selector, element, component, route, file, value) as one line: no line breaks, so it
- * can never start a heading or a code fence of its own, and no fence markers at all (B-54).
- */
-const oneLine = (text: string) => text.replace(/\s*[\r\n]+\s*/g, ' ').replace(/`{3,}/g, "'''").replace(/~{3,}/g, '---').trim();
 export const sourceText = (s: SourceLocation) => `${s.file}${s.line ? `:${s.line}${s.column ? `:${s.column}` : ''}` : ''}`;
 
 /** One planned layout change, as a step: "move it before `main > section:nth-of-type(3)` (section): 3rd of 4 -> 2nd". */
@@ -77,7 +70,7 @@ function itemLines(item: FeedbackItem, detail: DetailLevel): string[] {
     lines.push(`  ${oneLine(`design check against ${c.design}: ${c.part}${c.state ? ` on ${c.state}` : ''}, ${c.property}: the design says ${c.expected}; built: ${c.actual}`)}`);
   }
   if (item.wireframe) {
-    lines.push(`  new page ${item.wireframe.route}, sketched in a ${item.wireframe.viewport.width}px wide window (create it with the project's own components; heights are rough), top to bottom:`);
+    lines.push(`  new page ${oneLine(item.wireframe.route)}, sketched in a ${item.wireframe.viewport.width}px wide window (create it with the project's own components; heights are rough), top to bottom:`);
     lines.push(...wireframeLines(item.wireframe, '    '));
   }
   if (detail === 'detailed' && t.styles && Object.keys(t.styles).length) {

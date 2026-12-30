@@ -3,8 +3,7 @@
  * page as numbered lines. Pure.
  */
 import type { Part, Wireframe } from './schema.js';
-
-const quote = (text: string) => `"${text.trim().replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\s*\n\s*/g, ' / ')}"`;
+import { oneLine, quote } from '../untrusted.js';
 
 /**
  * "another `PlanCard` (src/components/PlanCard.jsx; one is at `main > section > div`)", "a new card
@@ -38,7 +37,7 @@ export function shareText(span: number, total: number): string {
 /** One block of a sketched page: "a new image slot: "Product screenshot"", or its label alone. */
 function blockText(block: Wireframe['rows'][number]['blocks'][number]): string {
   const what = block.what ? partText(block.what, true) : 'an area';
-  return `${what}${block.label ? `: ${quote(block.label)}` : ''}`;
+  return oneLine(`${what}${block.label ? `: ${quote(block.label)}` : ''}`);
 }
 
 /** The sketched page, top to bottom: one numbered line per row; a row of several blocks lists them as 2a, 2b... */

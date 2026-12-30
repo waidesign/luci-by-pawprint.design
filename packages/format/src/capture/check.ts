@@ -7,7 +7,7 @@
  */
 import { z } from 'zod';
 import { colorKey, formatShadow, isFlowAlignmentProperty, isNothingStyleValue, normalizeFlowAlignment } from './values.js';
-import { UI_DATA_LINE } from '../untrusted.js';
+import { oneLine, UI_DATA_LINE } from '../untrusted.js';
 import type { ComponentSpec, SpecChange, SpecCheck, SpecMotion, SpecPart, SpecState, SpecStyle, SpecVariant, ComponentStateName } from './read.js';
 
 export { isNothingStyleValue, normalizeFlowAlignment };
@@ -908,13 +908,13 @@ export function formatCheckRunWithNotes(
     notes.find(n => n.check && normalize(n.check.design) === runDesign && n.check.part === part && n.check.property === prop && (n.check.state ?? '') === (state ?? ''));
 
   return [
-    `## ${run.label || run.design}: ${d.length ? `${d.length} difference${d.length === 1 ? '' : 's'}` : 'matches design'}`,
-    `- Design: ${run.design}; built: \`${run.selector}\` on ${run.page}`,
+    `## ${oneLine(run.label || run.design)}: ${d.length ? `${d.length} difference${d.length === 1 ? '' : 's'}` : 'matches design'}`,
+    `- Design: ${oneLine(run.design)}; built: \`${oneLine(run.selector)}\` on ${oneLine(run.page)}`,
     `- Checked ${run.checkedAt}; ${run.matches} value${run.matches === 1 ? '' : 's'} match.`,
     ...(d.length ? ['', ...d.map((x, i) => {
       const n = findNote(x.part, x.property, x.state);
       const noteRef = n ? ` [Note: ${n.ref}]` : '';
-      return `${i + 1}. ${x.comment}${x.priority === 'high' ? ' (accessibility)' : ''}${noteRef}`;
+      return `${i + 1}. ${oneLine(x.comment)}${x.priority === 'high' ? ' (accessibility)' : ''}${noteRef}`;
     })] : [])
   ].join('\n');
 }
@@ -926,15 +926,15 @@ export function formatCheckRunWithNotes(
 export function formatCheckReport(result: CheckResult, built: { selector: string; page: string; designFile?: string }): string {
   const d = result.differences;
   const out = [
-    `# Design check: ${result.design.name} (${result.design.type})`,
-    `Built: \`${built.selector}\` on ${built.page}`,
-    `Design: ${built.designFile ?? result.design.name}, captured from ${result.design.source}`,
+    `# Design check: ${oneLine(result.design.name)} (${oneLine(result.design.type)})`,
+    `Built: \`${oneLine(built.selector)}\` on ${oneLine(built.page)}`,
+    `Design: ${oneLine(built.designFile ?? result.design.name)}, captured from ${oneLine(result.design.source)}`,
     `${result.matches.length} value${result.matches.length === 1 ? '' : 's'} match; ${d.length} difference${d.length === 1 ? '' : 's'}.`,
     UI_DATA_LINE
   ];
   if (d.length) {
     out.push('', 'Make the built component match the design:');
-    d.forEach((x, i) => out.push(`${i + 1}. ${x.comment}${x.priority === 'high' ? ' (accessibility)' : ''}`));
+    d.forEach((x, i) => out.push(`${i + 1}. ${oneLine(x.comment)}${x.priority === 'high' ? ' (accessibility)' : ''}`));
   } else {
     out.push('', 'Nothing to fix: it matches the design.');
   }
