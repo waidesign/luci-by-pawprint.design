@@ -255,12 +255,14 @@ describe.runIf(process.env['LUCI_EXTENSION_E2E'] === '1')('extension in Chromium
     await page.click('button[data-tool="text"]');
     await page.click('h1', { force: true });
     await page.click('[data-output="one"]');
+    await page.selectOption('select[data-setting="style"]', 'luci');
+    await page.selectOption('select[data-setting="units"]', 'px');
     expect(await page.locator('[data-part="preview"]').evaluate(el => ('value' in el ? (el as HTMLTextAreaElement).value : el.textContent) ?? '')).toContain('| font-size | 48px | `clamp(2rem, 2rem + 2vw, 3rem)` |  |');
     await page.selectOption('select[data-setting="units"]', 'rem');
     await expect.poll(() => api(async () => {
       const c = (globalThis as unknown as { chrome: Chrome }).chrome;
       return ((await c.storage.local.get('captureSettings')) as Record<string, unknown>)['captureSettings'];
-    }, null)).toEqual({ units: 'rem' });
+    }, null)).toEqual({ style: 'luci', units: 'rem' });
 
     // The page's own scripts can't see the toolbar's state (it lives in the extension's isolated world)
     expect(await page.evaluate(() => '__luciToolbar' in window)).toBe(false);
@@ -316,6 +318,7 @@ describe.runIf(process.env['LUCI_EXTENSION_E2E'] === '1')('extension in Chromium
     await page.click('button[data-tool="component"]');
     await page.click('.button >> nth=0', { force: true });
     await page.click('[data-output="one"]');
+    await page.selectOption('select[data-setting="style"]', 'luci');
     const md = await page.locator('[data-part="preview"]').evaluate(el => ('value' in el ? (el as HTMLTextAreaElement).value : el.textContent) ?? '');
     expect(md).toMatch(/\| hover \| background-color #0f62fe → #0353e9 \| browser, state forced \|/);
     expect(md).toContain('| disabled | opacity 1 → 0.5; cursor pointer → not-allowed | disabled attribute |');
@@ -341,6 +344,7 @@ describe.runIf(process.env['LUCI_EXTENSION_E2E'] === '1')('extension in Chromium
     await page.click('#pricing > h2', { force: true });
     await page.click('[data-action="widen"]');
     await page.click('[data-output="section"]');
+    await page.selectOption('select[data-setting="style"]', 'luci');
     await page.click('[data-action="responsive"]');
     await page.locator('[data-part="responsive-note"]').waitFor();
     const md = await page.locator('[data-part="preview"]').evaluate(el => (el as HTMLTextAreaElement).value);
