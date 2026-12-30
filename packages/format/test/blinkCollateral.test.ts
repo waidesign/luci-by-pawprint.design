@@ -53,6 +53,8 @@ describe('urgent-first status pill (v0.9 §3.5)', () => {
     const cleanLine = BLINK_TEXT.cleanSummary;
     expect(formatUrgentPillText({ onSpec: 12, onSpecTotal: 12, cleanLine })).toBe('12/12 on spec · Only the changes you asked for.');
     expect(formatUrgentPillText({ cleanLine })).toBe('Only the changes you asked for.');
+    // Beside a component that isn't on spec it would read as "all good", so the count stands alone
+    expect(formatUrgentPillText({ onSpec: 0, onSpecTotal: 1, cleanLine })).toBe('0/1 on spec');
     expect(formatUrgentPillText({ needYou: 1, onSpec: 11, onSpecTotal: 12, cleanLine })).toBe('1 need you · 11/12 on spec');
     expect(formatUrgentPill({ onSpec: 12, onSpecTotal: 12 }).icon).toBe('on-spec');
 

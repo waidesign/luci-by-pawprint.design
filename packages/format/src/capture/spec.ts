@@ -432,7 +432,7 @@ export interface UrgentPillInput {
   figmaChanges?: number;
   onSpec?: number;
   onSpecTotal?: number;
-  /** Added when nothing needs the person (a checked result with only the changes they asked for). */
+  /** Added when nothing needs the person and every component is on spec (a checked result with only the changes they asked for). */
   cleanLine?: string | undefined;
 }
 
@@ -465,7 +465,7 @@ export function formatUrgentPill(input: UrgentPillInput): UrgentPillOutput {
   if (figmaChanges > 0) parts.push(figmaChanges === 1 ? '1 Figma change' : `${figmaChanges} Figma changes`);
   const urgent = parts.length > 0;
   if (onSpecTotal > 0) parts.push(`${onSpec}/${onSpecTotal} on spec`);
-  if (input.cleanLine && !urgent) parts.push(input.cleanLine);
+  if (input.cleanLine && !urgent && onSpec === onSpecTotal) parts.push(input.cleanLine);
 
   if (parts.length === 0) {
     return { text: '0/0 on spec', icon: 'on-spec', parts: [], overflowCount: 0 };
