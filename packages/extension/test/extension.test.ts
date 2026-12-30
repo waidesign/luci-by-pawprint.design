@@ -383,4 +383,51 @@ describe.runIf(process.env['LUCI_EXTENSION_E2E'] === '1')('extension in Chromium
     expect(await page.locator('[data-part="preview"]').evaluate(el => ('value' in el ? (el as HTMLTextAreaElement).value : el.textContent) ?? '')).toContain('`--color-primary`');
     await page.close();
   });
+
+  it('wave 3 C4: with nothing chosen, a component and a section capture give the default DESIGN.md, with the states', async () => {
+    // Last in this file: the tests above keep the settings the first capture test saved
+    await api(async () => {
+      const c = (globalThis as unknown as { chrome: Chrome }).chrome;
+      await c.storage.local.remove('captureSettings');
+    }, null);
+    const page = await context.newPage();
+    page.setDefaultTimeout(20_000);
+    const preview = () => page.locator('[data-part="preview"]').evaluate(el => ('value' in el ? (el as HTMLTextAreaElement).value : el.textContent) ?? '');
+
+    const buttons = `${server.origin}/css-variables/`;
+    await page.goto(buttons);
+    await inject(buttons);
+    await page.click('button[data-tool="component"]');
+    await page.click('.button >> nth=0', { force: true });
+    await page.click('[data-output="one"]');
+    expect(await page.locator('select[data-setting="style"]').inputValue()).toBe('stitch');
+    const button = await preview();
+    expect(button).toMatch(/^---\nversion: alpha\nname: /);
+    expect(button).toContain('  primary-button:\n    backgroundColor: "{colors.primary}"\n    textColor: "{colors.color-bg}"');
+    // Smart units: rem for text and padding
+    expect(button).toContain('    padding: "0.75rem 1.5rem"');
+    // The states, the forced ones included
+    expect(button).toContain('  primary-button-hover:\n    backgroundColor: "{colors.primary-button-hover}"');
+    expect(button).toContain('primary-button-hover: "#0353e9"');
+    expect(button).toContain('On hover, background-color becomes #0353e9.');
+    expect(button).toContain('On disabled, opacity becomes 0.5; cursor becomes not-allowed.');
+    expect(button).not.toContain('| Part | Property |');
+
+    const sections = `${server.origin}/responsive/`;
+    await page.goto(sections);
+    await inject(sections);
+    await page.click('button[data-tool="component"]');
+    await page.click('#pricing > h2', { force: true });
+    await page.click('[data-action="widen"]');
+    await page.click('[data-output="section"]');
+    await page.click('[data-action="responsive"]');
+    await page.locator('[data-part="responsive-note"]').waitFor();
+    const section = await preview();
+    expect(section).toMatch(/^---\nversion: alpha\nname: /);
+    expect(section).toContain('## Layout\n- Pricing: a section (section (region)), padding 6rem 1.5rem; it holds 3 card.');
+    expect(section).toContain('  card:\n    backgroundColor: "{colors.primary}"');
+    expect(section).toContain('    rounded: "{rounded.r-12}"\n    padding: 1.5rem');
+    expect(section).not.toContain('| Part | Property |');
+    await page.close();
+  });
 });

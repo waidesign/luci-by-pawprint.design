@@ -1791,4 +1791,59 @@ describe('Hand re-test fixes (Batch 10c)', { timeout: 60_000 }, () => {
     }
     expect(failing).toEqual([]);
   });
+
+  it('wave 3 C4: the result pill is 40 high with its buttons and while it says "Checking…", from the space tokens, light, dark and system', async () => {
+    const failing: string[] = [];
+    const wants = [
+      ['padding', 'var(--luci-space-4) var(--luci-space-4) var(--luci-space-4) var(--luci-space-12)'],
+      ['min-height', 'var(--luci-space-40)'],
+      ['gap', 'var(--luci-space-8)']
+    ] as const;
+    for (const [prop, want] of wants) {
+      const got = readAll(ON_SPEC_CSS, '.os-result', prop);
+      if (got.length !== 1 || got[0] !== want) failing.push(`ON_SPEC .os-result ${prop}: got ${JSON.stringify(got)}, expected ${JSON.stringify([want])}`);
+    }
+
+    for (const [theme, os] of [['light', 'light'], ['dark', 'dark'], ['system', 'dark']] as const) {
+      const page = await openKit(os);
+      try {
+        const got = await page.evaluate(({ t, css }) => {
+          const root = (window as any).__kit as HTMLElement;
+          root.setAttribute('data-theme', t);
+          const extraStyle = document.createElement('style');
+          extraStyle.textContent = css;
+          (root.getRootNode() as ShadowRoot).appendChild(extraStyle);
+          // The two shapes onSpec.tsx gives it
+          root.innerHTML = ''
+            + '<div class="os-result" id="result"><span><svg width="16" height="16"></svg></span><span data-part="result-text">2 need you · 10/12 on spec</span>'
+            + '  <button type="button" class="btn-primary btn-sm">Open</button><button type="button" class="btn-ghost btn-sm btn-icon" aria-label="Dismiss"><svg width="16" height="16"></svg></button></div>'
+            + '<div class="os-result" id="checking"><span data-part="result-text">Checking…</span></div>';
+          return ['result', 'checking'].map(id => {
+            const el = root.querySelector(`#${id}`)!;
+            const cs = getComputedStyle(el);
+            return {
+              id,
+              height: el.getBoundingClientRect().height,
+              padding: cs.padding,
+              gap: cs.columnGap,
+              buttons: [...el.querySelectorAll('button')].map(b => b.getBoundingClientRect().height),
+              textRight: getComputedStyle(el.querySelector('[data-part="result-text"]')!).paddingRight
+            };
+          });
+        }, { t: theme, css: ON_SPEC_CSS });
+        for (const g of got) {
+          if (g.height !== 40) failing.push(`${theme}: ${g.id} pill height ${g.height}, expected 40`);
+          if (g.padding !== '4px 4px 4px 12px') failing.push(`${theme}: ${g.id} pill padding ${g.padding}, expected 4px 4px 4px 12px`);
+          if (g.gap !== '8px') failing.push(`${theme}: ${g.id} pill gap ${g.gap}, expected 8px`);
+          if (g.buttons.some(h => h !== 32)) failing.push(`${theme}: ${g.id} pill buttons ${g.buttons.join(', ')} high, expected 32`);
+          // Without buttons the text keeps 12 on both sides: 4 from the pill and 8 of its own
+          const textRight = g.id === 'checking' ? '8px' : '0px';
+          if (g.textRight !== textRight) failing.push(`${theme}: ${g.id} pill text padding-right ${g.textRight}, expected ${textRight}`);
+        }
+      } finally {
+        await page.close();
+      }
+    }
+    expect(failing).toEqual([]);
+  });
 });
