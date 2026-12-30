@@ -150,8 +150,6 @@ export function UpdatesSettingsSection(props: {
   const [status, setStatus] = useState<UpdateStatusView | null>(null);
   const [checking, setChecking] = useState(false);
   const [checkedJustNow, setCheckedJustNow] = useState(false);
-  const [applying, setApplying] = useState(false);
-  const [applyResult, setApplyResult] = useState<UpgradeApplyView | null>(null);
   const [notesOpen, setNotesOpen] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
 
@@ -166,7 +164,6 @@ export function UpdatesSettingsSection(props: {
     if (!props.updates || checking) return;
     setChecking(true);
     setCheckedJustNow(false);
-    setApplyResult(null);
     try {
       const [next] = await Promise.all([
         props.updates.checkNow(),
@@ -179,28 +176,6 @@ export function UpdatesSettingsSection(props: {
       // ignore offline
     } finally {
       setChecking(false);
-    }
-  };
-
-  const runApply = async () => {
-    if (!props.updates || applying) return;
-    setApplying(true);
-    setApplyResult(null);
-    try {
-      const res = await props.updates.applyUpdate();
-      setApplyResult(res);
-      if (res.ok) {
-        const next = await props.updates.getStatus().catch(() => null);
-        if (next) setStatus(next);
-      }
-    } catch (err) {
-      setApplyResult({
-        ok: false,
-        command: status?.install.command ?? 'npm install -g @luci-dev/cli@latest',
-        message: err instanceof Error ? err.message : String(err)
-      });
-    } finally {
-      setApplying(false);
     }
   };
 
@@ -262,27 +237,15 @@ export function UpdatesSettingsSection(props: {
             {status?.updateAvailable && status.latestVersion && (
               <div class="stack" style={{ gap: '8px' }}>
                 <div class="row" style={{ gap: '6px', flexWrap: 'wrap' }}>
-                  {status.install.canSelfUpdate ? (
-                    <button
-                      type="button"
-                      class="btn-primary btn-sm"
-                      data-action="apply-update"
-                      disabled={applying}
-                      onClick={() => void runApply()}
-                    >
-                      {applying ? <><ButtonSpinner />Updating…</> : `Update to v${status.latestVersion}`}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      class="btn-secondary btn-sm btn-with-ico"
-                      data-action="copy-update-cmd"
-                      onClick={() => void copyCommand(status.install.command)}
-                    >
-                      <Icon icon={copiedCmd ? IconSuccess : IconCopy} size="compact" />
-                      <span>{copiedCmd ? 'Copied command' : 'Copy update command'}</span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    class="btn-secondary btn-sm btn-with-ico"
+                    data-action="copy-update-cmd"
+                    onClick={() => void copyCommand(status.install.command)}
+                  >
+                    <Icon icon={copiedCmd ? IconSuccess : IconCopy} size="compact" />
+                    <span>{copiedCmd ? 'Copied command' : 'Copy update command'}</span>
+                  </button>
                   {(status.releaseNotes || status.releaseUrl) && (
                     <button
                       type="button"
@@ -315,23 +278,6 @@ export function UpdatesSettingsSection(props: {
                       Read full release notes
                     </a>
                   </div>
-                )}
-              </div>
-            )}
-
-            {applyResult && (
-              <div class="stack" data-part="update-apply-result" style={{ gap: '4px' }}>
-                <span class={applyResult.ok ? 'dim' : 'error'}>{applyResult.message}</span>
-                {!applyResult.ok && (
-                  <button
-                    type="button"
-                    class="btn-secondary btn-sm btn-with-ico"
-                    data-action="copy-update-cmd"
-                    onClick={() => void copyCommand(applyResult.command)}
-                  >
-                    <Icon icon={copiedCmd ? IconSuccess : IconCopy} size="compact" />
-                    <span>{copiedCmd ? 'Copied' : applyResult.command}</span>
-                  </button>
                 )}
               </div>
             )}

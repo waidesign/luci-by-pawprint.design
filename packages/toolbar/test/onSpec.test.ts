@@ -488,13 +488,27 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       await notes.waitFor();
       expect(await notes.innerText()).toContain('Live On spec checks');
 
+      // Updates start in the terminal: the banner copies the command, and nothing says "Update now"
+      const command = 'npm install -g @luci-dev/cli@latest';
+      const applied: string[] = [];
+      page.on('request', r => { if (r.url().endsWith('/updates/apply')) applied.push(r.url()); });
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t: string) => { (window as unknown as { copied: string }).copied = t; } } });
+      });
+      const copied = () => page.evaluate(() => { const w = window as unknown as { copied?: string }; const t = w.copied; delete w.copied; return t; });
+      expect(await banner.locator('.upd-banner-actions button').first().innerText()).toBe('Copy update command');
+      expect(await banner.innerText()).not.toContain('Update now');
+      await page.click('[data-action="banner-copy-cmd"]');
+      await expect.poll(() => banner.locator('[data-action="banner-copy-cmd"]').innerText()).toBe('Copied command');
+      expect(await copied()).toBe(command);
+
       // Dismiss banner persists dismissedVersion in ~/.luci/profile.json
       await page.click('[data-action="dismiss-update-banner"]');
       await banner.waitFor({ state: 'detached' });
       await page.waitForTimeout(200);
       expect(readUpdatePreferences(fakeHome).dismissedVersion).toBe('9.9.0');
 
-      // Open Dev Settings and toggle Auto-update CLI & Check for updates, then trigger Update now
+      // Open Dev Settings and toggle Auto-update CLI & Check for updates, then copy the update command
       await page.locator('button.menu-btn').click();
       await page.locator('[data-part="updates-settings"]').waitFor();
       await page.click('[data-action="updates-auto-on"]');
@@ -508,10 +522,14 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
 
       await page.click('[data-action="updates-check-on"]');
       await page.click('[data-action="check-updates"]');
-      await page.locator('[data-action="apply-update"]').waitFor();
-      await page.click('[data-action="apply-update"]');
-      await page.locator('[data-part="update-apply-result"]').waitFor();
-      expect(await page.locator('[data-part="update-apply-result"]').innerText()).toContain('Updates start in your terminal. Run `luci upgrade`.');
+      const copy = page.locator('[data-part="updates-status"] [data-action="copy-update-cmd"]');
+      await copy.waitFor();
+      expect(await copy.innerText()).toBe('Copy update command');
+      expect(await page.locator('[data-part="updates-status"]').innerText()).not.toContain('Update to v');
+      await copy.click();
+      await expect.poll(() => copy.innerText()).toBe('Copied command');
+      expect(await copied()).toBe(command);
+      expect(applied).toEqual([]);
     } finally {
       await ctx.close();
       await bridge.close();
