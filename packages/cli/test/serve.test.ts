@@ -4,12 +4,13 @@
  */
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CheckStore, FeedbackStore, initProject } from '@luci-dev/brain';
 import { SkillRegistry } from '@luci-dev/skills';
-import { LUCI_EXTENSION_IDS, isAllowedOrigin, isExtensionOrigin, isLoopbackOrigin, relativeSource, startBridge, type Bridge } from '../src/serve/bridge.js';
+import { LUCI_EXTENSION_IDS, MAX_BODY_BYTES, MAX_DISCARD_BYTES, MAX_DISCARD_MS, isAllowedOrigin, isExtensionOrigin, isLoopbackOrigin, relativeSource, startBridge, type Bridge } from '../src/serve/bridge.js';
 import { run } from '../src/index.js';
 import { fakeContext, tempProject } from './helpers.js';
 
@@ -316,6 +317,54 @@ describe('luci serve: the bridge (M6.3)', () => {
     });
     expect(resBig.status).toBe(413);
     expect(resBig.json().error).toContain('The request is too large.');
+  });
+
+  it('B-81: a page can read the answer to an oversized request, and nothing is saved', async () => {
+    const { dir, bridge } = await project();
+    const res = await request(bridge, 'POST', '/feedback', {
+      body: { page: { url: `${PAGE}/` }, target, comment: 'A'.repeat(MAX_BODY_BYTES * 2), intent: 'fix', priority: 'low' }
+    });
+    expect(res.status).toBe(413);
+    expect(res.json()).toEqual({ error: 'The request is too large.' });
+    expect(res.headers['access-control-allow-origin']).toBe(PAGE);
+    expect(new FeedbackStore(dir).list()).toEqual([]);
+  });
+
+  it('B-81: a sender that never stops or goes silent is cut off at the limit', async () => {
+    const { dir, bridge } = await project();
+    const chunk = Buffer.alloc(256 * 1024, 'A');
+    /** Sends an endless body, or goes silent after `stopAfter` bytes; resolves when the server closes. */
+    const oversized = (stopAfter: number) => new Promise<{ sent: number; ms: number }>(resolve => {
+      const started = Date.now();
+      let sent = 0;
+      const socket = net.connect(bridge.port, '127.0.0.1', () => {
+        socket.write([
+          'POST /feedback HTTP/1.1', `Host: 127.0.0.1:${bridge.port}`, `Origin: ${PAGE}`, 'X-Luci: 1',
+          'Content-Type: application/json', 'Content-Length: 10000000000', '', ''
+        ].join('\r\n'));
+        const pump = () => {
+          while (!socket.destroyed && sent < stopAfter) {
+            sent += chunk.length;
+            if (!socket.write(chunk)) { socket.once('drain', pump); return; }
+          }
+        };
+        pump();
+      });
+      socket.resume();
+      socket.on('error', () => undefined);
+      socket.on('close', () => resolve({ sent, ms: Date.now() - started }));
+    });
+
+    const endless = await oversized(Infinity);
+    expect(endless.sent).toBeGreaterThan(MAX_BODY_BYTES);
+    // What the system buffers on both ends comes on top of what the bridge reads
+    expect(endless.sent).toBeLessThan(MAX_DISCARD_BYTES + 16 * 1024 * 1024);
+
+    const silent = await oversized(MAX_BODY_BYTES + 1024 * 1024);
+    expect(silent.ms).toBeLessThan(MAX_DISCARD_MS + 3_000);
+
+    expect(new FeedbackStore(dir).list()).toEqual([]);
+    expect((await request(bridge, 'GET', '/health')).status).toBe(200);
   });
 
   it('B-81: luci serve from a subdirectory offers toolbar for project root', async () => {

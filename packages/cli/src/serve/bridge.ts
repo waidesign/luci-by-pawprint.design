@@ -75,6 +75,9 @@ export const BRIDGE_HEADER = 'x-luci';
 /** Toolbar-only header required for human Figma answer/diff/override writes. */
 export const BRIDGE_FIGMA_TOKEN_HEADER = 'x-luci-figma-token';
 export const MAX_BODY_BYTES = 3 * 1024 * 1024;
+/** The rest of a larger body is read and thrown away, so the sender gets the answer; past either limit the connection is cut. */
+export const MAX_DISCARD_BYTES = 32 * 1024 * 1024;
+export const MAX_DISCARD_MS = 5_000;
 
 export interface BridgeOptions {
   projectDir: string;
@@ -264,33 +267,46 @@ class HttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
-function readBody(req: http.IncomingMessage, res?: http.ServerResponse): Promise<unknown> {
+function readBody(req: http.IncomingMessage, res: http.ServerResponse): Promise<unknown> {
   return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
+    let chunks: Buffer[] = [];
     let size = 0;
     let tooLarge = false;
+    let discardTimer: NodeJS.Timeout | undefined;
+    const refuse = () => {
+      clearTimeout(discardTimer);
+      reject(new HttpError(413, 'The request is too large.'));
+    };
+    /** Still sending at a limit: answer, then drop the connection instead of reading on. */
+    const cutOff = () => {
+      req.pause();
+      res.once('finish', () => req.destroy());
+      refuse();
+    };
     req.on('data', (c: Buffer) => {
-      if (tooLarge) return;
       size += c.length;
+      if (tooLarge) {
+        if (size > MAX_DISCARD_BYTES) cutOff();
+        return;
+      }
       if (size > MAX_BODY_BYTES) {
+        // Closing now would break the connection under a sender that is still writing, before it reads the answer
         tooLarge = true;
-        req.pause();
-        if (res && !res.headersSent) {
-          res.writeHead(413, { 'content-type': 'application/json', 'connection': 'close' });
-          res.end(JSON.stringify({ error: 'The request is too large.' }));
-        }
-        reject(new HttpError(413, 'The request is too large.'));
+        chunks = [];
+        res.setHeader('connection', 'close');
+        discardTimer = setTimeout(cutOff, MAX_DISCARD_MS);
         return;
       }
       chunks.push(c);
     });
     req.on('end', () => {
-      if (tooLarge) return;
+      if (tooLarge) { refuse(); return; }
       const text = Buffer.concat(chunks).toString('utf8');
       try { resolve(text ? JSON.parse(text) : {}); } catch { reject(new HttpError(400, 'The body is not valid JSON.')); }
     });
     req.on('error', err => {
-      if (!tooLarge) reject(err);
+      if (tooLarge) refuse();
+      else reject(err);
     });
   });
 }
