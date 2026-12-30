@@ -554,7 +554,9 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
       const w = window as any;
       let saved: unknown[] = [];
       let last: { id: string; state: string; checkedAt: string }[] = [];
+      let checking = false;
       w.start(['#design'], {
+        onChecking: (on: boolean) => { checking = on; },
         existingVerdicts: () => saved,
         onVerdicts: (verdicts: typeof last) => { last = verdicts; w.reports.push({ kind: 'results' }); }
       });
@@ -564,8 +566,10 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
       const tick = async () => {
         const before = w.checks;
         document.body.appendChild(document.createElement('p')).textContent = 'tick';
-        await w.until(() => w.checks > before);
+        // The whole check, not only its start: `run` answers at once while another one is under way
+        await w.until(() => w.checks > before && !checking);
         await w.watcher.run();
+        await w.until(() => !checking);
         return results();
       };
       const after = (ms: number, state: string) => [{ ...own, state, checkedAt: new Date(Date.parse(own.checkedAt) + ms).toISOString() }];
