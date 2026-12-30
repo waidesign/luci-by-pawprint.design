@@ -187,7 +187,7 @@ export const BLINK_TEXT = {
   previewHeadline: (headline: string): string => `Preview: ${headline.charAt(0).toLowerCase()}${headline.slice(1)}`,
   previewDetail: 'Your agent is still working. Final results show when it finishes.',
   hooksMissingLead: "Luci can't see which files your agent edited, so it didn't check for changes you didn't ask for.",
-  hooksMissingHint: 'Edit tracking works with Claude Code, Codex and Antigravity. Run luci init to turn it on.',
+  hooksMissingHint: 'Edit tracking works with Claude Code. Run luci init to turn it on.',
   headingSideEffects: (n: number): string => `Side effects (${n})`,
   headingAskedFor: (n: number): string => `Asked for (${n})`,
   headingMovedAlong: (n: number): string => `Moved along (${n})`,

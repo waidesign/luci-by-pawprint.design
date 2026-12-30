@@ -509,7 +509,7 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
         "Luci can't see which files your agent edited, so it didn't check for changes you didn't ask for."
       );
       expect(await page.locator('[data-part="changes-hint"]').textContent()).toBe(
-        'Edit tracking works with Claude Code, Codex and Antigravity. Run luci init to turn it on.'
+        'Edit tracking works with Claude Code. Run luci init to turn it on.'
       );
 
       await page.evaluate(() => {
@@ -729,7 +729,7 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
       await page.evaluate(() => (window as any).__setBlinkEditTracking(false));
       await settingBox.locator('[data-part="side-effect-edit-tracking-note"]').waitFor();
       expect(await settingBox.locator('[data-part="side-effect-edit-tracking-note"]').textContent()).toBe(
-        'Edit tracking works with Claude Code, Codex and Antigravity. Run luci init to turn it on.'
+        'Edit tracking works with Claude Code. Run luci init to turn it on.'
       );
       expect(await settingBox.locator('[data-action="side-effect-check-on"]').getAttribute('aria-pressed')).toBe('true');
 

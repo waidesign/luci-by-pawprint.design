@@ -884,7 +884,7 @@ describe('dev toolbar with luci serve (M6 Done when, automated)', { timeout: 90_
       );
       await page.locator('luci-feedback [data-part="side-effect-edit-tracking-note"]').waitFor();
       expect(await page.locator('luci-feedback [data-part="side-effect-edit-tracking-note"]').textContent()).toBe(
-        'Edit tracking works with Claude Code, Codex and Antigravity. Run luci init to turn it on.'
+        'Edit tracking works with Claude Code. Run luci init to turn it on.'
       );
       await page.click('luci-feedback [data-action="settings"]');
 

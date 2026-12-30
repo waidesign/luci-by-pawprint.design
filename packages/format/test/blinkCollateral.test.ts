@@ -1191,7 +1191,7 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     });
     expect(hooksMissing.status).toBe('not-checked');
     expect(hooksMissing.summaryLine).toBe("Luci can't see which files your agent edited, so it didn't check for changes you didn't ask for.");
-    expect(hooksMissing.statusDetail).toBe('Edit tracking works with Claude Code, Codex and Antigravity. Run luci init to turn it on.');
+    expect(hooksMissing.statusDetail).toBe('Edit tracking works with Claude Code. Run luci init to turn it on.');
     expect(hooksMissing.canShowCleanLine).toBe(false);
   });
 
@@ -1207,7 +1207,7 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     });
     expect(hooksMissingWithAnnotation.status).toBe('not-checked');
     expect(hooksMissingWithAnnotation.summaryLine).toBe("Luci can't see which files your agent edited, so it didn't check for changes you didn't ask for.");
-    expect(hooksMissingWithAnnotation.statusDetail).toBe('Edit tracking works with Claude Code, Codex and Antigravity. Run luci init to turn it on.');
+    expect(hooksMissingWithAnnotation.statusDetail).toBe('Edit tracking works with Claude Code. Run luci init to turn it on.');
     expect(hooksMissingWithAnnotation.canShowCleanLine).toBe(false);
   });
 
@@ -1224,7 +1224,7 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     });
     expect(hooksMissingWithSharedExternal.status).toBe('not-checked');
     expect(hooksMissingWithSharedExternal.summaryLine).toBe("Luci can't see which files your agent edited, so it didn't check for changes you didn't ask for.");
-    expect(hooksMissingWithSharedExternal.statusDetail).toBe('Edit tracking works with Claude Code, Codex and Antigravity. Run luci init to turn it on.');
+    expect(hooksMissingWithSharedExternal.statusDetail).toBe('Edit tracking works with Claude Code. Run luci init to turn it on.');
     expect(hooksMissingWithSharedExternal.canShowCleanLine).toBe(false);
   });
 
