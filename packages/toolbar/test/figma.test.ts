@@ -753,7 +753,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
     specStore.saveVerdicts({
       components: [
         {
-          id: 'main > .plan::/',
+          id: 'main > .plan',
           name: 'MetricCard',
           selector: 'main > .plan',
           page: 'http://127.0.0.1:3000/',
@@ -816,7 +816,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
     specStore.saveVerdicts({
       components: [
         {
-          id: 'main > .plan::/',
+          id: 'main > .plan',
           name: 'UnrelatedSection',
           selector: 'main > .plan',
           page: 'http://127.0.0.1:3000/',
