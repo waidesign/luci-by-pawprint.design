@@ -1095,6 +1095,49 @@ describe('Blink in the toolbar (Batch 11 U-7)', { timeout: 120_000 }, () => {
     await ctx.close();
   });
 
+  it('re-test 11 U-7: while the panel is open the count is Charcoal with a Muzzle White number, and the dot stays ginger', async () => {
+    seed(2);
+    const failing: string[] = [];
+    for (const theme of THEMES) {
+      const { ctx, page } = await start({ theme });
+      const button = page.locator('luci-feedback [data-action="blink"]'), dot = page.locator('luci-feedback [data-part="blink-dot"]');
+      await button.locator('.btn-badge').waitFor();
+      // A check that waits for the project's design files keeps the dot there
+      await expect.poll(() => dot.count()).toBe(0);
+      let release = () => {};
+      const held = new Promise<void>(resolve => { release = resolve; });
+      await page.route('**/design', async route => { await held; await route.continue(); });
+      await page.evaluate(() => { document.querySelector('h1')!.style.paddingTop = '9px'; });
+      await dot.waitFor();
+      const look = () => button.evaluate(el => {
+        const color = (value: string) => {
+          const probe = document.createElement('i');
+          probe.style.color = value;
+          el.after(probe);
+          const got = getComputedStyle(probe).color;
+          probe.remove();
+          return got;
+        };
+        const names = Object.fromEntries(['bar', 'bar-ink', 'primary', 'on-primary'].map(name => [name, color(`var(--luci-color-${name})`)]));
+        // bar and on-primary are both Charcoal, so each part is compared with the token it should have
+        const badge = getComputedStyle(el.querySelector('.btn-badge')!), dot = getComputedStyle(el.parentElement!.querySelector('[data-part="blink-dot"]')!);
+        const is = (got: string, name: string) => got === names[name] ? name : got;
+        const open = el.getAttribute('aria-pressed') === 'true';
+        return [open, is(badge.backgroundColor, open ? 'bar' : 'primary'), is(badge.color, open ? 'bar-ink' : 'on-primary'), badge.boxShadow, is(dot.backgroundColor, 'primary')].join(' ');
+      });
+      const closed = 'false primary on-primary none primary', opened = 'true bar bar-ink none primary';
+      for (const want of [closed, opened, closed]) {
+        if (want === opened || await button.getAttribute('aria-pressed') === 'true') await button.click();
+        await expect.poll(() => button.getAttribute('aria-pressed')).toBe(String(want === opened));
+        const got = await look();
+        if (got !== want) failing.push(`${theme}: ${got}, not ${want}`);
+      }
+      release();
+      await ctx.close();
+    }
+    expect(failing).toEqual([]);
+  });
+
   it('re-test 11 U-7: a small ginger dot shows on the Blink button while a check runs, and goes after it', async () => {
     seed(1);
     const { ctx, page } = await start();

@@ -123,6 +123,8 @@ ${COMPACT_CSS}
 /* The Blink button: what needs the person as a ginger count, and a small ginger dot while Luci checks */
 .blink-tool { position: relative; display: inline-flex; }
 .blink-tool .btn-badge { background: var(--luci-color-primary); color: var(--luci-color-on-primary); }
+/* On the open (ginger) button the count turns Charcoal, so it stays visible */
+.blink-tool [aria-pressed="true"] .btn-badge { background: var(--luci-color-bar); color: var(--luci-color-bar-ink); }
 .blink-dot { position: absolute; right: 0; bottom: 0; width: var(--luci-space-8); height: var(--luci-space-8); border-radius: var(--luci-radius-full); background: var(--luci-color-primary); pointer-events: none; }
 
 /*
