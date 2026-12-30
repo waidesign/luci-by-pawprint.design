@@ -2219,6 +2219,10 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   let styleAnimatedInSettle = new WeakSet<Element>();
   let runtimeStyleEls = new WeakSet<Element>();
   let animatedQuietElements = new WeakSet<Element>();
+  /** Per element: the frame its current run of style changes began in, and when it last changed. */
+  const styleRuns = new WeakMap<Element, { frame: number; at: number }>();
+  let styleFrame = 0;
+  let styleFramePending = false;
   /** Per element key: how many quiet refreshes in a row it changed (two in a row mark it as page activity). */
   let quietStreaks = new Map<string, number>();
   let seenInBeforeEls = new WeakSet<Element>();
@@ -2468,15 +2472,37 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       ? { classification: restoredSaved.classification, summary: restoredSaved.summary, peekStylesByKey: restoredSaved.peekStylesByKey }
       : { classification: state.classification, summary: state.summary, peekStylesByKey: state.peekStylesByKey };
 
-  const processStyleRecords =(records: readonly MutationRecord[]) => {
-    if (!inSettleWindow || stopped) return;
+  /** Count frames only while styles change: the next frame after a change gets a new number. */
+  const countNextStyleFrame = () => {
+    if (styleFramePending || typeof win.requestAnimationFrame !== 'function') return;
+    styleFramePending = true;
+    win.requestAnimationFrame(() => {
+      styleFramePending = false;
+      styleFrame += 1;
+    });
+  };
+
+  /**
+   * A style that changes in two or more frames, one of them while the page settles, is an animation.
+   * One change is an edit, even with many records. Changes further apart than the debounce are separate.
+   */
+  const processStyleRecords = (records: readonly MutationRecord[]) => {
+    if (stopped) return;
     for (const m of records) {
       if (isLuciOrPeekMutation(m)) continue;
       if (m.type === 'attributes' && m.attributeName === 'style' && m.target instanceof Element) {
+        const now = nowPerf();
+        const run = styleRuns.get(m.target);
+        const sameRun = run !== undefined && now - run.at <= debounceMs;
+        const frame = sameRun ? run.frame : styleFrame;
+        styleRuns.set(m.target, { frame, at: now });
+        countNextStyleFrame();
+        if (!inSettleWindow) continue;
+        styleMutatedDuringSettle = true;
+        if (frame === styleFrame) continue;
         styleAnimatedInSettle.add(m.target);
         runtimeStyleEls.add(m.target);
         animatedQuietElements.add(m.target);
-        styleMutatedDuringSettle = true;
       }
     }
   };

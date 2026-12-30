@@ -6388,4 +6388,140 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(failing).toEqual([]);
     });
   });
+
+  describe('17. One style change is not an animation', () => {
+    /**
+     * Blink waits for eager images before it looks at the page (1200 ms at most). An image that stays
+     * unloaded until `release` keeps that wait open, so the second edit always lands inside it.
+     */
+    async function holdSettleOpen(app: Awaited<ReturnType<typeof openFixtureApp>>) {
+      let release = (): void => {};
+      const released = new Promise<void>(resolve => { release = resolve; });
+      await app.page.route('**/slow-bench.svg', async route => {
+        await released;
+        await route.fulfill({
+          contentType: 'image/svg+xml',
+          body: '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40"/></svg>'
+        });
+      });
+      await app.page.evaluate(() => {
+        const w = window as unknown as { __settleWaits: number };
+        w.__settleWaits = 0;
+        const img = document.createElement('img');
+        const listen = img.addEventListener.bind(img);
+        img.addEventListener = ((type: string, fn: EventListener, options?: AddEventListenerOptions) => {
+          if (type === 'load') w.__settleWaits += 1;
+          listen(type, fn, options);
+        }) as typeof img.addEventListener;
+        img.id = 'slow-img';
+        img.width = 40;
+        img.height = 40;
+        img.alt = 'Bench';
+        // Always in view: Blink only waits for images the person can see
+        img.style.cssText = 'position: fixed; top: 0; left: 0;';
+        img.src = '/slow-bench.svg';
+        document.getElementById('fixture-root')!.prepend(img);
+      });
+      await expect.poll(
+        () => app.page.evaluate(() => (sessionStorage.getItem('luci.blink.rollingBaseline') ?? '').includes('slow-img')),
+        { timeout: 15_000 }
+      ).toBe(true);
+      const waits = () => app.page.evaluate(() => (window as unknown as { __settleWaits: number }).__settleWaits);
+      return { release, waits };
+    }
+
+    /** One turn with a note on `noted`: the Go button's text changes, then `second` runs while Blink still settles. */
+    async function turnWithSecondEditInSettle(
+      app: Awaited<ReturnType<typeof openFixtureApp>>,
+      noted: string,
+      second: { file: string; apply: () => Promise<void> }
+    ): Promise<BlinkSummary> {
+      await app.annotate(noted, 'Change this');
+      const settle = await holdSettleOpen(app);
+      await runAgentTurn(app, [
+        {
+          file: 'src/components/BadgeFlex.jsx',
+          apply: async () => {
+            const waitsBefore = await settle.waits();
+            app.save('src/components/BadgeFlex.jsx', '>Go<', '>Run<');
+            await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Run');
+            await expect.poll(settle.waits, { interval: 20, timeout: 10_000 }).toBeGreaterThan(waitsBefore);
+          }
+        },
+        {
+          file: second.file,
+          apply: async () => {
+            await second.apply();
+            settle.release();
+          }
+        }
+      ]);
+      return app.summary()!;
+    }
+
+    it("false clean: another Card's inline style changed once while Blink still settles is a Side effect", async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      // The note is on Card 1, but the style lands on every Card
+      const summary = await turnWithSecondEditInSettle(app, '#card-1', {
+        file: 'src/components/Card.jsx',
+        apply: async () => {
+          app.save(
+            'src/components/Card.jsx',
+            '<section id={id} className="card-box">',
+            "<section id={id} className=\"card-box\" style={{ backgroundColor: 'rgb(254, 226, 226)', borderColor: 'rgb(185, 28, 28)' }}>"
+          );
+          await expect.poll(() => styleOf(app.page, '#card-2', 'background-color'), { interval: 20 }).toBe('rgb(254, 226, 226)');
+        }
+      });
+
+      expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+      expect(summary.counts.sideEffects).toBe(1);
+      expect(findingsText(summary)).toContain('card-2');
+    });
+
+    it('false clean: a style that changes in many frames while Blink settles is still left out', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      const summary = await turnWithSecondEditInSettle(app, '#badge-btn', {
+        // The page's own script moves the panel; no other file is edited
+        file: 'src/components/BadgeFlex.jsx',
+        apply: () => app.page.evaluate(() => new Promise<void>(resolve => {
+          const el = document.querySelector('#leaker-panel') as HTMLElement;
+          let frame = 0;
+          const step = () => {
+            frame += 1;
+            el.style.transform = `translateX(${frame % 40}px)`;
+            requestAnimationFrame(step);
+            if (frame === 5) resolve();
+          };
+          requestAnimationFrame(step);
+        }))
+      });
+
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.counts.askedFor).toBe(1);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+      expect(findingsText(summary)).not.toContain('leaker-panel');
+    });
+
+    it('false clean: one style change on the noted element while Blink settles is still Asked for', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      const summary = await turnWithSecondEditInSettle(app, '#badge-btn', {
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          app.save(
+            'src/components/BadgeFlex.jsx',
+            '<button id="badge-btn" type="button" className="primary-btn">',
+            '<button id="badge-btn" type="button" className="primary-btn" style={{ backgroundColor: "rgb(15, 118, 110)" }}>'
+          );
+          await expect.poll(() => styleOf(app.page, '#badge-btn', 'background-color'), { interval: 20 }).toBe('rgb(15, 118, 110)');
+        }
+      });
+
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.counts.notChecked).toBe(0);
+      expect(summary.counts.askedFor).toBe(1);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+    });
+  });
 });
