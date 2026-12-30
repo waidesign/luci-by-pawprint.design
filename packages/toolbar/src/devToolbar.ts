@@ -319,7 +319,8 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
     disconnected: st.disconnected,
     editTrackingActive: st.editTrackingActive,
     classification: st.classification,
-    peekStylesByKey: st.peekStylesByKey
+    peekStylesByKey: st.peekStylesByKey,
+    preview: Boolean(st.preview)
   });
 
   const stopBlinkWatcher = () => {

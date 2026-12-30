@@ -218,6 +218,8 @@ export interface BlinkWatcherState {
   editTrackingActive: boolean;
   supported: boolean;
   disconnected: boolean;
+  /** The result is from the 2-minute preview: the agent's turn hasn't ended yet. */
+  preview?: boolean;
   metrics?: BlinkPerfMetrics;
 }
 
@@ -230,6 +232,7 @@ interface SavedBlinkResult {
   classification: BlinkClassificationResult;
   summary: BlinkSummary;
   peekStylesByKey: Record<string, Record<string, StyleChange>>;
+  preview?: boolean;
 }
 
 export interface BlinkWatcherOptions {
@@ -2414,7 +2417,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       viewport,
       classification,
       summary,
-      peekStylesByKey: withPeeks ? shown.peekStylesByKey : {}
+      peekStylesByKey: withPeeks ? shown.peekStylesByKey : {},
+      ...(shown.preview ? { preview: true } : {})
     } satisfies SavedBlinkResult);
     let json = build(true);
     let peeksLeftOut = false;
@@ -2460,17 +2464,18 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         ...(viewport ? { viewport } : {}),
         classification: parsed.classification,
         summary: parsed.summary,
-        peekStylesByKey: parsed.peekStylesByKey ?? {}
+        peekStylesByKey: parsed.peekStylesByKey ?? {},
+        ...(parsed.preview === true ? { preview: true } : {})
       };
     } catch {
       return null;
     }
   };
   /** The result an edit-free compare keeps: the one showing, or the one saved before a reload. */
-  const earlierResult = (): Pick<BlinkWatcherState, 'classification' | 'summary' | 'peekStylesByKey'> =>
-    !state.classification && restoredPending && restoredSaved
-      ? { classification: restoredSaved.classification, summary: restoredSaved.summary, peekStylesByKey: restoredSaved.peekStylesByKey }
-      : { classification: state.classification, summary: state.summary, peekStylesByKey: state.peekStylesByKey };
+  const earlierResult = (): Pick<BlinkWatcherState, 'classification' | 'summary' | 'peekStylesByKey'> & { preview: boolean } => {
+    const from = !state.classification && restoredPending && restoredSaved ? restoredSaved : state;
+    return { classification: from.classification, summary: from.summary, peekStylesByKey: from.peekStylesByKey, preview: Boolean(from.preview) };
+  };
 
   /** Count frames only while styles change: the next frame after a change gets a new number. */
   const countNextStyleFrame = () => {
@@ -3731,7 +3736,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       summary,
       peekStylesByKey: {},
       editTrackingActive,
-      disconnected: false
+      disconnected: false,
+      preview: false
     };
     restoredPending = false;
     restoredSaved = null;
@@ -4032,14 +4038,16 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       editTrackingActive,
       supported: true,
       disconnected: false,
+      // A finished result that a preview keeps on screen stays finished
+      preview: isPreview && (!keepEarlierResult || earlier.preview),
       metrics: afterSnap.metrics
     };
     const restoredShown = keepEarlierResult && !state.classification && restoredPending;
     restoredPending = false;
     restoredSaved = null;
     emitState(next);
-    // A kept result is already saved; a restored one stays as it was
-    if (!keepEarlierResult) rememberResult(next);
+    // A kept result is already saved (again when it is no longer a preview); a restored one stays as it was
+    if (!keepEarlierResult || (earlier.preview && !next.preview)) rememberResult(next);
     else if (restoredShown) log(`showing the result saved before the reload again on ${currentRoute}`);
     if (!isPreview && !waitingForLateUpdate) {
       await resolveNotesForBaseline(afterSnap.lockedKeyByEl, true);
@@ -4592,6 +4600,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           editTrackingActive,
           supported: true,
           disconnected: false,
+          preview: false,
           metrics: snap.metrics
         };
         emitState(next);
@@ -4679,7 +4688,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         reloadFields = {
           classification: restoredSaved.classification,
           summary: restoredSaved.summary,
-          peekStylesByKey: restoredSaved.peekStylesByKey
+          peekStylesByKey: restoredSaved.peekStylesByKey,
+          preview: Boolean(restoredSaved.preview)
         };
         log(`showing the result saved before the reload again on ${currentRoute}`);
       } else if (afterReload) {
@@ -4877,7 +4887,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       ...state,
       classification: null,
       summary: null,
-      peekStylesByKey: {}
+      peekStylesByKey: {},
+      preview: false
     });
     scheduleEvaluation();
   };

@@ -183,6 +183,9 @@ export const BLINK_TEXT = {
     count === 1
       ? `1 change not checked. Luci can't check this style change from ${file} yet.`
       : `${count} changes not checked. Luci can't check these style changes from ${file} yet.`,
+  /** In front of a headline while the agent still works (no headline starts with a name). */
+  previewHeadline: (headline: string): string => `Preview: ${headline.charAt(0).toLowerCase()}${headline.slice(1)}`,
+  previewDetail: 'Your agent is still working. Final results show when it finishes.',
   hooksMissingLead: "Luci can't see which files your agent edited, so it didn't check for changes you didn't ask for.",
   hooksMissingHint: 'Edit tracking works with Claude Code, Codex and Antigravity. Run luci init to turn it on.',
   headingSideEffects: (n: number): string => `Side effects (${n})`,

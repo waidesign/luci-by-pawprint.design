@@ -19,8 +19,9 @@ import { BLINK_SHIM_REL, SpecStore, initProject, installAgentHooks } from '@luci
 import { SkillRegistry } from '@luci-dev/skills';
 import { BLINK_TEXT, type BlinkSummary } from '@luci-dev/format/capture';
 import { startBridge, type Bridge } from '../../cli/src/serve/bridge.js';
-import { launch } from '../../capture/test/browser.js';
+import { captureBundle, launch } from '../../capture/test/browser.js';
 import { waitForLuciServer } from './helpers.js';
+import { openGalleryTab, openOnSpecGallery } from './onSpecGallery.js';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const FIXTURES = path.join(ROOT, 'packages', 'brain', 'test', 'fixtures', 'claude-code-payloads');
@@ -1125,5 +1126,175 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 90_000 }, () => {
     expect(app.summary()!.status).toBe('not-checked');
     await expect.poll(() => openChangesSummaryForRetest(app.page), { timeout: 10_000 })
       .toBe(BLINK_TEXT.editedPageDidNotUpdate('src/Card.css'));
+  });
+
+  // ---- Batch 11, Q-1: the Changes tab says when a result is a preview --------------------------
+
+  const PREVIEW_LINE = 'Your agent is still working. Final results show when it finishes.';
+  const CLEAN_PREVIEW = 'Preview: only the changes you asked for.';
+
+  /** The Changes tab as a person reads it: the headline and every line above the sections, in order. */
+  async function readChangesTop(page: Page): Promise<{ lines: string[]; pill: string }> {
+    const changesTab = page.locator('[data-tab="changes"]');
+    if ((await changesTab.count()) === 0) {
+      await page.locator('[data-part="on-spec-pill"]').evaluate(el => (el as HTMLElement).click());
+    }
+    await changesTab.click();
+    return page.evaluate(() => {
+      const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+      return {
+        lines: Array.from(root.querySelectorAll('[data-part="changes-panel"] > p')).map(p => (p.textContent ?? '').trim()),
+        pill: (root.querySelector('[data-part="on-spec-pill"]')?.textContent ?? '').trim()
+      };
+    });
+  }
+  const topLines = async (page: Page) => (await readChangesTop(page)).lines;
+
+  /** The app with one On spec verdict: a clean result alone shows no pill, so the panel couldn't be opened. */
+  async function openAppWithPill(opts: { now: () => number }) {
+    const app = await openApp('', opts);
+    new SpecStore(app.dir).saveVerdicts({
+      components: [{
+        id: 'spec-item::/', name: 'card', selector: '#card-title', page: '/', ruleFile: '.luci/design/card.design.md', state: 'on-spec',
+        checkedAt: '2026-12-06T00:00:00.000Z', widthsChecked: [1280], matches: 1, differences: [], fixRounds: 0, needsHuman: false
+      }]
+    });
+    await app.page.reload();
+    await app.settled();
+    return app;
+  }
+
+  /** A finished Card.css edit, then an edit that waits past the two minutes: Luci shows a preview. */
+  async function openPreview() {
+    let offsetMs = 0;
+    const app = await openAppWithPill({ now: () => Date.now() + offsetMs });
+    app.before('src/Card.css');
+    app.save('src/Card.css', 'padding: 12px', 'padding: 28px');
+    await expect.poll(() => style(app.page, '#card', 'padding-top')).toBe('28px');
+    app.after('src/Card.css');
+    app.before('src/Badge.jsx');
+    offsetMs = 125_000;
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(1);
+    await expect.poll(() => app.summaries.length, { timeout: 10_000 }).toBe(1);
+    return app;
+  }
+
+  it('re-test 11 Q-1: a preview says so in the headline and the line under it, and both go at Stop even when the result is the same', async () => {
+    const app = await openPreview();
+    await expect.poll(() => topLines(app.page), { timeout: 10_000 }).toEqual([CLEAN_PREVIEW, PREVIEW_LINE]);
+    // Only the Changes tab: the pill and what is written to the project stay as they were
+    expect((await readChangesTop(app.page)).pill).not.toMatch(/preview/i);
+    expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+    expect(JSON.stringify(app.summary())).not.toMatch(/preview/i);
+
+    // The waiting edit is denied, so the final result is the same as the preview's
+    app.stop();
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(2);
+    await expect.poll(() => topLines(app.page), { timeout: 10_000 }).toEqual([BLINK_TEXT.cleanSummary]);
+
+    // The finished result is remembered as finished
+    await app.page.reload();
+    await app.settled();
+    await expect.poll(() => topLines(app.page), { timeout: 15_000 }).toEqual([BLINK_TEXT.cleanSummary]);
+  });
+
+  it('re-test 11 Q-1: a finished result that a preview keeps on screen gets no "Preview: "', async () => {
+    let offsetMs = 0;
+    const app = await openAppWithPill({ now: () => Date.now() + offsetMs });
+    app.before('src/Card.css');
+    app.save('src/Card.css', 'padding: 12px', 'padding: 28px');
+    await expect.poll(() => style(app.page, '#card', 'padding-top')).toBe('28px');
+    app.after('src/Card.css');
+    app.stop();
+    await expect.poll(() => app.summaries.length, { timeout: 15_000 }).toBe(1);
+    await expect.poll(() => topLines(app.page), { timeout: 10_000 }).toEqual([BLINK_TEXT.cleanSummary]);
+    await app.page.waitForTimeout(1_200);
+
+    // The next turn's only finished edit is a linked file outside the project, so the preview finds nothing new
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'luci-blink-outside-'));
+    cleanups.push(() => fs.rmSync(outside, { recursive: true, force: true }));
+    fs.writeFileSync(path.join(outside, 'notes.md'), 'Notes\n', 'utf8');
+    fs.symlinkSync(path.join(outside, 'notes.md'), path.join(app.dir, 'notes.md'));
+    app.before('notes.md');
+    app.after('notes.md');
+    app.before('src/Badge.jsx');
+    offsetMs = 125_000;
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(2);
+    expect(app.compares[1]!.editedFiles).toEqual([]);
+    await app.page.waitForTimeout(1_000);
+    expect(app.summaries).toHaveLength(1);
+    expect(await topLines(app.page)).toEqual([BLINK_TEXT.cleanSummary]);
+  });
+
+  it('re-test 11 Q-1: a reload during a preview still says it is a preview, until Stop', async () => {
+    const app = await openPreview();
+    await expect.poll(() => topLines(app.page), { timeout: 10_000 }).toEqual([CLEAN_PREVIEW, PREVIEW_LINE]);
+    const savedPreview = () => app.page.evaluate(() => {
+      const raw = sessionStorage.getItem('luci.blink.rollingBaseline.lastResult');
+      return raw ? (JSON.parse(raw) as { preview?: boolean }).preview ?? null : null;
+    });
+    expect(await savedPreview()).toBe(true);
+
+    await app.page.reload();
+    await app.page.locator('#card').waitFor({ timeout: 30_000 });
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(2);
+    await expect.poll(() => topLines(app.page), { timeout: 15_000 }).toEqual([CLEAN_PREVIEW, PREVIEW_LINE]);
+
+    app.stop();
+    await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(3);
+    await expect.poll(() => topLines(app.page), { timeout: 10_000 }).toEqual([BLINK_TEXT.cleanSummary]);
+    expect(await savedPreview()).not.toBe(true);
+  });
+
+  it('re-test 11 Q-1: every preview headline is lower case after "Preview: " except names, the line comes first under it, and side effects show only the line', async () => {
+    const page = await openOnSpecGallery(browser, await captureBundle());
+    try {
+      await openGalleryTab(page, 'changes');
+      const show = async (blink: Record<string, unknown>, result: Record<string, unknown> | null) => {
+        await page.evaluate(({ blink: b, result: r }) => {
+          const w = window as any;
+          const base = { enabled: true, supported: true, editTrackingActive: true, ...b };
+          w.__handle.update({ blink: { ...base, classification: r } });
+        }, { blink, result });
+        await page.waitForTimeout(50);
+        return topLines(page);
+      };
+      const empty = {
+        status: 'not-checked', changesNotChecked: true, partlyChecked: false, canShowCleanLine: false,
+        sideEffects: [], askedFor: [], movedAlong: [], externalNotChecked: [], unattributedNotChecked: []
+      };
+      const headlines: Array<[string, string]> = [
+        [BLINK_TEXT.cleanSummary, CLEAN_PREVIEW],
+        [BLINK_TEXT.noVisibleChange, 'Preview: no visible change on this page.'],
+        [BLINK_TEXT.missingAnnotated('Card'), "Preview: can't find Card on this page."],
+        [BLINK_TEXT.sharedFileEdited('src/App.css'), 'Preview: changes not checked: a shared file was edited (src/App.css)'],
+        [BLINK_TEXT.editedPageDidNotUpdate('src/Card.css'), "Preview: changes not checked: your agent edited src/Card.css, but the page didn't update."],
+        [BLINK_TEXT.guardError, "Preview: changes not checked: Luci couldn't check your project's files."]
+      ];
+      for (const [summaryLine, want] of headlines) {
+        expect(await show({ preview: true }, { ...empty, summaryLine })).toEqual([want, PREVIEW_LINE]);
+        expect(await show({ preview: false }, { ...empty, summaryLine })).toEqual([summaryLine]);
+      }
+      // Lines that were already there stay, under the preview line
+      expect(await show({ preview: true }, { ...empty, summaryLine: BLINK_TEXT.cleanSummary, statusDetail: 'Detail', coverageLine: 'Coverage' }))
+        .toEqual([CLEAN_PREVIEW, PREVIEW_LINE, 'Detail', 'Coverage']);
+
+      // Side effects have no headline: only the line
+      const sideEffects = {
+        ...empty, status: 'side-effects', changesNotChecked: false, summaryLine: null,
+        sideEffects: [{ kind: 'rule', name: 'Card', component: 'Card', selector: '#g-card-1', structuralKey: 'k-card-1', reason: BLINK_TEXT.sharedComponentM1('Card'), descendantCount: 0 }]
+      };
+      expect(await show({ preview: true }, sideEffects)).toEqual([PREVIEW_LINE]);
+      expect((await readChangesTop(page)).pill).not.toMatch(/preview/i);
+      expect(await show({ preview: false }, sideEffects)).toEqual([]);
+
+      // The hooks-missing and unsupported messages stay as they are
+      expect(await show({ preview: true, supported: false }, { ...empty, summaryLine: BLINK_TEXT.unsupportedDevServer })).toEqual([BLINK_TEXT.unsupportedDevServer]);
+      expect(await show({ preview: true, editTrackingActive: false }, null)).toEqual([BLINK_TEXT.hooksMissingLead, BLINK_TEXT.hooksMissingHint]);
+      expect(await show({ preview: true, editTrackingActive: false }, { ...empty, summaryLine: BLINK_TEXT.hooksMissingLead, statusDetail: BLINK_TEXT.hooksMissingHint }))
+        .toEqual([BLINK_TEXT.hooksMissingLead, BLINK_TEXT.hooksMissingHint]);
+    } finally {
+      await page.context().close();
+    }
   });
 });

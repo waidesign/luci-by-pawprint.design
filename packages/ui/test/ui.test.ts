@@ -377,4 +377,18 @@ describe('Hand re-test fixes (Batch 10b)', () => {
     expect(onSpecSrc).not.toContain('Save role &amp; continue');
     expect(onSpecSrc).not.toContain('Save role & continue');
   });
+
+  it('re-test 11 Words: the two Preview lines are in the BRAND.md Words table and in the code', () => {
+    const repo = (rel: string) => readFileSync(fileURLToPath(new URL(`../../../${rel}`, import.meta.url)), 'utf8');
+    const wordsTable = brand('BRAND.md').split('### Words')[1]!.split('## 3. Colour')[0]!;
+    const previewLine = 'Your agent is still working. Final results show when it finishes.';
+    for (const term of ['`Preview: `', `\`${previewLine}\``]) {
+      const rows = wordsTable.split(/\r?\n/).filter(line => line.startsWith(`| ${term} |`));
+      expect(rows, term).toHaveLength(1);
+      expect(rows[0], term).not.toMatch(/!|\u2014/);
+    }
+    const source = repo('packages/format/src/capture/blinkCollateral.ts');
+    expect(source).toContain('`Preview: ${');
+    expect(source).toContain(previewLine);
+  });
 });

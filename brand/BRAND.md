@@ -67,6 +67,8 @@ Use these exact terms across the toolbar, CLI, MCP output, desktop app and docs.
 | `Changes not checked: the page reloaded during your agent's turn.` | `Changes` panel line. `Changes not checked: the page reloaded.` stays too (Lucas, 15 Dec). |
 | `Changes not checked: the window size changed during your agent's turn.` | `Changes` panel line. |
 | `Your agent stopped mid-turn. Luci checks after your next turn, or press Keep changes.` | `Changes` panel line. |
+| `Preview: ` | In front of any `Changes` panel headline while the agent still works, lower case after it except names: `Preview: only the changes you asked for.` |
+| `Your agent is still working. Final results show when it finishes.` | `Changes` panel line, first under a `Preview: ` headline, or alone when there is no headline. |
 | `Changes not checked: your agent edited <file>, but the page didn't update.` | `Changes` panel line. |
 | `<N> changes not checked. <file> was changed by a command, so Luci couldn't check it.` | `Changes` panel heading (singular: `1 change not checked. <file> was changed by a command, so Luci couldn't check it.`). |
 | `Luci can't check this style change from <file> yet.` | `Changes` row reason. Group heading: `<N> changes not checked. Luci can't check these style changes from <file> yet.` (singular: `1 change not checked. Luci can't check this style change from <file> yet.`). |

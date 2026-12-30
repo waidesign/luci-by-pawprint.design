@@ -101,6 +101,8 @@ export interface BlinkChangesViewData {
   editTrackingActive: boolean;
   classification: BlinkClassificationResult | null;
   peekStylesByKey?: Readonly<Record<string, Record<string, StyleChange>>>;
+  /** The agent's turn hasn't ended yet, so this result is a preview (Changes tab only). */
+  preview?: boolean;
 }
 
 export interface OnSpecStateView {
@@ -1767,6 +1769,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
   const figmaReviewCount = pendingFigmaDiffCount + pendingFigmaQuestionsCount;
   const blinkEnabled = Boolean(blink?.enabled);
   const blinkResult = blinkEnabled ? blink?.classification ?? null : null;
+  const isBlinkPreview = Boolean(blink?.preview) && blinkResult?.summaryLine !== BLINK_TEXT.hooksMissingLead;
   const sideEffectCount = blinkResult?.sideEffects.length ?? 0;
   const urgentPill = formatUrgentPill({
     components,
@@ -2094,7 +2097,10 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
               ) : (
                 <>
                   {blinkResult.summaryLine !== null && (
-                    <p class="os-summary" data-part="changes-summary">{blinkResult.summaryLine}</p>
+                    <p class="os-summary" data-part="changes-summary">{isBlinkPreview ? BLINK_TEXT.previewHeadline(blinkResult.summaryLine) : blinkResult.summaryLine}</p>
+                  )}
+                  {isBlinkPreview && (
+                    <p class="os-sub" data-part="changes-preview">{BLINK_TEXT.previewDetail}</p>
                   )}
                   {blinkResult.statusDetail && (
                     <p class="os-sub" data-part="changes-hint">{blinkResult.statusDetail}</p>
