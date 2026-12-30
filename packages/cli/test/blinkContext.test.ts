@@ -23,6 +23,7 @@ import {
   getBlinkRecords,
   readBlinkEditRecords,
   readBlinkEditRecordsCached,
+  writeBlinkSummary,
   toProjectRelativeBlinkPath
 } from '../src/serve/blinkContext.js';
 
@@ -192,6 +193,49 @@ describe('edit-record reader, piece lifecycle, and Windows rename retries (v0.9 
       after: []
     });
     expect(classified.summaryLine).toBe("Changes not checked: Luci couldn't check your project's files.");
+  });
+
+  /** What `.luci/local/blink.json` holds after a page saved this. */
+  const saveResult = (dir: string, page: string, at: number, counts: { sideEffects?: number; notChecked?: number } = {}) => {
+    writeBlinkSummary(dir, {
+      version: 1, updatedAt: new Date(at).toISOString(), pageUrl: `http://localhost:5173${page}`, status: counts.sideEffects ? 'side-effects' : counts.notChecked ? 'not-checked' : 'no-change', summaryLine: null,
+      counts: { askedFor: 0, movedAlong: 0, sideEffects: 0, notChecked: 0, ...counts }, findings: [], files: []
+    });
+    return savedResult(dir);
+  };
+  const savedResult = (dir: string) => blinkSummarySchema.parse(JSON.parse(fs.readFileSync(path.join(dir, '.luci', 'local', BLINK_SUMMARY_FILE), 'utf8')));
+
+  it('recheck: another page without anything to report never replaces a result that has something, for the same edits', async () => {
+    const dir = await makeViteProject();
+    const now = Date.now();
+    writeJsonl(path.join(dir, '.luci', 'local', EDITED_FILES_FILE), [{ phase: 'post', file: 'src/Card.tsx', serverAt: now - 9_000, agent: 'claude', tool: 'Edit' }]);
+    const of = (r: ReturnType<typeof savedResult>) => [new URL(r.pageUrl).pathname, r.counts.sideEffects, r.counts.notChecked];
+    expect(of(saveResult(dir, '/other', now - 8_000, { notChecked: 1 }))).toEqual(['/other', 0, 1]);
+    expect(of(saveResult(dir, '/cards', now - 7_000, { sideEffects: 2 }))).toEqual(['/cards', 2, 0]);
+    expect(of(saveResult(dir, '/other', now - 6_000, { notChecked: 1 }))).toEqual(['/cards', 2, 0]);
+    expect(of(saveResult(dir, '/other', now - 5_000))).toEqual(['/cards', 2, 0]);
+    // The page itself, or a result after the next edit, does replace it
+    expect(of(saveResult(dir, '/cards', now - 4_000))).toEqual(['/cards', 0, 0]);
+    saveResult(dir, '/cards', now - 3_500, { sideEffects: 2 });
+    writeJsonl(path.join(dir, '.luci', 'local', EDITED_FILES_FILE), [{ phase: 'post', file: 'src/Card.tsx', serverAt: now - 3_000, agent: 'claude', tool: 'Edit' }]);
+    expect(of(saveResult(dir, '/other', now - 2_000))).toEqual(['/other', 0, 0]);
+  });
+
+  it('recheck: when the record of an edit goes, an older result stays marked as not covering it', async () => {
+    const dir = await makeViteProject();
+    const now = Date.now(), editAt = now - PIECE_MAX_AGE_MS - 60_000;
+    const piece = path.join(dir, '.luci', 'local', `edited-files.${editAt}-100.jsonl`);
+    const trim = async () => {
+      writeJsonl(piece, [{ phase: 'post', file: 'src/Card.tsx', serverAt: editAt, agent: 'claude', tool: 'Edit' }]);
+      setMtime(piece, editAt);
+      await readBlinkEditRecords(dir, now, { now: () => now });
+      expect(fs.existsSync(piece)).toBe(false);
+      return savedResult(dir).preview;
+    };
+    saveResult(dir, '/', editAt + 1_000);
+    expect(await trim()).toBeUndefined();
+    saveResult(dir, '/', editAt - 1_000);
+    expect(await trim()).toBe(true);
   });
 
   it('deletes pieces only when newest record AND mtimeMs > 11 minutes AND older than oldestTabBaselineAt, and never drops newer records in last-50 trim', async () => {

@@ -17,6 +17,7 @@ import {
   isBlinkShellRecord,
   isSameBlinkSession,
   isSharedFile,
+  isTextFileEdit,
   matchesSharedResourceConvention,
   normalizeProjectPath,
   type BlinkContextGetResponse,
@@ -350,6 +351,11 @@ export async function readBlinkEditRecords(
       const olderThanOldestTab = newestRecordAt < cutoffMs;
       if (recordAgeOk && mtimeAgeOk && olderThanOldestTab) {
         try {
+          // Without this record an older result would look like it covers the edit
+          const saved = readBlinkSummary(localDir);
+          if (saved && !saved.preview && Date.parse(saved.updatedAt) < newestEditAt(recs)) {
+            writeAtomic(path.join(localDir, BLINK_SUMMARY_FILE), `${JSON.stringify({ ...saved, preview: true }, null, 2)}\n`);
+          }
           fs.rmSync(pieceFull, { force: true });
         } catch {
           // Best-effort deletion; leave intact if locked
@@ -734,11 +740,42 @@ export async function evaluateBlinkContext(
     noRecords: editTrackingActive && editedFiles.length === 0 && externalEditedFiles.length === 0
   });
 }
-/** Write the short Blink summary (at most 20 findings, no raw baselines) atomically to `.luci/local/blink.json`. */
+function readBlinkSummary(localDir: string): BlinkSummary | null {
+  try {
+    return blinkSummarySchema.parse(JSON.parse(fs.readFileSync(path.join(localDir, BLINK_SUMMARY_FILE), 'utf8')));
+  } catch {
+    return null;
+  }
+}
+
+const newestEditAt = (records: readonly BlinkEditRecord[]): number =>
+  records.reduce((max, r) => (r.phase === 'post' && r.file && !isTextFileEdit(r) ? Math.max(max, r.serverAt) : max), 0);
+
+function lastSavedEditAt(projectDir: string, localDir: string): number {
+  try {
+    return Math.max(0, ...fs.readdirSync(localDir)
+      .filter(name => name === EDITED_FILES_FILE || PIECE_FILE_RE.test(name))
+      .map(name => newestEditAt(parseJsonlRecords(fs.readFileSync(path.join(localDir, name), 'utf8'), projectDir))));
+  } catch {
+    // Not known: the saved result may be from before an edit
+    return Number.POSITIVE_INFINITY;
+  }
+}
+
+/**
+ * Write the short Blink summary (at most 20 findings, no raw baselines) atomically to `.luci/local/blink.json`.
+ * Every open page saves here: one with less to report doesn't replace another page's result for the same edits.
+ */
 export function writeBlinkSummary(projectDir: string, summary: BlinkSummary): string {
   const parsed = blinkSummarySchema.parse(summary);
   const localDir = ensureLocalDir(projectDir);
   const target = path.join(localDir, BLINK_SUMMARY_FILE);
+  const saved = readBlinkSummary(localDir);
+  const urgency = (s: BlinkSummary) => (s.counts.sideEffects > 0 ? 2 : s.counts.notChecked > 0 ? 1 : 0);
+  if (saved && !saved.preview && saved.pageUrl !== parsed.pageUrl && urgency(saved) > urgency(parsed)) {
+    const savedAt = Date.parse(saved.updatedAt);
+    if (savedAt >= lastSavedEditAt(projectDir, localDir) && savedAt <= Date.now()) return target;
+  }
   writeAtomic(target, `${JSON.stringify(parsed, null, 2)}\n`);
   return target;
 }
