@@ -1221,19 +1221,21 @@ describe('Vite human-edit guard, path matching, and /blink/* bridge endpoints (v
     expect(twoCmdRes.commandEditedFiles).toEqual(['src/Sidebar.css']);
 
     // 6. Equal times: shell record at exact mtimeMs counts as a command; Stop at exact mtimeMs counts as outside agent
+    // A whole second: some Node versions store other file times a fraction of a millisecond early
+    const equalAt = Math.floor(t0 / 1000) * 1000 + 1000;
     writeJsonl(activePath, [
-      { phase: 'pre', serverAt: t0 + 50, agent: 'claude', tool: 'PowerShell', session: 's1' },
-      { phase: 'stop', serverAt: t0 + 100, agent: 'claude', session: 's1' }
+      { phase: 'pre', serverAt: equalAt, agent: 'claude', tool: 'PowerShell', session: 's1' },
+      { phase: 'stop', serverAt: equalAt + 50, agent: 'claude', session: 's1' }
     ]);
-    setMtime(path.join(dir, 'src/Sidebar.css'), t0 + 50);
+    setMtime(path.join(dir, 'src/Sidebar.css'), equalAt);
     const equalShellRes = await evaluateBlinkContext(dir, req);
     expect(equalShellRes.commandEditedFiles).toEqual(['src/Sidebar.css']);
 
     writeJsonl(activePath, [
-      { phase: 'pre', serverAt: t0, agent: 'claude', tool: 'PowerShell', session: 's1' },
-      { phase: 'stop', serverAt: t0 + 50, agent: 'claude', session: 's1' }
+      { phase: 'pre', serverAt: equalAt - 50, agent: 'claude', tool: 'PowerShell', session: 's1' },
+      { phase: 'stop', serverAt: equalAt, agent: 'claude', session: 's1' }
     ]);
-    setMtime(path.join(dir, 'src/Sidebar.css'), t0 + 50);
+    setMtime(path.join(dir, 'src/Sidebar.css'), equalAt);
     const equalStopRes = await evaluateBlinkContext(dir, req);
     expect(equalStopRes.externalEditedFiles).toEqual(['src/Sidebar.css']);
     expect(equalStopRes.commandEditedFiles).toBeUndefined();

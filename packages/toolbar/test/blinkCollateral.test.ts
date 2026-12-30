@@ -1557,6 +1557,18 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
         }
       });
       await expect.poll(() => app.page.evaluate(() => document.fonts.check('16px LateLocalFont')), { timeout: 10_000 }).toBe(true);
+      // The turn starts from a baseline that already shows the late font (packed element: 4 = selector, 9 = rect)
+      await expect.poll(
+        () => app.page.evaluate(() => {
+          const raw = sessionStorage.getItem('luci.blink.rollingBaseline');
+          const elements = raw ? (JSON.parse(raw) as { elements?: unknown[] }).elements ?? [] : [];
+          const entry = elements.find((e): e is unknown[] => Array.isArray(e) && e[4] === '#late-font-text');
+          const width = (entry?.[9] as number[] | undefined)?.[2];
+          const liveWidth = document.getElementById('late-font-text')!.getBoundingClientRect().width;
+          return width !== undefined && Math.abs(width - liveWidth) < 1;
+        }),
+        { timeout: 10_000 }
+      ).toBe(true);
       await runAgentTurn(app, [{
         file: 'src/components/BadgeFlex.jsx',
         apply: async () => {

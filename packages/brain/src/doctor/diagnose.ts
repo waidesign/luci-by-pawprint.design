@@ -212,7 +212,8 @@ interface ServeStatus {
 
 function isServeListening(port: number): Promise<ServeStatus> {
   return new Promise(resolve => {
-    const req = http.get({ host: '127.0.0.1', port, path: '/health', timeout: 500 }, res => {
+    // A fresh connection each time: a kept-alive one may belong to a server that has since closed
+    const req = http.get({ host: '127.0.0.1', port, path: '/health', timeout: 500, agent: false }, res => {
       let data = '';
       res.setEncoding('utf8');
       res.on('data', chunk => { data += chunk; });
