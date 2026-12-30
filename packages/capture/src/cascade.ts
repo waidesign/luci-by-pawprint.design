@@ -1174,6 +1174,14 @@ interface ResolvedAuthoredDetailed {
 }
 
 const NON_INHERITED_SHORTHAND_INITIAL_VALUES: Readonly<Record<string, string>> = {
+  'background-image': 'none',
+  'background-position-x': '0%',
+  'background-position-y': '0%',
+  'background-size': 'auto',
+  'background-repeat': 'repeat',
+  'background-attachment': 'scroll',
+  'background-origin': 'padding-box',
+  'background-clip': 'border-box',
   'border-image-source': 'none',
   'border-image-slice': '100%',
   'border-image-width': '1',

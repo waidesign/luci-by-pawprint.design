@@ -570,6 +570,45 @@ describe('cascade reader (dom.ts / cascade.ts)', () => {
     await page.close();
   });
 
+  it('wave 3 A10: the defaults Chrome 159 and later report for the parts `background: red` did not set are not set values, unless they override another rule', async () => {
+    const page = await openPage(`
+      <style data-vite-dev-id="/src/Card.css">
+        .plain, .over {
+          background-color: red;
+          background-image: none;
+          background-position: 0% 0%;
+          background-size: auto;
+          background-repeat: repeat;
+          background-attachment: scroll;
+          background-origin: padding-box;
+          background-clip: border-box;
+        }
+      </style>
+      <style data-vite-dev-id="/src/Hero.css">
+        div.cover { background-image: linear-gradient(red, blue); background-size: cover; }
+        div.cover.over.reset { background-image: none; background-size: auto; }
+      </style>
+      <div id="plain" class="plain">Plain</div>
+      <div id="over" class="over cover reset">Over</div>
+    `);
+    const res = await page.evaluate(() => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const L = (window as any).LuciCapture;
+      const state = { allReadable: true, order: 0 };
+      const matches = L.matchRules(document, state);
+      const read = (id: string) => {
+        const el = document.getElementById(id)!;
+        return L.collectUntracedProperties(el, matches.get(el) ?? [], { skipProps: new Set(['background-color']), allReadable: state.allReadable });
+      };
+      return { plain: read('plain'), over: read('over') };
+    });
+    expect(Object.keys(res.plain)).toEqual([]);
+    expect(Object.keys(res.over).sort()).toEqual(['background-image', 'background-size']);
+    expect(res.over['background-image']).toMatchObject({ status: 'declared', value: 'none' });
+    expect(res.over['background-size']).toMatchObject({ status: 'declared', value: 'auto' });
+    await page.close();
+  });
+
   it('A1: filters pseudo-elements to hosts where they can show (winning content for ::before/::after, form fields, scrollbar, details-marker, progress, meter, dialog)', async () => {
     const page = await openPage(`
       <style data-vite-dev-id="/src/index.css">
