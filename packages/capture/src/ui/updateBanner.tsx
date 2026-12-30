@@ -33,7 +33,12 @@ function UpdateBannerView({ doc, store, bridge }: { doc: Document; store: Banner
   const [applyResult, setApplyResult] = useState<UpgradeApplyView | null>(null);
   const [copiedCmd, setCopiedCmd] = useState(false);
 
-  useEffect(() => store.subscribe(() => setStatus(store.get())), [store]);
+  useEffect(() => {
+    const sync = () => setStatus(store.get());
+    // An update between the first render and now would be missed
+    sync();
+    return store.subscribe(sync);
+  }, [store]);
   useEffect(() => {
     const sync = () => setTheme(readUiPrefs(doc).theme);
     doc.addEventListener(UI_PREFS_EVENT, sync);

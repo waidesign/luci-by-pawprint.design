@@ -296,6 +296,20 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
     }
   });
 
+  it('the update banner shows a status that comes right after it is added', async () => {
+    const page = await openTestPage();
+    try {
+      await page.evaluate(() => {
+        const w = window as any;
+        const banner = w.LuciCapture.mountUpdateBanner({ bridge: {} });
+        banner.update({ currentVersion: '1.0.0', latestVersion: '1.0.1', updateAvailable: true, dismissed: false, install: { kind: 'npm', canSelfUpdate: false, command: '' } });
+      });
+      await page.locator('luci-update-banner').getByText('1.0.1').first().waitFor({ timeout: 5_000 });
+    } finally {
+      await page.close();
+    }
+  });
+
   it('wave 2 check: the Blink button counts side effects and Figma items, shows its dot for every check, and the panel opens on the most urgent tab', async () => {
     const page = await openTestPage();
     try {
@@ -332,12 +346,16 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
             onBlinkButton: (state: unknown) => { w.button = state; }
           }
         });
+        // At once, before the panel listens: this one must not get lost
+        w.__handle.update(w.data({ effects: ['one', 'two', 'three'] }));
       });
       const WAIT = { timeout: 5_000 };
       const show = (o: object) => page.evaluate(data => { const w = window as any; w.__handle.update(w.data(data)); }, o);
       const button = () => page.evaluate(() => (window as any).button);
       const pill = page.locator('[data-part="result-pill"]'), panel = page.locator('[data-part="on-spec-panel"]');
       const tab = (id: string) => panel.locator(`[data-tab="${id}"]`).getAttribute('aria-selected');
+
+      await expect.poll(button, WAIT).toEqual({ count: 3, checking: false, open: false });
 
       // What needs the person: side effects and Figma items, each on its own and together
       await show({ effects: ['one', 'two'] });

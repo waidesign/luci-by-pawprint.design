@@ -376,7 +376,12 @@ interface ChangesGroup {
 function OnSpecView({ doc, store, callbacks, seenStore }: OnSpecViewProps) {
   const win = doc.defaultView ?? window;
   const [snap, setSnap] = useState<ExternalSnapshot>(() => store.get());
-  useEffect(() => store.subscribe(() => setSnap(store.get())), [store]);
+  useEffect(() => {
+    const sync = () => setSnap(store.get());
+    // An update between the first render and now would be missed
+    sync();
+    return store.subscribe(sync);
+  }, [store]);
   const { data, open, revealReq } = snap;
   const setOpen = (v: boolean) => store.setOpen(v);
 
