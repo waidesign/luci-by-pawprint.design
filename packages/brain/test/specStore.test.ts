@@ -126,6 +126,16 @@ describe('SpecStore', () => {
     expect(store.saveVerdicts({ components: [next] }).components[0]!.state).toBe('on-spec');
   });
 
+  it('wave 3 A2: a check time from the future (the clock was set back) is replaced by the next check', () => {
+    const store = new SpecStore(makeProject());
+    const ahead = new Date(Date.now() + 3_600_000).toISOString();
+    const next = '2026-11-29T12:00:10.000Z';
+    store.saveVerdicts({ components: [], lastCheckedAt: ahead });
+    expect(store.saveVerdicts({ components: [], lastCheckedAt: next }).lastCheckedAt).toBe(next);
+    store.writeState({ ...store.readState(), lastCheckedAt: ahead });
+    expect(store.saveVerdicts({ components: [makeDriftingCard({ checkedAt: next })], lastCheckedAt: next }).lastCheckedAt).toBe(next);
+  });
+
   it('wave 2 check 1a: a page that removes results removes only its own, and none newer than its check', () => {
     const store = new SpecStore(makeProject());
     const at = (s: number) => `2026-11-29T12:00:${String(s).padStart(2, '0')}.000Z`;

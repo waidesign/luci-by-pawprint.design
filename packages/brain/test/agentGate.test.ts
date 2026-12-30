@@ -917,6 +917,32 @@ describe('evaluateAgentGate with edit tracking', () => {
     expect(removed.waits).toEqual([]);
   });
 
+  it('wave 3 A2: a saved time in the future (the clock was set back) is no check of the last edit', () => {
+    const { dir, store } = trackedProject();
+    const ahead = new Date(Date.now() + 3_600_000).toISOString();
+    const aheadState = (state: 'drift' | 'on-spec') => store.writeState({
+      ...store.readState(), lastCheckedAt: ahead, components: [makeDrift({ state, checkedAt: ahead, ...(state === 'on-spec' ? { differences: [] } : {}) })]
+    });
+    // The edit breaks the card; its slow hot reload is checked 1.4 seconds later
+    aheadState('on-spec');
+    const broken = stopAt(dir, 60, [edit(59.8)], { during: ms => {
+      if (ms === 1400) store.saveVerdicts({ components: [makeDrift({ checkedAt: at(61.2) })], lastCheckedAt: at(61.2) });
+    } });
+    expect(broken.outcome).toMatchObject({ blocked: true, reason: 'drift-blocked' });
+    // The edit repairs the card: the old drift doesn't block it, also when another screen is checked first
+    aheadState('drift');
+    const repaired = stopAt(dir, 70, [edit(69.8)], { during: ms => {
+      if (ms === 200) store.saveVerdicts({ components: [], lastCheckedAt: at(70.1) });
+      if (ms === 1400) store.saveVerdicts({ components: [makeDrift({ state: 'on-spec', differences: [], checkedAt: at(71.2) })], lastCheckedAt: at(71.2) });
+    } });
+    expect(repaired.outcome).toMatchObject({ blocked: false, reason: 'no-drift', stdout: '' });
+    // Saved by an older Luci, without the time of the check
+    store.writeState({ ...store.readState(), lastCheckedAt: undefined, components: [makeDrift({ checkedAt: ahead })] });
+    const never = stopAt(dir, 80, [edit(79.8)]);
+    expect(never.outcome).toMatchObject({ blocked: false, reason: 'not-checked' });
+    expect(never.waits.reduce((a, b) => a + b, 0)).toBe(8000);
+  });
+
   it('gate B2: the loop guard looks at each component, not the whole file', () => {
     const { dir, store } = trackedProject();
     // Card was sent back at 60 and not checked again; Badge was checked after that

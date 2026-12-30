@@ -253,9 +253,9 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
           doc: document,
           debounceMs: 100,
           loadRules: async () => { w.checks = (w.checks ?? 0) + 1; return selectors.map(rule); },
-          onVerdicts: (verdicts: { selector: string; state: string; checkedAt: string }[], _w: number[], meta?: { lastCheckedAt?: string }) => {
+          onVerdicts: (verdicts: { selector: string; state: string; checkedAt: string }[], _w: number[], meta?: { lastCheckedAt?: string; replace?: boolean }) => {
             w.reports.push({
-              kind: 'verdicts', at: Date.parse(meta?.lastCheckedAt ?? ''),
+              kind: 'verdicts', at: Date.parse(meta?.lastCheckedAt ?? ''), replace: Boolean(meta?.replace),
               states: Object.fromEntries(verdicts.map(v => [v.selector, v.state])),
               verdictTimes: verdicts.map(v => Date.parse(v.checkedAt))
             });
@@ -513,6 +513,67 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
     await context.close();
     expect(result.fast).toBeLessThan(1000);
     expect(result.early).toBeGreaterThanOrEqual(2000);
+  });
+
+  /** A page that just reloaded for an edit, with drift saved for #built, which isn't on the page yet. */
+  async function reloadedPage(how: { tracked: boolean; back?: number }) {
+    const { context, page } = await watchedPage();
+    const result = await page.evaluate(async how => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const w = window as any;
+      const editAt = Math.floor(performance.timeOrigin) - 50;
+      if (how.tracked) w.records = [{ phase: 'post', file: 'src/Card.jsx', agent: 'claude', serverAt: editAt }];
+      const built = document.querySelector('#built')!;
+      const place = document.createComment('');
+      built.replaceWith(place);
+      const saved = [{
+        id: '#built::/check/', name: 'built', page: location.href, selector: '#built', ruleFile: '.luci/design/check.component.built.design.md',
+        state: 'drift', checkedAt: new Date(editAt - 60_000).toISOString(), widthsChecked: [1440], matches: 1, differences: [], fixRounds: 0, needsHuman: false
+      }];
+      const loadedAt = performance.timeOrigin + (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming).loadEventEnd;
+      const startedAt = Date.now();
+      w.start(['#built', '#design'], {
+        hotReloadWaitMs: 3000,
+        existingVerdicts: () => saved
+      });
+      void w.watcher.run();
+      if (how.back !== undefined) setTimeout(() => place.replaceWith(built), how.back);
+      const counted = () => w.reports.find((r: { at: number }) => r.at >= editAt);
+      await w.until(() => counted());
+      const at = Date.now();
+      // Without `replace` the server keeps what isn't sent
+      const removed = () => w.reports.find((r: { states?: object; replace?: boolean }) => r.replace && r.states && !('#built' in r.states));
+      const answer = {
+        sinceStart: at - startedAt, sinceLoad: at - loadedAt, checks: w.checks,
+        state: counted()?.states?.['#built'], removedBefore: w.reports.indexOf(removed()) >= 0 && w.reports.indexOf(removed()) < w.reports.indexOf(counted())
+      };
+      await w.until(() => removed(), 500);
+      w.watcher.stop();
+      return { ...answer, removed: Boolean(removed()) };
+    }, how);
+    await context.close();
+    return result;
+  }
+
+  it('wave 3 A2: after a page load a missing component doesn\'t count as gone at once, so its late content is checked', async () => {
+    const late = await reloadedPage({ tracked: true, back: 900 });
+    expect(late.sinceStart).toBeGreaterThan(900);
+    expect(late.sinceStart).toBeLessThan(2500);
+    expect(late).toMatchObject({ state: 'drift', removed: false });
+  });
+
+  it('wave 3 A2: a component that stays away counts as gone after the wait, with no check in between', async () => {
+    const gone = await reloadedPage({ tracked: true });
+    expect(gone.sinceLoad).toBeGreaterThanOrEqual(3000);
+    expect(gone.sinceLoad).toBeLessThan(4500);
+    expect(gone).toMatchObject({ state: undefined, removedBefore: false, removed: true });
+    expect(gone.checks).toBeLessThanOrEqual(3);
+  });
+
+  it('wave 3 A2: without edit tracking the On spec stop decides at once, so a missing component is gone at once', async () => {
+    const untracked = await reloadedPage({ tracked: false });
+    expect(untracked.sinceStart).toBeLessThan(1000);
+    expect(untracked).toMatchObject({ removed: true });
   });
 
   it('wave 2 check 1a: a page sends only the results of its own screen', async () => {

@@ -1286,10 +1286,13 @@ const sleepSync = (ms: number): void => {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 };
 
-/** When the last finished check started. A state saved without that time counts by its newest verdict. */
-function lastCheckAt(state: SpecTaskState): number {
+/**
+ * When the last finished check started. A state saved without that time counts by its newest verdict. A time
+ * after `now` (the clock was set back) says nothing about the last edit.
+ */
+function lastCheckAt(state: SpecTaskState, now: number): number {
   const times = state.lastCheckedAt ? [state.lastCheckedAt] : state.components.map(c => c.checkedAt);
-  return Math.max(Number.NEGATIVE_INFINITY, ...times.map(t => Date.parse(t)));
+  return Math.max(Number.NEGATIVE_INFINITY, ...times.map(t => Date.parse(t)).filter(t => t <= now));
 }
 
 function hasRuleFile(projectDir: string, component: SpecComponent): boolean {
@@ -1346,7 +1349,7 @@ export function evaluateAgentGate(projectDir: string, options: GateEvalOptions):
     if (lastEditAt === null) return allow('no-edit', drifting.length, needsHuman);
 
     const wait = options.wait ?? sleepSync;
-    while (lastCheckAt(state) < lastEditAt) {
+    while (lastCheckAt(state, clock()) < lastEditAt) {
       const left = startedAt + GATE_CHECK_WAIT_MS - clock();
       if (left <= 0) {
         return allow('not-checked', drifting.length, needsHuman, JSON.stringify({ systemMessage: GATE_NOT_CHECKED_MESSAGE }));
@@ -1355,7 +1358,10 @@ export function evaluateAgentGate(projectDir: string, options: GateEvalOptions):
       state = store.readState();
     }
     // Another screen may finish first: give an open page with older drift time to look at it again
-    const isFresh = (c: SpecComponent) => Date.parse(c.checkedAt) >= lastEditAt;
+    const isFresh = (c: SpecComponent) => {
+      const at = Date.parse(c.checkedAt);
+      return at >= lastEditAt && at <= clock();
+    };
     while (driftNow().length > 0 && !driftNow().some(isFresh)) {
       const left = Math.min(lastEditAt + GATE_RECHECK_WAIT_MS, startedAt + GATE_CHECK_WAIT_MS) - clock();
       if (left <= 0) break;

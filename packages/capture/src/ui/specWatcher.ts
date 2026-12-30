@@ -9,7 +9,8 @@
  *   same-origin iframe when media queries do apply (with graceful fallback if framing is blocked).
  * - Enforces "prefer No rule over a wrong verdict": ambiguous matches never guess.
  * - Reports when every finished check started, for the On spec gate: a check counts for an agent's edit only
- *   once that file was hot reloaded, or 2 seconds after the edit.
+ *   once that file was hot reloaded, or 2 seconds after the edit. After a page load a checked component that
+ *   isn't there yet counts as gone only 2 seconds later.
  */
 import {
   BLINK_HOT_RELOAD_WAIT_MS,
@@ -861,6 +862,11 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
   /** When `edits` was last read; 0 while Luci doesn't know them. */
   let editsReadAt = 0;
   let countedThrough: number | null = null;
+  /** False without edit tracking: the gate decides at once there. Undefined while Luci doesn't know. */
+  let editsTracked = options.getEditRecords ? undefined as boolean | undefined : false;
+  const watchedFrom = Date.now();
+  /** The last check missed a component that may still come. */
+  let contentMissing = false;
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
 
   const noteReloads = (entries: readonly PerformanceEntry[]) => {
@@ -884,6 +890,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
     const askedAt = Date.now();
     const res = options.getEditRecords ? await options.getEditRecords().catch(() => undefined) : null;
     if (res === undefined) return;
+    editsTracked = res !== null;
     const records = res?.records ?? [];
     // The server also answers with an empty list when it can't read the records just now
     if (res && records.length === 0 && edits.length > 0) return;
@@ -910,12 +917,25 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
     return Math.min(startedAt, editsReadAt, ...edits.filter(e => e.at <= startedAt && !isOnPage(e, startedAt)).map(e => e.at - 1));
   };
 
+  /**
+   * After a page load its content may come late: until 2 seconds after it, a component that isn't there may
+   * still come. A page that takes long to load gets 2 seconds for that.
+   */
+  const contentMayCome = (time: number): boolean => {
+    if (editsTracked === false) return false;
+    const [navigation] = win.performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
+    const loadedAt = navigation?.loadEventEnd ? timeOrigin + navigation.loadEventEnd : Infinity;
+    return time < Math.min(loadedAt, watchedFrom + hotReloadWaitMs) + hotReloadWaitMs;
+  };
+
   /** Check again for an edit that no check counts for yet, also when the page itself didn't change. */
   const pollEdits = async (): Promise<void> => {
     pollTimer = null;
     await refreshEdits();
     if (stopped) return;
-    if (!running && countedThrough !== null) {
+    if (!running && contentMissing) {
+      if (!contentMayCome(Date.now())) void evaluateBatch();
+    } else if (!running && countedThrough !== null) {
       noteReloads(reloadObserver?.takeRecords() ?? []);
       const waiting = edits.filter(e => e.at > countedThrough!);
       if (waiting.length > 0 && waiting.every(e => isOnPage(e, Date.now()))) void evaluateBatch();
@@ -1148,6 +1168,9 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
       // Prune stale entries on the current page whose element vanished,
       // or transition removed/orphaned/unbound rules into visible "No rule" rows (kept while on the page).
       let pruned = false;
+      const mayCome = contentMayCome(startedAt);
+      const notYetThere = new Set<string>();
+      const ruleFiles = new Set(rules.map(r => r.file));
       const turnedNoRule = new Set<string>();
       const unboundFigmaFiles = new Set(
         rules.filter(r => isUnboundFigmaRule(r)).map(r => r.file)
@@ -1183,6 +1206,10 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
           continue;
         }
         const staleRule = Boolean(prev.ruleFile) && !matchedRuleIds.has(id);
+        if (staleRule && mayCome && ruleFiles.has(prevCleanRule!) && !(staleEl && matchedEls.has(staleEl))) {
+          notYetThere.add(id);
+          continue;
+        }
         if (staleRule) {
           if (!stillOnPage || (staleEl && matchedEls.has(staleEl))) {
             latestById.delete(id);
@@ -1216,16 +1243,22 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
         }
       }
 
+      contentMissing = notYetThere.size > 0;
+
       baselines = nextBaselines;
       saveBaselines(win, `${storageKey}:${win.location.pathname}`, baselines);
 
       const finish = async (updated: readonly SpecComponent[], widths: number[]) => {
         await refreshEdits();
-        countedThrough = countsFrom(startedAt);
+        const seenAt = countsFrom(startedAt);
+        // What is on the page was checked, but this check counts for no edit while a component may still come
+        countedThrough = contentMissing ? Math.min(seenAt, ...edits.filter(e => e.at <= startedAt).map(e => e.at - 1)) : seenAt;
         const lastCheckedAt = new Date(countedThrough).toISOString();
-        const own = [...latestById.values()].filter(v => v.id.endsWith(`::${pagePath}`));
-        if (countedThrough > 0) {
-          for (const verdict of [...updated, ...own.filter(v => turnedNoRule.has(v.id))]) verdict.checkedAt = lastCheckedAt;
+        // `replace` removes what isn't sent; otherwise a result this page couldn't look at isn't its to send
+        const own = [...latestById.values()].filter(v => v.id.endsWith(`::${pagePath}`) && (pruned || !notYetThere.has(v.id)));
+        if (seenAt > 0) {
+          const checkedAt = new Date(seenAt).toISOString();
+          for (const verdict of [...updated, ...own.filter(v => turnedNoRule.has(v.id))]) verdict.checkedAt = checkedAt;
         }
         if (updated.length > 0 || pruned) {
           options.onVerdicts(own, widths, { ...(pruned ? { replace: true } : {}), page: pagePath, lastCheckedAt });

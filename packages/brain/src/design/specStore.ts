@@ -137,8 +137,10 @@ export class SpecStore {
     at?: string;
   }): SpecTaskState {
     const current = this.readState();
-    // Two tabs can finish out of order: keep the check that started last
-    const lastCheckedAt = [current.lastCheckedAt, input.lastCheckedAt]
+    const now = Date.now();
+    // Two tabs can finish out of order: keep the check that started last. A saved time in the future is none
+    const savedCheckedAt = current.lastCheckedAt && Date.parse(current.lastCheckedAt) <= now ? current.lastCheckedAt : undefined;
+    const lastCheckedAt = [savedCheckedAt, input.lastCheckedAt]
       .filter((t): t is string => t !== undefined)
       .sort((a, b) => Date.parse(a) - Date.parse(b))
       .pop();
@@ -147,7 +149,6 @@ export class SpecStore {
     }
     const byId = new Map(current.components.map(c => [c.id, c]));
     const updatedAt = input.at ?? nowIso();
-    const now = Date.now();
     // A time in the future (the clock was set back) is not newer: nothing could replace it
     const isNewer = (saved: string, incoming: string) => Date.parse(saved) > Date.parse(incoming) && Date.parse(saved) <= now;
 
