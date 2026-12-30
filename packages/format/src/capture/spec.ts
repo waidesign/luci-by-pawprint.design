@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { REVIEWER_ROLES, type ReviewerRole } from '../feedback/schema.js';
 import { CHECK_KINDS, pairPartsByPositionAndKind, type CheckDifference, type CheckResult } from './check.js';
 import type { ComponentSpec } from './read.js';
+import { oneLine } from '../untrusted.js';
 import { RULE_ORIGINS, type RuleOrigin } from './schema.js';
 
 export { RULE_ORIGINS, type RuleOrigin };
@@ -618,5 +619,6 @@ export function formatSpecReport(
   }
 
   lines.push('', formatAgentSummaryLine(state), '');
-  return lines.join('\n');
+  // Names, values, notes and reasons come from pages and design files: none of them may start a line of its own
+  return lines.map(oneLine).join('\n');
 }

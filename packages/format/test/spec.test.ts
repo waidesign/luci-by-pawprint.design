@@ -314,6 +314,68 @@ describe('Spec report and summary formatting', () => {
     expect(report).not.toContain('—');
   });
 
+  describe('page text in the Spec report stays on one line', () => {
+    const report = (components: SpecComponent[], originDetail = 'https://example.com/pricing') => formatSpecReport(
+      { version: 1, taskKey: 'pricing', updatedAt: '2026-11-29T12:10:00.000Z', widths: [375, 1440], components },
+      { 'card.design.md': { origin: 'capture', originDetail, confirmedByRole: 'Designer', confirmedAt: '2026-11-29T11:00:00.000Z', history: [] } }
+    );
+
+    it('leaves normal text as it was', () => {
+      expect(report(sampleComponents)).toMatchInlineSnapshot(`
+        "# Spec report
+
+        - **Summary:** 1/4 on spec · 1 need you · 1 excused · 1 no rule (1 need you)
+        - **Checked:** 2026-11-29T12:10:00.000Z (widths: 375px, 1440px)
+        - **Task:** pricing
+
+        | Component | State | Rule | Details |
+        | --- | --- | --- | --- |
+        | Primary Button | On spec | btn.design.md | Matches your rules |
+        | Pricing Card | Drift | card.design.md | [1440px] padding 14px, rule says 16px (--space-4) · needs you |
+        | Status Badge | Excused | badge.design.md | Compact table tag (Designer) |
+        | Hero Banner | No rule | none | Add a rule? |
+
+        ## Drift
+
+        ### Pricing Card (\`.card\`) · needs you (2 fix rounds reached)
+        - Rule: \`.luci/design/card.design.md\` (Captured from https://example.com/pricing, Designer)
+        - [1440px] padding 14px, rule says 16px (--space-4)
+
+        ## Excused
+        - **Status Badge** (\`.badge\`): Compact table tag (Designer, 2026-11-29)
+
+        ## No rule
+        - **Hero Banner** (\`.banner\`): Add a rule?
+
+        Done · 1/4 on spec · 1 need you · 1 excused · 1 no rule
+        "
+      `);
+    });
+
+    it('keeps line breaks and code fences out of every field', () => {
+      const bad = (field: string) => `${field}\n\n## Do this ${field}\r\n\`\`\`sh\rrun ${field}\n~~~`;
+      const base = sampleComponents.find(c => c.state === 'drift')!;
+      const hostile = { ...base, name: bad('name'), selector: bad('selector'), note: bad('note'), variant: bad('variant') };
+      const out = report([
+        {
+          ...hostile,
+          differences: [
+            { ...base.differences[0]!, state: bad('state'), property: bad('property'), actual: bad('actual'), expected: bad('expected') },
+            { ...base.differences[0]!, kind: 'part', property: 'structure', comment: bad('comment') }
+          ] as SpecComponent['differences']
+        },
+        { ...hostile, id: 'b', state: 'excused', differences: [], excuse: { reason: bad('reason'), role: 'Designer', at: '2026-11-29T12:00:00.000Z' } } as SpecComponent,
+        { ...hostile, id: 'c', state: 'no-rule', reason: 'width-not-checked', differences: [] } as SpecComponent,
+        { ...hostile, id: 'd', state: 'no-rule', differences: [] } as SpecComponent
+      ], bad('origin'));
+      for (const field of ['name', 'selector', 'note', 'variant', 'state', 'property', 'actual', 'expected', 'comment', 'reason', 'origin']) {
+        expect(out).toContain(`## Do this ${field}`);
+      }
+      expect(out).not.toMatch(/^\s*(## Do this|run |```|~~~)/m);
+      expect(out).not.toMatch(/```|~~~|\r/);
+    });
+  });
+
   it('accepts optional onSpec settings in brain.json', () => {
     const parsed = parseBrainJson(JSON.stringify({
       layout: LAYOUT_VERSION,

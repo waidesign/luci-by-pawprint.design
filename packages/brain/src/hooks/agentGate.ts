@@ -14,6 +14,7 @@ import path from 'node:path';
 import {
   MEMORY_FILES,
   PRODUCT,
+  oneLine,
   stripBom,
   type AgentId
 } from '@luci-dev/format';
@@ -1249,9 +1250,9 @@ function buildDriftFeedback(fixable: readonly SpecComponent[], summaryLine: stri
     `Luci On spec gate: ${fixable.length} changed component${fixable.length === 1 ? '' : 's'} still drift${fixable.length === 1 ? 's' : ''} from your rules.`
   ];
   for (const c of fixable) {
-    lines.push(`- ${c.name} (${c.selector}) [fix round ${c.fixRounds}/${MAX_AUTO_FIX_ROUNDS}]:`);
+    lines.push(`- ${oneLine(c.name)} (${oneLine(c.selector)}) [fix round ${c.fixRounds}/${MAX_AUTO_FIX_ROUNDS}]:`);
     for (const d of c.differences.slice(0, 5)) {
-      lines.push(`  - ${formatDriftDetail(d)}`);
+      lines.push(`  - ${oneLine(formatDriftDetail(d))}`);
     }
     if (c.differences.length > 5) {
       lines.push(`  - (+${c.differences.length - 5} more differences)`);

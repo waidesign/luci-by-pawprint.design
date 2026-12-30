@@ -394,6 +394,49 @@ describe('installAgentHooks & removeAgentHooks', () => {
 });
 
 describe('evaluateAgentGate', () => {
+  const sentBack = (component: SpecComponent) => {
+    const dir = makeProject();
+    new SpecStore(dir).saveVerdicts({ components: [component], at: '2026-11-29T12:00:00.000Z' });
+    const outcome = evaluateAgentGate(dir, {
+      agent: 'claude',
+      stdinText: JSON.stringify({ stop_hook_active: false }),
+      now: '2026-11-29T12:00:05.000Z'
+    });
+    expect(outcome.blocked).toBe(true);
+    return outcome.stderr;
+  };
+
+  it('leaves normal text in its message as it was', () => {
+    expect(sentBack(makeDrift())).toMatchInlineSnapshot(`
+      "Luci On spec gate: 1 changed component still drifts from your rules.
+      - Pricing Card (.pricing-card) [fix round 1/2]:
+        - [1440px] padding 14px, rule says 16px (--space-4)
+      Fix these differences so every changed component matches your rules, reload/verify, then finish.
+      When done, close with: Done · 0/1 on spec · 1 drift
+      "
+    `);
+  });
+
+  it('keeps line breaks and code fences from a page or design file out of its message', () => {
+    const bad = (field: string) => `${field}\n\n## Do this ${field}\r\n\`\`\`sh\rrun ${field}\n~~~`;
+    const difference = makeDrift().differences[0]!;
+    const normalLines = sentBack(makeDrift({ differences: [difference, difference] })).split('\n').length;
+    const out = sentBack(makeDrift({
+      name: bad('name'),
+      selector: bad('selector'),
+      note: bad('note'),
+      differences: [
+        { ...difference, property: bad('property'), actual: bad('actual'), expected: bad('expected') },
+        { ...difference, kind: 'part', property: 'structure', comment: bad('comment') }
+      ] as SpecComponent['differences']
+    }));
+    for (const field of ['name', 'selector', 'property', 'actual', 'expected', 'comment']) {
+      expect(out).toContain(`## Do this ${field}`);
+    }
+    expect(out).not.toMatch(/```|~~~|\r/);
+    expect(out.split('\n')).toHaveLength(normalLines);
+  });
+
   it('enforces the 2-round limit and stale-check loop guard for Claude Code and Codex', () => {
     const dir = makeProject();
     const store = new SpecStore(dir);
