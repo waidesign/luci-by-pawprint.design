@@ -13,8 +13,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { chromium, type BrowserContext, type Page } from 'playwright';
-import { FeedbackStore, initProject } from '@luci-dev/brain';
-import { SkillRegistry } from '@luci-dev/skills';
+import { FeedbackStore, initProject } from '../../brain/src/index.js';
+import { SkillRegistry } from '../../skills/src/index.js';
 import { startBridge } from '../../cli/src/serve/bridge.js';
 import { serveSites } from '../../capture/test/browser.js';
 
