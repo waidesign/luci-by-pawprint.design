@@ -192,6 +192,8 @@ describe('luci spec', () => {
     expect(doc.text()).not.toContain("add Luci's hook by hand");
 
     // Drifting component is blocked by the gate
+    fs.mkdirSync(path.join(dir, '.luci', 'design'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.luci', 'design', 'card.design.md'), '# Card\n');
     new SpecStore(dir).saveVerdicts({
       components: [{
         id: '.card::/',

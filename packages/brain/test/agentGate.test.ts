@@ -45,6 +45,9 @@ function makeProject(): string {
     precedence: ['safety'],
     files: {}
   }, null, 2));
+  // The rule makeDrift's component drifts from
+  fs.mkdirSync(path.join(dir, '.luci', 'design'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.luci', 'design', 'card.design.md'), '# Card\n');
   return dir;
 }
 
@@ -527,6 +530,44 @@ describe('evaluateAgentGate', () => {
     expect(JSON.parse(r2.stdout)).toEqual({});
   });
 
+  it('wave 3 A9: drift whose rule file was deleted by hand blocks nobody and is not marked, for any agent', () => {
+    for (const agent of ['claude', 'codex', 'cursor'] as const) {
+      const dir = makeProject();
+      const store = new SpecStore(dir);
+      store.saveVerdicts({
+        components: [
+          makeDrift(),
+          makeDrift({ id: 'gone::/pricing', name: 'Gone', ruleFile: '.luci/design/gone.design.md' })
+        ],
+        at: '2026-11-29T12:00:00.000Z'
+      });
+      const stopWith = (loopCount: number) => {
+        const { stdout, stderr, ...outcome } = evaluateAgentGate(dir, {
+          agent,
+          stdinText: JSON.stringify({ stop_hook_active: false, status: 'completed', loop_count: loopCount }),
+          now: '2026-11-29T12:00:05.000Z'
+        });
+        return { ...outcome, said: stdout + stderr };
+      };
+      const saved = (id: string) => store.readState().components.find(c => c.id === id)!;
+
+      // The other component still has its rule: only that one is sent back
+      const both = stopWith(0);
+      expect(both, agent).toMatchObject({ blocked: true, driftingCount: 1 });
+      expect(both.said).toContain('Pricing Card');
+      expect(both.said).not.toContain('Gone');
+      expect(saved('gone::/pricing')).toMatchObject({ fixRounds: 0, needsHuman: false });
+      // Cursor stops after its 2 rounds
+      if (agent === 'cursor') {
+        expect(stopWith(2)).toMatchObject({ reason: 'limit-reached', driftingCount: 1, needsHumanCount: 1 });
+        expect(saved('gone::/pricing').needsHuman).toBe(false);
+      }
+
+      fs.rmSync(path.join(dir, '.luci', 'design', 'card.design.md'));
+      expect(stopWith(0), agent).toMatchObject({ exitCode: 0, blocked: false, reason: 'no-drift', driftingCount: 0 });
+    }
+  });
+
   it('allows stop immediately when blockDone is disabled or no components are drifting', () => {
     const dir = makeProject();
     const store = new SpecStore(dir);
@@ -691,8 +732,6 @@ describe('evaluateAgentGate with edit tracking', () => {
   function trackedProject(): { dir: string; store: SpecStore } {
     const dir = makeProject();
     installAgentHooks(dir, ['claude'], { kinds: ['gate', 'blink'] });
-    fs.mkdirSync(path.join(dir, '.luci', 'design'), { recursive: true });
-    fs.writeFileSync(path.join(dir, '.luci', 'design', 'card.design.md'), '# Card\n');
     return { dir, store: new SpecStore(dir) };
   }
 

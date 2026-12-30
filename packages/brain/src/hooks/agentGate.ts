@@ -1326,7 +1326,9 @@ export function evaluateAgentGate(projectDir: string, options: GateEvalOptions):
   const stdin = parseStdinJson(options.stdinText);
   const sentBack = stdin['stop_hook_active'] === true;
   let state = store.readState();
-  let drifting = state.components.filter(c => c.state === 'drift');
+  // Drift whose rule file is gone is nobody's to fix
+  const driftNow = () => state.components.filter(c => c.state === 'drift' && hasRuleFile(projectDir, c));
+  let drifting = driftNow();
 
   const editTracking = agent === 'claude'
     && options.editRecords !== undefined
@@ -1353,7 +1355,6 @@ export function evaluateAgentGate(projectDir: string, options: GateEvalOptions):
       state = store.readState();
     }
     // Another screen may finish first: give an open page with older drift time to look at it again
-    const driftNow = () => state.components.filter(c => c.state === 'drift' && hasRuleFile(projectDir, c));
     const isFresh = (c: SpecComponent) => Date.parse(c.checkedAt) >= lastEditAt;
     while (driftNow().length > 0 && !driftNow().some(isFresh)) {
       const left = Math.min(lastEditAt + GATE_RECHECK_WAIT_MS, startedAt + GATE_CHECK_WAIT_MS) - clock();
@@ -1361,7 +1362,7 @@ export function evaluateAgentGate(projectDir: string, options: GateEvalOptions):
       wait(Math.min(GATE_CHECK_POLL_MS, left));
       state = store.readState();
     }
-    // A check covers the page it ran on: drift it didn't look at again, or without its rule, blocks nobody
+    // A check covers the page it ran on: drift it didn't look at again blocks nobody
     drifting = driftNow().filter(isFresh);
     // Every new request starts with its own fix tries
     for (const c of drifting) {
@@ -1382,8 +1383,8 @@ export function evaluateAgentGate(projectDir: string, options: GateEvalOptions):
     }
     if (typeof loopCount === 'number' && loopCount >= MAX_AUTO_FIX_ROUNDS) {
       let changed = false;
-      for (const c of state.components) {
-        if (c.state === 'drift' && !c.needsHuman) {
+      for (const c of drifting) {
+        if (!c.needsHuman) {
           c.needsHuman = true;
           changed = true;
         }
