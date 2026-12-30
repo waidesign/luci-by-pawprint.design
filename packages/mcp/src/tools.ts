@@ -902,22 +902,22 @@ function formatFigmaStatusSection(store: FigmaStore): string | null {
   ];
   const needsMatch = status.matchedRules.filter(m => m.status === 'orphaned');
   if (needsMatch.length) {
-    lines.push('', `Needs a match (${needsMatch.length}):`, ...needsMatch.map(m => `- **${quoteFigmaText(m.label)}** (\`${m.ruleFile}\`): Needs a match`));
+    lines.push('', `Needs a match (${needsMatch.length}):`, ...needsMatch.map(m => `- **${quoteFigmaText(m.label)}** (\`${oneLine(m.ruleFile)}\`): Needs a match`));
   }
   const waitingQuestion = status.matchedRules.filter(m => m.status === 'unmatched');
   if (waitingQuestion.length) {
-    lines.push('', `Question waiting for you (${waitingQuestion.length}):`, ...waitingQuestion.map(m => `- **${quoteFigmaText(m.label)}** (\`${m.ruleFile}\`): Question waiting for you`));
+    lines.push('', `Question waiting for you (${waitingQuestion.length}):`, ...waitingQuestion.map(m => `- **${quoteFigmaText(m.label)}** (\`${oneLine(m.ruleFile)}\`): Question waiting for you`));
   }
   const waiting = status.matchedRules.filter(m => m.status === 'waiting-for-build');
   if (waiting.length) {
-    lines.push('', `Waiting for a build (${waiting.length}):`, ...waiting.map(m => `- **${quoteFigmaText(m.label)}** (\`${m.ruleFile}\`): Waiting for a build`));
+    lines.push('', `Waiting for a build (${waiting.length}):`, ...waiting.map(m => `- **${quoteFigmaText(m.label)}** (\`${oneLine(m.ruleFile)}\`): Waiting for a build`));
   }
   const withOverrides = status.matchedRules.filter(m => m.overrides.length > 0);
   if (withOverrides.length) {
     lines.push('', 'Local overrides:');
     for (const m of withOverrides) {
       for (const ov of m.overrides) {
-        lines.push(`- **${quoteFigmaText(m.label)}** (\`${m.ruleFile}\`): Local override on ${sanitizeFigmaLabel(ov.part, 80)} ${sanitizeFigmaLabel(ov.property, 80)} -> ${quoteFigmaText(ov.localValue, 120)} (Figma: ${quoteFigmaText(ov.figmaValue, 120)}) - ${sanitizeFigmaLabel(ov.reason, 200)} (${ov.role})`);
+        lines.push(`- **${quoteFigmaText(m.label)}** (\`${oneLine(m.ruleFile)}\`): Local override on ${sanitizeFigmaLabel(ov.part, 80)} ${sanitizeFigmaLabel(ov.property, 80)} -> ${quoteFigmaText(ov.localValue, 120)} (Figma: ${quoteFigmaText(ov.figmaValue, 120)}) - ${sanitizeFigmaLabel(ov.reason, 200)} (${ov.role})`);
       }
     }
   }
