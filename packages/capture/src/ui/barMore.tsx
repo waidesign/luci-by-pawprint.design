@@ -121,6 +121,8 @@ export function MoreButton({ tools, open, setOpen }: MoreMenuProps) {
 /** What "More" opens: the moved tools as rows. Arrow keys move, Escape goes back to "More", a choice closes it. */
 export function MoreMenu({ win, tools, open, setOpen }: MoreMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
+  /** Known before the tool acts: the last Undo, Redo or Reset disables its own row. */
+  const chosen = useRef(false);
   const shown = open && tools.length > 0;
   const rows = () => [...(ref.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
   const moreButton = () => (ref.current?.getRootNode() as ShadowRoot | undefined)?.querySelector<HTMLElement>('[data-action="more"]');
@@ -164,7 +166,8 @@ export function MoreMenu({ win, tools, open, setOpen }: MoreMenuProps) {
   };
   return (
     <div class="menu more-menu" role="group" aria-label="More" data-part="more-menu" ref={ref} onKeyDown={onKeyDown}
-      onClick={e => { if ((e.target as Element).closest('button:not(:disabled)')) setOpen(false); }}>
+      onClickCapture={e => { chosen.current = Boolean((e.target as Element).closest('button:not(:disabled)')); }}
+      onClick={() => { if (chosen.current) setOpen(false); }}>
       {tools.map(t => <div key={t.id} class="more-item">{t.render(true)}</div>)}
     </div>
   );

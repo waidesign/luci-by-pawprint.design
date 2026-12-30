@@ -1384,6 +1384,33 @@ describe('Blink in the toolbar (Batch 11 U-7)', { timeout: 120_000 }, () => {
     expect(low).toEqual([]);
   });
 
+  it('wave 3 A4: More closes after the last Undo, Redo and Reset too', async () => {
+    seed(0);
+    const { ctx, page } = await start({ width: 640 });
+    await page.locator('[data-mode="layout"]').click();
+    const more = page.locator('luci-layout [data-action="more"]'), menu = page.locator('luci-layout [data-part="more-menu"]');
+    const row = (action: string) => menu.locator(`[data-action="${action}"]`);
+    await page.locator('nav a').first().click({ force: true });
+    await page.click('luci-layout [data-action="select-parent"]');
+    await page.click('luci-layout [data-prop="column-gap"] [data-step="+"]');
+    // Each of these is the last one: the row is disabled afterwards
+    for (const action of ['undo', 'redo', 'reset']) {
+      await more.click();
+      await row(action).click();
+      await menu.waitFor({ state: 'detached', timeout: 3_000 });
+      await more.click();
+      await expect.poll(() => row(action).isDisabled(), { message: action }).toBe(true);
+      await page.keyboard.press('Escape');
+      await menu.waitFor({ state: 'detached' });
+    }
+    // With the keyboard too
+    await more.click();
+    await row('undo').focus();
+    await page.keyboard.press('Enter');
+    await menu.waitFor({ state: 'detached', timeout: 3_000 });
+    await ctx.close();
+  });
+
   it('a check without new results still reads what another tab saved', async () => {
     seed(0);
     const sent: Request[] = [];
