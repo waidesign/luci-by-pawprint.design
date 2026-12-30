@@ -5,6 +5,7 @@
 import { INSERT_HINT } from './layoutPrompt.js';
 import { wireframeLines } from './parts.js';
 import type { Wireframe } from './schema.js';
+import { UI_DATA_LINE } from '../untrusted.js';
 
 export interface WireframePromptInput {
   wireframe: Wireframe;
@@ -21,6 +22,7 @@ export function formatWireframePrompt(input: WireframePromptInput): string {
   const out = [
     `# New page: ${w.route}, ${parts} part${parts === 1 ? '' : 's'}`,
     `Create the page ${w.route} in this project and add it to the app's routing, with the project's own components, styles and tokens.`,
+    UI_DATA_LINE,
     `It was sketched in a ${w.viewport.width}px wide window${input.sketchedOn ? `, over ${input.sketchedOn}` : ''}: keep it working at other widths. Heights are rough: let the content decide.`
   ];
   if (w.rows.some(r => r.blocks.some(b => b.what))) out.push(INSERT_HINT);

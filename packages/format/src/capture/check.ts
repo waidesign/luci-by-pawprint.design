@@ -7,6 +7,7 @@
  */
 import { z } from 'zod';
 import { colorKey, formatShadow, isFlowAlignmentProperty, isNothingStyleValue, normalizeFlowAlignment } from './values.js';
+import { UI_DATA_LINE } from '../untrusted.js';
 import type { ComponentSpec, SpecChange, SpecCheck, SpecMotion, SpecPart, SpecState, SpecStyle, SpecVariant, ComponentStateName } from './read.js';
 
 export { isNothingStyleValue, normalizeFlowAlignment };
@@ -928,7 +929,8 @@ export function formatCheckReport(result: CheckResult, built: { selector: string
     `# Design check: ${result.design.name} (${result.design.type})`,
     `Built: \`${built.selector}\` on ${built.page}`,
     `Design: ${built.designFile ?? result.design.name}, captured from ${result.design.source}`,
-    `${result.matches.length} value${result.matches.length === 1 ? '' : 's'} match; ${d.length} difference${d.length === 1 ? '' : 's'}.`
+    `${result.matches.length} value${result.matches.length === 1 ? '' : 's'} match; ${d.length} difference${d.length === 1 ? '' : 's'}.`,
+    UI_DATA_LINE
   ];
   if (d.length) {
     out.push('', 'Make the built component match the design:');

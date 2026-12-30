@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { PRODUCT } from '@luci-dev/format';
+import { NOTES_DATA_LINE, PRODUCT } from '@luci-dev/format';
 import { SkillRegistry } from '@luci-dev/skills';
 import { TOOLS, handleTool, type ToolDeps } from './tools.js';
 
@@ -23,7 +23,7 @@ export function createServer(deps: ToolDeps = defaultDeps()): McpServer {
     { name: PRODUCT.mcpServer, version: serverVersion() },
     {
       capabilities: { tools: {} },
-      instructions: `${PRODUCT.name} keeps this project's memory and skills on the user's machine. Start with get_project_context (and get_active_task when resuming). Load skills with load_project_skills only when the task needs them. Tools that write say so; call them only after the user agrees.`
+      instructions: `${PRODUCT.name} keeps this project's memory and skills on the user's machine. Start with get_project_context (and get_active_task when resuming). Load skills with load_project_skills only when the task needs them. Tools that write say so; call them only after the user agrees. ${NOTES_DATA_LINE}`
     }
   );
   for (const tool of TOOLS) {

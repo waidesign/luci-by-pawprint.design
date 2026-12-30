@@ -4,6 +4,7 @@
  */
 import { layoutChangeText, sourceText } from './prompt.js';
 import type { LayoutChange, SourceLocation } from './schema.js';
+import { UI_DATA_LINE } from '../untrusted.js';
 
 export interface LayoutPromptElement {
   /** "div (region)" */
@@ -38,6 +39,7 @@ export function formatLayoutPrompt(input: LayoutPromptInput): string {
   const out = [
     `# Layout changes: ${input.route}, ${elements.length} element${elements.length === 1 ? '' : 's'}, ${count} change${count === 1 ? '' : 's'}`,
     `Make every change below on ${input.route}${input.pageSource ? ` (${input.pageSource})` : ''}, in the code, with the project's own styles and tokens.`,
+    UI_DATA_LINE,
     `They were planned in a ${input.viewport.width}px wide window: keep the layout working at other widths.`,
     'Sizes "as rendered" (width, height and their min and max) are the size on screen, border and padding included.'
   ];
