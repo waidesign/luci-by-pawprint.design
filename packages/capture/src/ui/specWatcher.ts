@@ -1037,7 +1037,9 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
       const projectWidths = extractProjectWidths(rules);
       const existing = options.existingVerdicts?.() ?? [];
       for (const prev of existing) {
-        if (!latestById.has(prev.id)) {
+        const own = latestById.get(prev.id);
+        // A newer saved drift replaced or outlived this page's own result: take it over, so it is checked again
+        if (!own || (prev.state === 'drift' && own.state !== 'drift' && Date.parse(prev.checkedAt) > Date.parse(own.checkedAt))) {
           latestById.set(prev.id, prev);
           selectorById.set(prev.id, prev.selector);
         }

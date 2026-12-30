@@ -547,6 +547,46 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
     expect(result[0]!.times.every(t => t >= 0)).toBe(true);
   });
 
+  it('a newer saved drift is checked again on a page that still has its own older result', async () => {
+    const { context, page } = await watchedPage();
+    const result = await page.evaluate(async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const w = window as any;
+      let saved: unknown[] = [];
+      let last: { id: string; state: string; checkedAt: string }[] = [];
+      w.start(['#design'], {
+        existingVerdicts: () => saved,
+        onVerdicts: (verdicts: typeof last) => { last = verdicts; w.reports.push({ kind: 'results' }); }
+      });
+      const results = () => w.reports.filter((r: { kind: string }) => r.kind === 'results').length;
+      await w.watcher.run();
+      const own = last.find(v => v.id === '#design::/check/')!;
+      const tick = async () => {
+        const before = w.checks;
+        document.body.appendChild(document.createElement('p')).textContent = 'tick';
+        await w.until(() => w.checks > before);
+        await w.watcher.run();
+        return results();
+      };
+      const after = (ms: number, state: string) => [{ ...own, state, checkedAt: new Date(Date.parse(own.checkedAt) + ms).toISOString() }];
+      const first = results();
+      // Older than this page's result, or on spec too: nothing to look at again
+      saved = after(-1000, 'drift');
+      const older = await tick() - first;
+      saved = after(1, 'on-spec');
+      const onSpec = await tick() - first;
+      // Another tab saved a drift after it: look again and answer it
+      saved = after(1, 'drift');
+      const newer = await tick() - first;
+      const answer = last.find(v => v.id === own.id)!;
+      w.watcher.stop();
+      return { own: own.state, older, onSpec, newer, answer: answer.state, later: Date.parse(answer.checkedAt) > Date.parse(own.checkedAt) + 1 };
+    });
+    await context.close();
+    expect(result).toMatchObject({ own: 'on-spec', older: 0, onSpec: 0, answer: 'on-spec', later: true });
+    expect(result.newer).toBeGreaterThan(0);
+  });
+
   it('On spec A6: an edit to a text file doesn\'t hold a check back', async () => {
     const { context, page } = await watchedPage();
     const result = await page.evaluate(async () => {

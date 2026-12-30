@@ -465,6 +465,16 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
     stopOnSpec();
     if (!connected || !backend.getSpec || !backend.saveSpecVerdicts) return;
 
+    const showSaved = (snap: Awaited<ReturnType<NonNullable<typeof backend.saveSpecVerdicts>>>) => {
+      onSpecState = snap.state;
+      onSpecSettings = snap.settings;
+      onSpecUi?.update({
+        state: snap.state,
+        rulesMeta: snap.rulesMeta,
+        report: snap.report,
+        settings: snap.settings
+      });
+    };
     const watcher = startSpecWatcher({
       doc,
       loadRules: loadRuleFiles,
@@ -473,19 +483,11 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
       ...(health.project ? { projectDir: health.project } : {}),
       ...(backend.getBlinkRecords ? { getEditRecords: async () => (blinkEditTrackingActive ? backend.getBlinkRecords!() : blinkEditTrackingActive === undefined ? undefined : null) } : {}),
       onChecked: (lastCheckedAt) => {
-        void backend.saveSpecVerdicts?.({ components: [], lastCheckedAt }).catch(() => undefined);
+        // The answer also has what other tabs saved
+        void backend.saveSpecVerdicts?.({ components: [], lastCheckedAt }).then(showSaved).catch(() => undefined);
       },
       onVerdicts: (components: SpecComponent[], widths: number[], meta: { replace?: boolean; page: string; lastCheckedAt: string }) => {
-        void backend.saveSpecVerdicts?.({ components, widths, ...meta }).then(snap => {
-          onSpecState = snap.state;
-          onSpecSettings = snap.settings;
-          onSpecUi?.update({
-            state: snap.state,
-            rulesMeta: snap.rulesMeta,
-            report: snap.report,
-            settings: snap.settings
-          });
-        }).catch(() => undefined);
+        void backend.saveSpecVerdicts?.({ components, widths, ...meta }).then(showSaved).catch(() => undefined);
       }
     });
     specWatcher = watcher;

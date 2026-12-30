@@ -1201,6 +1201,22 @@ describe('Blink in the toolbar (Batch 11 U-7)', { timeout: 120_000 }, () => {
     await ctx.close();
   });
 
+  it('a check without new results still reads what another tab saved', async () => {
+    seed(0);
+    const sent: Request[] = [];
+    const { ctx, page } = await start({ onPage: p => p.on('request', r => { if (r.url().endsWith('/spec/verdicts')) sent.push(r); }) });
+    await expect.poll(() => sent.length, { timeout: 15_000 }).toBeGreaterThan(0);
+    const count = page.locator('luci-feedback [data-action="blink"]');
+    expect(await count.innerText()).not.toContain('2');
+    seed(2);
+    const before = sent.length;
+    await page.evaluate(() => { document.body.appendChild(document.createElement('span')); });
+    await expect.poll(() => sent.length, { timeout: 15_000 }).toBeGreaterThan(before);
+    expect(sent.every(r => (r.postDataJSON() as { components: unknown[] }).components.length === 0)).toBe(true);
+    await expect.poll(() => count.innerText(), { timeout: 5_000 }).toContain('2');
+    await ctx.close();
+  });
+
   it('wave 2 check: phones keep the pill in the corner, without the result pill, and it opens the panel', async () => {
     seed(1);
     for (const width of [320, 375, 639, 640]) {
