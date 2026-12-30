@@ -862,8 +862,6 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
   /** When `edits` was last read; 0 while Luci doesn't know them. */
   let editsReadAt = 0;
   let countedThrough: number | null = null;
-  /** False without edit tracking: the gate decides at once there. Undefined while Luci doesn't know. */
-  let editsTracked = options.getEditRecords ? undefined as boolean | undefined : false;
   const watchedFrom = Date.now();
   /** The last check missed a component that may still come. */
   let contentMissing = false;
@@ -890,7 +888,6 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
     const askedAt = Date.now();
     const res = options.getEditRecords ? await options.getEditRecords().catch(() => undefined) : null;
     if (res === undefined) return;
-    editsTracked = res !== null;
     const records = res?.records ?? [];
     // The server also answers with an empty list when it can't read the records just now
     if (res && records.length === 0 && edits.length > 0) return;
@@ -922,7 +919,8 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
    * still come. A page that takes long to load gets 2 seconds for that.
    */
   const contentMayCome = (time: number): boolean => {
-    if (editsTracked === false) return false;
+    // It only matters for a recorded edit: with none, or without edit tracking, it is gone at once
+    if (!options.getEditRecords || (editsReadAt > 0 && !edits.some(e => e.at <= time))) return false;
     const [navigation] = win.performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
     const loadedAt = navigation?.loadEventEnd ? timeOrigin + navigation.loadEventEnd : Infinity;
     return time < Math.min(loadedAt, watchedFrom + hotReloadWaitMs) + hotReloadWaitMs;

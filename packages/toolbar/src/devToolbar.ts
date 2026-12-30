@@ -481,7 +481,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
       onChecking: (checking) => { specChecking = checking; syncChecking(); },
       existingVerdicts: () => onSpecState.components,
       ...(health.project ? { projectDir: health.project } : {}),
-      ...(backend.getBlinkRecords ? { getEditRecords: async () => (blinkEditTrackingActive ? backend.getBlinkRecords!() : blinkEditTrackingActive === undefined ? undefined : null) } : {}),
+      ...(backend.getBlinkRecords ? { getEditRecords: async () => (blinkEditTrackingActive === false ? null : backend.getBlinkRecords!()) } : {}),
       onChecked: (lastCheckedAt) => {
         // The answer also has what other tabs saved
         void backend.saveSpecVerdicts?.({ components: [], lastCheckedAt }).then(showSaved).catch(() => undefined);
