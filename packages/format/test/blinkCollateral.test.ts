@@ -1595,6 +1595,20 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     expect(others(turn(blue, 'transform', { animatedQuiet: true }))).toBe(true);
     // Its class changes on its own too, as in a carousel: the whole element is left out
     expect(others(turn(blue, 'transform', { animatedQuiet: true }, ['root|Card||src/Card.tsx|1']))).toBe(false);
+    // Also when the card with the note got the same class or text: a carousel gives it to every card
+    const slide = (noted: Partial<BlinkElementState>, other: Partial<BlinkElementState>, keys?: string[]) => classifyBlinkCollateral({
+      supportedDevServer: true, hooksInstalled: true, editedFiles: ['src/Card.tsx'],
+      annotatedSelectors: ['#card-0'], annotatedName: 'Card',
+      before: [card(0), card(1, { animatedQuiet: true })],
+      after: [card(0, { ...moved, ...noted }), card(1, { ...moved, ...other, animatedQuiet: true })],
+      animatedInlineProps: { 'root|Card||src/Card.tsx|1': ['transform'] },
+      ...(keys ? { animatedMarkupKeys: keys } : {})
+    }).sideEffects.map(x => x.selector);
+    for (const same of [{ classes: ['card', 'seen'] }, { ownText: '2 of 3' }]) {
+      expect(slide(same, same, ['root|Card||src/Card.tsx|1'])).toEqual([]);
+      // Only its style moves by itself: the same change is still a side effect
+      expect(slide(same, same)).toEqual(['#card-1']);
+    }
     // What a moving size, font or variable changes with it is part of the same movement
     const variable = (v: string) => ({ inlineStyle: `--x: ${v};`, declared: { '--x': { value: v } } });
     expect(others(turn({ ...variable('2'), rect: { left: 0, top: 0, width: 150, height: 40 }, styles: { color: 'rgb(9, 9, 9)' } }, '--x', variable('1')))).toBe(false);

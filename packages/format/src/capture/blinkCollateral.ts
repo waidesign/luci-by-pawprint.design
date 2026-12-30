@@ -1528,6 +1528,8 @@ interface AnalyzedPair {
   hasVisibleChange: boolean;
   hasAnyChange: boolean;
   animatedQuiet: boolean;
+  /** Its class, attributes or text change by themselves too, so the whole element is left out. */
+  movesMore?: boolean;
 }
 
 interface MirrorSignature {
@@ -1698,7 +1700,8 @@ function createClassifyRuntime(
       askedFor: isAskedForElement(after),
       insideAnnotated: isInsideAnnotatedAfter(after),
       ...diff,
-      animatedQuiet
+      animatedQuiet,
+      movesMore
     };
     if (!item.askedFor && notedComponentRootKeys.has(after.structuralKey) && isChangedByOwnEditedSheet(item)) {
       item.askedFor = true;
@@ -2054,7 +2057,8 @@ function createClassifyRuntime(
     }
 
     const srcFile = getNormalizedPaths(item.after).sourceFile;
-    if (hasAnnotation && srcFile && editedSet.has(srcFile)) {
+    // A carousel gives the same class or text to every card by itself, the noted one too
+    if (hasAnnotation && srcFile && editedSet.has(srcFile) && !item.movesMore) {
       const mirror = mirrorsByFile.get(srcFile);
       if (mirror) {
         const matchesKindB =
