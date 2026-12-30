@@ -658,6 +658,34 @@ export function isIgnoredStateAttribute(name: string): boolean {
   return lower.startsWith('aria-') || lower.startsWith('data-luci-') || STATE_ATTR_EXACT.has(lower);
 }
 
+/** The declarations of a `style` attribute, by property. A `;` inside quotes or brackets doesn't split. */
+function readInlineStyleProps(style: string): Map<string, string> {
+  const props = new Map<string, string>();
+  for (const decl of style.match(/(?:[^;"'(]|"[^"]*"|'[^']*'|\([^)]*\)|["'(])+/g) ?? []) {
+    const colon = decl.indexOf(':');
+    if (colon > 0) props.set(decl.slice(0, colon).trim(), decl.slice(colon + 1).trim());
+  }
+  return props;
+}
+
+/** The properties two `style` attributes don't share, or hold with another value. */
+export function changedInlineStyleProps(from: string, to: string): string[] {
+  const a = readInlineStyleProps(from);
+  const b = readInlineStyleProps(to);
+  return [...new Set([...a.keys(), ...b.keys()])].filter(prop => a.get(prop) !== b.get(prop));
+}
+
+/** The same change of inline style, leaving out properties the page animates on its own. */
+function isSameInlineStyleChange(
+  a: { from: string; to: string },
+  b: { from: string; to: string },
+  animatedProps: readonly string[] | undefined
+): boolean {
+  if (!animatedProps?.length) return a.from === b.from && a.to === b.to;
+  const edited = (from: string, to: string) => changedInlineStyleProps(from, to).filter(prop => !animatedProps.includes(prop));
+  return edited(a.from, a.to).length > 0 && edited(a.from, b.from).length === 0 && edited(a.to, b.to).length === 0;
+}
+
 export interface BlinkClassifyBaseInput {
   supportedDevServer: boolean;
   reloadedDuringTurn?: boolean;
@@ -686,6 +714,8 @@ export interface BlinkClassifyBaseInput {
   coverage?: { checked: number; total: number; reason: BlinkCoverageReason };
   compareOptions?: CheckOptions;
   sharedComponentCounts?: Readonly<Record<string, number>>;
+  /** Per after `structuralKey`: inline style properties that kept changing after the agent's turn ended (a timer animation). */
+  animatedInlineProps?: Readonly<Record<string, readonly string[]>>;
 }
 
 export type BlinkAnnotationInput =
@@ -1615,7 +1645,9 @@ function createClassifyRuntime(
   const analyzed: AnalyzedPair[] = [];
   const analyzePairItem = (pair: MatchedElementPair<BlinkElementState>) => {
     const { before, after, remounted } = pair;
-    const animatedQuiet = Boolean(before.animatedQuiet || after.animatedQuiet);
+    const animatedQuiet = Boolean(
+      before.animatedQuiet || after.animatedQuiet || input.animatedInlineProps?.[after.structuralKey]?.length
+    );
     const diff = computeMatchedPairDiff(before, after, input.compareOptions);
     const item: AnalyzedPair = {
       before,
@@ -1990,7 +2022,7 @@ function createClassifyRuntime(
           ))
           || item.markup.attrChanges.some(a => mirror.attrTransitions.some(m => m.name === a.name && m.from === a.from && m.to === a.to))
           || (item.markup.inlineStyleChange !== null && mirror.inlineStyleTransitions.some(
-            m => m.from === item.markup.inlineStyleChange!.from && m.to === item.markup.inlineStyleChange!.to
+            m => isSameInlineStyleChange(m, item.markup.inlineStyleChange!, input.animatedInlineProps?.[item.after.structuralKey])
           ))
           || (item.markup.ownTextChange !== null && mirror.ownTextTransitions.some(
             m => m.from === item.markup.ownTextChange!.from && m.to === item.markup.ownTextChange!.to

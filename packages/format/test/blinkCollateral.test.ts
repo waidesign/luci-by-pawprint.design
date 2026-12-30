@@ -1629,6 +1629,35 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     expect(untraced.unattributedNotChecked).toEqual([]);
   });
 
+  it('animatedInlineProps: a mirrored inline style is a Side effect only for the properties the page does not animate', () => {
+    const card = (n: number, inlineStyle: string) =>
+      el({
+        name: 'Card',
+        selector: `#card-${n}`,
+        liveId: `card-${n}`,
+        structuralKey: `root|Card||src/Card.tsx|${n}`,
+        sourceFile: 'src/Card.tsx',
+        ownerFiles: ['src/Card.tsx'],
+        domOrder: n,
+        inlineStyle
+      });
+    const sideEffects = (to: string, animated: string[]) => classifyBlinkCollateral({
+      supportedDevServer: true,
+      hooksInstalled: true,
+      editedFiles: ['src/Card.tsx'],
+      annotatedSelectors: ['#card-0'],
+      annotatedName: 'Card',
+      before: [card(0, ''), card(1, '')],
+      after: [card(0, to), card(1, to)],
+      animatedInlineProps: { 'root|Card||src/Card.tsx|1': animated }
+    }).sideEffects.map(s => s.selector);
+
+    expect(sideEffects('transform: translateX(3px);', [])).toEqual(['#card-1']);
+    expect(sideEffects('transform: translateX(3px);', ['transform'])).toEqual([]);
+    // A style from the edit still counts beside a moving one, also when its value holds a semicolon
+    expect(sideEffects('transform: translateX(3px); background: url("data:a;b");', ['transform'])).toEqual(['#card-1']);
+  });
+
   it('uses single-component stylesheet importer ownership: ownerFiles for chat edits, sourceFile only for annotations, and rule deletion keeps Card Asked for', () => {
     const importers = {
       'src/Card.css': 'src/Card.tsx',

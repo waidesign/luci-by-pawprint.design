@@ -6524,4 +6524,93 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
     });
   });
+
+  describe('18. Timer animations in an edited component', () => {
+    const CARD = 'src/components/Card.jsx';
+    const CARD_TAG = '<section id={id} className="card-box">';
+
+    /** Every Card moves on a timer, the way a slider in the component would. */
+    const startCardTimer = (page: Page, ms: number) => page.evaluate(everyMs => {
+      const w = window as unknown as { __cardTicks: number };
+      w.__cardTicks = 0;
+      const cards = [...document.querySelectorAll<HTMLElement>('.card-box')];
+      setInterval(() => {
+        w.__cardTicks += 1;
+        for (const card of cards) card.style.transform = `translateX(${w.__cardTicks % 40}px)`;
+      }, everyMs);
+    }, ms);
+    const cardTicks = (page: Page) => page.evaluate(() => (window as unknown as { __cardTicks: number }).__cardTicks);
+
+    /** One turn on Card.jsx with a note on Card 1, while every Card moves on a timer. */
+    async function turnWithCardTimer(ms: number, start: 'before' | 'during', edit: { from: string; to: string }) {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await app.annotate('#card-1', 'Change this');
+      if (start === 'before') {
+        await startCardTimer(app.page, ms);
+        await expect.poll(() => cardTicks(app.page), { timeout: 10_000 }).toBeGreaterThanOrEqual(Math.ceil(2400 / ms));
+      }
+      await runAgentTurn(app, [{
+        file: CARD,
+        apply: async () => {
+          if (start === 'during') await startCardTimer(app.page, ms);
+          app.save(CARD, edit.from, edit.to);
+          // The timer has moved every Card at least once before the turn ends
+          const ticks = await cardTicks(app.page);
+          await expect.poll(() => cardTicks(app.page), { interval: 20 }).toBeGreaterThan(ticks);
+        }
+      }]);
+      return app.summary()!;
+    }
+
+    for (const start of ['before', 'during'] as const) {
+      for (const ms of [100, 300, 500]) {
+        it(`timer animation: every Card moving each ${ms} ms, started ${start} the turn, is not a Side effect`, async () => {
+          const summary = await turnWithCardTimer(ms, start, {
+            from: '{title}</h3>',
+            to: "{id === 'card-1' ? 'New Bench' : title}</h3>"
+          });
+          expect(summary.counts.sideEffects).toBe(0);
+          expect(summary.counts.notChecked).toBe(0);
+          expect(summary.counts.askedFor).toBe(1);
+          expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+        });
+      }
+    }
+
+    // Not at 100 ms: changes under 250 ms apart make the whole inline style an animation (approved rule)
+    for (const ms of [300, 500]) {
+      it(`timer animation: a style the edit gives every Card is still a Side effect while they move each ${ms} ms`, async () => {
+        const summary = await turnWithCardTimer(ms, 'before', {
+          from: CARD_TAG,
+          to: '<section id={id} className="card-box" style={{ backgroundColor: \'rgb(254, 226, 226)\' }}>'
+        });
+        expect(summary.counts.sideEffects).toBe(1);
+        expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+        expect(findingsText(summary)).toContain('card-2');
+      });
+    }
+
+    // An edit's own few steps end; an animation goes on
+    for (const steps of [[300], [300, 600], [300, 600, 900]]) {
+      it(`timer animation: a style the edit sets on every Card in ${steps.length} step(s), 300 ms apart, is still a Side effect`, async () => {
+        const app = await openFixtureApp({ browser, bundle, cleanups });
+        await app.annotate('#card-1', 'Change this');
+        await runAgentTurn(app, [{
+          file: CARD,
+          apply: async () => {
+            const file = path.join(app.dir, CARD);
+            const code = steps.map((ms, i) => `setTimeout(() => { document.getElementById(id).style.backgroundColor = 'rgb(254, ${226 - i * 40}, 226)'; }, ${ms});`).join(' ');
+            app.write(CARD, fs.readFileSync(file, 'utf8')
+              .replace("import { useState } from 'react';", "import { useEffect, useState } from 'react';")
+              .replace('  return (', "  useEffect(() => { " + code + " }, []);\n  return ("));
+            await expect.poll(() => styleOf(app.page, '#card-2', 'background-color'), { interval: 20 }).toBe('rgb(254, 226, 226)');
+          }
+        }]);
+        const summary = app.summary()!;
+        expect(summary.counts.sideEffects).toBe(1);
+        expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+        expect(findingsText(summary)).toContain('card-2');
+      });
+    }
+  });
 });

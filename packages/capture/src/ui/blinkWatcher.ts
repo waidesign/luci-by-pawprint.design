@@ -25,6 +25,7 @@ import {
   BLINK_VISUAL_PROPS,
   blinkContextToClassifyFields,
   buildElementIdentityKey,
+  changedInlineStyleProps,
   classifyBlinkCollateral,
   classifyBlinkCollateralChunked,
   compactBlinkStyleValue,
@@ -38,6 +39,7 @@ import {
   type BlinkAnnotationInput,
   type BlinkChunkOptions,
   type BlinkClassificationResult,
+  type BlinkClassifyInput,
   type BlinkContextGetResponse,
   type BlinkContextPostRequest,
   type BlinkContextPostResponse,
@@ -92,6 +94,12 @@ export const BLINK_IMG_CAP_MS = 1200;
 export const BLINK_TRANSITION_CAP_MS = 600;
 export const BLINK_RAF_CAP_MS = 1800;
 export const BLINK_INPUT_GUARD_MS = 600;
+/**
+ * To tell a timer animation from an edit, a compare watches a would-be Side effect's inline style: an
+ * animation changes it this many more times, never this long apart. An edit's own few steps end sooner.
+ */
+export const BLINK_STYLE_REPEATS = 3;
+export const BLINK_STYLE_REPEAT_CAP_MS = 600;
 export const BLINK_TAB_HEARTBEAT_MS = 10_000;
 export const BLINK_TAB_STALE_MS = 5 * 60 * 1000;
 
@@ -3796,6 +3804,64 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     metrics
   );
 
+  /**
+   * A timer slower than the debounce looks like one edit in a single snapshot. The agent is done by now, so
+   * an inline style property that changes again with no hot reload is the page's own animation. Only looked
+   * at for elements about to be a Side effect because their markup changed like the noted one's.
+   */
+  const findAnimatedInlineProps = async (
+    result: BlinkClassificationResult,
+    before: readonly BlinkElementState[],
+    after: readonly BlinkElementState[],
+    elByKey: ReadonlyMap<string, Element>,
+    snapPerf: number
+  ): Promise<Record<string, string[]> | null> => {
+    if (options.skipSettleWait || typeof MutationObserver === 'undefined') return null;
+    const watched = result.sideEffects.flatMap(se => {
+      const el = se.kind === 'markup' ? elByKey.get(se.structuralKey) : undefined;
+      const styleIn = (list: readonly BlinkElementState[]) => list.find(s => s.structuralKey === se.structuralKey)?.inlineStyle ?? '';
+      const last = styleIn(after);
+      const waiting = new Map(changedInlineStyleProps(styleIn(before), last).map(prop => [prop, BLINK_STYLE_REPEATS]));
+      return el && waiting.size > 0 ? [{ el, key: se.structuralKey, last, waiting, animated: [] as string[] }] : [];
+    });
+    if (watched.length === 0) return null;
+
+    await new Promise<void>(resolve => {
+      const finish = () => {
+        clearTimeout(timer);
+        mo.disconnect();
+        resolve();
+      };
+      const look = () => {
+        for (const w of watched) {
+          const now = w.el.getAttribute('style') ?? '';
+          if (now === w.last || w.el.hasAttribute(BLINK_PEEK_ATTR)) continue;
+          for (const prop of changedInlineStyleProps(w.last, now)) {
+            const left = w.waiting.get(prop);
+            if (left === undefined) continue;
+            clearTimeout(timer);
+            timer = setTimeout(finish, BLINK_STYLE_REPEAT_CAP_MS);
+            if (left > 1) { w.waiting.set(prop, left - 1); continue; }
+            w.waiting.delete(prop);
+            w.animated.push(prop);
+          }
+          w.last = now;
+        }
+        if (stopped || watched.every(w => w.waiting.size === 0)) finish();
+      };
+      let timer = setTimeout(finish, BLINK_STYLE_REPEAT_CAP_MS);
+      const mo = new MutationObserver(look);
+      for (const w of watched) mo.observe(w.el, { attributes: true, attributeFilter: ['style'] });
+      look();
+    });
+
+    // A hot reload since the snapshot can change a style too: then nothing is proven
+    flushResourceObserver();
+    if ([...updatedFilesSinceBaseline.values()].some(at => at >= snapPerf)) return null;
+    const animated = watched.filter(w => w.animated.length > 0);
+    return animated.length > 0 ? Object.fromEntries(animated.map(w => [w.key, w.animated])) : null;
+  };
+
   /** The one compare: an ended turn, or a change on disk that no record explains. */
   const compareAgainstBaseline = async (turn: BlinkTurn, isStaleRun: () => boolean): Promise<BlinkWatcherState> => {
     if (!currentBaseline) return state;
@@ -3922,27 +3988,39 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
 
       await delayMs(0);
       if (isStaleRun()) return state;
-      markPerf('luci:blink:classify:start');
-      try {
-        result = await classifyBlinkCollateralChunked({
-          supportedDevServer: true,
-          ...classifyFields,
-          ...(unupdatedEditedFile ? { unupdatedEditedFile } : {}),
-          missingAgentEditList: Boolean(classifyFields.missingAgentEditList && hasPageDiff),
-          ...annInput,
-          before: beforeWithSheets,
-          after: maskedAfterEls,
-          stylesheetRules: {
-            before: currentBaseline.sheetRules,
-            after: afterSnap.baseline.sheetRules
-          },
-          ...(currentBaseline.coverage ? { coverage: currentBaseline.coverage } : {})
-        }, { chunkMs });
-      } finally {
-        markPerf('luci:blink:classify:end');
-        clearBlinkPerf(0);
-      }
+      const compareInput: BlinkClassifyInput = {
+        supportedDevServer: true,
+        ...classifyFields,
+        ...(unupdatedEditedFile ? { unupdatedEditedFile } : {}),
+        missingAgentEditList: Boolean(classifyFields.missingAgentEditList && hasPageDiff),
+        ...annInput,
+        before: beforeWithSheets,
+        after: maskedAfterEls,
+        stylesheetRules: {
+          before: currentBaseline.sheetRules,
+          after: afterSnap.baseline.sheetRules
+        },
+        ...(currentBaseline.coverage ? { coverage: currentBaseline.coverage } : {})
+      };
+      const classifyCompare = async (input: BlinkClassifyInput): Promise<BlinkClassificationResult> => {
+        markPerf('luci:blink:classify:start');
+        try {
+          return await classifyBlinkCollateralChunked(input, { chunkMs });
+        } finally {
+          markPerf('luci:blink:classify:end');
+          clearBlinkPerf(0);
+        }
+      };
+      result = await classifyCompare(compareInput);
       if (isStaleRun()) return state;
+      const animatedInlineProps = await findAnimatedInlineProps(
+        result, beforeWithSheets, maskedAfterEls, afterSnap.elByKey, afterSnapPerf
+      );
+      if (isStaleRun()) return state;
+      if (animatedInlineProps) {
+        result = await classifyCompare({ ...compareInput, animatedInlineProps });
+        if (isStaleRun()) return state;
+      }
 
       waitingForLateUpdate = Boolean(
         unupdatedEditedFile
