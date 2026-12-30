@@ -2582,6 +2582,8 @@ export const blinkContextPostResponseSchema = z.object({
   sharedFileEdited: z.string().nullable(),
   singleComponentStylesheets: z.array(z.string()),
   singleComponentSheetImporters: z.record(z.string(), z.string()).optional(),
+  /** In how many places the edited components are used; only the ones where that is certain. */
+  sharedComponentCounts: z.record(z.string(), z.number().int().min(2)).optional(),
   noRecords: z.boolean(),
   guardError: z.boolean(),
   editTrackingActive: z.boolean(),
@@ -2650,7 +2652,7 @@ export type BlinkSummary = z.infer<typeof blinkSummarySchema>;
 /** Turn a POST /blink/context response into the classifier's edit-tracking and guard fields. */
 export function blinkContextToClassifyFields(ctx: BlinkContextPostResponse): Pick<
   BlinkClassifyBaseInput,
-  'hooksInstalled' | 'guardError' | 'missingAgentEditList' | 'editedFiles' | 'externalEditedFiles' | 'commandEditedFiles' | 'sharedFileEdited' | 'singleComponentStylesheets' | 'singleComponentSheetImporters'
+  'hooksInstalled' | 'guardError' | 'missingAgentEditList' | 'editedFiles' | 'externalEditedFiles' | 'commandEditedFiles' | 'sharedFileEdited' | 'singleComponentStylesheets' | 'singleComponentSheetImporters' | 'sharedComponentCounts'
 > {
   return {
     hooksInstalled: ctx.editTrackingActive,
@@ -2661,6 +2663,7 @@ export function blinkContextToClassifyFields(ctx: BlinkContextPostResponse): Pic
     ...(ctx.commandEditedFiles?.length ? { commandEditedFiles: ctx.commandEditedFiles } : {}),
     sharedFileEdited: ctx.sharedFileEdited,
     singleComponentStylesheets: ctx.singleComponentStylesheets,
-    ...(ctx.singleComponentSheetImporters ? { singleComponentSheetImporters: ctx.singleComponentSheetImporters } : {})
+    ...(ctx.singleComponentSheetImporters ? { singleComponentSheetImporters: ctx.singleComponentSheetImporters } : {}),
+    ...(ctx.sharedComponentCounts ? { sharedComponentCounts: ctx.sharedComponentCounts } : {})
   };
 }

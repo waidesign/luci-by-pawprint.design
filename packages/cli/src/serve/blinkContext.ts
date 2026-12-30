@@ -7,6 +7,7 @@ import {
   isBlinkAgent,
   isBlinkSupportedStack,
   resolveBlinkHookFile,
+  sharedComponentUsage,
   writeAtomic
 } from '@luci-dev/brain';
 import {
@@ -729,6 +730,12 @@ export async function evaluateBlinkContext(
     [...scan.singleComponentSheetImporters.entries()].sort(([a], [b]) => a.localeCompare(b))
   );
 
+  // The number for "This changed because Card is used in 2 places.", when it is certain
+  const sharedComponentCounts = quiet || sharedFileEdited ? {} : sharedComponentUsage(projectDir, [
+    ...editedFiles,
+    ...editedFiles.flatMap(f => scan.singleComponentSheetImporters.get(f) ?? [])
+  ]);
+
   return respond({
     editedFiles,
     externalEditedFiles,
@@ -736,6 +743,7 @@ export async function evaluateBlinkContext(
     sharedFileEdited,
     singleComponentStylesheets: [...scan.singleComponentStylesheets].sort(),
     singleComponentSheetImporters,
+    ...(Object.keys(sharedComponentCounts).length > 0 ? { sharedComponentCounts } : {}),
     // A file changed with no record is reported as changed outside the agent instead
     noRecords: editTrackingActive && editedFiles.length === 0 && externalEditedFiles.length === 0
   });

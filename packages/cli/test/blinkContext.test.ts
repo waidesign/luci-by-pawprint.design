@@ -820,6 +820,38 @@ describe('Vite human-edit guard, path matching, and /blink/* bridge endpoints (v
     expect(twoCompRes.singleComponentStylesheets).not.toContain('src/shared-pill.css');
   });
 
+  it('wave 3 C2: sends in how many places the edited component is used, for its own file and its stylesheet, and only when that is certain', async () => {
+    const page = (name: string) => `import { Card } from './Card';\nexport function ${name}() { return <main><Card /></main>; }\n`;
+    const files = { 'src/One.tsx': page('One'), 'src/Two.tsx': page('Two'), 'src/Three.tsx': page('Three') };
+    const dir = await makeViteProject(files);
+    installAgentHooks(dir, ['claude'], { kinds: ['blink'] });
+    const now = Date.now(), baselineAt = now - 5000;
+    const settle = () => {
+      for (const rel of ['package.json', 'vite.config.ts', 'index.html', 'src/main.tsx', 'src/index.css', 'src/Card.tsx', 'src/Card.css', ...Object.keys(files)]) {
+        if (fs.existsSync(path.join(dir, rel))) setMtime(path.join(dir, rel), baselineAt - 5000);
+      }
+    };
+    settle();
+    const check = (file: string, mode: 'compare' | 'quiet' = 'compare') => {
+      writeJsonl(path.join(dir, '.luci', 'local', EDITED_FILES_FILE), [{ file, serverAt: now - 1000, agent: 'claude', tool: 'Edit' }]);
+      return evaluateBlinkContext(dir, { tabId: 't1', baselineAt, oldestTabBaselineAt: baselineAt, loadedStylesheets: ['/src/Card.css'], ownerFiles: ['/src/Card.tsx'], mode });
+    };
+
+    const forSheet = blinkContextPostResponseSchema.parse(await check('src/Card.css'));
+    expect(forSheet.sharedComponentCounts).toEqual({ Card: 3 });
+    expect(blinkContextToClassifyFields(forSheet).sharedComponentCounts).toEqual({ Card: 3 });
+    expect((await check('src/Card.tsx')).sharedComponentCounts).toEqual({ Card: 3 });
+    // The check before a quiet refresh compares nothing, and another component's edit doesn't name Card
+    expect((await check('src/Card.css', 'quiet')).sharedComponentCounts).toBeUndefined();
+    expect((await check('src/One.tsx')).sharedComponentCounts).toBeUndefined();
+
+    fs.rmSync(path.join(dir, 'src/Three.tsx'));
+    expect((await check('src/Card.css')).sharedComponentCounts).toEqual({ Card: 2 });
+    fs.writeFileSync(path.join(dir, 'src/Two.tsx'), "export const load = () => import('./Card');\n");
+    settle();
+    expect((await check('src/Card.css')).sharedComponentCounts).toBeUndefined();
+  });
+
   it('GET /blink/context returns supported: false on a non-Vite project', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'luci-blink-nonvite-'));
     temps.push(dir);

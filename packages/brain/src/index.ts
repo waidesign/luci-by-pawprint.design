@@ -91,6 +91,13 @@ export {
   hasCodeFiles
 } from './codemap/codeMap.js';
 export {
+  type SharedUsageOptions,
+  SHARED_USAGE_MAX_BYTES,
+  SHARED_USAGE_MAX_FILES,
+  SHARED_USAGE_MAX_MS,
+  sharedComponentUsage
+} from './codemap/sharedUsage.js';
+export {
   type EnsureOptions,
   type EnsureResult,
   CODE_MAP_PITCH,

@@ -5877,7 +5877,7 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
 
       const summary = app.summary()!;
       expect(summary.counts.sideEffects).toBe(0);
-      expect(findingsText(summary)).not.toContain(BLINK_TEXT.sharedComponentM1('Card'));
+      expect(findingsText(summary)).not.toContain('This changed because Card is used in');
       const notCheckedCards = await cardIdsOf(app.page, summary.findings.filter(f => f.bucket === 'not-checked').map(f => f.selector));
       expect(notCheckedCards.filter(Boolean).sort()).toEqual(['featured-clay', 'featured-print', 'popular-bindery', 'popular-desk']);
 
@@ -5895,9 +5895,37 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       const summary2 = app2.summary()!;
       expect(summary2.counts.sideEffects).toBe(0);
       expect(summary2.counts.notChecked).toBe(0);
-      expect(findingsText(summary2)).not.toContain(BLINK_TEXT.sharedComponentM1('Card'));
+      expect(findingsText(summary2)).not.toContain('This changed because Card is used in');
       const askedCards = await cardIdsOf(app2.page, summary2.findings.filter(f => f.bucket === 'asked-for').map(f => f.selector));
       expect(askedCards.filter(Boolean)).toEqual(['featured-clay']);
+    });
+
+    it('wave 3 C2: a shared Card says in how many places it is used, and says no number once a use cannot be followed', async () => {
+      // Card is rendered by FeaturedPlansSection.tsx and PopularPlansSection.tsx, two Cards each: 2 places
+      const app = await openFixtureApp({ browser, bundle, cleanups, files: studioPlansFiles('wave3-c2-app') });
+      const padAll = (from: string, to: string) => runAgentTurn(app, [{
+        file: 'src/components/Card.css',
+        apply: async () => {
+          app.save('src/components/Card.css', `  padding: ${from};\n  background-color`, `  padding: ${to};\n  background-color`);
+          await expect.poll(() => styleOf(app.page, '[data-card-id="popular-bindery"]', 'padding-top')).toBe(to);
+        }
+      }]);
+      const sideReasons = () => [...new Set(app.summary()!.findings.filter(f => f.bucket === 'side-effect').map(f => f.reason))];
+
+      await app.annotate('[data-card-id="featured-clay"] .studio-card-title', 'Give this card more room');
+      await padAll('16px', '24px');
+      expect(app.summary()!.counts.sideEffects).toBe(3);
+      expect(sideReasons()).toEqual(['This changed because Card is used in 2 places.']);
+      await expect.poll(async () => (await app.openChangesTab()).innerText()).toContain('This changed because Card is used in 2 places.');
+
+      // From here on something loads Card with import(): the number is no longer certain
+      const lazy = path.join(app.dir, 'src', 'lazyCard.ts');
+      app.write('src/lazyCard.ts', "export const loadCard = () => import('./components/Card.tsx');\n");
+      const past = new Date(Date.now() - 60_000);
+      fs.utimesSync(lazy, past, past);
+      await padAll('24px', '32px');
+      expect(app.summary()!.counts.sideEffects).toBe(3);
+      expect(sideReasons()).toEqual([BLINK_TEXT.sharedComponentM1('Card')]);
     });
 
     it('re-test initial: white-space: initial is not checked under a nowrap parent and skipped under a parent that wraps', async () => {
