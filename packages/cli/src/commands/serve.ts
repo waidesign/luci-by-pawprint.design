@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import { PRODUCT } from '@luci-dev/format';
 import { findProjectRoot } from '@luci-dev/brain';
-import { addressQuestions, readTerminalAnswer } from '../serve/addressQuestions.js';
+import { addressQuestions, terminalAnswers } from '../serve/addressQuestions.js';
 import { readAllowedOrigins } from '../serve/allowedOrigins.js';
 import { DEFAULT_PORT, EXTENSION_ID, startBridge } from '../serve/bridge.js';
 import { isHelp, type Command } from '../context.js';
@@ -58,7 +58,7 @@ export const serveCommand: Command = async (args, ctx) => {
   let bridge;
   const root = findProjectRoot(ctx.cwd).root;
   const questions = ctx.isTTY
-    ? addressQuestions({ projectDir: root, read: ctx.ask ?? readTerminalAnswer, out: ctx.out, err: ctx.err })
+    ? addressQuestions({ projectDir: root, read: ctx.ask ?? terminalAnswers(), out: ctx.out, err: ctx.err })
     : null;
   try {
     bridge = await startBridge({

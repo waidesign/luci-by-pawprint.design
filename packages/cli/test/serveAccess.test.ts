@@ -5,11 +5,13 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { initProject } from '@luci-dev/brain';
 import { SkillRegistry } from '@luci-dev/skills';
 import { run } from '../src/index.js';
+import { terminalAnswers } from '../src/serve/addressQuestions.js';
 import { localAddress, readAllowedOrigins } from '../src/serve/allowedOrigins.js';
 import { LUCI_EXTENSION_IDS, startBridge, type Bridge, type BridgeOptions } from '../src/serve/bridge.js';
 import { fakeContext, tempProject } from './helpers.js';
@@ -461,6 +463,49 @@ describe('luci serve: who may talk to it', () => {
     expect(fs.existsSync(ran)).toBe(false);
     // Nothing in the bridge can start an upgrade any more
     expect(fs.readFileSync(path.join(PACKAGES, 'cli/src/serve/bridge.ts'), 'utf8')).not.toMatch(/runCliUpgrade|upgradeRunner/);
+  });
+
+  it('security 1: the terminal answer is the line typed after the question; Ctrl+D and stopping mean none', async () => {
+    const terminal = () => {
+      const input = Object.assign(new PassThrough(), { isTTY: true });
+      const output = Object.assign(new PassThrough(), { isTTY: true });
+      let shown = '';
+      output.on('data', c => { shown += String(c); });
+      return { input, output, shown: () => shown };
+    };
+    const never = new AbortController().signal;
+    const t = terminal();
+    const read = terminalAnswers(t.input, t.output, () => true);
+    // Typed while nobody asked anything: no answer to the question that comes later
+    t.input.write('y\ny\n');
+    const first = read('Yours? ', never);
+    await expect.poll(t.shown).toBe('Yours? ');
+    t.input.write('n\n');
+    expect(await first).toBe('n');
+    const second = read('And this? ', never);
+    await expect.poll(t.shown).toBe('Yours? And this? ');
+    t.input.write('y\n');
+    expect(await second).toBe('y');
+
+    // luci serve stops with the question open
+    const stop = new AbortController();
+    const open = read('Third? ', stop.signal);
+    await expect.poll(t.shown).toContain('Third? ');
+    stop.abort();
+    expect(await open).toBe('');
+    // Ctrl+D ends the input: No now, and nobody can answer later
+    const last = read('Fourth? ', never);
+    await expect.poll(t.shown).toContain('Fourth? ');
+    t.input.end();
+    expect(await last).toBe('');
+    expect(await read('Fifth? ', never)).toBeNull();
+    expect(t.shown()).not.toContain('Fifth');
+
+    // In the background, or with the output in a file, nobody can answer: nothing is read or printed
+    const b = terminal();
+    expect(await terminalAnswers(b.input, b.output, () => false)('Q ', never)).toBeNull();
+    expect(await terminalAnswers(b.input, Object.assign(b.output, { isTTY: false }), () => true)('Q ', never)).toBeNull();
+    expect([b.shown(), b.input.listenerCount('data')]).toEqual(['', 0]);
   });
 
   it('localAddress: what counts as an address on this computer', () => {

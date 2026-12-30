@@ -4,6 +4,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import readline from 'node:readline';
+import type { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { MEMORY_FILES, PRODUCT } from '@luci-dev/format';
 import { readBrainJsonObject } from '@luci-dev/brain';
@@ -87,9 +88,12 @@ function inForeground(): boolean {
  * One line from the terminal `luci serve` runs in. The terminal keeps its normal mode, so Ctrl+C still
  * stops `luci serve`, and it is only read while a question is open.
  */
-export const readTerminalAnswer: ReadAnswer = async (question, signal) => {
-  const { stdin, stdout } = process;
-  if (!stdin.isTTY || !stdout.isTTY || stdin.readableEnded || stdin.destroyed || !inForeground()) return null;
+export const terminalAnswers = (
+  stdin: Readable & { isTTY?: boolean } = process.stdin,
+  stdout: NodeJS.WritableStream & { isTTY?: boolean } = process.stdout,
+  mayRead: () => boolean = inForeground
+): ReadAnswer => async (question, signal) => {
+  if (!stdin.isTTY || !stdout.isTTY || stdin.readableEnded || stdin.destroyed || !mayRead()) return null;
   const rl = readline.createInterface({ input: stdin, terminal: false });
   const close = () => rl.close();
   signal.addEventListener('abort', close, { once: true });
