@@ -8,8 +8,7 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
-    # Major updates of these two are done by hand: @types/node stays on the oldest Node that Luci
-    # supports (see pnpm-workspace.yaml), and a new Preact major needs its own tested change.
+    # No pull requests for major updates of these two. @types/node stays on 18 (see pnpm-workspace.yaml).
     ignore:
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
