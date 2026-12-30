@@ -72,6 +72,23 @@ describe('shared component usage: the number is right', () => {
     })).toEqual({ Card: 2 });
   });
 
+  it('does not count a default export, a type or a text that a re-export or a .ts file only seems to pass on', () => {
+    expect(count({
+      [HOME]: CARD.replace('export function', 'export default function'),
+      'src/components/Panel.tsx': 'export default function Panel() { return <p />; }\n',
+      'src/components/index.ts': "export * from './Card';\nexport { default } from './Panel';\n",
+      'src/pages/One.tsx': uses('One', '../components/Card', 'Card'),
+      'src/pages/Two.tsx': uses('Two', '../components/Card', 'Card'),
+      'src/pages/Three.tsx': uses('Three', '../components', 'Panel', 'Panel')
+    })).toEqual({ Card: 2 });
+  });
+
+  it('still counts a file with a text, a comment and an apostrophe next to the tag', () => {
+    expect(count({
+      'src/pages/Three.tsx': "import { Card } from '../components/Card'; // the shared one\n/* two of them */\nexport function Three() {\n  const cls = `card ${1 + 1}`;\n  return <section className={cls}>\n    <p>Don't miss it</p>\n    {/* first */}\n    <Card title=\"a\" />\n  </section>;\n}\n"
+    })).toEqual({ Card: 3 });
+  });
+
   it("does not take the text '.' for an import of the folder's index file", () => {
     expect(count({
       'src/components/index.ts': "export { Card } from './Card';\n",
@@ -119,6 +136,21 @@ describe('shared component usage: no number when a use cannot be followed', () =
     ['a glob made elsewhere', () => three('const where = dirs();\nexport const all = import.meta.glob(where);\n')],
     ['a use in another part of its own file', () => count({ [HOME]: `${CARD}export function Row() { return <Card title="a" />; }\n` })],
     ['a use in a folder that may be a test', () => count({ 'src/test/Page.tsx': uses('Page', '../components/Card') })],
+    ['a dynamic import by an alias no config explains', () => three("export const load = () => import('@/components/Card');\n")],
+    ['a dynamic import put together from a text and a variable', () => count({ 'src/components/index.ts': 'export const x = 1;\n', 'src/pages/Three.tsx': "export const load = (p: string) => import('../components/' + p);\n" })],
+    ['use as a value next to a comment', () => three("import { Card } from '../components/Card';\nexport const map = {\n  card: Card // the default\n};\nexport const other = /* x */ Card;\n")],
+    ['use as a value next to a comment, in its own file', () => count({ [HOME]: `${CARD}export const all = {\n  card: Card // the default\n};\n` })],
+    ['use as a value after a keyword', () => three("import { Card } from '../components/Card';\nexport const pick = () => { return Card; };\n")],
+    ['a code sample in a text', () => three("export const sample = `\nimport { Card } from '../components/Card';\nexport const Page = () => <Card />;\n`;\n")],
+    ['an import that only a text uses', () => three("import { Card } from '../components/Card';\nexport const sample = '<Card />';\n")],
+    ['a type argument in a union', () => three("import { useRef } from 'react';\nimport { Card } from '../components/Card';\nexport function Three() { return <p>{String(useRef<Card | null>(null))}</p>; }\n")],
+    ['a type argument', () => three("import { useRef } from 'react';\nimport { Card } from '../components/Card';\nexport function Three() { return <p>{String(useRef<Card>(null))}</p>; }\n")],
+    ['an alias two configs explain differently', () => count({ 'tsconfig.json': '{ "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }', 'tsconfig.app.json': '{ "compilerOptions": { "paths": { "@/*": ["./old/*"] } } }', 'old/components/Card.tsx': 'export default () => <p />;\n', 'src/pages/Three.tsx': uses('Three', '@/components/Card', 'Any', 'Any') })],
+    ['a package of its own that may re-export it', () => count({ 'package.json': JSON.stringify({ name: 'app', workspaces: ['kit'], dependencies: { react: '19.0.0', '@x/kit': 'workspace:*' } }), 'kit/package.json': JSON.stringify({ name: '@x/kit' }), 'kit/index.ts': "export { Card as Tile } from '../src/components/Card';\n", 'src/pages/Three.tsx': uses('Three', '@x/kit', '{ Tile }', 'Tile') })],
+    ['a .vue file that names its file only', () => count({ 'src/pages/Three.vue': "<script setup>import Tile from '../components/card.tsx'</script><template><Tile /></template>\n" })],
+    ['a .svelte file that uses it by another name', () => count({ 'src/ui.ts': "export { Card as Tile } from './components/Card';\n", 'src/pages/Three.svelte': "<script>import { Tile } from '../ui'</script><Tile />\n" })],
+    ...['__fixtures__/Page.tsx', '__test__/Page.tsx', '__stories__/Page.tsx', 'spec/Page.tsx', 'playwright/Page.tsx', 'storybook/Page.tsx', 'test-utils/Page.tsx', 'storybook-static/Page.jsx', 'pages/dist/Page.jsx', 'Card.e2e.tsx', 'Card.fixture.tsx', 'Card.mock.tsx', 'Card.ct.tsx', 'Card-test.tsx', 'Card_test.tsx', 'CardStories.tsx', 'setupTests.tsx']
+      .map((file): [string, () => Record<string, number>] => [`a use in src/${file}, which may be a test or a build`, () => count({ [`src/${file}`]: uses('Page', path.posix.relative(path.posix.dirname(`src/${file}`), 'src/components/Card').replace(/^(?!\.)/, './')) })]),
     ['an .mdx page that names it', () => count({ 'src/docs.mdx': "import { Card } from './components/Card'\n\n<Card />\n" })]
   ];
   it.each(cases)('%s', (_name, run) => {
@@ -175,6 +207,14 @@ describe('shared component usage and the code map', () => {
     const dir = mapped(['src/pages/One.tsx', 'src/pages/Two.tsx', 'src/pages/Three.tsx']);
     fs.rmSync(path.join(dir, 'src/pages/Three.tsx'));
     expect(mapFreshness(dir).status).toBe('fresh');
+    expect(sharedComponentUsage(dir, [HOME])).toEqual({ Card: 2 });
+  });
+
+  it('a map with empty entries is read without an error', () => {
+    const dir = mapped(['src/pages/One.tsx', 'src/pages/Two.tsx']);
+    const file = path.join(dir, 'graphify-out', 'graph.json');
+    const map = JSON.parse(fs.readFileSync(file, 'utf8')) as { nodes: unknown[]; links: unknown[] };
+    fs.writeFileSync(file, JSON.stringify({ ...map, nodes: [null, 1, ...map.nodes], links: [null, 'x', ...map.links] }));
     expect(sharedComponentUsage(dir, [HOME])).toEqual({ Card: 2 });
   });
 

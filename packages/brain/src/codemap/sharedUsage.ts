@@ -6,7 +6,7 @@
  *
  * A wrong number is worse than none, so a component gets one only when every way to reach it was followed:
  * relative and aliased imports and re-exports. It gets none when it is loaded with import() or a glob, used
- * as a value, imported as a namespace, when an import can't be resolved, another thing has its name, or the
+ * as a value or shown in a text, imported as a namespace, when an import can't be resolved, another thing has its name, or the
  * project is too big to read. Imports are read from the files as they are now. The code map, when it is
  * current, can only take a number away: it doesn't record globs or imports it couldn't resolve.
  */
@@ -37,7 +37,11 @@ const NO_JSX_FILE = /\.[cm]?ts$/i;
 const ASSET = /\.(?:css|scss|sass|less|styl|svg|png|jpe?g|gif|webp|avif|ico|json|woff2?|ttf|otf|mp[34]|webm|wasm|txt|md|html|pdf)$/i;
 const TEST_FILE = /\.(?:test|spec|stories|story|cy)\.[^/]+$|(?:^|\/)__(?:tests|mocks)__\//i;
 /** Could be a test helper or part of the app: a use there leaves the number unknown. */
-const MAYBE_TEST_FILE = /(?:^|\/)(?:tests?|e2e|cypress|stories)\//i;
+const MAYBE_TEST_FILE = /(?:^|\/)(?:tests?|specs?|testing|e2e|cypress|playwright|stories|storybook|fixtures?|mocks?|__\w+__)\/|(?:^|\/)test[-_]|[.\-_](?:tests?|specs?|unit|integration|e2e|ct|stories|story|fixtures?|mocks?)\.[^/.]+$/i;
+/** CardStories.tsx, setupTests.tsx: the capital letter tells them from words such as "latest". */
+const MAYBE_TEST_NAME = /(?:Tests?|Specs?|Stories|Story)\.[^/.]+$/;
+/** Below the top a folder with such a name is source or a build: a use there leaves the number unknown too. */
+const MAYBE_BUILD_FILE = /(?:^|\/)(?:dist|build|out|storybook-static)\//;
 const SKIP_DIRS = new Set(['node_modules', 'graphify-out']);
 /** Build output and static files, at the top of the project only: src/build/ is source. */
 const SKIP_TOP_DIRS = new Set(['dist', 'build', 'out', 'coverage', 'public']);
@@ -48,6 +52,8 @@ const EXPORT_FROM = /(?<![\w$.])export\s+(type\s+)?(\*(?:\s*as\s+[\w$]+)?|\{[^}]
 /** `import './Card';` runs the file and gives nothing to render. */
 const IMPORT_ONLY = /(?<![\w$.])import\s*(['"])[^'"\n]+\1/g;
 const LOADER_CALL = /(?<![\w$.])(?:import|require)\s*\(\s*(?:\/\*[\s\S]*?\*\/\s*)*(?!\s*(?:\/\*|['"]))(`[^`$]*)?/g;
+/** import('./Card') and require('./Card'), and what stands after the text. */
+const LOADER_TEXT = /(?<![\w$.])(?:import|require)\s*\(\s*(?:\/\*[\s\S]*?\*\/\s*)*(['"])([^'"\n]*)\1\s*(.)?/g;
 const GLOB_CALL = /(?:import\.meta\.glob(?:Eager)?|require\.context)\b([\s\S]{0,400})/g;
 /** Overlapping on purpose: an apostrophe in JSX text must not hide the string after it. */
 const QUOTED_WORD = /(?<=(['"`]))([^'"`\s]{1,300})(?=\1)/g;
@@ -117,6 +123,10 @@ function parseSource(rel: string, text: string): SourceText {
 const withoutComments = (text: string): string =>
   text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:'"`\w])\/\/.*$/gm, '$1');
 
+/** The same code with every text filled with "x", so an import or a tag in a code sample is gone. */
+const withoutTexts = (text: string): string =>
+  text.replace(/'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`/g, t => `${t[0]}${'x'.repeat(t.length - 2)}${t[0]}`);
+
 /** Where `<Name ...>` and `</Name>` stand, without type arguments such as `useRef<Name>`. */
 function readTags(source: { rel: string; text: string }, name: string): { ranges: Range[]; renders: boolean } {
   const ranges: Range[] = [];
@@ -125,6 +135,8 @@ function readTags(source: { rel: string; text: string }, name: string): { ranges
   for (const m of source.text.matchAll(new RegExp(`<(/?)\\s*${escapeRe(name)}(?=([\\s/>]))`, 'g'))) {
     // "Hi<Name />" in a text is a tag; "Hi<Name>" could be a type argument
     if (!m[1] && m[2] === '>' && /[\w$]/.test(source.text[m.index - 1] ?? '')) continue;
+    // useRef<Name | null>
+    if (!m[1] && /^\s*[|&,[]/.test(source.text.slice(m.index + m[0].length, m.index + m[0].length + 80))) continue;
     ranges.push([m.index, m.index + m[0].length]);
     renders ||= !m[1];
   }
@@ -358,6 +370,9 @@ function placesOf(project: ProjectSources, home: SourceText, component: string, 
   const { sources, templates, resolve } = project;
   const ownTags = readTags(home, component);
   if (ownTags.renders || usedAsValue(home.text, component, ownRanges, true)) return null;
+  // Again without the comments: one next to a value hides it
+  const plainHome = parseSource(home.rel, withoutComments(home.text));
+  if (usedAsValue(plainHome.text, component, exportedComponents(plainHome).ranges, true)) return null;
 
   // Every file it can be imported from, and the names it has there
   const reachable = new Map<string, Set<string>>([[home.rel, new Set(exportNames)]]);
@@ -383,10 +398,12 @@ function placesOf(project: ProjectSources, home: SourceText, component: string, 
   }
   const allNames = new Set([component, ...[...reachable.values()].flatMap(names => [...names])]);
   const declaresIt = new RegExp(`(?<![\\w$.])(?:function\\*?|class|const|let|var)\\s+${escapeRe(component)}(?![\\w$])`);
-  const homeWord = path.posix.basename(home.rel.replace(/\/index\.[^/]+$/, '')).replace(/\..*$/, '').toLowerCase();
+  const wordOf = (rel: string) => path.posix.basename(rel.replace(/\/index\.[^/]+$/, '')).replace(/\..*$/, '').toLowerCase();
+  const homeWord = wordOf(home.rel);
+  const anyWord = [...reachable.keys()].map(wordOf);
 
   for (const t of templates) {
-    if (new RegExp(`(?<![\\w$])${escapeRe(component)}(?![\\w$])`).test(t.text) || t.text.toLowerCase().includes(homeWord)) return null;
+    if (new RegExp(`(?<![\\w$])${escapeRe(component)}(?![\\w$])`).test(t.text) || anyWord.some(word => t.text.toLowerCase().includes(word))) return null;
   }
 
   const places = new Set<string>(), followed = new Set<string>();
@@ -405,6 +422,10 @@ function placesOf(project: ProjectSources, home: SourceText, component: string, 
       if (/^[./]+$/.test(word) && !/(?:import|require)\s*\(\s*['"`]$/.test(text.slice(Math.max(0, m.index - 40), m.index))) continue;
       const target = resolve(rel, word);
       if (typeof target === 'object' && reachable.has(target.file)) return null;
+    }
+    // import('@/Card') by an alias nothing explains, and import('./sections/' + name)
+    for (const m of text.matchAll(LOADER_TEXT)) {
+      if ((m[3] !== ')' && m[3] !== ',') || resolve(rel, m[2]!) === 'unknown') return null;
     }
     // import(`./sections/${name}`) and import.meta.glob('./sections/*.tsx') can reach what is under ./sections/
     const starts: string[] = [];
@@ -450,17 +471,22 @@ function placesOf(project: ProjectSources, home: SourceText, component: string, 
 
     if (locals.size === 0) continue;
     const plain = parseSource(rel, withoutComments(text));
+    const code = parseSource(rel, withoutTexts(plain.text));
+    const importsIt = (source: SourceText, local: string) => source.imports.some(l => l.names.some(([, as]) => as === local));
     let renders = false;
     for (const local of locals) {
-      if (!plain.imports.some(l => l.names.some(([, as]) => as === local))) return null;
+      if (!importsIt(plain, local) || !importsIt(code, local)) return null;
       const tags = readTags(source, local);
       if (usedAsValue(text, local, [...links.map(l => l.range), ...tags.ranges])) return null;
-      // Only in a comment, or not clear which
-      if (tags.renders !== readTags(plain, local).renders) return null;
+      // Again without the comments: one next to a value hides it
+      const plainTags = readTags(plain, local);
+      if (usedAsValue(plain.text, local, [...[...plain.imports, ...plain.reExports].map(l => l.range), ...plainTags.ranges])) return null;
+      // Only in a comment or a text, or not clear which
+      if (tags.renders !== plainTags.renders || tags.renders !== readTags(code, local).renders) return null;
       renders ||= tags.renders;
     }
     if (!renders) continue;
-    if (MAYBE_TEST_FILE.test(rel)) return null;
+    if (MAYBE_TEST_FILE.test(rel) || MAYBE_TEST_NAME.test(rel) || MAYBE_BUILD_FILE.test(rel)) return null;
     places.add(rel);
   }
   return { places, followed };
@@ -476,7 +502,8 @@ function readMapImporters(projectDir: string): ((home: string, component: string
   try {
     const data = JSON.parse(fs.readFileSync(graph.jsonPath, 'utf8')) as { nodes?: unknown; links?: unknown };
     if (!Array.isArray(data.nodes) || !Array.isArray(data.links)) return null;
-    const nodes = data.nodes as Record<string, unknown>[], links = data.links as Record<string, unknown>[];
+    const isEntry = (e: unknown): e is Record<string, unknown> => typeof e === 'object' && e !== null;
+    const nodes = data.nodes.filter(isEntry), links = data.links.filter(isEntry);
     return (home, component) => {
       const ids = new Set(nodes
         .filter(n => typeof n['source_file'] === 'string' && slash(n['source_file']) === home && (n['label'] === component || n['label'] === `${component}()`))
