@@ -13,7 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
-import type { Browser, BrowserContext, Page } from 'playwright';
+import type { Browser, BrowserContext, Page, Request } from 'playwright';
 import { FeedbackStore, SpecStore, initProject } from '@luci-dev/brain';
 import { SkillRegistry } from '@luci-dev/skills';
 import type { SpecComponent } from '@luci-dev/format/capture';
@@ -1014,12 +1014,13 @@ describe('Blink in the toolbar (Batch 11 U-7)', { timeout: 120_000 }, () => {
       }))
     });
   };
-  const start = async (options: { width?: number; height?: number; theme?: (typeof THEMES)[number]; place?: { h: string; v: string; x: number; y: number } } = {}) => {
+  const start = async (options: { width?: number; height?: number; theme?: (typeof THEMES)[number]; place?: { h: string; v: string; x: number; y: number }; onPage?: (page: Page) => void } = {}) => {
     const ctx = await context(bridge.url);
     await ctx.addInitScript(prefs => { if (!localStorage.getItem('luci.ui')) localStorage.setItem('luci.ui', prefs); }, JSON.stringify({
       theme: options.theme ?? 'light', dock: options.place?.h ?? 'right', greeted: true, ...(options.place ? { devPlace: options.place } : {})
     }));
     const page = await ctx.newPage();
+    options.onPage?.(page);
     await page.setViewportSize({ width: options.width ?? 1280, height: options.height ?? 800 });
     await page.emulateMedia({ colorScheme: options.theme === 'dark' || options.theme === 'system' ? 'dark' : 'light' });
     await page.goto(`${app.origin}/`);
@@ -1180,15 +1181,19 @@ describe('Blink in the toolbar (Batch 11 U-7)', { timeout: 120_000 }, () => {
 
   it('wave 2 check: a page saves its own results with the check\'s time and leaves the other screens\' results alone', async () => {
     seed(1);
-    const { ctx, page } = await start();
-    const posted = page.waitForRequest(r => r.url().endsWith('/spec/verdicts') && (r.postDataJSON() as { components: unknown[] }).components.length > 0);
+    const sent: Request[] = [];
+    // Listens before the page opens: its first check, without results here, can finish while it still loads
+    const { ctx, page } = await start({ onPage: p => p.on('request', r => { if (r.url().endsWith('/spec/verdicts')) sent.push(r); }) });
+    const withResults = () => sent.filter(r => (r.postDataJSON() as { components: unknown[] }).components.length > 0);
+    await expect.poll(() => sent.length, { timeout: 15_000 }).toBeGreaterThan(0);
+    expect(withResults()).toHaveLength(0);
     // Changed after the page's first check: one new result
-    await page.waitForResponse(r => r.url().endsWith('/spec/verdicts')).catch(() => undefined);
     await page.evaluate(() => { [...document.querySelectorAll<HTMLElement>('main *')].find(el => el.textContent === 'Get started')!.style.paddingTop = '9px'; });
-    const body = (await posted).postDataJSON() as { page: string; lastCheckedAt: string; components: SpecComponent[] };
+    await expect.poll(() => withResults().length, { timeout: 15_000 }).toBeGreaterThan(0);
+    const body = withResults()[0]!.postDataJSON() as { page: string; lastCheckedAt: string; components: SpecComponent[] };
     expect(body.page).toBe('/');
     expect(body.components.every(c => c.id.endsWith('::/'))).toBe(true);
-    await expect.poll(() => new SpecStore(dir).readState().lastCheckedAt! >= body.lastCheckedAt).toBe(true);
+    await expect.poll(() => new SpecStore(dir).readState().lastCheckedAt! >= body.lastCheckedAt, { timeout: 5_000 }).toBe(true);
     expect(Date.now() - Date.parse(body.lastCheckedAt)).toBeLessThan(30_000);
     const saved = new SpecStore(dir).readState().components;
     expect(saved.filter(c => c.id.endsWith('::/other'))).toHaveLength(5);
