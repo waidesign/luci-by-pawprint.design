@@ -859,6 +859,32 @@ async function openChangesSummaryForRetest(page: Page): Promise<string> {
   return (await page.locator('[data-part="changes-summary"]').innerText()).trim();
 }
 
+describe('On spec tells the gate which edits it checked (real Vite and React)', { timeout: 90_000 }, () => {
+  it('On spec A6: a hot reloaded edit counts soon, one with no hot reload after 2 seconds', async () => {
+    const app = await openApp();
+    const store = new SpecStore(app.dir);
+    const checkedAt = () => Date.parse(store.readState().lastCheckedAt ?? '') || 0;
+    const lastEditAt = () => fs.readFileSync(path.join(app.dir, '.luci', 'local', 'edited-files.jsonl'), 'utf8').trim().split('\n')
+      .map(line => JSON.parse(line) as { phase: string; serverAt: number }).filter(r => r.phase === 'post').at(-1)!.serverAt;
+
+    app.before('src/Card.css');
+    app.save('src/Card.css', 'padding: 12px', 'padding: 30px');
+    await expect.poll(() => style(app.page, '#card', 'padding-top')).toBe('30px');
+    app.after('src/Card.css');
+    const hotReloaded = lastEditAt();
+    await expect.poll(checkedAt, { timeout: 5_000, interval: 50 }).toBeGreaterThanOrEqual(hotReloaded);
+    expect(checkedAt() - hotReloaded).toBeLessThan(2_000);
+
+    fs.writeFileSync(path.join(app.dir, 'server.js'), '// One\n');
+    app.before('server.js');
+    app.save('server.js', 'One', 'Two');
+    app.after('server.js');
+    const notOnPage = lastEditAt();
+    await expect.poll(checkedAt, { timeout: 8_000, interval: 50 }).toBeGreaterThanOrEqual(notOnPage);
+    expect(checkedAt() - notOnPage).toBeGreaterThanOrEqual(2_000);
+  });
+});
+
 describe('Hand re-test fixes (9 Dec)', { timeout: 90_000 }, () => {
   it('re-test B-2: mid-turn reload during 2-minute preview or open turn does not send repeated POST /blink/context requests on animation ticks', async () => {
     // 1. Open turn + mid-turn reload with a style-ticking carousel element

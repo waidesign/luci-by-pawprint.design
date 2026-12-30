@@ -8,13 +8,19 @@
  *   skipping the second width when no media queries style the component and reusing a warm hidden
  *   same-origin iframe when media queries do apply (with graceful fallback if framing is blocked).
  * - Enforces "prefer No rule over a wrong verdict": ambiguous matches never guess.
+ * - Reports when every finished check started, for the On spec gate: a check counts for an agent's edit only
+ *   once that file was hot reloaded, or 2 seconds after the edit.
  */
 import {
+  BLINK_HOT_RELOAD_WAIT_MS,
+  BLINK_RECORDS_POLL_MS,
   DEFAULT_SPEC_WIDTHS,
   SPEC_REASON_MESSAGES,
   evaluateSpecVerdict,
   formatWidthNotCheckedNote,
+  isTextFileEdit,
   readComponentFile,
+  type BlinkRecordsResponse,
   type ComponentSpec,
   type SpecComponent,
   type SpecDifference,
@@ -25,6 +31,7 @@ import { LUCI_UI_ATTRIBUTE, selectorFor } from '../dom.js';
 import type { ElementSnapshot } from '../model.js';
 import { pageComponents } from '../page.js';
 import { LUCI_FRAME_NAME, mediaQueriesFor } from '../responsive.js';
+import { HMR_TIMESTAMP_QUERY_RE, normalizeBlinkSheetFile } from './blinkWatcher.js';
 import {
   captureComponent,
   checkAgainst,
@@ -58,9 +65,19 @@ export interface SpecWatcherOptions {
   /** Current known verdicts / bindings from `.luci/local/on-spec.json`. */
   existingVerdicts?: () => SpecComponent[];
   /** Invoked whenever changed components are evaluated. */
-  onVerdicts: (verdicts: SpecComponent[], widths: number[], meta?: { replace?: boolean }) => void;
+  onVerdicts: (verdicts: SpecComponent[], widths: number[], meta: { replace?: boolean; lastCheckedAt: string }) => void;
   /** A check started or ended. */
   onChecking?: (checking: boolean) => void;
+  /** Invoked when a check finished and changed no verdict, with the time it started. */
+  onChecked?: (lastCheckedAt: string) => void;
+  /** The agent's edit records, null without edit tracking, or undefined while that isn't known yet. */
+  getEditRecords?: () => Promise<BlinkRecordsResponse | null | undefined>;
+  /** How often to ask for new edit records (default 400ms). */
+  recordPollMs?: number;
+  /** How long an edited file may take to hot reload (default 2s). */
+  hotReloadWaitMs?: number;
+  /** The project's folder, to match hot reloaded files with edited ones. */
+  projectDir?: string;
   /** Quiet window after last DOM/CSS mutation (default 250ms). */
   debounceMs?: number;
   /** Hard timeout for secondary width iframe (default 1500ms). */
@@ -754,9 +771,20 @@ function readBuiltSpec(live: LiveSnapshot, entry: ElementSnapshot): ComponentSpe
   return parsed.ok ? parsed.value : null;
 }
 
+/** A page that isn't drawn (another tab in front, a covered or minimised window) never gets its frames. */
+const FRAMES_CAP_MS = 250;
+
 const waitFrames = (win: Window, n = 2) => new Promise<void>(resolve => {
+  if (win.document.visibilityState === 'hidden') {
+    // No frame will come, and browsers hold timers back here for a second or more: a message isn't held back
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => { port1.close(); resolve(); };
+    port2.postMessage(null);
+    return;
+  }
   const step = (left: number) => (left ? win.requestAnimationFrame(() => step(left - 1)) : resolve());
   step(n);
+  setTimeout(resolve, FRAMES_CAP_MS);
 });
 
 /**
@@ -783,23 +811,116 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
   let timer: ReturnType<typeof setTimeout> | null = null;
   let running = false;
   let rerunRequested = false;
-  let suppressingMutations = false;
+  let evaluatingComponents = false;
+  /** The page changed while its components were evaluated. */
+  let changedDuringCheck = false;
+  /** The next check only follows up on such a change. */
+  let followUpNext = false;
   let observer: MutationObserver | null = null;
 
+  const noteChangesDuringCheck = (mutations: readonly MutationRecord[]) => {
+    if (mutations.some(m => !isLuciMutation(m))) changedDuringCheck = true;
+  };
+
   /**
-   * Suppress MutationObserver callbacks while Luci probes element states (`readComponentStates`
-   * toggles inline `style`/`disabled`) or mounts its hidden width iframe, and drain any queued
-   * records before re-enabling so self-induced mutations never re-trigger an infinite loop.
+   * While components are evaluated, page changes only ask for one more check after this one. Luci's own
+   * (`readComponentStates` toggles inline `style`/`disabled`) are left out by `withoutOwnMutations`.
    */
-  async function withMutedObserver<T>(fn: () => Promise<T>): Promise<T> {
-    suppressingMutations = true;
+  async function whileEvaluating<T>(fn: () => Promise<T>): Promise<T> {
+    evaluatingComponents = true;
     try {
       return await fn();
     } finally {
-      observer?.takeRecords();
-      suppressingMutations = false;
+      noteChangesDuringCheck(observer?.takeRecords() ?? []);
+      evaluatingComponents = false;
     }
   }
+
+  /** Runs `probe`, which changes the page and puts it back before it first waits, without noticing that. */
+  function withoutOwnMutations<T>(probe: () => T): T {
+    noteChangesDuringCheck(observer?.takeRecords() ?? []);
+    try {
+      return probe();
+    } finally {
+      observer?.takeRecords();
+    }
+  }
+
+  // ---- Which agent edits a check counts for ---------------------------------------------------
+  const recordPollMs = options.recordPollMs ?? BLINK_RECORDS_POLL_MS;
+  const hotReloadWaitMs = options.hotReloadWaitMs ?? BLINK_HOT_RELOAD_WAIT_MS;
+  const timeOrigin = win.performance.timeOrigin;
+  /** Finished edits: `since` is when the edit began, so a hot reload after it shows this edit. */
+  let edits: { file: string; since: number; at: number }[] = [];
+  /** When each file last arrived again from the dev server (Vite asks for it with `?t=`). */
+  const reloadedAt = new Map<string, number>();
+  /** When `edits` was last read; 0 while Luci doesn't know them. */
+  let editsReadAt = 0;
+  let countedThrough: number | null = null;
+  let pollTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const noteReloads = (entries: readonly PerformanceEntry[]) => {
+    for (const entry of entries) {
+      if (!HMR_TIMESTAMP_QUERY_RE.test(entry.name)) continue;
+      const file = normalizeBlinkSheetFile(entry.name, { origin: win.location.origin, projectDir: options.projectDir });
+      if (file) reloadedAt.set(file, timeOrigin + (entry as PerformanceResourceTiming).responseEnd);
+    }
+  };
+  let reloadObserver: PerformanceObserver | null = null;
+  if (options.getEditRecords && typeof PerformanceObserver !== 'undefined') {
+    try {
+      reloadObserver = new PerformanceObserver(list => noteReloads(list.getEntries()));
+      reloadObserver.observe({ type: 'resource', buffered: true });
+    } catch {
+      reloadObserver = null;
+    }
+  }
+
+  const refreshEdits = async (): Promise<void> => {
+    const askedAt = Date.now();
+    const res = options.getEditRecords ? await options.getEditRecords().catch(() => undefined) : null;
+    if (res === undefined) return;
+    const records = res?.records ?? [];
+    // The server also answers with an empty list when it can't read the records just now
+    if (res && records.length === 0 && edits.length > 0) return;
+    editsReadAt = askedAt;
+    edits = records.flatMap((r, i) => {
+      if (r.phase !== 'post' || !r.file || isTextFileEdit(r)) return [];
+      const pre = records.slice(0, i).reverse().find(p =>
+        p.phase === 'pre' && p.file === r.file && p.toolUseId === r.toolUseId
+      );
+      return [{ file: r.file, since: pre?.serverAt ?? r.serverAt, at: r.serverAt }];
+    });
+  };
+
+  /** True when a check that starts at `time` sees this edit, as far as Luci can tell. */
+  const isOnPage = (edit: { file: string; since: number; at: number }, time: number): boolean => {
+    if (time >= edit.at + hotReloadWaitMs) return true;
+    const reloaded = Math.max(timeOrigin, reloadedAt.get(edit.file) ?? 0);
+    return reloaded >= edit.since && time >= reloaded + debounceMs;
+  };
+
+  /**
+   * The time a check counts from: its start, or just before the first edit that may not be on the page yet.
+   * Never later than the last time the edits were read: there may be one Luci doesn't know of.
+   */
+  const countsFrom = (startedAt: number): number => {
+    noteReloads(reloadObserver?.takeRecords() ?? []);
+    return Math.min(startedAt, editsReadAt, ...edits.filter(e => e.at <= startedAt && !isOnPage(e, startedAt)).map(e => e.at - 1));
+  };
+
+  /** Check again for an edit that no check counts for yet, also when the page itself didn't change. */
+  const pollEdits = async (): Promise<void> => {
+    pollTimer = null;
+    await refreshEdits();
+    if (stopped) return;
+    if (!running && countedThrough !== null) {
+      noteReloads(reloadObserver?.takeRecords() ?? []);
+      const waiting = edits.filter(e => e.at > countedThrough!);
+      if (waiting.length > 0 && waiting.every(e => isOnPage(e, Date.now()))) void evaluateBatch();
+    }
+    pollTimer = setTimeout(() => void pollEdits(), recordPollMs);
+  };
 
   const destroyWarmFrame = () => {
     if (warmFrame) {
@@ -900,7 +1021,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
     return fdoc;
   }
 
-  async function evaluateBatch(runOpts: { forceAll?: boolean } = {}): Promise<SpecComponent[]> {
+  async function evaluateBatch(runOpts: { forceAll?: boolean; followUp?: boolean } = {}): Promise<SpecComponent[]> {
     if (stopped) return [];
     if (running) {
       rerunRequested = true;
@@ -908,6 +1029,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
     }
     running = true;
     options.onChecking?.(true);
+    changedDuringCheck = false;
     try {
       const rules = await options.loadRules();
       const baselineWidths = readBaselineSystemWidths(rules);
@@ -920,6 +1042,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
         }
       }
 
+      const startedAt = Date.now();
       const live = liveSnapshot(doc);
       const pageUrl = win.location.href;
       const pagePath = (() => { try { return new URL(pageUrl).pathname; } catch { return '/'; } })();
@@ -1088,8 +1211,20 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
       baselines = nextBaselines;
       saveBaselines(win, `${storageKey}:${win.location.pathname}`, baselines);
 
+      const finish = async (updated: readonly SpecComponent[], widths: number[]) => {
+        await refreshEdits();
+        countedThrough = countsFrom(startedAt);
+        const lastCheckedAt = new Date(countedThrough).toISOString();
+        if (countedThrough > 0) for (const verdict of updated) verdict.checkedAt = lastCheckedAt;
+        if (updated.length > 0 || pruned) {
+          options.onVerdicts([...latestById.values()], widths, { ...(pruned ? { replace: true } : {}), lastCheckedAt });
+        } else {
+          options.onChecked?.(lastCheckedAt);
+        }
+      };
+
       if (dirty.length === 0) {
-        if (pruned) options.onVerdicts([...latestById.values()], projectWidths, { replace: true });
+        await finish([], projectWidths);
         return [...latestById.values()];
       }
 
@@ -1102,7 +1237,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
       let frameBlocked = false;
 
       const updated: SpecComponent[] = [];
-      await withMutedObserver(async () => {
+      await whileEvaluating(async () => {
         if (missingWidths.length > 0) {
           const sampleSelector = dirty.find(d => d.match.rule !== null)?.entry.selector;
           for (const w of missingWidths) {
@@ -1115,7 +1250,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
           }
         }
 
-        const checkedAt = new Date().toISOString();
+        const checkedAt = new Date(startedAt).toISOString();
 
         const evaluateAtWidth = async (
           targetLive: LiveSnapshot,
@@ -1127,13 +1262,13 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
           excuse: SpecComponent['excuse'],
           variantLayer?: { fileKey?: string; nodeId: string }
         ) => {
-          const checkRes = await checkAgainst(
+          const checkRes = await withoutOwnMutations(() => checkAgainst(
             targetLive,
             targetEntry,
             choice,
             undefined,
             variantLayer ? { variantLayer } : undefined
-          );
+          ));
           if (!checkRes.ok) return { ok: false as const, message: checkRes.message };
           const builtSpec = readBuiltSpec(targetLive, targetEntry);
           const evaluated = evaluateSpecVerdict({
@@ -1363,10 +1498,8 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
         }
       });
 
-      if (updated.length > 0 || pruned) {
-        const batchWidths = [...new Set(dirty.filter(d => d.ruleWidths.length > 0).flatMap(d => d.ruleWidths))].sort((a, b) => a - b);
-        options.onVerdicts([...latestById.values()], batchWidths.length > 0 ? batchWidths : projectWidths, pruned ? { replace: true } : undefined);
-      }
+      const batchWidths = [...new Set(dirty.filter(d => d.ruleWidths.length > 0).flatMap(d => d.ruleWidths))].sort((a, b) => a - b);
+      await finish(updated, batchWidths.length > 0 ? batchWidths : projectWidths);
       return [...latestById.values()];
     } finally {
       running = false;
@@ -1374,21 +1507,29 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
       if (rerunRequested && !stopped) {
         rerunRequested = false;
         scheduleCheck();
+      } else if (changedDuringCheck && !runOpts.followUp && !timer) {
+        // One more check, and only one: a page can answer every check with a change of its own
+        scheduleCheck({ followUp: true });
       }
     }
   }
 
-  function scheduleCheck(): void {
+  function scheduleCheck({ followUp = false } = {}): void {
     if (stopped) return;
     if (timer) clearTimeout(timer);
+    followUpNext = followUp;
     timer = setTimeout(() => {
       timer = null;
-      void evaluateBatch();
+      void evaluateBatch({ followUp: followUpNext });
     }, debounceMs);
   }
 
   observer = new MutationObserver(mutations => {
-    if (stopped || suppressingMutations) return;
+    if (stopped) return;
+    if (evaluatingComponents) {
+      noteChangesDuringCheck(mutations);
+      return;
+    }
     const meaningful = mutations.some(m => !isLuciMutation(m));
     if (!meaningful) return;
     if (warmFrameReady && warmFrame?.contentDocument && doc.head && mutations.some(m => doc.head!.contains(m.target))) {
@@ -1415,6 +1556,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
     if (t && t.tagName === 'LINK') scheduleCheck();
   };
   doc.addEventListener('load', onSheetLoad, true);
+  if (options.getEditRecords) void pollEdits();
 
   return {
     run: (runOpts) => evaluateBatch(runOpts),
@@ -1447,6 +1589,8 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
     stop() {
       stopped = true;
       if (timer) clearTimeout(timer);
+      if (pollTimer) clearTimeout(pollTimer);
+      reloadObserver?.disconnect();
       observer?.disconnect();
       doc.removeEventListener('load', onSheetLoad, true);
       destroyWarmFrame();

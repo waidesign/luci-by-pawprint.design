@@ -231,6 +231,311 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
     expect(second.find(v => v.selector === '#design')?.state).toBe('on-spec');
   });
 
+  /** A page with rules for #built (drifts) and #design (matches), and a log of everything the watcher reports. */
+  async function watchedPage(init?: () => void) {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    if (init) await context.addInitScript(init);
+    const page = await context.newPage();
+    page.setDefaultTimeout(10_000);
+    await page.goto(`${server.origin}/check/`);
+    await page.addScriptTag({ content: bundle });
+    await page.evaluate(async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const w = window as any;
+      const markdown = await w.LuciCapture.captureElementRuleMarkdown(document.querySelector('#design'), document);
+      const rule = (selector: string) => ({
+        file: `check.component.${selector.slice(1)}.design.md`, name: selector.slice(1), type: 'button', selector, markdown
+      });
+      w.reports = [];
+      w.records = null;
+      w.start = (selectors: string[], options = {}) => {
+        w.watcher = w.LuciCapture.startSpecWatcher({
+          doc: document,
+          debounceMs: 100,
+          loadRules: async () => { w.checks = (w.checks ?? 0) + 1; return selectors.map(rule); },
+          onVerdicts: (verdicts: { selector: string; state: string; checkedAt: string }[], _w: number[], meta?: { lastCheckedAt?: string }) => {
+            w.reports.push({
+              kind: 'verdicts', at: Date.parse(meta?.lastCheckedAt ?? ''),
+              states: Object.fromEntries(verdicts.map(v => [v.selector, v.state])),
+              verdictTimes: verdicts.map(v => Date.parse(v.checkedAt))
+            });
+          },
+          onChecked: (at: string) => w.reports.push({ kind: 'checked', at: Date.parse(at) }),
+          getEditRecords: async () => (w.records ? { serverNow: Date.now(), records: w.records } : null),
+          recordPollMs: 50,
+          ...options
+        });
+        return w.watcher;
+      };
+      w.until = async (ready: () => boolean, ms = 6000) => {
+        const deadline = Date.now() + ms;
+        while (!ready() && Date.now() < deadline) await new Promise(r => setTimeout(r, 20));
+        return ready();
+      };
+    });
+    return { context, page };
+  }
+
+  it('On spec A6: a check finishes when the page draws no frames', async () => {
+    // What a hidden tab does: the callback is taken and never called
+    const { context, page } = await watchedPage(() => { window.requestAnimationFrame = () => 0; });
+    const result = await page.evaluate(async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const w = window as any;
+      const finished = await Promise.race([
+        w.start(['#built']).run().then(() => true),
+        new Promise(r => setTimeout(() => r(false), 5000))
+      ]);
+      const verdict = w.watcher.verdictForElement(document.querySelector('#built'));
+      w.watcher.stop();
+      return { finished, state: verdict?.state, widths: verdict?.widthsChecked };
+    });
+    await context.close();
+    expect(result).toEqual({ finished: true, state: 'drift', widths: [375, 1440] });
+  });
+
+  it('On spec A6: a hidden page doesn\'t wait for the timers the browser holds back', async () => {
+    const { context, page } = await watchedPage(() => {
+      window.requestAnimationFrame = () => 0;
+      Object.defineProperty(document, 'visibilityState', { get: () => 'hidden' });
+      // The timer that stands in for frames never comes
+      const setTimer = window.setTimeout.bind(window);
+      window.setTimeout = ((fn: () => void, ms?: number) => (ms === 250 ? 0 : setTimer(fn, ms))) as typeof window.setTimeout;
+    });
+    const finished = await page.evaluate(async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const w = window as any;
+      const done = await Promise.race([
+        w.start(['#built']).run().then(() => true),
+        new Promise(r => setTimeout(() => r(false), 5000))
+      ]);
+      w.watcher.stop();
+      return done;
+    });
+    await context.close();
+    expect(finished).toBe(true);
+  });
+
+  it('On spec A6: a page change during a check causes one more check', async () => {
+    const { context, page } = await watchedPage();
+    const result = await page.evaluate(async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const w = window as any;
+      // The agent's edit reaches the page while the check loads its hidden frame
+      const onFrame = new MutationObserver(list => {
+        if (!list.some(m => Array.from(m.addedNodes).some(n => (n as Element).tagName === 'IFRAME'))) return;
+        onFrame.disconnect();
+        setTimeout(() => {
+          const style = document.createElement('style');
+          style.textContent = '#built { border-radius: var(--radius) !important; background-color: var(--brand) !important; } #built:hover { background-color: #0353e9 !important; }';
+          document.head.appendChild(style);
+        }, 0);
+      });
+      onFrame.observe(document.body, { childList: true });
+      await w.start(['#built']).run();
+      const afterFirst = w.checks;
+      await w.until(() => w.checks > afterFirst && w.reports.length > 1, 3000);
+      await new Promise(r => setTimeout(r, 800));
+      w.watcher.stop();
+      return { afterFirst, checks: w.checks, state: w.watcher.verdictForElement(document.querySelector('#built'))?.state };
+    });
+    await context.close();
+    expect(result).toEqual({ afterFirst: 1, checks: 2, state: 'on-spec' });
+  });
+
+  it('On spec A6: a page that answers every check with a change is checked once more, not forever', async () => {
+    const { context, page } = await watchedPage();
+    const checks = await page.evaluate(async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const w = window as any;
+      // Luci sets `disabled` on the button for a moment to read that state; this page writes text whenever it does
+      const log = document.body.appendChild(document.createElement('p'));
+      new MutationObserver(() => { log.textContent = `${Number(log.textContent || 0) + 1}`; })
+        .observe(document.querySelector('#built')!, { attributes: true, attributeFilter: ['disabled'] });
+      await w.start(['#built']).run();
+      await new Promise(r => setTimeout(r, 2500));
+      w.watcher.stop();
+      return w.checks;
+    });
+    await context.close();
+    expect(checks).toBe(2);
+  });
+
+  it('On spec A6: every finished check reports when it started, also one that changed nothing', async () => {
+    const { context, page } = await watchedPage();
+    const result = await page.evaluate(async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const w = window as any;
+      const spans: [number, number][] = [];
+      const run = async () => { const from = Date.now(); await w.watcher.run(); spans.push([from, Date.now()]); };
+      w.start(['#design']);
+      await run();
+      await new Promise(r => setTimeout(r, 30));
+      await run();
+      w.watcher.stop();
+
+      // The time is from before the page is read: a slow hidden frame comes after it
+      const loadFrame = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'src')!;
+      let frameAt = 0;
+      Object.defineProperty(HTMLIFrameElement.prototype, 'src', { ...loadFrame, set(v) { frameAt = Date.now(); setTimeout(() => loadFrame.set!.call(this, v), 300); } });
+      w.start(['#built']);
+      await run();
+      w.watcher.stop();
+      return { reports: w.reports, spans, frameAt };
+    });
+    await context.close();
+    expect(result.reports.map((r: { kind: string }) => r.kind)).toEqual(['verdicts', 'checked', 'verdicts']);
+    result.reports.forEach((r: { at: number }, i: number) => {
+      expect(r.at).toBeGreaterThanOrEqual(result.spans[i]![0]);
+      expect(r.at).toBeLessThanOrEqual(result.spans[i]![1]);
+    });
+    expect(result.reports[2].at).toBeLessThanOrEqual(result.frameAt);
+    expect(result.reports[2].verdictTimes).toEqual([result.reports[2].at]);
+  });
+
+  it('On spec A6: an edit with no hot reload is checked after 2 seconds, and no earlier check counts for it', async () => {
+    const { context, page } = await watchedPage();
+    const result = await page.evaluate(async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const w = window as any;
+      w.records = [];
+      await w.start(['#built']).run();
+      const before = w.reports.length;
+      const editAt = Date.now();
+      w.records = [{ phase: 'post', file: 'server.js', agent: 'claude', serverAt: editAt }];
+      // A page change of its own right after the edit: checked, but the edit may not be on the page yet
+      document.body.appendChild(document.createElement('p')).textContent = 'tick';
+      await w.until(() => w.reports.some((r: { at: number }) => r.at >= editAt));
+      const settled = w.checks;
+      await new Promise(r => setTimeout(r, 600));
+      w.watcher.stop();
+      return { editAt, times: w.reports.slice(before).map((r: { at: number }) => r.at), verdictTimes: w.reports.at(-1).verdictTimes, extra: w.checks - settled };
+    });
+    await context.close();
+    expect(result.times.length).toBeGreaterThanOrEqual(2);
+    expect(result.times.slice(0, -1).every((t: number) => t < result.editAt)).toBe(true);
+    const last = result.times.at(-1)!;
+    expect(last - result.editAt).toBeGreaterThanOrEqual(2000);
+    expect(last - result.editAt).toBeLessThan(3000);
+    // The gate goes by each drift's own time too
+    expect(result.verdictTimes).toEqual([last]);
+    expect(result.extra).toBe(0);
+  });
+
+  it('On spec A6: a check counts for an edit once its file was hot reloaded', async () => {
+    const { context, page } = await watchedPage();
+    const result = await page.evaluate(async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const w = window as any;
+      w.records = [];
+      await w.start(['#built']).run();
+      // As Vite does it: the changed file is asked for again with ?t=, then the hook's record arrives
+      const preAt = Date.now();
+      await fetch(`${location.origin}/check/index.html?t=${preAt}`).then(r => r.text());
+      await new Promise(r => setTimeout(r, 300));
+      const editAt = Date.now();
+      w.records = [
+        { phase: 'pre', file: 'check/index.html', agent: 'claude', toolUseId: 'a', serverAt: preAt },
+        { phase: 'post', file: 'check/index.html', agent: 'claude', toolUseId: 'a', serverAt: editAt }
+      ];
+      await w.until(() => w.reports.some((r: { at: number }) => r.at >= editAt));
+      const first = w.reports.find((r: { at: number }) => r.at >= editAt)?.at;
+
+      // The next edit of the same file is not covered by the earlier reload
+      const nextAt = Date.now();
+      w.records = [...w.records,
+        { phase: 'pre', file: 'check/index.html', agent: 'claude', toolUseId: 'b', serverAt: nextAt - 1 },
+        { phase: 'post', file: 'check/index.html', agent: 'claude', toolUseId: 'b', serverAt: nextAt }
+      ];
+      await w.until(() => w.reports.some((r: { at: number }) => r.at >= nextAt));
+      const second = w.reports.find((r: { at: number }) => r.at >= nextAt)?.at;
+      w.watcher.stop();
+      return { firstAfter: first - editAt, secondAfter: second - nextAt };
+    });
+    await context.close();
+    expect(result.firstAfter).toBeLessThan(1000);
+    expect(result.secondAfter).toBeGreaterThanOrEqual(2000);
+  });
+
+  it('On spec A6: an edit to a text file doesn\'t hold a check back', async () => {
+    const { context, page } = await watchedPage();
+    const result = await page.evaluate(async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const w = window as any;
+      w.records = [];
+      await w.start(['#built']).run();
+      const editAt = Date.now();
+      w.records = [{ phase: 'post', file: 'README.md', agent: 'claude', serverAt: editAt }];
+      await new Promise(r => setTimeout(r, 100));
+      const before = w.reports.length;
+      document.body.appendChild(document.createElement('p')).textContent = 'tick';
+      await w.until(() => w.reports.length > before, 3000);
+      const after = w.reports.at(-1).at - editAt;
+      const checks = w.checks;
+      await new Promise(r => setTimeout(r, 2500));
+      w.watcher.stop();
+      return { after, extra: w.checks - checks };
+    });
+    await context.close();
+    // The check counts from its own start, and the text file asks for none of its own
+    expect(result.after).toBeGreaterThan(0);
+    expect(result.after).toBeLessThan(1500);
+    expect(result.extra).toBe(0);
+  });
+
+  it('On spec A6: a check counts for no edit while the list of edits is not known', async () => {
+    const { context, page } = await watchedPage();
+    const result = await page.evaluate(async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const w = window as any;
+      const list = (...posts: number[]) => ({
+        serverNow: Date.now(), records: posts.map(serverAt => ({ phase: 'post', file: 'server.js', agent: 'claude', serverAt }))
+      });
+      const change = () => { document.body.appendChild(document.createElement('p')).textContent = 'tick'; };
+      let answer: () => unknown = () => undefined;
+      const start = () => { w.reports.length = 0; return w.start(['#built'], { getEditRecords: async () => answer() }); };
+      const newest = () => Math.max(...w.reports.map((r: { at: number }) => r.at));
+
+      // Right after a page load Luci doesn't know yet if edit tracking is on
+      await start().run();
+      const unknown = newest();
+      answer = () => null;
+      change();
+      const known = await w.until(() => newest() > 0, 3000);
+      w.watcher.stop();
+
+      // Then the list can't be read: a failed request, or the server's empty list
+      const uncounted: number[] = [];
+      for (const broken of [() => { throw new Error('offline'); }, () => list()]) {
+        const old = Date.now() - 5000;
+        answer = () => list(old);
+        await start().run();
+        await new Promise(r => setTimeout(r, 300));
+        answer = broken;
+        await new Promise(r => setTimeout(r, 60));
+        const editAt = Date.now();
+        const before = w.reports.length;
+        change();
+        await w.until(() => w.reports.length > before, 3000);
+        uncounted.push(newest() - editAt);
+        answer = () => list(old, editAt);
+        await w.until(() => newest() >= editAt);
+        uncounted.push(newest() - editAt);
+        w.watcher.stop();
+      }
+      return { unknown, known, uncounted };
+    });
+    await context.close();
+    expect(result.unknown).toBe(0);
+    expect(result.known).toBe(true);
+    const [offline, offlineLater, empty, emptyLater] = result.uncounted;
+    expect(offline).toBeLessThan(0);
+    expect(empty).toBeLessThan(0);
+    // Read again: the same edit counts by the normal rule
+    expect(offlineLater).toBeGreaterThanOrEqual(2000);
+    expect(emptyLater).toBeGreaterThanOrEqual(2000);
+  });
+
   it('displayNameForElement uses clean landmark, aria-label, and heading names instead of concatenated child text', async () => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const page = await context.newPage();

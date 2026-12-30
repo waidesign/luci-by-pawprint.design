@@ -538,7 +538,7 @@ export function normalizeBlinkSheetFile(
 
 const VITE_INTERNAL_URL_RE = /\/(?:@vite|@react-refresh|node_modules\/\.vite\/deps)\//;
 /** Vite HMR timestamp query appended when a module or stylesheet is re-fetched after an edit. */
-const HMR_TIMESTAMP_QUERY_RE = /[?&]t=\d+(?=&|#|$)/;
+export const HMR_TIMESTAMP_QUERY_RE = /[?&]t=\d+(?=&|#|$)/;
 /** Dev-server update requests only (webpack and Parcel); a query on an ordinary file is not one. */
 const UNSUPPORTED_HOT_RELOAD_URL_RE = /(?:\.hot-update\.(?:json|js|mjs)(?:[?#]|$)|\/__(?:webpack_hmr|parcel_hmr)\b)/i;
 const SOURCE_MODULE_PATH_RE = /\.(?:[cm]?[jt]sx?|css|scss|sass|less|json|vue|svelte|astro|mdx?)$/i;
