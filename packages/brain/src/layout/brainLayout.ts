@@ -274,6 +274,7 @@ export function buildBrainJson(facts: ProjectFacts, existing: Readonly<Record<st
     : [...PRECEDENCE];
   const onSpec = existing['onSpec'];
   const blink = existing['blink'];
+  const serve = existing['serve'];
   return {
     layout: LAYOUT_VERSION,
     generatedBy: `${PRODUCT.packageName}${version ? ` ${version}` : ''}`,
@@ -292,6 +293,7 @@ export function buildBrainJson(facts: ProjectFacts, existing: Readonly<Record<st
     files: { ...BRAIN_JSON_FILES },
     ...(isRecord(onSpec) ? { onSpec: onSpec as BrainJson['onSpec'] } : {}),
     ...(isRecord(blink) ? { blink: blink as BrainJson['blink'] } : {}),
+    ...(isRecord(serve) ? { serve: serve as BrainJson['serve'] } : {}),
     ...extras
   };
 }

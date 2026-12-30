@@ -31,7 +31,9 @@ export const brainJsonSchema = z.looseObject({
   precedence: z.array(z.string().min(1)).min(1),
   files: z.record(z.string(), z.string()),
   onSpec: onSpecConfigSchema.optional(),
-  blink: blinkConfigSchema.optional()
+  blink: blinkConfigSchema.optional(),
+  /** `allowedOrigins`: the app addresses `luci serve` answers. An entry it can't use is ignored, so any value is valid here. */
+  serve: z.looseObject({ allowedOrigins: z.unknown().optional() }).optional()
 });
 
 export type BrainJson = z.infer<typeof brainJsonSchema>;

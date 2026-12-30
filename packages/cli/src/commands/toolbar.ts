@@ -1,12 +1,15 @@
-import { PRODUCT } from '@luci-dev/format';
+import { MEMORY_FILES, PRODUCT } from '@luci-dev/format';
+import { findProjectRoot } from '@luci-dev/brain';
 import { isHelp, type CliContext, type Command } from '../context.js';
 import { createLineAsker } from '../onboarding.js';
+import { allowOrigin, localAddress } from '../serve/allowedOrigins.js';
 import { DEFAULT_PORT } from '../serve/bridge.js';
 import { addToolbar, findAllToolbarTargets, manualToolbarHelp, removeToolbar, toolbarInstalledIn } from '../toolbarSetup.js';
 
-export const TOOLBAR_HELP = `toolbar [remove] [--port <n>] [--storybook] [--dry-run]
+export const TOOLBAR_HELP = `toolbar [remove | allow <address>] [--port <n>] [--storybook] [--dry-run]
                         Add the dev toolbar to your app (its root HTML, layout, or .storybook/preview-body.html), or take it out again.
-                        It only loads on this machine, while \`${PRODUCT.command} serve\` runs.`;
+                        It only loads on this machine, while \`${PRODUCT.command} serve\` runs.
+                        allow <address> lets your app connect to this project.`;
 
 /** Yes unless the answer starts with "n", or is null/undefined (EOF). Empty string (Enter) is yes. */
 const yes = (answer: string | null | undefined) => {
@@ -69,11 +72,29 @@ function report(ctx: CliContext, result: ReturnType<typeof addToolbar>, port: nu
   ctx.out(`Take it out any time: ${PRODUCT.command} toolbar remove`);
 }
 
+/** `luci toolbar allow <address>`: the way in when nobody can answer `luci serve`'s question. */
+function allow(args: string[], ctx: CliContext): number {
+  const address = args.length === 1 ? localAddress(args[0]!) : null;
+  if (!address) {
+    ctx.err(`${args.length ? `Unknown option: ${args.join(' ')}\n` : ''}Usage: ${PRODUCT.command} ${TOOLBAR_HELP}`);
+    return 1;
+  }
+  try {
+    allowOrigin(findProjectRoot(ctx.cwd).root, address);
+  } catch (err) {
+    ctx.err(err instanceof Error ? err.message : String(err));
+    return 1;
+  }
+  ctx.out(`Allowed. Saved in ${PRODUCT.projectDir}/${MEMORY_FILES.brain}.`);
+  return 0;
+}
+
 export const toolbarCommand: Command = async (args, ctx) => {
   if (isHelp(args)) {
     ctx.out(`Usage: ${PRODUCT.command} ${TOOLBAR_HELP}`);
     return 0;
   }
+  if (args[0] === 'allow') return allow(args.slice(1), ctx);
   let port = DEFAULT_PORT;
   let dryRun = false;
   let storybook = false;

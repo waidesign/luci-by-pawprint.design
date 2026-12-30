@@ -11,7 +11,7 @@ export interface BridgeAccess {
 }
 
 /** Ask `luci serve` for the key. Throws its answer when this address may not have it. */
-async function askForKey(url: string, fetchImpl: typeof fetch): Promise<BridgeAccess> {
+export async function askForKey(url: string, fetchImpl: typeof fetch): Promise<BridgeAccess> {
   const res = await fetchImpl(`${url}/connect`, {
     method: 'POST',
     headers: { 'x-luci': '1', 'content-type': 'application/json' },

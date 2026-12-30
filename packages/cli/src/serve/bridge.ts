@@ -4,8 +4,8 @@
  * .luci/design/, the same files luci-mcp serves to the agent. It also serves the toolbar script.
  *
  * Safety: it listens on 127.0.0.1 only; the Host header must name it (no DNS rebinding); browsers
- * may call it only from a page on this machine (localhost, 127.0.0.1, [::1], *.localhost) or from
- * Luci's own extension (other extension IDs only with --allow-extension); every
+ * may call it only from an app address the person allowed (`serve.allowedOrigins`, on this machine) or
+ * from Luci's own extension (other extension IDs only with --allow-extension); every
  * write needs a JSON body and the X-Luci header, which a page can only send after the CORS check.
  * It reads and writes nothing outside .luci/feedback/ and .luci/design/.
  */
@@ -64,7 +64,10 @@ import {
   writeBlinkSummary,
   type BlinkGuardOptions
 } from './blinkContext.js';
+import { isLoopbackOrigin, readAllowedOrigins } from './allowedOrigins.js';
 import { serverResolver } from './resolve.js';
+
+export { isLoopbackOrigin };
 import { cliVersion } from '../version.js';
 import { PRODUCT } from '@luci-dev/format';
 import { DETAIL_LEVELS, FEEDBACK_INTENTS, FEEDBACK_PRIORITIES, REVIEWER_ROLES, designCheckSchema, feedbackItemSchema, formatFeedbackPrompt, layoutSchema, wireframeSchema } from '@luci-dev/format/feedback';
@@ -97,6 +100,8 @@ export interface BridgeOptions {
   entryFile?: string;
   /** Optional test overrides for Blink edit-record reader / file-system guard. */
   blinkOptions?: BlinkGuardOptions;
+  /** A local address nobody allowed yet asked to connect (`luci serve` asks the person about it). */
+  onUnknownAddress?: (address: string) => void;
   /**
    * Tests only: answer every page on this machine, as if its address were allowed. Only a test passes
    * it; `luci serve` has no option, environment variable or setting for it.
@@ -126,18 +131,6 @@ function hostOf(origin: string): string {
   try { return new URL(origin).hostname; } catch { return ''; }
 }
 
-/** An origin a page on this machine has: http(s) on localhost, 127.0.0.1, [::1] or a *.localhost name. */
-export function isLoopbackOrigin(origin: string): boolean {
-  try {
-    const u = new URL(origin);
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
-    const host = u.hostname.toLowerCase();
-    return host === 'localhost' || host.endsWith('.localhost') || host === '127.0.0.1' || host === '[::1]';
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Luci's own extension: its Chrome Web Store ID (Chrome and Edge install it from there). Another
  * extension, or a copy someone built and loaded unpacked (it gets an ID of its own), is answered only
@@ -160,7 +153,10 @@ export function isExtensionOrigin(origin: string, allowedIds: readonly string[] 
   }
 }
 
-/** An origin allowed to call the bridge: local pages, or Luci's extension (and any extension IDs allowed). */
+/**
+ * An origin the bridge answers at all: local pages, or Luci's extension (and any extension IDs allowed).
+ * A local page gets more than the 403 below only when the project allows its address.
+ */
 export function isAllowedOrigin(origin: string, allowedIds: readonly string[] = LUCI_EXTENSION_IDS): boolean {
   return isLoopbackOrigin(origin) || isExtensionOrigin(origin, allowedIds);
 }
@@ -280,6 +276,8 @@ const figmaChangeMatchBodySchema = z.object({
   role: z.enum(REVIEWER_ROLES).optional()
 });
 
+const isJson = (req: http.IncomingMessage) => /^application\/json\b/i.test(req.headers['content-type'] ?? '');
+
 class HttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
@@ -397,6 +395,13 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
   const resolveServer = serverResolver(options.projectDir);
   const extensionIds = [...LUCI_EXTENSION_IDS, ...(options.extensionIds ?? [])];
   const allowed = (o: string) => isAllowedOrigin(o, extensionIds);
+  let addresses = readAllowedOrigins(options.projectDir);
+  /** Whether the person allowed this app's address. The list is read again for an unknown one, so no restart is needed. */
+  const knownApp = (o: string) => {
+    if (options.testLocalPages || addresses.includes(o)) return true;
+    addresses = readAllowedOrigins(options.projectDir);
+    return addresses.includes(o);
+  };
   let port = options.port ?? DEFAULT_PORT;
   let cachedModified: { at: number; value?: string } | null = null;
   const lastModifiedAt = () => {
@@ -439,9 +444,17 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
       const url = new URL(req.url ?? '/', `http://127.0.0.1:${port}`);
       const route = url.pathname.replace(/\/+$/, '') || '/';
       const write = req.method !== 'GET';
+      const script = req.method === 'GET' && route === '/toolbar.js';
+      if (origin && !script && !isExtensionOrigin(origin, extensionIds) && !knownApp(origin)) {
+        const address = new URL(origin).origin;
+        const asksToConnect = route === '/connect' && req.method === 'POST' && req.headers[BRIDGE_HEADER] === '1' && isJson(req);
+        if (asksToConnect) options.onUnknownAddress?.(address);
+        // The page may read this answer, so it holds nothing but the page's own address
+        throw new HttpError(403, `${PRODUCT.name} doesn't know this address yet: ${address}. If it's your app, run \`${PRODUCT.command} toolbar allow ${address}\` in your project.`);
+      }
       if (write) {
         if (req.headers[BRIDGE_HEADER] !== '1') throw new HttpError(403, `Writes need the ${BRIDGE_HEADER} header.`);
-        if (req.method !== 'DELETE' && !/^application\/json\b/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'Send JSON.');
+        if (req.method !== 'DELETE' && !isJson(req)) throw new HttpError(415, 'Send JSON.');
       }
 
       if (req.method === 'GET' && route === '/health') {
@@ -449,12 +462,12 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
         send(200, { ok: true, product: PRODUCT.name, version: options.version ?? '', project: options.projectDir, initialized: feedback.available, ...(modified ? { lastModifiedAt: modified } : {}) });
         return;
       }
-      if (req.method === 'GET' && route === '/toolbar.js') {
-        const script = options.toolbarScript?.() ?? null;
-        if (!script) throw new HttpError(404, 'The toolbar script is not built. Run `pnpm build` in the Luci repository.');
+      if (script) {
+        const text = options.toolbarScript?.() ?? null;
+        if (!text) throw new HttpError(404, 'The toolbar script is not built. Run `pnpm build` in the Luci repository.');
         send(
           200,
-          `window.__LUCI_BRIDGE__ = ${JSON.stringify(`http://${host}`)};\n${script}`,
+          `window.__LUCI_BRIDGE__ = ${JSON.stringify(`http://${host}`)};\n${text}`,
           'text/javascript; charset=utf-8'
         );
         return;

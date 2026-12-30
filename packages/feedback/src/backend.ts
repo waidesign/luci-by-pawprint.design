@@ -20,7 +20,7 @@ import {
   type SourceLocation,
   type Wireframe
 } from '@luci-dev/format/feedback';
-import { bridgeKey, type BridgeAccess } from './bridgeKey.js';
+import { askForKey, bridgeKey, type BridgeAccess } from './bridgeKey.js';
 import type { ServerResolver } from './react.js';
 import type {
   FigmaDiffGroup,
@@ -338,6 +338,8 @@ export async function bridgeHealth(url: string, timeoutMs = 3000): Promise<Bridg
   try {
     const res = await fetch(`${url}/health`, { signal: ctrl.signal, cache: 'no-store' });
     const data = await res.json() as { ok?: boolean; initialized?: boolean; project?: string; lastModifiedAt?: string; error?: string };
+    // An app address the project doesn't know yet: asking for the key makes `luci serve` ask the person about it
+    if (res.status === 403) askForKey(url, fetch).catch(() => undefined);
     if (!res.ok || !data.ok) return { ok: false, initialized: false, reason: data.error ?? `answered ${res.status}` };
     return {
       ok: true,

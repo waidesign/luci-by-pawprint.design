@@ -9,8 +9,10 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { initProject } from '@luci-dev/brain';
 import { SkillRegistry } from '@luci-dev/skills';
+import { run } from '../src/index.js';
+import { localAddress, readAllowedOrigins } from '../src/serve/allowedOrigins.js';
 import { LUCI_EXTENSION_IDS, startBridge, type Bridge, type BridgeOptions } from '../src/serve/bridge.js';
-import { tempProject } from './helpers.js';
+import { fakeContext, tempProject } from './helpers.js';
 
 const PACKAGES = fileURLToPath(new URL('../../', import.meta.url));
 const APP = 'http://localhost:5173';
@@ -37,7 +39,7 @@ async function project(allowedOrigins: unknown = [APP], options: Partial<BridgeO
 
 /** One request with full control over headers (fetch would not let us set Host or Origin). */
 function request(bridge: { port: number }, method: string, route: string, options: { origin?: string; body?: unknown; headers?: Record<string, string> } = {}) {
-  const body = method === 'GET' || method === 'OPTIONS' ? undefined : JSON.stringify(options.body ?? {});
+  const body = method === 'GET' || method === 'OPTIONS' ? undefined : method === 'DELETE' ? '' : JSON.stringify(options.body ?? {});
   const headers: Record<string, string> = {
     ...(options.origin === undefined ? {} : { origin: options.origin }),
     ...(body === undefined ? {} : { 'x-luci': '1', 'content-type': 'application/json' }),
@@ -55,6 +57,31 @@ function request(bridge: { port: number }, method: string, route: string, option
     req.on('error', reject);
     req.end(body);
   });
+}
+/** What an address `luci serve` doesn't know reads: this sentence and nothing else. */
+const unknownAddress = (address: string) => ({
+  error: `Luci doesn't know this address yet: ${address}. If it's your app, run \`luci toolbar allow ${address}\` in your project.`
+});
+/** Every route a toolbar or the extension calls. */
+const READS = ['/health', '/feedback', '/checks', '/tokens', '/design', '/design/x.design.md', '/spec', '/spec/settings', '/profile', '/figma', '/figma/questions', '/figma/diff', '/updates', '/blink/context', '/blink/records'];
+const WRITES: [method: string, route: string][] = [
+  ['POST', '/resolve'], ['POST', '/feedback'], ['POST', '/feedback/prompt'], ['POST', '/feedback/clear'], ['PATCH', '/feedback/P1-A1'], ['DELETE', '/feedback/P1-A1'],
+  ['POST', '/checks'], ['POST', '/design'], ['DELETE', '/design/x.design.md'], ['POST', '/design/restore'], ['POST', '/rule'],
+  ['POST', '/spec/verdicts'], ['POST', '/spec/excuse'], ['POST', '/spec/update-rule'], ['POST', '/spec/reviewed'], ['POST', '/spec/send-back'], ['PATCH', '/spec/settings'],
+  ['PUT', '/profile'], ['POST', '/blink/context'], ['POST', '/blink/summary'],
+  ['POST', '/figma/answer'], ['POST', '/figma/decide'], ['POST', '/figma/override'], ['POST', '/figma/change-match'],
+  ['POST', '/updates/check'], ['PATCH', '/updates/settings']
+];
+const OTHER = 'http://localhost:4173';
+
+/** `luci serve` as a person runs it, with its output and the answers they type. */
+async function serving(dir: string, options: Parameters<typeof fakeContext>[1] = {}, args: string[] = []) {
+  const f = fakeContext(dir, options);
+  const controller = new AbortController();
+  const done = run(['serve', '--port', '0', ...args], { ...f.ctx, signal: controller.signal });
+  await expect.poll(() => f.text()).toContain('Press Ctrl+C to stop.');
+  const port = Number(/http:\/\/127\.0\.0\.1:(\d+)/.exec(f.text())![1]);
+  return { ...f, port, stop: async () => { controller.abort(); return done; } };
 }
 const connect = (bridge: { port: number }, origin?: string, headers?: Record<string, string>) =>
   request(bridge, 'POST', '/connect', { ...(origin === undefined ? {} : { origin }), ...(headers ? { headers } : {}) });
@@ -138,5 +165,246 @@ describe('luci serve: who may talk to it', () => {
     } finally {
       methods.forEach((m, i) => { console[m] = real[i]!; });
     }
+  });
+
+  it('security 1: a local address nobody allowed gets 403 on every route, /health too, with one sentence and no project data', async () => {
+    const { dir, bridge } = await project();
+    fs.mkdirSync(path.join(dir, '.luci', 'design'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.luci', 'design', 'x.design.md'), 'secret design', 'utf8');
+    for (const [method, route] of [...READS.map(r => ['GET', r] as const), ...WRITES, ['POST', '/connect'] as const, ['POST', '/updates/apply'] as const, ['GET', '/nothing'] as const]) {
+      const res = await request(bridge, method, route, { origin: OTHER });
+      expect(res.status, `${method} ${route}`).toBe(403);
+      expect(res.json(), `${method} ${route}`).toEqual(unknownAddress(OTHER));
+    }
+    expect(fs.existsSync(path.join(dir, '.luci', 'design', 'x.design.md'))).toBe(true);
+    // The script and preflights answer as before
+    expect((await request(bridge, 'GET', '/toolbar.js', { origin: OTHER })).status).toBe(200);
+    const preflight = await request(bridge, 'OPTIONS', '/feedback', { origin: OTHER, headers: { 'access-control-request-method': 'POST' } });
+    expect([preflight.status, preflight.text]).toEqual([204, '']);
+    // The allowed address is exact: another port, host name or scheme is another address
+    for (const origin of ['http://localhost', 'http://127.0.0.1:5173', 'http://[::1]:5173', 'https://localhost:5173', 'http://app.localhost:5173']) {
+      expect((await request(bridge, 'GET', '/health', { origin })).status, origin).toBe(403);
+    }
+    expect((await request(bridge, 'GET', '/health', { origin: APP })).status).toBe(200);
+  });
+
+  it("security 7: another local address can't read Blink records", async () => {
+    const { bridge } = await project();
+    for (const route of ['/blink/records', '/blink/context']) {
+      expect((await request(bridge, 'GET', route, { origin: APP })).status, route).toBe(200);
+      const res = await request(bridge, 'GET', route, { origin: OTHER });
+      expect([res.status, res.json()], route).toEqual([403, unknownAddress(OTHER)]);
+    }
+  });
+
+  it('security 1: reads without an Origin still work, for the published extension and luci doctor', async () => {
+    const { bridge } = await project([]);
+    for (const route of ['/health', '/design', '/tokens', '/blink/records']) expect((await request(bridge, 'GET', route)).status, route).toBe(200);
+    expect((await request(bridge, 'GET', '/design', { origin: EXTENSION })).status).toBe(200);
+  });
+
+  it('security 1: the list is read again when an unknown address asks, so allowing one needs no restart', async () => {
+    const { dir, bridge } = await project([]);
+    expect((await request(bridge, 'GET', '/health', { origin: APP })).status).toBe(403);
+    setServe(dir, { allowedOrigins: [APP] });
+    expect((await request(bridge, 'GET', '/health', { origin: APP })).status).toBe(200);
+    expect((await connect(bridge, APP)).status).toBe(200);
+    // A brain.json somebody is editing (not JSON for a moment) does not cut off an app that is connected
+    fs.writeFileSync(path.join(dir, '.luci', 'brain.json'), '{ broken', 'utf8');
+    expect((await request(bridge, 'GET', '/health', { origin: APP })).status).toBe(200);
+    expect((await request(bridge, 'GET', '/health', { origin: OTHER })).status).toBe(403);
+  });
+
+  it('security 1: only exact addresses on this computer count in serve.allowedOrigins, and nothing in it breaks luci serve', async () => {
+    const good = ['http://localhost:5173', 'https://localhost:3000', 'http://127.0.0.1:8080', 'http://[::1]:5173', 'http://shop.localhost:5173', 'http://localhost'];
+    const bad = [
+      'http://localhost:5173/', 'http://localhost:6006/app', 'http://localhost:6007?x=1', 'http://localhost:6008#x', 'http://me:pw@localhost:6009',
+      'http://localhost:*', 'http://*.localhost:6010', '*', 'http://*', 'null', '', 'localhost:6011', '//localhost:6012', 'HTTP://LOCALHOST:6013', 'http://localhost:80',
+      'https://evil.example', 'http://localhost.evil.example', 'http://192.168.1.5:5173', 'http://0.0.0.0:5173', 'http://127.0.0.2:5173', 'ws://localhost:6014', 'file:///index.html',
+      'chrome-extension://abcdefghijklmnopabcdefghijklmnop', 'http://$(id).localhost:6015', 'http://a;id;.localhost:6016', 'http://`id`.localhost:6017',
+      null, 5173, true, { origin: APP }, [APP]
+    ];
+    const { dir } = await project([...bad, ...good]);
+    expect(readAllowedOrigins(dir)).toEqual(good);
+    for (const serve of [{ allowedOrigins: bad }, { allowedOrigins: APP }, { allowedOrigins: null }, {}, null, 'x', [APP]]) {
+      setServe(dir, serve);
+      expect(readAllowedOrigins(dir), JSON.stringify(serve)).toEqual([]);
+      const s = await serving(dir);
+      expect((await request(s, 'GET', '/health')).status, JSON.stringify(serve)).toBe(200);
+      expect((await request(s, 'GET', '/health', { origin: APP })).status, JSON.stringify(serve)).toBe(403);
+      expect(await s.stop()).toBe(0);
+    }
+  });
+
+  it('security 1: the first /connect from an unknown local address asks once in the terminal; yes saves it, without a restart', async () => {
+    const { dir } = await project([]);
+    const s = await serving(dir, { isTTY: true, answers: ['y'] });
+    expect(s.text()).toContain('No app address allowed yet. Open your app and answer here, or run `luci toolbar allow <address>`.');
+    expect(s.out.at(-1)).toBe("Only your app and Luci's extension can reach it. Press Ctrl+C to stop.");
+    // Reading is refused but asks nothing; only /connect asks, as Luci sends it
+    await request(s, 'GET', '/health', { origin: APP });
+    await connect(s, APP, { 'x-luci': '' });
+    await connect(s, APP, { 'content-type': 'text/plain' });
+    expect(s.asked).toEqual([]);
+    expect((await connect(s, APP)).json()).toEqual(unknownAddress(APP));
+    await expect.poll(() => s.out.at(-1)).toBe('Allowed. Saved in .luci/brain.json.');
+    expect(s.asked).toEqual(['An app at http://localhost:5173 wants to connect to this project. Is it yours? [y/N] ']);
+    expect(readAllowedOrigins(dir)).toEqual([APP]);
+    expect((await connect(s, APP)).status).toBe(200);
+    expect(s.asked).toHaveLength(1);
+    await s.stop();
+    // The next run knows it
+    const again = await serving(dir, { isTTY: true });
+    expect(again.text()).not.toContain('No app address allowed yet');
+    expect((await connect(again, APP)).status).toBe(200);
+    await again.stop();
+  });
+
+  it('security 1: Enter, no and anything unclear mean No, and the address is not asked about again in this run', async () => {
+    for (const answer of ['', 'n', 'no', 'yep sure', 'ny', ' ']) {
+      const { dir } = await project([]);
+      const s = await serving(dir, { isTTY: true, answers: [answer, 'y'] });
+      await connect(s, APP);
+      await expect.poll(() => s.out.at(-1), { message: JSON.stringify(answer) }).toBe('Not allowed. To allow it later, run `luci toolbar allow http://localhost:5173`.');
+      await connect(s, APP);
+      await new Promise(r => setTimeout(r, 50));
+      expect(s.asked, JSON.stringify(answer)).toHaveLength(1);
+      expect(readAllowedOrigins(dir), JSON.stringify(answer)).toEqual([]);
+      await s.stop();
+    }
+  });
+
+  it('security 1: one question at a time, also with two tabs and two addresses', async () => {
+    const { dir } = await project([]);
+    const f = fakeContext(dir, { isTTY: true });
+    const answer: ((line: string) => void)[] = [];
+    const asked: string[] = [];
+    const controller = new AbortController();
+    const done = run(['serve', '--port', '0'], { ...f.ctx, ask: q => { asked.push(q); return new Promise<string>(r => answer.push(r)); }, signal: controller.signal });
+    await expect.poll(() => f.text()).toContain('Press Ctrl+C to stop.');
+    const s = { port: Number(/127\.0\.0\.1:(\d+)/.exec(f.text())![1]) };
+    const third = 'http://shop.localhost:5173';
+    for (const origin of [APP, APP, OTHER, third, OTHER]) await connect(s, origin);
+    expect(asked).toHaveLength(1);
+    answer.shift()!('n');
+    await expect.poll(() => asked.length).toBe(2);
+    expect(asked[1]).toContain(OTHER);
+    // Allowed from another terminal meanwhile: that question is not needed any more
+    expect(await run(['toolbar', 'allow', third], fakeContext(dir).ctx)).toBe(0);
+    answer.shift()!('YES');
+    await expect.poll(() => readAllowedOrigins(dir)).toEqual([third, OTHER]);
+    await new Promise(r => setTimeout(r, 50));
+    expect(asked).toHaveLength(2);
+    controller.abort();
+    expect(await done).toBe(0);
+  });
+
+  it('security 1: nothing is asked when stdin is not a terminal, nor saved after luci serve stopped', async () => {
+    const { dir } = await project([]);
+    const piped = await serving(dir, { isTTY: false, answers: ['y'] });
+    await connect(piped, APP);
+    await new Promise(r => setTimeout(r, 50));
+    expect(piped.asked).toEqual([]);
+    await piped.stop();
+
+    const f = fakeContext(dir, { isTTY: true });
+    let answer: ((line: string) => void) | undefined;
+    const controller = new AbortController();
+    const done = run(['serve', '--port', '0'], { ...f.ctx, ask: () => new Promise<string>(r => { answer = r; }), signal: controller.signal });
+    await expect.poll(() => f.text()).toContain('Press Ctrl+C to stop.');
+    await connect({ port: Number(/127\.0\.0\.1:(\d+)/.exec(f.text())![1]) }, APP);
+    await expect.poll(() => answer).toBeDefined();
+    controller.abort();
+    expect(await done).toBe(0);
+    answer!('y');
+    await new Promise(r => setTimeout(r, 50));
+    expect(readAllowedOrigins(dir)).toEqual([]);
+    expect(f.out.at(-1)).toBe('Stopped.');
+  });
+
+  it('security 1: an Origin is only printed as an address: no command, colour code or line break reaches the terminal', async () => {
+    const { dir } = await project([]);
+    const s = await serving(dir, { isTTY: true, answers: ['n', 'n', 'n', 'n', 'n', 'n'] });
+    for (const origin of ['http://$(id).localhost:1', 'http://a;id;.localhost:1', 'http://`id`.localhost:1', 'http://a&id.localhost:1', "http://a'b.localhost:1", 'http://\u00a0x.localhost:1', 'http://*.localhost:1']) {
+      const res = await connect(s, origin);
+      expect(res.status, origin).toBe(403);
+      expect(res.text, origin).not.toContain('toolbar allow');
+      expect(res.headers['access-control-allow-origin'], origin).toBeUndefined();
+    }
+    expect(s.asked).toEqual([]);
+    // Whatever else an Origin carries, only the address itself is shown
+    expect((await connect(s, 'http://me:secret@LOCALHOST:5173/path?q#h')).json()).toEqual(unknownAddress(APP));
+    await expect.poll(() => s.asked).toEqual(['An app at http://localhost:5173 wants to connect to this project. Is it yours? [y/N] ']);
+    await s.stop();
+  });
+
+  it('security 1: luci toolbar allow saves an address on this computer, and refuses everything else', async () => {
+    const { dir } = await project([OTHER, 'https://evil.example']);
+    fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+    const before = JSON.parse(fs.readFileSync(path.join(dir, '.luci', 'brain.json'), 'utf8')) as Record<string, unknown>;
+    // From a folder inside the project, copied from the browser with its slash; twice is fine
+    for (const typed of [APP, `${APP}/`]) {
+      const f = fakeContext(path.join(dir, 'src'));
+      expect(await run(['toolbar', 'allow', typed], f.ctx)).toBe(0);
+      expect(f.text()).toBe('Allowed. Saved in .luci/brain.json.');
+    }
+    const after = JSON.parse(fs.readFileSync(path.join(dir, '.luci', 'brain.json'), 'utf8')) as Record<string, unknown>;
+    // Everything else in the file is as it was, also what Luci ignores
+    expect(after).toEqual({ ...before, serve: { allowedOrigins: [OTHER, 'https://evil.example', APP] } });
+
+    const text = fs.readFileSync(path.join(dir, '.luci', 'brain.json'), 'utf8');
+    for (const args of [['https://evil.example'], ['http://192.168.1.5:5173'], ['null'], ['*'], ['http://localhost:5173/shop'], ['http://*.localhost:3000'], ['localhost:5173'], ['http://me:pw@localhost:5173'], [], [APP, OTHER], ['--dry-run', APP]]) {
+      const f = fakeContext(dir);
+      expect(await run(['toolbar', 'allow', ...args], f.ctx), args.join(' ')).toBe(1);
+      expect(f.errors(), args.join(' ')).toContain('Usage: luci toolbar');
+      expect(f.text(), args.join(' ')).toBe('');
+    }
+    expect(fs.readFileSync(path.join(dir, '.luci', 'brain.json'), 'utf8')).toBe(text);
+
+    const bare = fakeContext(tempProject());
+    expect(await run(['toolbar', 'allow', APP], bare.ctx)).toBe(1);
+    expect(bare.errors()).toContain('Run `luci init` first.');
+  });
+
+  it('security 1: luci init and luci update keep serve.allowedOrigins', async () => {
+    const { dir } = await project([APP]);
+    for (const args of [['update'], ['init', '--yes']]) {
+      expect(await run(args, fakeContext(dir).ctx), args.join(' ')).toBe(0);
+      expect(readAllowedOrigins(dir), args.join(' ')).toEqual([APP]);
+    }
+  });
+
+  it('security 1: the help names both ways in', async () => {
+    const f = fakeContext(tempProject());
+    await run(['help'], f.ctx);
+    expect(f.text()).toContain("It answers only the app address you allowed and Luci's extension from the Chrome Web Store.");
+    expect(f.text()).toContain('allow <address> lets your app connect to this project.');
+  });
+
+  it('security 1: no command, environment variable or setting turns the test-only option on', async () => {
+    const { dir } = await project([]);
+    setServe(dir, { allowedOrigins: [], testLocalPages: true });
+    const names = ['testLocalPages', 'TEST_LOCAL_PAGES', 'LUCI_TEST_LOCAL_PAGES'];
+    for (const n of names) process.env[n] = '1';
+    try {
+      const s = await serving(dir);
+      expect((await request(s, 'GET', '/health', { origin: APP })).status).toBe(403);
+      await s.stop();
+      for (const flag of ['--testLocalPages', '--test-local-pages']) {
+        const f = fakeContext(dir);
+        expect(await run(['serve', flag], f.ctx)).toBe(1);
+        expect(f.errors()).toContain('Unknown option');
+      }
+    } finally {
+      for (const n of names) delete process.env[n];
+    }
+  });
+
+  it('localAddress: what counts as an address on this computer', () => {
+    expect(localAddress('http://localhost:5173/')).toBe(APP);
+    expect(localAddress('http://LOCALHOST:80')).toBe('http://localhost');
+    expect(localAddress('http://localhost:5173/x')).toBeNull();
+    expect(localAddress('https://example.com')).toBeNull();
+    expect(localAddress('')).toBeNull();
   });
 });

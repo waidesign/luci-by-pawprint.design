@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import { PRODUCT } from '@luci-dev/format';
 import { findProjectRoot } from '@luci-dev/brain';
+import { addressQuestions, readTerminalAnswer } from '../serve/addressQuestions.js';
+import { readAllowedOrigins } from '../serve/allowedOrigins.js';
 import { DEFAULT_PORT, EXTENSION_ID, startBridge } from '../serve/bridge.js';
 import { isHelp, type Command } from '../context.js';
 import { cliVersion } from '../version.js';
@@ -11,7 +13,7 @@ import { maybePromptForUpdate } from './upgrade.js';
 
 export const SERVE_HELP = `serve [--port <n>] [--allow-extension <id>]
                         Connect the dev toolbar to this project (feedback and captures in ${PRODUCT.projectDir}/).
-                        It answers pages on this machine and Luci's extension from the Chrome Web Store;
+                        It answers only the app address you allowed and Luci's extension from the Chrome Web Store.
                         --allow-extension adds a build you loaded yourself (its ID is in chrome://extensions)`;
 
 /** The dev toolbar's browser script, from the @luci-dev/toolbar package; null until it is built. */
@@ -55,12 +57,16 @@ export const serveCommand: Command = async (args, ctx) => {
 
   let bridge;
   const root = findProjectRoot(ctx.cwd).root;
+  const questions = ctx.isTTY
+    ? addressQuestions({ projectDir: root, read: ctx.ask ?? readTerminalAnswer, out: ctx.out, err: ctx.err })
+    : null;
   try {
     bridge = await startBridge({
       projectDir: root,
       port,
       version: cliVersion(),
       extensionIds,
+      ...(questions ? { onUnknownAddress: questions.add } : {}),
       toolbarScript: () => { const f = toolbarScriptPath(); return f ? fs.readFileSync(f, 'utf8') : null; }
     });
   } catch (err) {
@@ -94,8 +100,10 @@ export const serveCommand: Command = async (args, ctx) => {
     for (const line of manualToolbarHelp(servedOn).slice(1, 2)) ctx.out(line);
   }
   ctx.out(`Feedback goes to ${PRODUCT.projectDir}/feedback/, captures you save to ${PRODUCT.projectDir}/design/. Your agent reads them with ${PRODUCT.mcpServer}.`);
-  ctx.out(`Only pages on this machine and Luci's extension can reach it${extensionIds.length ? ` (also the extension${extensionIds.length === 1 ? '' : 's'} you allowed: ${extensionIds.join(', ')})` : ''}. Press Ctrl+C to stop.`);
+  if (!readAllowedOrigins(root).length) ctx.out(`No app address allowed yet. Open your app and answer here, or run \`${PRODUCT.command} toolbar allow <address>\`.`);
+  ctx.out(`Only your app and Luci's extension can reach it${extensionIds.length ? ` (also the extension${extensionIds.length === 1 ? '' : 's'} you allowed: ${extensionIds.join(', ')})` : ''}. Press Ctrl+C to stop.`);
 
+  questions?.start();
   await new Promise<void>(resolve => {
     const stop = () => resolve();
     ctx.signal?.addEventListener('abort', stop, { once: true });
@@ -104,6 +112,7 @@ export const serveCommand: Command = async (args, ctx) => {
       process.once('SIGTERM', stop);
     }
   });
+  questions?.stop();
   await bridge.close();
   ctx.out('Stopped.');
   return 0;
