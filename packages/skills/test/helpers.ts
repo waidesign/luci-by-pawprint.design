@@ -39,3 +39,49 @@ export function addSkill(root: string, category: string, name: string, descripti
   writeSkillFolder(dir, { data: { name, description, license: 'MIT', metadata: { 'luci-category': category } }, content: body, contract });
   return dir;
 }
+
+/**
+ * GitHub with mocked responses (never the network): files per commit, and branches that can move.
+ * `afterTree` runs once a file list was read, so a test can move a branch in the middle of an add.
+ */
+export function fakeGitHub(repo: string, commits: Record<string, Record<string, string>>, branches: Record<string, string>) {
+  const urls: string[] = [];
+  const state: { urls: string[]; branches: Record<string, string>; afterTree: (() => void) | null } = { urls, branches: { ...branches }, afterTree: null };
+  const resolve = (ref: string) => state.branches[ref] ?? Object.keys(commits).find(sha => ref.length >= 7 && sha.startsWith(ref)) ?? null;
+  const answer = (status: number, body: unknown = null) => ({
+    ok: status === 200,
+    status,
+    json: async () => body,
+    text: async () => String(body),
+    arrayBuffer: async () => new Uint8Array(Buffer.from(String(body))).buffer
+  });
+  const fetch = async (url: string) => {
+    urls.push(url);
+    const api = `https://api.github.com/repos/${repo}/`;
+    const raw = `https://raw.githubusercontent.com/${repo}/`;
+    if (url.startsWith(`${api}commits/`)) {
+      const sha = resolve(url.slice(`${api}commits/`.length));
+      return sha ? answer(200, { sha }) : answer(422, { message: 'No commit found' });
+    }
+    if (url.startsWith(`${api}git/trees/`)) {
+      const sha = resolve(url.slice(`${api}git/trees/`.length).replace(/\?.*$/, ''));
+      if (!sha) return answer(404);
+      const tree = Object.entries(commits[sha]!).map(([p, text]) => ({ type: 'blob', path: p, size: Buffer.byteLength(text) }));
+      const result = answer(200, { sha, tree });
+      state.afterTree?.();
+      return result;
+    }
+    if (url.startsWith(raw)) {
+      const [ref = '', ...rest] = url.slice(raw.length).split('/');
+      const sha = resolve(ref);
+      const text = sha ? commits[sha]?.[rest.map(decodeURIComponent).join('/')] : undefined;
+      return text === undefined ? answer(404) : answer(200, text);
+    }
+    return answer(404);
+  };
+  return Object.assign(state, { fetch });
+}
+
+/** A skill file as an author would write it on GitHub. */
+export const upstreamSkill = (body: string, extra = '') =>
+  `---\nname: notes\ndescription: Write release notes in the team style. Use when drafting release notes.\nlicense: MIT\n${extra}---\n${body}\n`;

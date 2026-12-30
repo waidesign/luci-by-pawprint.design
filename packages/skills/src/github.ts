@@ -16,8 +16,15 @@ type FetchLike = (url: string, init?: { headers?: Record<string, string> }) => P
   arrayBuffer(): Promise<ArrayBuffer>;
 }>;
 
+/** A link's branch that is really a commit: 7 to 40 hex digits. */
+const COMMIT = /^[0-9a-f]{7,40}$/i;
+const FULL_COMMIT = /^[0-9a-f]{40}$/i;
+
 export interface RepoTree {
+  /** The branch, tag or commit the link named, or the default branch. */
   branch: string;
+  /** The commit it pointed to when the files were listed: every file is read at this commit. */
+  commit: string;
   blobs: { path: string; size: number }[];
 }
 
@@ -39,19 +46,33 @@ export class GitHubClient {
     return h;
   }
 
-  /** Every file in a repo, or null. Cached per repo and branch. */
+  /** The commit a branch, tag or commit names right now, or null. */
+  private async commit(repo: string, ref: string): Promise<string | null> {
+    const res = await this.fetchImpl(`${API}/repos/${repo}/commits/${ref}`, { headers: this.headers() });
+    if (res.status === 403 || res.status === 429) throw new Error('GitHub API rate limit reached. Set GITHUB_TOKEN and try again.');
+    if (!res.ok) return null;
+    const { sha } = (await res.json()) as { sha?: unknown };
+    if (typeof sha !== 'string' || !FULL_COMMIT.test(sha)) return null;
+    // A link that names a whole commit gets that commit or nothing
+    return FULL_COMMIT.test(ref) && sha !== ref.toLowerCase() ? null : sha;
+  }
+
+  /** Every file in a repo at the commit its branch points to, or null. Cached per repo and branch. */
   async tree(repo: string, branch?: string | null): Promise<RepoTree | null> {
     const key = `${repo}@${branch ?? 'default'}`;
     if (this.trees.has(key)) return this.trees.get(key) ?? null;
     let result: RepoTree | null = null;
-    const branches = branch ? [branch, 'main', 'master'] : ['main', 'master'];
+    // A link that names a commit means exactly that commit: never another branch instead
+    const branches = !branch ? ['main', 'master'] : COMMIT.test(branch) ? [branch] : [branch, 'main', 'master'];
     for (const b of branches) {
       try {
-        const res = await this.fetchImpl(`${API}/repos/${repo}/git/trees/${b}?recursive=1`, { headers: this.headers() });
+        const commit = await this.commit(repo, b);
+        if (!commit) continue;
+        const res = await this.fetchImpl(`${API}/repos/${repo}/git/trees/${commit}?recursive=1`, { headers: this.headers() });
         if (res.status === 403 || res.status === 429) throw new Error('GitHub API rate limit reached. Set GITHUB_TOKEN and try again.');
         if (!res.ok) continue;
         const data = (await res.json()) as { tree?: { type: string; path: string; size?: number }[] };
-        result = { branch: b, blobs: (data.tree ?? []).filter(i => i.type === 'blob').map(i => ({ path: i.path, size: i.size ?? 0 })) };
+        result = { branch: b, commit, blobs: (data.tree ?? []).filter(i => i.type === 'blob').map(i => ({ path: i.path, size: i.size ?? 0 })) };
         break;
       } catch (err) {
         if (err instanceof Error && err.message.includes('rate limit')) throw err;
@@ -61,12 +82,12 @@ export class GitHubClient {
     return result;
   }
 
-  /** File text, or bytes with { binary: true }, or null. */
-  async raw(repo: string, branch: string, filePath: string): Promise<string | null>;
-  async raw(repo: string, branch: string, filePath: string, options: { binary: true }): Promise<Buffer | null>;
-  async raw(repo: string, branch: string, filePath: string, options: { binary?: boolean } = {}): Promise<string | Buffer | null> {
+  /** File text at a commit (or branch), or bytes with { binary: true }, or null. */
+  async raw(repo: string, ref: string, filePath: string): Promise<string | null>;
+  async raw(repo: string, ref: string, filePath: string, options: { binary: true }): Promise<Buffer | null>;
+  async raw(repo: string, ref: string, filePath: string, options: { binary?: boolean } = {}): Promise<string | Buffer | null> {
     try {
-      const res = await this.fetchImpl(`${RAW}/${repo}/${branch}/${filePath.split('/').map(encodeURIComponent).join('/')}`);
+      const res = await this.fetchImpl(`${RAW}/${repo}/${ref}/${filePath.split('/').map(encodeURIComponent).join('/')}`);
       if (!res.ok) return null;
       return options.binary ? Buffer.from(await res.arrayBuffer()) : await res.text();
     } catch {

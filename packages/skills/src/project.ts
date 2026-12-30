@@ -52,6 +52,7 @@ export async function selectSkills(projectDir: string, registry: SkillSource, id
     const entry: LockEntry = { id, version: skill.version, reason: reason || 'Selected for this project.', addedAt: today() };
     if (skill.library && skill.library !== 'official') entry.library = skill.library;
     if (skill.contract?.source?.repo) entry.from = `https://github.com/${skill.contract.source.repo}`;
+    if (skill.contract?.source?.commit) entry.commit = skill.contract.source.commit;
     // Added by a pack: removing the pack may take it out again; skills chosen by hand have no tag
     if (options.packs?.length) entry.packs = options.packs;
     lock.skills.push(entry);
@@ -59,6 +60,21 @@ export async function selectSkills(projectDir: string, registry: SkillSource, id
   }
   if (result.added.length) writeLock(projectDir, lock);
   return result;
+}
+
+/**
+ * After a personal skill was replaced: when this project uses it, its lock entry gets the version and commit
+ * the skill has now. Returns whether the project uses it.
+ */
+export async function refreshLockEntry(projectDir: string, registry: SkillSource, id: string): Promise<boolean> {
+  const lock = readLock(projectDir);
+  const skill = await registry.getSkill(id);
+  const entry = lock.skills.find(s => s.id === id);
+  if (lock.invalid || !entry || entry.library !== 'personal' || skill?.library !== 'personal') return false;
+  entry.version = skill.version;
+  if (skill.contract?.source?.commit) entry.commit = skill.contract.source.commit;
+  writeLock(projectDir, lock);
+  return true;
 }
 
 /** Remove skills from the project. Returns the IDs removed. */

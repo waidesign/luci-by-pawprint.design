@@ -75,10 +75,11 @@ export const LICENSE_FILE = /^(LICEN[CS]E|COPYING)(\.(txt|md))?$/i;
  *   2. the `license` field of the original SKILL.md (unless it only points to a file)
  *   3. the repository licence
  * A README statement alone is never evidence. Network: only through `github`.
+ * `branch`: the branch or commit the skill came from (default: the repository's main branch).
  */
-export async function resolveSkillLicense(github: GitHubClient, source: { repo: string; path?: string }, upstreamFrontmatter: Record<string, unknown> | null = null): Promise<LicenseResult> {
+export async function resolveSkillLicense(github: GitHubClient, source: { repo: string; path?: string; branch?: string | null }, upstreamFrontmatter: Record<string, unknown> | null = null): Promise<LicenseResult> {
   const { repo, path: skillPath = '' } = source;
-  const tree = await github.tree(repo);
+  const tree = await github.tree(repo, source.branch);
   const skillDir = skillPath.endsWith('SKILL.md') ? skillPath.slice(0, -'SKILL.md'.length).replace(/\/$/, '') : skillPath;
   const blobBase = tree ? `https://github.com/${repo}/blob/${tree.branch}` : `https://github.com/${repo}`;
 
@@ -88,7 +89,7 @@ export async function resolveSkillLicense(github: GitHubClient, source: { repo: 
       return dir === skillDir && LICENSE_FILE.test(b.path.split('/').pop() ?? '');
     });
     if (own) {
-      const spdx = detectLicenseFromText(await github.raw(repo, tree.branch, own.path));
+      const spdx = detectLicenseFromText(await github.raw(repo, tree.commit, own.path));
       if (spdx) return { spdx, category: licenseCategory(spdx), evidence: 'skill license file', url: `${blobBase}/${own.path}` };
     }
   }
@@ -97,7 +98,7 @@ export async function resolveSkillLicense(github: GitHubClient, source: { repo: 
   const file = skillPath.endsWith('SKILL.md') ? skillPath : `${skillDir}/SKILL.md`;
   if (!frontmatter && tree && skillPath) {
     const { parseFrontmatter } = await import('@luci-dev/format');
-    const text = await github.raw(repo, tree.branch, file);
+    const text = await github.raw(repo, tree.commit, file);
     frontmatter = text ? parseFrontmatter(text).data : null;
   }
   const declared = normalizeLicense(frontmatter?.['license']);

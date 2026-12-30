@@ -19,7 +19,7 @@ import {
   toSkillName,
   GitHubClient
 } from '@luci-dev/skills';
-import { tempDir } from './helpers.js';
+import { fakeGitHub, tempDir, upstreamSkill } from './helpers.js';
 
 // Ported from the prototype: skill-import.test.js
 describe('licences', () => {
@@ -166,18 +166,65 @@ describe('skills add from local files', () => {
 
   it('B-85: GitHubClient tree fetches from specified branch', async () => {
     const fetchedUrls: string[] = [];
+    const SHA = '0123456789abcdef0123456789abcdef01234567';
     const client = new GitHubClient({
       fetch: (async (url: string) => {
         fetchedUrls.push(url);
         return {
           ok: true,
           status: 200,
-          json: async () => ({ tree: [{ type: 'blob', path: 'SKILL.md', size: 10 }] })
+          json: async () => (url.includes('/commits/') ? { sha: SHA } : { tree: [{ type: 'blob', path: 'SKILL.md', size: 10 }] })
         };
       }) as any
     });
     const tree = await client.tree('org/repo', 'feature-branch');
     expect(tree?.branch).toBe('feature-branch');
-    expect(fetchedUrls[0]).toContain('/trees/feature-branch?recursive=1');
+    // The branch is turned into a commit first, and the files are listed at that commit
+    expect(fetchedUrls[0]).toContain('/commits/feature-branch');
+    expect(fetchedUrls[1]).toContain(`/trees/${SHA}?recursive=1`);
+  });
+});
+
+describe('skills from GitHub are fetched at one commit', () => {
+  const OLD = 'a'.repeat(39) + '1';
+  const NEW = 'b'.repeat(39) + '2';
+  const files = {
+    [OLD]: { 'skills/notes/SKILL.md': upstreamSkill('Old steps.'), 'skills/notes/guide.md': 'Old guide', 'skills/notes/LICENSE': 'Permission is hereby granted, free of charge, to any person' },
+    [NEW]: { 'skills/notes/SKILL.md': upstreamSkill('New steps.'), 'skills/notes/guide.md': 'New guide', 'skills/notes/LICENSE': 'All rights reserved.' }
+  };
+  const client = (github: ReturnType<typeof fakeGitHub>) => new GitHubClient({ fetch: github.fetch as never, token: null });
+
+  it('security 6: files come from the recorded commit even if the branch moves', async () => {
+    for (const link of ['https://github.com/o/r', 'https://github.com/o/r/tree/main/skills/notes', `https://github.com/o/r/tree/${OLD}/skills/notes`, `https://github.com/o/r/tree/${OLD.slice(0, 7)}/skills/notes`]) {
+      const github = fakeGitHub('o/r', files, { main: OLD });
+      // The branch moves right after the file list was read
+      github.afterTree = () => { github.branches['main'] = NEW; };
+      const prepared = await prepareSkill(link, { github: client(github) });
+      const preview = previewSkill(prepared, { root: tempDir(), category: 'general' });
+      const { dir, copied } = await installSkill(prepared, preview);
+      const read = (f: string) => fs.readFileSync(path.join(dir, f), 'utf8');
+      expect(copied, link).toBe(2);
+      expect(read('SKILL.md'), link).toContain('Old steps.');
+      expect(read('guide.md'), link).toBe('Old guide');
+      expect(JSON.parse(read('luci.json')).source, link).toMatchObject({ repo: 'o/r', path: 'skills/notes/SKILL.md', commit: OLD, licenseStatus: 'open', licenseEvidence: 'skill license file' });
+      // GitHub is asked for the commit first; after that, everything is read at that commit
+      expect(github.urls[0], link).toMatch(/\/repos\/o\/r\/commits\/(main|a+1?)$/);
+      for (const url of github.urls.slice(1)) expect(url, link).toContain(OLD);
+    }
+  });
+
+  it('security 6: a commit link never falls back to main', async () => {
+    for (const gone of ['c'.repeat(40), 'c'.repeat(7), 'C'.repeat(12)]) {
+      const github = fakeGitHub('o/r', files, { main: NEW, master: NEW });
+      await expect(prepareSkill(`https://github.com/o/r/tree/${gone}/skills/notes`, { github: client(github) })).rejects.toThrow('Could not read o/r on GitHub');
+      expect(github.urls.filter(u => /main|master/.test(u)), gone).toEqual([]);
+    }
+    // GitHub answering with another commit than the link names counts as missing
+    const wrong = fakeGitHub('o/r', files, { main: NEW, ['d'.repeat(40)]: NEW });
+    await expect(prepareSkill(`https://github.com/o/r/tree/${'d'.repeat(40)}/skills/notes`, { github: client(wrong) })).rejects.toThrow('Could not read o/r on GitHub');
+
+    // A branch that is gone still falls back to main, as before
+    const branch = fakeGitHub('o/r', files, { main: NEW });
+    expect((await prepareSkill('https://github.com/o/r/tree/old-branch/skills/notes', { github: client(branch) })).content).toContain('New steps.');
   });
 });

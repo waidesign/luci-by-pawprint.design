@@ -7,6 +7,7 @@
  *   await installSkill(prepared, preview)         // write folder, licence, split
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { CONTRACT_FILE, META, SKILL_FILE, fmString, parseFrontmatter, parseSkillContract, type FrontmatterMap, type SkillContract } from '@luci-dev/format';
 import { parseGitHubUrl, type GitHubClient } from './github.js';
@@ -54,7 +55,8 @@ export interface PreparedSkill {
   content: string;
   existingContract?: SkillContract | null;
   nameHint: string;
-  source: { repo: string; path: string } | null;
+  /** Where a skill from GitHub came from, and the commit its files were read at. */
+  source: { repo: string; path: string; commit: string } | null;
   license: LicenseResult;
   files: SupportFile[];
   readFile: (f: SupportFile) => Promise<Buffer | string | null> | Buffer | string | null;
@@ -100,24 +102,24 @@ async function readFromGitHub(github: GitHubClient, ref: { repo: string; branch?
   }
 
   const dir = blob.path.includes('/') ? blob.path.slice(0, blob.path.lastIndexOf('/')) : '';
-  const text = await github.raw(ref.repo, tree.branch, blob.path);
+  const text = await github.raw(ref.repo, tree.commit, blob.path);
   if (text === null) throw new Error(`Could not download ${blob.path} from ${ref.repo}.`);
   const { data, content, raw } = parseFrontmatter(text);
   // Only files inside the skill's own folder (a repo-root skill brings no extras)
   const files = dir
     ? tree.blobs.filter(b => b.path.startsWith(`${dir}/`) && b.path !== blob.path).map(b => ({ rel: b.path.slice(dir.length + 1), size: b.size, remote: b.path }))
     : [];
-  const license = await resolveSkillLicense(github, { repo: ref.repo, path: blob.path }, data);
+  const license = await resolveSkillLicense(github, { repo: ref.repo, path: blob.path, branch: ref.branch ?? null }, data);
   return {
     origin: `https://github.com/${ref.repo}/tree/${tree.branch}/${dir}`,
     data,
     raw,
     content,
     nameHint: dir ? dir.split('/').pop() ?? ref.repo : ref.repo.split('/')[1] ?? ref.repo,
-    source: { repo: ref.repo, path: blob.path },
+    source: { repo: ref.repo, path: blob.path, commit: tree.commit },
     license,
     files,
-    readFile: (f) => github.raw(ref.repo, tree.branch, f.remote ?? f.rel, { binary: true })
+    readFile: (f) => github.raw(ref.repo, tree.commit, f.remote ?? f.rel, { binary: true })
   };
 }
 
@@ -295,11 +297,12 @@ async function runPool<T>(items: readonly T[], worker: (item: T) => Promise<void
 }
 
 /** Write the previewed skill to disk: supporting files, SKILL.md, luci.json, then the split. */
-export async function installSkill(prepared: PreparedSkill, preview: SkillPreview): Promise<{ dir: string; copied: number }> {
+export async function installSkill(prepared: PreparedSkill, preview: SkillPreview): Promise<{ dir: string; copied: number; missed: string[] }> {
   let copied = 0;
+  const missed: string[] = [];
   await runPool(preview.support.selected, async (file) => {
     const bytes = await prepared.readFile(file);
-    if (bytes === null || bytes === undefined) return;
+    if (bytes === null || bytes === undefined) { missed.push(file.rel); return; }
     const dest = path.join(preview.dir, file.rel);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, bytes);
@@ -308,5 +311,93 @@ export async function installSkill(prepared: PreparedSkill, preview: SkillPrevie
 
   writeSkillFolder(preview.dir, { data: preview.data, content: preview.content, contract: preview.contract });
   if (preview.split) applySplit(preview.dir, preview.split);
-  return { dir: preview.dir, copied };
+  return { dir: preview.dir, copied, missed };
+}
+
+// ---------- Adding the same GitHub link again ----------
+
+/** Whether the skill in this folder was added from the same place on GitHub. */
+function cameFrom(dir: string, source: { repo: string; path: string }): boolean {
+  const file = path.join(dir, CONTRACT_FILE);
+  if (!fs.existsSync(file)) return false;
+  const contract = parseSkillContract(fs.readFileSync(file, 'utf8'));
+  const own = contract.ok ? contract.value.source : undefined;
+  return own?.repo?.toLowerCase() === source.repo.toLowerCase() && own.path === source.path;
+}
+
+/** The category of a library folder that already holds this skill from the same place, or null. */
+export function installedCategory(root: string, name: string, source: { repo: string; path: string }): string | null {
+  if (!fs.existsSync(root)) return null;
+  const found = fs.readdirSync(root, { withFileTypes: true })
+    .find(e => e.isDirectory() && /^[a-z0-9-]+$/i.test(e.name) && cameFrom(path.join(root, e.name, name), source));
+  return found?.name ?? null;
+}
+
+/** A skill's files, without Luci's own record of it (luci.json) and what Luci never copies (hidden files). */
+function skillFiles(dir: string): string[] {
+  const out: string[] = [];
+  const walk = (rel: string) => {
+    for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
+      const file = rel ? `${rel}/${e.name}` : e.name;
+      if (SKIP_PARTS(file) || file === CONTRACT_FILE) continue;
+      if (e.isDirectory()) walk(file);
+      else out.push(file);
+    }
+  };
+  walk('');
+  return out;
+}
+
+export interface SkillUpdate {
+  /** What differs from the installed copy, SKILL.md first. Empty: nothing changed. */
+  changes: { file: string; kind: 'new' | 'changed' | 'removed' }[];
+  /** Replace the installed copy with the new files. */
+  apply: () => { dir: string; copied: number };
+  /** Remove the temporary copy. */
+  dispose: () => void;
+}
+
+/**
+ * The same GitHub skill again: prepare it in a temporary folder and compare it file by file with the
+ * installed copy at `preview.dir`. Nothing is written there until `apply`. Null when the installed skill
+ * came from somewhere else.
+ */
+export async function prepareSkillUpdate(prepared: PreparedSkill, preview: SkillPreview): Promise<SkillUpdate | null> {
+  const { source } = prepared;
+  const installed = preview.dir;
+  if (!source || !cameFrom(installed, source)) return null;
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'luci-skill-'));
+  const dispose = () => fs.rmSync(temp, { recursive: true, force: true });
+  try {
+    const { dir: next, copied, missed } = await installSkill(prepared, { ...preview, dir: path.join(temp, preview.name) });
+    // A file that did not arrive must not look like one that was removed
+    if (missed[0]) throw new Error(`Could not download ${missed[0]} from ${source.repo}.`);
+    const before = skillFiles(installed);
+    const after = skillFiles(next);
+    const same = (file: string) => fs.readFileSync(path.join(installed, file)).equals(fs.readFileSync(path.join(next, file)));
+    const changes = [...new Set([...after, ...before])]
+      .sort((a, b) => Number(b === SKILL_FILE) - Number(a === SKILL_FILE) || a.localeCompare(b))
+      .flatMap((file): SkillUpdate['changes'] => {
+        if (!before.includes(file)) return [{ file, kind: 'new' }];
+        if (!after.includes(file)) return [{ file, kind: 'removed' }];
+        return same(file) ? [] : [{ file, kind: 'changed' }];
+      });
+    const apply = () => {
+      for (const { file } of changes.filter(c => c.kind === 'removed')) {
+        fs.rmSync(path.join(installed, file), { force: true });
+        for (let dir = path.dirname(file); dir !== '.' && fs.readdirSync(path.join(installed, dir)).length === 0; dir = path.dirname(dir)) {
+          fs.rmdirSync(path.join(installed, dir));
+        }
+      }
+      for (const file of [...changes.filter(c => c.kind !== 'removed').map(c => c.file), CONTRACT_FILE]) {
+        fs.mkdirSync(path.dirname(path.join(installed, file)), { recursive: true });
+        fs.copyFileSync(path.join(next, file), path.join(installed, file));
+      }
+      return { dir: installed, copied };
+    };
+    return { changes, apply, dispose };
+  } catch (err) {
+    dispose();
+    throw err;
+  }
 }

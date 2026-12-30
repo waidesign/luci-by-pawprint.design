@@ -14,13 +14,16 @@ import {
   describeTrust,
   explainMatch,
   installSkill,
+  installedCategory,
   lintLibrary,
   listDrafts,
   loadProjectSkillsForTask,
   prepareSkill,
+  prepareSkillUpdate,
   previewSkill,
   projectSkillRegistry,
   projectSkillSet,
+  refreshLockEntry,
   rejectDrafts,
   resolveSkillLicense,
   selectSkills,
@@ -29,7 +32,8 @@ import {
   updateSkillPreferences,
   writeCatalog,
   type PreferenceAction,
-  type Skill
+  type Skill,
+  type SkillUpdate
 } from '@luci-dev/skills';
 import { isHelp, subcommandHelp, type CliContext, type Command } from '../context.js';
 
@@ -86,6 +90,9 @@ const short = (text: string, n = 90) => {
   const t = text.replace(/\s+/g, ' ').trim();
   return t.length > n ? `${t.slice(0, n - 3)}...` : t;
 };
+
+/** A file name from someone's repository, safe to print: no control characters that could change what the terminal shows. */
+const printable = (file: string) => file.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '?');
 
 const projectRootOf = (ctx: CliContext) => findProjectRoot(ctx.cwd).root;
 
@@ -249,7 +256,11 @@ async function addPrepared(
   const projectRoot = projectRootOf(ctx);
   const prepared = await prepareSkill(source, isGitHub ? { github: new GitHubClient() } : {});
   const root = toProject ? path.join(memoryDir(projectRoot), MEMORY_FILES.skills) : userSkillsDir();
-  const preview = previewSkill(prepared, { root, flat: toProject, ...(category ? { category } : {}), ...(name ? { name } : {}) });
+  const previewIn = (cat: string | undefined) => previewSkill(prepared, { root, flat: toProject, ...(cat ? { category: cat } : {}), ...(name ? { name } : {}) });
+  let preview = previewIn(category);
+  // The same link again: stay in the category it is in, even when a new description suggests another one
+  const inCategory = prepared.source && !toProject && !category ? installedCategory(root, preview.name, prepared.source) : null;
+  if (inCategory && inCategory !== preview.category) preview = previewIn(inCategory);
 
   ctx.out(`\n${preview.name} -> ${preview.dir}`);
   ctx.out(`  Category: ${preview.category} (${preview.categorySource})`);
@@ -258,25 +269,48 @@ async function addPrepared(
   ctx.out(`  Supporting files: ${preview.support.selected.length}${preview.split ? `; split into SKILL.md + ${preview.split.references.length} reference file(s)` : ''}`);
   for (const w of preview.warnings) ctx.out(`  ! ${w}`);
 
-  if (fs.existsSync(path.join(preview.dir, 'SKILL.md'))) { ctx.err(`A skill named "${preview.name}" already exists at ${preview.dir}.`); return 1; }
-  if ((preview.contract.permissions ?? []).includes('shell') && !yes) {
-    const asker = ctx.ask ? null : (ctx.isTTY ? createLineAsker() : null);
-    const ask = ctx.ask ?? asker?.ask;
-    let answer = '';
-    try {
-      if (ctx.isTTY && ask) {
-        answer = (await ask('\nThis skill can run commands on your computer. Add it anyway? (y/N) ')).trim().toLowerCase();
+  // Added before from the same GitHub link: compare it with the installed copy, and replace that only after a yes
+  let update: SkillUpdate | null = null;
+  if (fs.existsSync(path.join(preview.dir, 'SKILL.md'))) {
+    update = await prepareSkillUpdate(prepared, preview);
+    if (!update) { ctx.err(`A skill named "${preview.name}" already exists at ${preview.dir}.`); return 1; }
+  }
+  const terminal: { asker?: ReturnType<typeof createLineAsker> } = {};
+  const confirm = async (question: string) => {
+    if (!ctx.isTTY) return false;
+    const ask = ctx.ask ?? (terminal.asker ??= createLineAsker()).ask;
+    return ['y', 'yes'].includes(String((await ask(question)) ?? '').trim().toLowerCase());
+  };
+  let added: { dir: string; copied: number };
+  try {
+    if (update) {
+      if (!update.changes.length) { ctx.out('\nNothing changed.'); return 0; }
+      const files = update.changes.map(c => `${printable(c.file)}${c.kind === 'changed' ? '' : ` (${c.kind})`}`).join(', ');
+      const changed = `${preview.name} is already added. Changed since then: ${files}.`;
+      if (yes || !ctx.isTTY) ctx.out(`\n${changed}`);
+      if (!yes && !(await confirm(`\n${changed} Replace it? (y/N) `))) {
+        ctx.out('Nothing changed.');
+        return ctx.isTTY ? 0 : 1;
       }
-    } finally {
-      asker?.close();
     }
-    if (answer !== 'y' && answer !== 'yes') {
+    if ((preview.contract.permissions ?? []).includes('shell') && !yes
+      && !(await confirm('\nThis skill can run commands on your computer. Add it anyway? (y/N) '))) {
       ctx.err(ctx.isTTY ? 'Not added.' : `Not added: this skill can run commands. Review it, then run again with --yes or --trust.`);
       return 1;
     }
+    added = update ? update.apply() : await installSkill(prepared, preview);
+  } finally {
+    terminal.asker?.close();
+    update?.dispose();
   }
-  const { dir, copied } = await installSkill(prepared, preview);
+  const { dir, copied } = added;
   ctx.out(`\nAdded ${preview.name} (${copied} supporting file${copied === 1 ? '' : 's'} copied) to ${toProject ? 'this project' : 'your personal library'}: ${dir}`);
+  if (update && !toProject) {
+    // The index notices changes by file size, and a new commit has the same size: rebuild it
+    new SkillRegistry({ skillsDir: root, library: 'personal' }).writeIndex();
+    const registry = registryFor();
+    if (await refreshLockEntry(projectRoot, registry, preview.name)) await writeCatalog(projectRoot, registry);
+  }
   if (toProject) await writeCatalog(projectRoot, registryFor());
   else ctx.out(`Use it in a project with: ${cmd(`skills select ${preview.name}`)}`);
   return 0;

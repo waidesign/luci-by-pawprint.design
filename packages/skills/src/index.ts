@@ -86,7 +86,10 @@ export {
   detectPermissions,
   prepareSkill,
   previewSkill,
-  installSkill
+  installSkill,
+  installedCategory,
+  prepareSkillUpdate,
+  type SkillUpdate
 } from './import.js';
 export {
   type ReadLock,
@@ -97,6 +100,7 @@ export {
   readLock,
   writeLock,
   selectSkills,
+  refreshLockEntry,
   deselectSkills,
   projectSkillRegistry,
   shareSkillWithProject,

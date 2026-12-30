@@ -40,7 +40,7 @@ Bodies stay under about 5,000 tokens (500 for project skills in `.luci/skills/`)
 | `exclusiveGroup` | string | Skills that do the same job (one per task, the installed one wins) |
 | `dependsOn`, `related` | string[] | Other skills by name |
 | `permissions` | string[] | `shell`, `network`, `filesystem`, `secrets` |
-| `source` | object | `repo`, `path`, `licenseStatus` (open, copyleft, restricted, unknown), `licenseEvidence`, `licenseUrl`, `licenseCheckedAt`, `copyright` |
+| `source` | object | `repo`, `path`, `commit`, `licenseStatus` (open, copyleft, restricted, unknown), `licenseEvidence`, `licenseUrl`, `licenseCheckedAt`, `copyright` |
 | `derived` | string[] | Fields Luci filled from the skill's own text (refreshable) |
 | `drafts` | string[] | AI-drafted fields waiting for a person; ignored for ranking until approved |
 | `extraFrontmatter` | object | Fields from the original that the standard has no place for, kept verbatim |

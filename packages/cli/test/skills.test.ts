@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { diagnose, initProject } from '@luci-dev/brain';
 import { readLock, writeSkillFolder } from '@luci-dev/skills';
 import { run } from '../src/index.js';
 import { skillsCommand } from '../src/commands/skills.js';
+import { fakeGitHub, upstreamSkill } from '../../skills/test/helpers.js';
 import { fakeContext, readMemory, tempDir, tempProject } from './helpers.js';
 
 const project = async () => {
@@ -238,5 +239,179 @@ describe('luci doctor and skills', () => {
     const result = await diagnose(await project());
     expect(result.checks.find(c => c.label === 'Skills')).toMatchObject({ status: 'ok', detail: '0 from the library, 5 project skills' });
     expect(result.project?.skills).toBe(5);
+  });
+});
+
+describe('luci skills add from GitHub, at one commit', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const FIRST = 'a'.repeat(39) + '1';
+  const SECOND = 'b'.repeat(39) + '2';
+  const THIRD = 'c'.repeat(39) + '3';
+
+  /** `name` is the skill's folder on GitHub: the personal library is shared by the tests in this file. */
+  const setUp = async (name: string, commits: Record<string, Record<string, string>>) => {
+    const inRepo = Object.fromEntries(Object.entries(commits).map(([sha, files]) => [sha, Object.fromEntries(Object.entries(files).map(([f, text]) => [`skills/${name}/${f}`, text]))]));
+    const github = fakeGitHub('team/repo', inRepo, { main: FIRST });
+    vi.stubGlobal('fetch', github.fetch);
+    const dir = await project();
+    const link = `https://github.com/team/repo/tree/main/skills/${name}`;
+    const personal = path.join(process.env['LUCI_HOME']!, 'skills', 'general', name);
+    /** Run `luci skills add` in a terminal with these answers. */
+    const add = async (answers: string[], ...args: string[]) => {
+      const f = fakeContext(dir, { isTTY: true, answers });
+      const code = await run(['skills', 'add', link, ...args], f.ctx);
+      return { code, out: f.text(), err: f.errors(), asked: f.asked };
+    };
+    return { github, dir, link, personal, add };
+  };
+  /** Every file under a folder, with its text and time, to prove nothing was written. */
+  const snapshot = (root: string) => fs.readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter(e => e.isFile())
+    .map(e => path.join(e.parentPath, e.name))
+    .sort()
+    .map(f => [f, fs.readFileSync(f, 'utf8'), fs.statSync(f).mtimeMs]);
+  const sourceOf = (dir: string) => JSON.parse(fs.readFileSync(path.join(dir, 'luci.json'), 'utf8')).source as { commit?: string };
+
+  it('security 6: the lock file records the commit', async () => {
+    const { github, dir, personal, add } = await setUp('locked-notes', {
+      [FIRST]: { 'SKILL.md': upstreamSkill('One.') },
+      [SECOND]: { 'SKILL.md': upstreamSkill('Two.') }
+    });
+    expect((await add([])).code).toBe(0);
+    expect(sourceOf(personal).commit).toBe(FIRST);
+    expect((await luci(dir, 'skills', 'select', 'locked-notes', 'pricing-page')).code).toBe(0);
+    const entry = (id: string) => (JSON.parse(readMemory(dir, 'skills.lock.json')) as { skills: { id: string; from?: string; commit?: string }[] }).skills.find(s => s.id === id)!;
+    expect(entry('locked-notes')).toMatchObject({ library: 'personal', from: 'https://github.com/team/repo', commit: FIRST });
+    expect(entry('pricing-page')).not.toHaveProperty('commit');
+
+    // Replaced with a newer one: the lock file names the commit the skill now has (both files keep their size)
+    github.branches['main'] = SECOND;
+    expect((await add(['y'])).code).toBe(0);
+    expect(sourceOf(personal).commit).toBe(SECOND);
+    expect(entry('locked-notes').commit).toBe(SECOND);
+    expect((await luci(dir, 'skills', 'deselect', 'locked-notes')).code).toBe(0);
+    expect((await luci(dir, 'skills', 'select', 'locked-notes')).code).toBe(0);
+    expect(entry('locked-notes').commit).toBe(SECOND);
+  });
+
+  it('security 6: a changed skill shows its changes and writes nothing on No', async () => {
+    const { github, dir, link, personal, add } = await setUp('team-steps', {
+      [FIRST]: { 'SKILL.md': upstreamSkill('One.'), 'old.md': 'Old', 'same.md': 'Same' },
+      [SECOND]: { 'SKILL.md': upstreamSkill('Two, longer.'), 'same.md': 'Same', 'scripts/run.sh': 'echo hi\n' },
+      [THIRD]: { 'SKILL.md': upstreamSkill('Two, longer.'), 'same.md': 'Same', 'scripts/run.sh': 'echo hi\n' }
+    });
+    const home = process.env['LUCI_HOME']!;
+    const CHANGES = 'team-steps is already added. Changed since then: SKILL.md, old.md (removed), scripts/run.sh (new).';
+    const QUESTION = `${CHANGES} Replace it? (y/N)`;
+    const RUNS_COMMANDS = 'This skill can run commands on your computer';
+    expect((await add([])).code).toBe(0);
+    await luci(dir, 'skills', 'select', 'team-steps');
+
+    // The same commit again: nothing to ask, nothing written
+    let before = [snapshot(home), snapshot(dir)];
+    const same = await add([]);
+    expect(same).toMatchObject({ code: 0, asked: [] });
+    expect(same.out).toContain('Nothing changed.');
+    expect([snapshot(home), snapshot(dir)]).toEqual(before);
+
+    github.branches['main'] = SECOND;
+    // No, Enter, and no one to ask: the changes are shown and nothing is written
+    for (const answer of ['n', '']) {
+      const no = await add([answer]);
+      expect(no.code).toBe(0);
+      expect(no.asked).toHaveLength(1);
+      expect(no.asked[0]).toContain(QUESTION);
+      expect(no.out).toContain(RUNS_COMMANDS);
+      expect(no.out).toContain('Nothing changed.');
+      expect([snapshot(home), snapshot(dir)]).toEqual(before);
+    }
+    const piped = await luci(dir, 'skills', 'add', link);
+    expect(piped.code).toBe(1);
+    expect(piped.out).toContain(CHANGES);
+    expect(piped.out).not.toContain('Replace it?');
+    expect([snapshot(home), snapshot(dir)]).toEqual(before);
+    // Yes to the change, no to the commands it can now run
+    const noCommands = await add(['y', 'n']);
+    expect(noCommands.asked[1]).toContain(RUNS_COMMANDS);
+    expect(noCommands.code).toBe(1);
+    expect([snapshot(home), snapshot(dir)]).toEqual(before);
+
+    // Yes: exactly the new files, and the commit they came from
+    const yes = await add(['y', 'y']);
+    expect(yes.code, yes.err).toBe(0);
+    expect(fs.readdirSync(personal).sort()).toEqual(['SKILL.md', 'luci.json', 'same.md', 'scripts']);
+    expect(fs.readFileSync(path.join(personal, 'SKILL.md'), 'utf8')).toContain('Two, longer.');
+    expect(sourceOf(personal).commit).toBe(SECOND);
+
+    // A newer commit with the same files is not a change
+    github.branches['main'] = THIRD;
+    before = [snapshot(home), snapshot(dir)];
+    expect((await add([])).out).toContain('Nothing changed.');
+    expect([snapshot(home), snapshot(dir)]).toEqual(before);
+
+    // The person's own files next to the skill's are listed too, and hidden ones are left alone
+    fs.writeFileSync(path.join(personal, 'mine.md'), 'Mine', 'utf8');
+    fs.writeFileSync(path.join(personal, '.keep'), '', 'utf8');
+    expect((await add(['n'])).asked[0]).toContain('Changed since then: mine.md (removed). Replace it?');
+    expect((await add([], '--yes')).code).toBe(0);
+    expect(fs.existsSync(path.join(personal, 'mine.md'))).toBe(false);
+    expect(fs.existsSync(path.join(personal, '.keep'))).toBe(true);
+  });
+
+  it('security 6: older skills without a commit, project skills and other sources', async () => {
+    const { github, dir, personal, add } = await setUp('older-notes', {
+      [FIRST]: { 'SKILL.md': upstreamSkill('One.') },
+      [SECOND]: { 'SKILL.md': upstreamSkill('Two.'), 'extra.md': 'Extra' },
+      // A file name can't change what the terminal shows (here: text that runs right to left)
+      [THIRD]: { 'SKILL.md': upstreamSkill('Three.').replace('release notes in', 'PDF and docx notes in'), 'a\u202edm.b.md': 'Extra' }
+    });
+    // Added by an older Luci: no commit recorded
+    expect((await add([])).code).toBe(0);
+    const contractFile = path.join(personal, 'luci.json');
+    const contract = JSON.parse(fs.readFileSync(contractFile, 'utf8'));
+    delete contract.source.commit;
+    fs.writeFileSync(contractFile, JSON.stringify(contract), 'utf8');
+    expect((await luci(dir, 'skills', 'select', 'older-notes')).code).toBe(0);
+    expect(readLock(dir).skills.find(s => s.id === 'older-notes')).not.toHaveProperty('commit');
+    expect((await add([])).out).toContain('Nothing changed.');
+    github.branches['main'] = SECOND;
+    const updated = await add(['y']);
+    expect(updated.asked[0]).toContain('older-notes is already added. Changed since then: SKILL.md, extra.md (new). Replace it? (y/N)');
+    expect(updated.code).toBe(0);
+    expect(sourceOf(personal).commit).toBe(SECOND);
+
+    // In a project (--project): the same check
+    github.branches['main'] = FIRST;
+    const own = path.join(dir, '.luci', 'skills', 'older-notes');
+    expect((await add([], '--project')).code).toBe(0);
+    expect(sourceOf(own).commit).toBe(FIRST);
+    github.branches['main'] = SECOND;
+    expect((await add(['n'], '--project')).asked).toHaveLength(1);
+    expect(sourceOf(own).commit).toBe(FIRST);
+    expect((await add(['y'], '--project')).code).toBe(0);
+    expect(fs.existsSync(path.join(own, 'extra.md'))).toBe(true);
+
+    // A new description that suggests another category: still the same skill in the same place, not a second copy
+    github.branches['main'] = THIRD;
+    const moved = await add(['y']);
+    expect(moved.asked[0]).toContain('older-notes is already added. Changed since then: SKILL.md, a?dm.b.md (new), extra.md (removed). Replace it? (y/N)');
+    expect(sourceOf(personal).commit).toBe(THIRD);
+    expect(fs.existsSync(path.join(process.env['LUCI_HOME']!, 'skills', 'documents', 'older-notes'))).toBe(false);
+
+    // A failed download is an error, never a "removed" file
+    github.branches['main'] = FIRST;
+    const fetch = github.fetch;
+    vi.stubGlobal('fetch', async (url: string) => (url.endsWith('/extra.md') ? { ok: false, status: 500 } : fetch(url)));
+    github.branches['main'] = SECOND;
+    const failed = await add(['y'], '--project');
+    expect(failed.code).not.toBe(0);
+    expect(failed.asked).toEqual([]);
+    expect(fs.existsSync(path.join(own, 'extra.md'))).toBe(true);
+    vi.stubGlobal('fetch', fetch);
+
+    // The same name from somewhere else is still refused
+    const elsewhere = await luci(dir, 'skills', 'add', sourceSkill('older-notes'));
+    expect(elsewhere.code).toBe(1);
+    expect(elsewhere.err).toContain('already exists');
   });
 });

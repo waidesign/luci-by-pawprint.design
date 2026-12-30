@@ -34,6 +34,8 @@ const strings = z.array(z.string());
 export const skillSourceSchema = z.looseObject({
   repo: z.string().optional(),
   path: z.string().optional(),
+  /** The GitHub commit the files were read at. Skills added before Luci recorded it have none. */
+  commit: z.string().optional(),
   licenseVerified: z.boolean().optional(),
   licenseStatus: z.enum(LICENSE_CATEGORIES).optional(),
   licenseEvidence: z.string().optional(),
@@ -106,6 +108,8 @@ export const lockEntrySchema = z.looseObject({
   /** Set for skills from the personal library, so teammates get a clear message. */
   library: z.string().optional(),
   from: z.string().optional(),
+  /** The GitHub commit the skill was added at. */
+  commit: z.string().optional(),
   /** Packs that added this skill; skills chosen by hand have none. */
   packs: strings.optional()
 });
