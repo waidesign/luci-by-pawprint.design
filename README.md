@@ -1,6 +1,10 @@
 # Luci
 
 <p align="center">
+  <strong>See where your agent didn't build what you designed.</strong>
+</p>
+
+<p align="center">
   <strong>Checks your AI coding agent's UI against your design rules on save, backed by local project memory, UI/UX skills, live design capture, and pinned feedback.</strong>
 </p>
 
@@ -27,6 +31,8 @@ AI coding agents often struggle with four fundamental things:
 * **Skills**: A curated library of UI/UX, motion, and front-end skills loaded on-demand based on relevance to the current task.
 * **Capture**: An on-page toolbar and Chrome extension that inspects real DOM elements and exports structured `DESIGN.md` tokens, typography, colors, spacing, and hover/focus/active states.
 * **Feedback**: An interactive on-page canvas to annotate elements, test layouts, and generate consolidated prompts that an agent can implement in one turn.
+
+**On spec**: Checks changed components against your saved rules, and tells your agent what drifted before it can say done. Enforced in Claude Code, best effort elsewhere.
 
 ---
 
@@ -103,7 +109,7 @@ Check which version you have with `luci --version`. The newest is on [npm](https
 
 ### 2. Skills (`@luci-dev/skills`)
 - A ranked library of high-quality UI/UX, layout, typography, animation, and front-end engineering skills.
-- Only injects the exact skills needed for the active task—preserving context window tokens.
+- Only injects the exact skills needed for the active task, preserving context window tokens.
 
 ### 3. Capture (`@luci-dev/capture` & Extension)
 - Available in the dev toolbar (`luci serve`) or as a Chrome extension (Manifest V3, tested in Chrome and Edge): **[Add to Chrome](https://chromewebstore.google.com/detail/luci/hjgfoiecmdjankhmifdicejiolnfkfmn)**.
@@ -111,10 +117,10 @@ Check which version you have with `luci --version`. The newest is on [npm](https
   - **Component Picker**: Captures HTML anatomy, Tailwind tokens, or CSS variables.
   - **States**: Detects `:hover`, `:focus-visible`, and `:active` styles.
   - **Color & Spacing System**: Generates full palette scales and spacing ladders (Pixel color mode uses the browser's EyeDropper API in Chrome and Edge).
-  - **Whole page**: The page's type, colours, spacing, components and a `## Sections` blueprint of its bands (header, hero, sections, footer).
+  - **Whole page**: The page's type, colors, spacing, components and a `## Sections` blueprint of its bands (header, hero, sections, footer).
   - **Design Basket**: Collect multiple elements across pages and download as a single `DESIGN.md`.
 - **Files**: `DESIGN.md` (Google Stitch format) by default, or Luci tables, Tailwind and CSS Variables. **Smart units** by default: rem for text and spacing, fluid `%`/`vw`/`vh` kept as written, px for borders, radii and shadows.
-- **Design Check & On spec**: Compares changed components against your saved rules on save/hot reload across two widths (`On spec`, `Drift`, `No rule`, `Excused`), shows a calm result pill (`12/12 on spec`) with one-click **Why this rule?** history, generates a markdown **Spec report**, and gates agent completion (2 automatic fix rounds before `"N need you"`). **Enforced in Claude Code, best effort elsewhere.**
+- **Design Check & On spec**: Compares changed components against your saved rules on save/hot reload across the widths your rules set, 375 and 1440 by default (`On spec`, `Drift`, `No rule`, `Excused`), shows a calm result pill (`12/12 on spec`) with one-click **Why this rule?** history, generates a markdown **Spec report**, and gates agent completion (2 automatic fix rounds before `"N need you"`). **Enforced in Claude Code, best effort elsewhere.**
 - **Figma import (works with Figma's MCP server)**: Imports Figma frames and variables as local `.luci/design/` rules using Figma's `use_figma` tool (desktop frame widths only for now, mobile frames later; zero network calls from Luci; human-only questions and re-import diff review; not affiliated with Figma): see [Importing Designs from Figma](./docs/FIGMA.md).
 - **Crawl a site**: `luci capture crawl <urls...>` captures several pages into one design system; `--storybook` crawls every story of a Storybook.
 

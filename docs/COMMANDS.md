@@ -106,7 +106,7 @@ Review imported Figma components and variables saved in `.luci/figma/`, answer m
 
 ### On spec
 
-Check whether changed components match your saved rules, print the Spec report, manage the agent stop gate ("Enforced in Claude Code, best effort elsewhere."), or set your local role.
+Check whether changed components match your saved rules, print the Spec report, manage the agent stop gate ("Enforced in Claude Code, best effort elsewhere."), or set your local role. Not checked in Cursor yet.
 
 | Command | What it does |
 | :--- | :--- |

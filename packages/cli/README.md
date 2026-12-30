@@ -18,6 +18,7 @@ luci serve
   - **Feedback:** click an element (or tap it on a phone), write what should change, and copy one prompt with every note.
   - **Layout:** resize, move and space elements on the live page, then send the plan to your agent.
   - **Capture:** take a component, text, color or spacing as a design file the agent can read.
+- **On spec.** Luci checks what your agent built against your saved rules: On spec, Drift, No rule or Excused.
 - **MCP server.** `luci-mcp` lets the agent read the project context, your notes and saved captures itself.
 
 ## Requirements
