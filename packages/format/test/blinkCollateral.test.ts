@@ -1609,7 +1609,16 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
       // Only its style moves by itself: the same change is still a side effect
       expect(slide(same, same)).toEqual(['#card-1']);
     }
-    // What a moving size, font or variable changes with it is part of the same movement
+    // A moving size or margin changes no color or font of the element
+    for (const prop of ['width', 'height', 'max-height', 'inline-size', 'margin-left', 'padding-top']) {
+      const size = (v: string) => ({ inlineStyle: `${prop}: ${v};`, declared: { [prop]: { value: v } } });
+      const resized = { ...size('29px'), rect: { left: 0, top: 0, width: 150, height: 60 } };
+      expect(others(turn(resized, prop, size('20px'))), prop).toBe(false);
+      expect(others(turn({ ...resized, styles: { color: 'rgb(0, 0, 255)' } }, prop, size('20px'))), prop).toBe(true);
+    }
+    // What a moving font or variable changes with it is part of the same movement
+    const font = (v: string) => ({ inlineStyle: `font-size: ${v};`, declared: {}, styles: { 'font-size': v, 'letter-spacing': v } });
+    expect(others(turn(font('17px'), 'font-size', font('16px')))).toBe(false);
     const variable = (v: string) => ({ inlineStyle: `--x: ${v};`, declared: { '--x': { value: v } } });
     expect(others(turn({ ...variable('2'), rect: { left: 0, top: 0, width: 150, height: 40 }, styles: { color: 'rgb(9, 9, 9)' } }, '--x', variable('1')))).toBe(false);
     expect(others(turn({ ...variable('2'), classes: ['card', 'blue'] }, '--x', variable('1')))).toBe(true);

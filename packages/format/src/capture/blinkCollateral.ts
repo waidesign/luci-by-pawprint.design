@@ -698,7 +698,7 @@ function isSameInlineStyleChange(
 }
 
 /** Moving one of these changes no other computed style of the element (a color or font size can). */
-const STANDALONE_ANIMATED_RE = /^(?:transform|translate|rotate|scale|opacity|filter|backdrop-filter|box-shadow|clip-path|left|top|right|bottom|inset(?:-.+)?|background-.+|object-position|outline(?:-.+)?|stroke-dash.+)$/;
+const STANDALONE_ANIMATED_RE = /^(?:transform|translate|rotate|scale|opacity|filter|backdrop-filter|box-shadow|clip-path|left|top|right|bottom|inset(?:-.+)?|(?:min-|max-)?(?:width|height|inline-size|block-size)|margin(?:-.+)?|padding(?:-.+)?|background-.+|object-position|outline(?:-.+)?|stroke-dash.+)$/;
 const PAINT_ONLY_ANIMATED_RE = /^(?:opacity|filter|backdrop-filter|box-shadow|clip-path|background-.+|object-position|outline(?:-.+)?|stroke-dash.+)$/;
 
 /** The pair without what the page moves on its own, so the element's other changes are still judged. */

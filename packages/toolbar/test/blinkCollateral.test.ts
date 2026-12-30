@@ -6611,13 +6611,14 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
     const CARD_TAG = '<section id={id} className="card-box">';
 
     /** Every Card moves on a timer, the way a slider in the component would. */
-    const startCardTimer = (page: Page, ms: number, prop: 'transform' | 'backgroundPositionX' = 'transform', carousel = false) => page.evaluate(([everyMs, prop, carousel]) => {
+    type MovedProp = 'transform' | 'backgroundPositionX' | 'width' | 'height' | 'marginLeft';
+    const startCardTimer = (page: Page, ms: number, prop: MovedProp = 'transform', carousel = false) => page.evaluate(([everyMs, prop, carousel]) => {
       const w = window as unknown as { __cardTicks: number };
       w.__cardTicks = 0;
       const cards = [...document.querySelectorAll<HTMLElement>('.card-box')];
       setInterval(() => {
         w.__cardTicks += 1;
-        const px = `${w.__cardTicks % 40}px`;
+        const px = `${(prop === 'width' || prop === 'height' ? 200 : 0) + w.__cardTicks % 40}px`;
         for (const card of cards) {
           card.style[prop] = prop === 'transform' ? `translateX(${px})` : px;
           if (carousel) card.classList.toggle('is-on', w.__cardTicks % 2 === 0);
@@ -6627,7 +6628,7 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
     const cardTicks = (page: Page) => page.evaluate(() => (window as unknown as { __cardTicks: number }).__cardTicks);
 
     /** One turn on Card.jsx with a note on Card 1, while every Card moves on a timer. */
-    async function turnWithCardTimer(ms: number, start: 'before' | 'during', edit: { from: string; to: string }, prop?: 'backgroundPositionX', carousel = false) {
+    async function turnWithCardTimer(ms: number, start: 'before' | 'during', edit: { from: string; to: string; commandCss?: string }, prop?: MovedProp, carousel = false) {
       const app = await openFixtureApp({ browser, bundle, cleanups });
       await app.annotate('#card-1', 'Change this');
       if (start === 'before') {
@@ -6639,6 +6640,11 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
         apply: async () => {
           if (start === 'during') await startCardTimer(app.page, ms, prop, carousel);
           app.save(CARD, edit.from, edit.to);
+          if (edit.commandCss) {
+            const file = 'src/components/Card.css';
+            app.write(file, `${fs.readFileSync(path.join(app.dir, file), 'utf8')}\n${edit.commandCss}\n`);
+            await expect.poll(() => styleOf(app.page, '#card-2', 'background-color'), { interval: 20 }).toBe('rgb(254, 226, 226)');
+          }
           // The timer has moved every Card at least once before the turn ends
           const ticks = await cardTicks(app.page);
           await expect.poll(() => cardTicks(app.page), { interval: 20 }).toBeGreaterThan(ticks);
@@ -6693,6 +6699,21 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
         }, 'backgroundPositionX');
         expect(summary.counts.sideEffects).toBe(1);
         expect(findingsText(summary)).toContain('card-2');
+      });
+    }
+
+    // A size changes no color: a stylesheet that no edit record names still counts
+    for (const [prop, ms] of [['width', 300], ['height', 500], ['marginLeft', 500]] as const) {
+      it(`wave 3 A1: a new color from a stylesheet is reported while a timer moves the ${prop} of every Card each ${ms} ms`, async () => {
+        const edit = { from: '{title}</h3>', to: "{id === 'card-1' ? 'New Bench' : title}</h3>" };
+        const [title, color] = await Promise.all([
+          turnWithCardTimer(ms, 'before', edit, prop),
+          turnWithCardTimer(ms, 'before', { ...edit, commandCss: '.card-box { background-color: rgb(254, 226, 226); }' }, prop)
+        ]);
+        expect(title.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+        expect(color.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+        expect(color.counts.sideEffects).toBe(0);
+        expect(findingsText(color)).toContain('card-2');
       });
     }
 
