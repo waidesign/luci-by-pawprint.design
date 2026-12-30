@@ -5,6 +5,7 @@ import { MEMORY_FILES, PRODUCT, PROJECT_GOAL_HEADING, PROJECT_RULES_HEADING, app
 import { formatGateAgents, formatGateClaim, gateAgentLabel } from '@luci-dev/format/capture';
 import {
   GATE_SHIM_REL,
+  GATE_SHIM_UPDATED,
   detectProject,
   inspectAgentHooks,
   installAgentHooks,
@@ -16,6 +17,7 @@ import {
   projectAgents,
   readBrainJsonObject,
   readOnSpecConfig,
+  refreshGateShim,
   toBlinkAgent,
   writeBlinkConfig,
   writeGateShim,
@@ -200,6 +202,7 @@ export async function runOnboarding(options: OnboardingOptions): Promise<Onboard
   const manualLegacy = hookInspection.legacy.filter(l => !l.writable);
   const { writable: writableHookFiles, unparseable: unparseableHookFiles } = partitionTargetHookFiles(projectDir, agents, { kinds: ['gate'] });
   step(5, 'Stop your agent from finishing while components drift?');
+  if (refreshGateShim(projectDir)) log(`    ${GATE_SHIM_UPDATED}`);
   let onSpecBlockDone = false;
   if (hookInspection.legacy.length > 0) {
     for (const u of unparseableHookFiles) {

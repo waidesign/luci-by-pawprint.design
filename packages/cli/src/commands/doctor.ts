@@ -4,6 +4,7 @@ import { PRODUCT } from '@luci-dev/format';
 import { gateAgentLabel } from '@luci-dev/format/capture';
 import {
   GATE_SHIM_REL,
+  GATE_SHIM_UPDATED,
   diagnose,
   findProjectRoot,
   inspectAgentHooks,
@@ -12,6 +13,7 @@ import {
   migrateAgentHooks,
   readBlinkConfig,
   readBrainJsonObject,
+  refreshGateShim,
   removeAgentHooks,
   writeBlinkConfig,
   writeGateShim,
@@ -154,6 +156,7 @@ export const doctorCommand: Command = async (args, ctx) => {
     if (hookInspection.legacy.some(l => !l.writable) && !fs.existsSync(path.join(root, GATE_SHIM_REL))) {
       writeGateShim(root);
     }
+    if (refreshGateShim(root)) ctx.out(`\n${GATE_SHIM_UPDATED}`);
     if (ctx.isTTY) {
       const writableLegacy = hookInspection.legacy.filter(l => l.writable);
       if (writableLegacy.length > 0) {

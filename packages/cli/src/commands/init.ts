@@ -5,6 +5,7 @@ import { formatGateAgents, formatGateClaim, gateAgentLabel } from '@luci-dev/for
 import {
   GATE_HOOK_FILES,
   GATE_SHIM_REL,
+  GATE_SHIM_UPDATED,
   GLOBAL_INSTALL_TIP,
   WINDOWS_POWERSHELL_TIP,
   initProject,
@@ -18,6 +19,7 @@ import {
   partitionTargetHookFiles,
   readBlinkConfig,
   readBrainJsonObject,
+  refreshGateShim,
   toBlinkAgent,
   toGateAgent,
   writeBlinkConfig,
@@ -167,6 +169,7 @@ export const initCommand: Command = async (rawArgs, ctx) => {
       asker?.close();
     }
   } else {
+    if (refreshGateShim(report.projectPath)) ctx.out(`\n${GATE_SHIM_UPDATED}`);
     const hookInspection = inspectAgentHooks(report.projectPath, { kinds: ['gate'] });
     const preLegacy = hookInspection.legacy.filter(l => l.writable);
     const manualLegacy = hookInspection.legacy.filter(l => !l.writable);

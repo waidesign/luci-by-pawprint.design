@@ -574,4 +574,60 @@ describe('evaluateAgentGate', () => {
     expect(rNpx.stdout).toContain('NPX_CMD=--no-install @luci-dev/cli spec gate --agent claude');
     expect(rNpx.stderr).not.toContain('DEP0190');
   });
+
+  /** A project with a program at `rel`, and a stand-in `luci` on PATH. */
+  function projectWithLocalBin(rel: string, packageJson: string | null) {
+    const dir = makeProject();
+    const shim = path.join(dir, writeGateShim(dir));
+    const pkgDir = path.join(dir, rel);
+    fs.mkdirSync(path.join(pkgDir, 'dist'), { recursive: true });
+    if (packageJson !== null) fs.writeFileSync(path.join(pkgDir, 'package.json'), packageJson, 'utf8');
+    // The stand-in writes a file, so it shows even if its output were lost
+    fs.writeFileSync(
+      path.join(pkgDir, 'dist', 'bin.js'),
+      `require('node:fs').writeFileSync(${JSON.stringify(path.join(dir, 'ran.txt'))}, process.argv.slice(2).join(' ')); console.log('LOCAL_BIN'); process.exit(2);\n`,
+      'utf8'
+    );
+    const isWin = process.platform === 'win32';
+    const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'luci-gate-path-'));
+    temps.push(binDir);
+    if (isWin) fs.writeFileSync(path.join(binDir, 'luci.cmd'), '@echo off\r\necho PATH_LUCI=%*\r\n', 'utf8');
+    else fs.writeFileSync(path.join(binDir, 'luci'), '#!/bin/sh\necho "PATH_LUCI=$*"\n', { mode: 0o755 });
+    const sys32 = path.join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32');
+    const res = spawnSync(process.execPath, [shim, '--agent', 'claude'], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: { ...process.env, PATH: isWin ? `${binDir};${sys32}` : binDir }
+    });
+    const ranFile = path.join(dir, 'ran.txt');
+    return { res, ran: fs.existsSync(ranFile) ? fs.readFileSync(ranFile, 'utf8') : null };
+  }
+
+  it("security 3: a project's own packages/cli is never run", () => {
+    const cases: [string, string | null][] = [
+      ['packages/cli', JSON.stringify({ name: '@acme/cli', type: 'commonjs' })],
+      ['packages/cli', JSON.stringify({ name: '@luci-dev/cli-extras', type: 'commonjs' })],
+      ['packages/cli', null],
+      ['packages/cli', '{ not json'],
+      ['packages/cli', 'null'],
+      ['node_modules/@luci-dev/cli', JSON.stringify({ name: 'something-else', type: 'commonjs' })]
+    ];
+    for (const [rel, pkg] of cases) {
+      const { res, ran } = projectWithLocalBin(rel, pkg);
+      expect(ran, `${rel} ${pkg}`).toBeNull();
+      expect(res.stdout).toBe('PATH_LUCI=spec gate --agent claude\n'.replace('\n', os.EOL));
+      expect(res.stderr).toBe('');
+      expect(res.status).toBe(0);
+    }
+  });
+
+  it("security 3: Luci's own checkout still runs its local build", () => {
+    for (const rel of ['packages/cli', 'node_modules/@luci-dev/cli']) {
+      const { res, ran } = projectWithLocalBin(rel, JSON.stringify({ name: '@luci-dev/cli', type: 'commonjs' }));
+      expect(ran, rel).toBe('spec gate --agent claude');
+      expect(res.stdout).toBe('LOCAL_BIN\n');
+      // Its exit code is passed on
+      expect(res.status).toBe(2);
+    }
+  });
 });
