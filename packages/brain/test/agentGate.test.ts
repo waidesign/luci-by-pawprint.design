@@ -839,8 +839,8 @@ describe('evaluateAgentGate with edit tracking', () => {
     const before = fs.readFileSync(store.stateFile, 'utf8');
     const { outcome, waits } = stopAt(dir, 60, [edit(58)]);
     expect(outcome).toMatchObject({ exitCode: 0, blocked: false, reason: 'no-drift', stdout: '' });
-    // The page with the older drift gets until 2.5 seconds after the edit to look again (wave 2 check 1a)
-    expect(waits.reduce((a, b) => a + b, 0)).toBe(500);
+    // The page with the older drift gets until 3.5 seconds after the edit to look again (wave 2 check 1a)
+    expect(waits.reduce((a, b) => a + b, 0)).toBe(1500);
     expect(fs.readFileSync(store.stateFile, 'utf8')).toBe(before);
   });
 
