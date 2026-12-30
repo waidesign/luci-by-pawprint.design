@@ -193,6 +193,44 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
     expect(result.ambiguousStates.every((s: string) => s === 'no-rule')).toBe(true);
   });
 
+  it('gate B2: a finished check renews the check time of all drift on the page, also when nothing changed', async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+    page.setDefaultTimeout(10_000);
+    await page.goto(`${server.origin}/check/`);
+    await page.addScriptTag({ content: bundle });
+
+    const result = await page.evaluate(async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const api = (window as any).LuciCapture;
+      const markdown = await api.captureElementRuleMarkdown(document.querySelector('#design'), document);
+      const rule = (selector: string) => ({
+        file: `check.component.${selector.slice(1)}.design.md`, name: selector.slice(1), type: 'button', selector, markdown
+      });
+      const posted: { selector: string; state: string; checkedAt: string }[][] = [];
+      const watcher = api.startSpecWatcher({
+        doc: document,
+        loadRules: async () => [rule('#built'), rule('#design')],
+        onVerdicts: (verdicts: { selector: string; state: string; checkedAt: string }[]) => {
+          posted.push(verdicts.map(({ selector, state, checkedAt }) => ({ selector, state, checkedAt })));
+        }
+      });
+      await watcher.run();
+      const secondStartedAt = new Date().toISOString();
+      await watcher.run();
+      watcher.stop();
+      return { posted, secondStartedAt };
+    });
+    await context.close();
+
+    // The On spec gate leaves out drift that is older than the last edit: on the checked page there is none
+    const second = result.posted[1]!;
+    const drift = second.filter(v => v.state === 'drift');
+    expect(drift.map(v => v.selector)).toEqual(['#built']);
+    expect(drift.every(v => v.checkedAt >= result.secondStartedAt)).toBe(true);
+    expect(second.find(v => v.selector === '#design')?.state).toBe('on-spec');
+  });
+
   it('displayNameForElement uses clean landmark, aria-label, and heading names instead of concatenated child text', async () => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const page = await context.newPage();

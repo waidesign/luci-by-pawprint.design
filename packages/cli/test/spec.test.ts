@@ -96,14 +96,21 @@ describe('luci spec', () => {
       at: '2026-11-29T12:00:00.000Z'
     });
 
+    // With edit tracking installed, the gate asks for the rule file and an edit older than the check
+    const editedFiles = path.join(dir, '.luci', 'local', 'edited-files.jsonl');
+    fs.mkdirSync(path.join(dir, '.luci', 'design'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.luci', 'design', 'card.design.md'), '# Card\n');
+    fs.writeFileSync(editedFiles, `${JSON.stringify({
+      phase: 'post', file: 'src/Card.css', serverAt: Date.parse('2026-11-29T11:59:00.000Z'), agent: 'claude', tool: 'Edit', session: 's-1'
+    })}\n`);
+
     // Gate blocks Claude Code with exit code 2 and stderr drift list
     const gate = fakeContext(dir);
     gate.ctx.stdinText = JSON.stringify({ hook_event_name: 'Stop', session_id: 's-1', stop_hook_active: false });
     expect(await run(['spec', 'gate', '--agent', 'claude'], gate.ctx)).toBe(2);
     expect(gate.errors()).toContain('Pricing Card');
     // With edit tracking installed, Blink learns the agent was sent back to keep working
-    const editedFiles = path.join(dir, '.luci', 'local', 'edited-files.jsonl');
-    expect(JSON.parse(fs.readFileSync(editedFiles, 'utf8').trim())).toMatchObject({
+    expect(JSON.parse(fs.readFileSync(editedFiles, 'utf8').trim().split('\n').at(-1)!)).toMatchObject({
       phase: 'gate', blocked: true, agent: 'claude', session: 's-1'
     });
 

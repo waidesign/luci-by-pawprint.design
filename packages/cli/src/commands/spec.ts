@@ -26,6 +26,7 @@ import {
   type GateAgent
 } from '@luci-dev/brain';
 import { isHelp, type Command } from '../context.js';
+import { readBlinkEditRecordsCached } from '../serve/blinkContext.js';
 
 export const SPEC_HELP = `spec [status | report [--out <file>] | on | off | gate [--agent <name> | --on | --off | --install | --remove] | role [role]]
                         On spec status, markdown Spec report, agent gate hook, or your local role.`;
@@ -229,7 +230,11 @@ export const specCommand: Command = async (args, ctx) => {
     }
 
     const stdinText = (agent || ctx.stdinText !== undefined) ? await readStdin(ctx.stdinText) : '';
-    const outcome = evaluateAgentGate(root, { agent: agent ?? 'claude', stdinText });
+    const outcome = evaluateAgentGate(root, {
+      agent: agent ?? 'claude',
+      stdinText,
+      editRecords: () => readBlinkEditRecordsCached(root)
+    });
     // Blink waits for this decision: a blocked stop means the agent's turn isn't over
     if (agent === 'claude') recordBlinkGateDecision(root, { stdinText, blocked: outcome.blocked });
     if (agent) {

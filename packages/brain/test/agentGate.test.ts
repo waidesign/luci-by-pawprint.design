@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LAYOUT_VERSION } from '@luci-dev/format';
-import type { SpecComponent } from '@luci-dev/format/capture';
+import type { BlinkEditRecord, SpecComponent } from '@luci-dev/format/capture';
 import {
   HOOKS_DOCS_URL,
   SpecStore,
@@ -629,5 +629,179 @@ describe('evaluateAgentGate', () => {
       // Its exit code is passed on
       expect(res.status).toBe(2);
     }
+  });
+});
+
+describe('evaluateAgentGate with edit tracking', () => {
+  const START = Date.parse('2026-12-30T10:00:00.000Z');
+  const at = (seconds: number) => new Date(START + seconds * 1000).toISOString();
+  const edit = (seconds: number, over: Partial<BlinkEditRecord> = {}): BlinkEditRecord => ({
+    phase: 'post', file: 'src/Card.css', tool: 'Edit', agent: 'claude', session: 's-1', serverAt: START + seconds * 1000, ...over
+  });
+  const stop = (seconds: number, stopHookActive = false, over: Partial<BlinkEditRecord> = {}): BlinkEditRecord => ({
+    phase: 'stop', agent: 'claude', session: 's-1', stopHookActive, serverAt: START + seconds * 1000, ...over
+  });
+  const decision = (seconds: number, blocked: boolean): BlinkEditRecord => ({
+    phase: 'gate', blocked, agent: 'claude', session: 's-1', serverAt: START + seconds * 1000
+  });
+
+  function trackedProject(): { dir: string; store: SpecStore } {
+    const dir = makeProject();
+    installAgentHooks(dir, ['claude'], { kinds: ['gate', 'blink'] });
+    fs.mkdirSync(path.join(dir, '.luci', 'design'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.luci', 'design', 'card.design.md'), '# Card\n');
+    return { dir, store: new SpecStore(dir) };
+  }
+
+  /** A Stop at `seconds` with a clock that only moves when the gate waits. */
+  function stopAt(dir: string, seconds: number, records: BlinkEditRecord[] | null, options: {
+    sentBack?: boolean;
+    during?: (elapsedMs: number) => void;
+  } = {}) {
+    let time = START + seconds * 1000;
+    const waits: number[] = [];
+    const outcome = evaluateAgentGate(dir, {
+      agent: 'claude',
+      stdinText: JSON.stringify({ hook_event_name: 'Stop', session_id: 's-1', stop_hook_active: options.sentBack ?? false }),
+      editRecords: () => records,
+      clock: () => time,
+      wait: ms => {
+        waits.push(ms);
+        time += ms;
+        options.during?.(time - START - seconds * 1000);
+      }
+    });
+    return { outcome, waits };
+  }
+  const NOT_CHECKED = { systemMessage: "On spec didn't check your agent's last edit. Open the page to check it." };
+
+  it('gate B2: a turn without an edit is allowed at once and uses no fix try', () => {
+    const { dir, store } = trackedProject();
+    store.saveVerdicts({ components: [makeDrift({ checkedAt: at(5) })], lastCheckedAt: at(5) });
+    const before = fs.readFileSync(store.stateFile, 'utf8');
+    const lastTurn = [edit(0), stop(8), decision(8.2, false)];
+    // The edit-tracking hook runs beside the gate: this Stop's own record may be there already, or not yet
+    for (const records of [lastTurn, [...lastTurn, stop(60)], [...lastTurn, { phase: 'pre' as const, tool: 'Bash', session: 's-1', serverAt: START + 50_000 }, stop(60)]]) {
+      const { outcome, waits } = stopAt(dir, 60, records);
+      expect(outcome).toMatchObject({ exitCode: 0, blocked: false, reason: 'no-edit', stdout: '', stderr: '' });
+      expect(waits).toEqual([]);
+    }
+    // An edit by another session isn't this agent's
+    expect(stopAt(dir, 60, [...lastTurn, edit(40, { session: 's-2' })]).outcome.reason).toBe('no-edit');
+    // Records that can't be read just now prove no edit either
+    expect(stopAt(dir, 60, null).outcome).toMatchObject({ blocked: false, reason: 'no-edit', stdout: '' });
+    expect(fs.readFileSync(store.stateFile, 'utf8')).toBe(before);
+  });
+
+  it('gate B2: an edit newer than the check, with no drift, waits up to 8 seconds and says it was not checked', () => {
+    const { dir, store } = trackedProject();
+    store.saveVerdicts({ components: [makeDrift({ state: 'on-spec', differences: [], checkedAt: at(5) })], lastCheckedAt: at(5) });
+    const { outcome, waits } = stopAt(dir, 60, [edit(0), stop(8), decision(8.2, false), edit(58), stop(60)]);
+    expect(outcome).toMatchObject({ exitCode: 0, blocked: false, reason: 'not-checked', stderr: '' });
+    // Claude Code reads the message only from one JSON object with nothing around it
+    expect(JSON.parse(outcome.stdout)).toEqual(NOT_CHECKED);
+    expect(outcome.stdout.trim().split('\n')).toHaveLength(1);
+    expect(waits.reduce((a, b) => a + b, 0)).toBe(8000);
+    expect(Math.max(...waits)).toBe(200);
+  });
+
+  it('gate B2: an edit newer than the check, with old drift, does not block, use a try or mark anyone', () => {
+    const { dir, store } = trackedProject();
+    store.saveVerdicts({
+      components: [makeDrift({ checkedAt: at(5), fixRounds: 1, lastBlockedAt: at(6) }), makeDrift({ id: 'b', name: 'B', checkedAt: at(5), fixRounds: 2, lastBlockedAt: at(6) })],
+      lastCheckedAt: at(5)
+    });
+    const before = fs.readFileSync(store.stateFile, 'utf8');
+    for (const sentBack of [false, true]) {
+      const { outcome } = stopAt(dir, 60, [edit(0), stop(6), decision(6.2, true), edit(58)], { sentBack });
+      expect(outcome).toMatchObject({ exitCode: 0, blocked: false, reason: 'not-checked', stderr: '' });
+      expect(JSON.parse(outcome.stdout)).toEqual(NOT_CHECKED);
+    }
+    expect(fs.readFileSync(store.stateFile, 'utf8')).toBe(before);
+  });
+
+  it('gate B2: a fresh check that arrives during the wait decides, not the old one', () => {
+    const { dir, store } = trackedProject();
+    const old = { components: [makeDrift({ checkedAt: at(5) })], lastCheckedAt: at(5) };
+    const records = [edit(58), stop(60)];
+
+    // The old check said drift, the fresh one says on spec
+    store.saveVerdicts(old);
+    const fixed = stopAt(dir, 60, records, { during: ms => {
+      if (ms === 1000) store.saveVerdicts({ components: [makeDrift({ state: 'on-spec', differences: [], checkedAt: at(59) })], lastCheckedAt: at(59) });
+    } });
+    expect(fixed.outcome).toMatchObject({ exitCode: 0, blocked: false, reason: 'no-drift', stdout: '' });
+    expect(fixed.waits).toEqual([200, 200, 200, 200, 200]);
+
+    // The old check said on spec, the fresh one says drift
+    const drifted = stopAt(dir, 60, [edit(59.5), stop(60)], { during: ms => {
+      if (ms === 1000) store.saveVerdicts({ components: [makeDrift({ checkedAt: at(60.4) })], lastCheckedAt: at(60.4) });
+    } });
+    expect(drifted.outcome).toMatchObject({ exitCode: 2, blocked: true, reason: 'drift-blocked', stdout: '' });
+    expect(drifted.outcome.stderr).toContain('fix round 1/2');
+    expect(store.readState().components[0]).toMatchObject({ fixRounds: 1, lastBlockedAt: at(61) });
+  });
+
+  it('gate B2: a check saved without its start time counts by its verdicts', () => {
+    const { dir, store } = trackedProject();
+    store.saveVerdicts({ components: [makeDrift({ checkedAt: at(59) })] });
+    expect(stopAt(dir, 60, [edit(58)]).outcome.reason).toBe('drift-blocked');
+    expect(stopAt(dir, 70, [edit(69)]).outcome.reason).toBe('not-checked');
+  });
+
+  it('gate B2: drift with a removed rule, or not checked again since the edit, is ignored', () => {
+    const { dir, store } = trackedProject();
+    store.saveVerdicts({
+      components: [
+        makeDrift({ id: 'gone', name: 'Gone', ruleFile: '.luci/design/gone.design.md', checkedAt: at(59) }),
+        // On another page: the fresh check didn't see it
+        makeDrift({ id: 'other-page', name: 'Other page', checkedAt: at(5) })
+      ],
+      lastCheckedAt: at(59)
+    });
+    const before = fs.readFileSync(store.stateFile, 'utf8');
+    const { outcome, waits } = stopAt(dir, 60, [edit(58)]);
+    expect(outcome).toMatchObject({ exitCode: 0, blocked: false, reason: 'no-drift', stdout: '' });
+    expect(waits).toEqual([]);
+    expect(fs.readFileSync(store.stateFile, 'utf8')).toBe(before);
+  });
+
+  it('gate B2: the loop guard looks at each component, not the whole file', () => {
+    const { dir, store } = trackedProject();
+    // Card was sent back at 60 and not checked again; Badge was checked after that
+    store.saveVerdicts({
+      components: [
+        makeDrift({ checkedAt: at(59), fixRounds: 1, lastBlockedAt: at(60) }),
+        makeDrift({ id: 'badge', name: 'Badge', checkedAt: at(65) })
+      ],
+      lastCheckedAt: at(65),
+      at: at(65)
+    });
+    const records = [edit(58), stop(60), decision(60.2, true)];
+    const { outcome } = stopAt(dir, 70, records, { sentBack: true });
+    expect(outcome.blocked).toBe(true);
+    expect(outcome.stderr).toContain('Badge');
+    expect(outcome.stderr).not.toContain('Pricing Card');
+    expect(store.readState().components.map(c => c.fixRounds)).toEqual([1, 1]);
+    // Neither was checked since: allowed
+    expect(stopAt(dir, 80, [...records, stop(70, true), decision(70.2, true)], { sentBack: true }).outcome.reason).toBe('loop-guard');
+  });
+
+  it('gate B2: without edit tracking, and for other agents, the gate decides at once as before', () => {
+    const { dir, store } = trackedProject();
+    const save = () => store.saveVerdicts({ components: [makeDrift({ checkedAt: at(5) })], lastCheckedAt: at(5) });
+    const run = (agent: 'claude' | 'cursor' | 'codex', event: string) => evaluateAgentGate(dir, {
+      agent,
+      stdinText: JSON.stringify({ hook_event_name: event, session_id: 's-1', status: 'completed', loop_count: 0 }),
+      editRecords: () => [edit(58)],
+      wait: () => { throw new Error('waited'); }
+    });
+    save();
+    expect(JSON.parse(run('cursor', 'stop').stdout)).toHaveProperty('followup_message');
+    expect(run('codex', 'Stop').exitCode).toBe(2);
+    removeAgentHooks(dir, ['claude'], { kinds: ['blink'] });
+    fs.rmSync(store.stateFile);
+    save();
+    expect(run('claude', 'Stop').exitCode).toBe(2);
   });
 });

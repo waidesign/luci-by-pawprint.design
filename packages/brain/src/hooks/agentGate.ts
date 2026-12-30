@@ -25,13 +25,16 @@ import {
   formatDriftDetail,
   onSpecConfigSchema,
   type BlinkConfig,
+  type BlinkEditRecord,
   type OnSpecConfig,
-  type SpecComponent
+  type SpecComponent,
+  type SpecTaskState
 } from '@luci-dev/format/capture';
 import { isRecord } from '../fs/readJson.js';
 import { ensureLuciIgnore, memoryDir, readBrainJsonObject } from '../layout/brainLayout.js';
 import { writeAtomic } from '../feedback/feedbackStore.js';
-import { SpecStore } from '../design/specStore.js';
+import { SpecStore, normalizeRuleKey } from '../design/specStore.js';
+import { lastEditThisTurn } from './gateTurn.js';
 
 export const GATE_AGENTS = ['claude', 'cursor', 'codex'] as const;
 export type GateAgent = (typeof GATE_AGENTS)[number];
@@ -60,6 +63,12 @@ export const BLINK_HOOK_PHASES = ['pre', 'post', 'stop'] as const;
 export type BlinkHookPhase = (typeof BLINK_HOOK_PHASES)[number];
 export const BLINK_HOOK_EVENTS = { pre: 'PreToolUse', post: 'PostToolUse', stop: 'Stop' } as const;
 export const EDITED_FILES_REL = `${PRODUCT.projectDir}/${MEMORY_FILES.local}/edited-files.jsonl`;
+
+/** How long the gate waits for a check newer than the agent's last edit. Luci's Stop hook itself stops at 15 s. */
+export const GATE_CHECK_WAIT_MS = 8_000;
+export const GATE_CHECK_POLL_MS = 200;
+/** What Claude Code shows the person when no such check came in time. */
+export const GATE_NOT_CHECKED_MESSAGE = "On spec didn't check your agent's last edit. Open the page to check it.";
 
 export const DEFAULT_ON_SPEC_CONFIG: Required<OnSpecConfig> = {
   blockDone: true,
@@ -1178,6 +1187,10 @@ export interface GateEvalOptions {
   agent: GateAgent;
   stdinText?: string;
   now?: string;
+  /** The project's edit records (null when they can't be read). Used only with edit tracking installed. */
+  editRecords?: () => readonly BlinkEditRecord[] | null;
+  clock?: () => number;
+  wait?: (ms: number) => void;
 }
 
 export interface GateOutcome {
@@ -1185,7 +1198,7 @@ export interface GateOutcome {
   stdout: string;
   stderr: string;
   blocked: boolean;
-  reason: 'disabled' | 'no-state' | 'no-drift' | 'loop-guard' | 'limit-reached' | 'drift-blocked';
+  reason: 'disabled' | 'no-state' | 'no-edit' | 'not-checked' | 'no-drift' | 'loop-guard' | 'limit-reached' | 'drift-blocked';
   driftingCount: number;
   needsHumanCount: number;
 }
@@ -1251,13 +1264,31 @@ function buildDriftFeedback(fixable: readonly SpecComponent[], summaryLine: stri
   return lines.join('\n');
 }
 
+const sleepSync = (ms: number): void => {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
+
+/** When the last finished check started. A state saved without that time counts by its newest verdict. */
+function lastCheckAt(state: SpecTaskState): number {
+  const times = state.lastCheckedAt ? [state.lastCheckedAt] : state.components.map(c => c.checkedAt);
+  return Math.max(Number.NEGATIVE_INFINITY, ...times.map(t => Date.parse(t)));
+}
+
+function hasRuleFile(projectDir: string, component: SpecComponent): boolean {
+  return component.ruleFile !== null
+    && fs.existsSync(path.join(memoryDir(projectDir), MEMORY_FILES.design, normalizeRuleKey(component.ruleFile)));
+}
+
 /**
  * Evaluate whether an agent stop should be blocked for On spec drift.
  * Enforces the 2-round per-component limit per task and infinite-loop guards.
+ * With edit tracking, only a check that started after the agent's last edit counts: the gate waits a few
+ * seconds for one, and otherwise lets the agent stop and says the edit wasn't checked.
  */
 export function evaluateAgentGate(projectDir: string, options: GateEvalOptions): GateOutcome {
   const { agent } = options;
-  const now = options.now ?? new Date().toISOString();
+  const clock = options.clock ?? Date.now;
+  const startedAt = clock();
   const allow = (reason: GateOutcome['reason'], driftingCount = 0, needsHumanCount = 0, note = ''): GateOutcome => ({
     exitCode: 0,
     stdout: agent === 'cursor' ? '{}\n' : note ? `${note}\n` : '',
@@ -1274,11 +1305,41 @@ export function evaluateAgentGate(projectDir: string, options: GateEvalOptions):
   const store = new SpecStore(projectDir);
   if (!store.available || !fs.existsSync(store.stateFile)) return allow('no-state');
 
-  const state = store.readState();
-  const drifting = state.components.filter(c => c.state === 'drift');
-  if (drifting.length === 0) return allow('no-drift');
-
   const stdin = parseStdinJson(options.stdinText);
+  const sentBack = stdin['stop_hook_active'] === true;
+  let state = store.readState();
+  let drifting = state.components.filter(c => c.state === 'drift');
+
+  const editTracking = agent === 'claude'
+    && options.editRecords !== undefined
+    && stdin['hook_event_name'] === 'Stop'
+    && inspectAgentHooks(projectDir, { kinds: ['blink'] }).installed.includes('claude');
+  if (editTracking) {
+    const needsHuman = drifting.filter(c => c.needsHuman).length;
+    const session = stdin['session_id'];
+    // Without a readable record there is no edit to hold the agent for, or to name as not checked
+    const lastEditAt = lastEditThisTurn(options.editRecords?.() ?? [], {
+      ...(typeof session === 'string' && session ? { session } : {}),
+      sentBack,
+      startedAt
+    });
+    if (lastEditAt === null) return allow('no-edit', drifting.length, needsHuman);
+
+    const wait = options.wait ?? sleepSync;
+    while (lastCheckAt(state) < lastEditAt) {
+      const left = startedAt + GATE_CHECK_WAIT_MS - clock();
+      if (left <= 0) {
+        return allow('not-checked', drifting.length, needsHuman, JSON.stringify({ systemMessage: GATE_NOT_CHECKED_MESSAGE }));
+      }
+      wait(Math.min(GATE_CHECK_POLL_MS, left));
+      state = store.readState();
+    }
+    // A check covers the page it ran on: drift it didn't look at again, or without its rule, blocks nobody
+    drifting = state.components.filter(c =>
+      c.state === 'drift' && Date.parse(c.checkedAt) >= lastEditAt && hasRuleFile(projectDir, c)
+    );
+  }
+  if (drifting.length === 0) return allow('no-drift');
 
   // Cursor loop/abort guards
   if (agent === 'cursor') {
@@ -1323,11 +1384,15 @@ export function evaluateAgentGate(projectDir: string, options: GateEvalOptions):
     );
   }
 
-  // Claude / Codex infinite-loop guard: if stop_hook_active is true AND no fresh check occurred
-  // since our last block (every fixable component has lastBlockedAt >= state.updatedAt), do not loop.
-  if (stdin['stop_hook_active'] === true) {
-    const stale = fixable.every(c => Boolean(c.lastBlockedAt) && c.lastBlockedAt! >= state.updatedAt);
-    if (stale) {
+  // Claude / Codex infinite-loop guard: if stop_hook_active is true AND no fresh check occurred since our
+  // last block, do not loop. With edit tracking each component goes by its own check; otherwise all of them
+  // go by the whole file's time (every fixable component has lastBlockedAt >= state.updatedAt).
+  let toFix = fixable;
+  if (sentBack) {
+    toFix = editTracking
+      ? fixable.filter(c => !c.lastBlockedAt || Date.parse(c.lastBlockedAt) < Date.parse(c.checkedAt))
+      : fixable.every(c => Boolean(c.lastBlockedAt) && c.lastBlockedAt! >= state.updatedAt) ? [] : fixable;
+    if (toFix.length === 0) {
       return allow(
         'loop-guard',
         drifting.length,
@@ -1338,7 +1403,8 @@ export function evaluateAgentGate(projectDir: string, options: GateEvalOptions):
   }
 
   // Block and increment fixRounds (preserving state.updatedAt so stale-check guard stays accurate).
-  for (const c of fixable) {
+  const now = options.now ?? new Date(clock()).toISOString();
+  for (const c of toFix) {
     c.fixRounds += 1;
     c.lastBlockedAt = now;
   }
@@ -1347,7 +1413,7 @@ export function evaluateAgentGate(projectDir: string, options: GateEvalOptions):
   }
   const saved = store.writeState(state);
   const needsHumanCount = saved.components.filter(c => c.state === 'drift' && c.needsHuman).length;
-  const feedback = buildDriftFeedback(fixable, formatAgentSummaryLine(saved));
+  const feedback = buildDriftFeedback(toFix, formatAgentSummaryLine(saved));
 
   if (agent === 'cursor') {
     return {
