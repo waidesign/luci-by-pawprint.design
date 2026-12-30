@@ -1646,7 +1646,7 @@ describe('Hand re-test fixes (Batch 10c)', { timeout: 60_000 }, () => {
       '.luci-theme button.os-pin[data-selected="true"] | box-shadow: 0 0 0 2px var(--luci-color-focus), var(--luci-shadow-float)',
       '.os-comp-meta | flex: 1 1 140px',
       '.os-group-divider | border-top: 1px solid var(--luci-color-stroke-subtle)',
-      '.os-panel | max-height: min(72vh, 620px, calc(100vh - var(--luci-panel-offset) - var(--luci-space-24)))',
+      '.os-panel | max-height: min(72vh, 620px, calc(100vh - var(--luci-y, var(--luci-space-12)) - var(--luci-bar-h, var(--luci-space-64)) - var(--luci-panel-gap, var(--luci-space-8)) - var(--luci-space-24)))',
       '.os-panel | width: min(460px, calc(100vw - var(--luci-space-24)))',
       '.os-popover | border: 1px solid var(--luci-color-stroke-subtle)',
       '.os-radio-choice | border: 1px solid var(--luci-color-stroke-subtle)',

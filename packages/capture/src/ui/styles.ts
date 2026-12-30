@@ -587,8 +587,8 @@ ${SPINNER_CSS}
   min-width: var(--luci-bar-w, 0);
   pointer-events: none;
 }
-:host([data-h="left"]) .os-result-place { right: auto; left: var(--luci-x); }
-:host([data-v="top"]) .os-result-place { bottom: auto; top: calc(var(--luci-y) + var(--luci-bar-h, var(--luci-space-64)) + var(--luci-space-8)); }
+:host([data-h="left"]) .os-result-place { right: auto; left: var(--luci-x, var(--luci-space-12)); }
+:host([data-v="top"]) .os-result-place { bottom: auto; top: calc(var(--luci-y, var(--luci-space-12)) + var(--luci-bar-h, var(--luci-space-64)) + var(--luci-space-8)); }
 .os-result {
   --luci-color-focus: var(--luci-color-muzzle-50);
   flex: none;
@@ -689,14 +689,13 @@ ${SPINNER_CSS}
 
 .os-panel {
   /* Clear of the dev toolbar, with the same sums as its own panels */
-  --luci-panel-offset: calc(var(--luci-y, var(--luci-space-12)) + var(--luci-bar-h, var(--luci-space-64)) + var(--luci-panel-gap, var(--luci-space-8)));
   position: fixed;
-  bottom: var(--luci-panel-offset);
+  bottom: calc(var(--luci-y, var(--luci-space-12)) + var(--luci-bar-h, var(--luci-space-64)) + var(--luci-panel-gap, var(--luci-space-8)));
   left: var(--luci-space-12);
   z-index: 2147483646;
   box-sizing: border-box;
   width: min(460px, calc(100vw - var(--luci-space-24)));
-  max-height: min(72vh, 620px, calc(100vh - var(--luci-panel-offset) - var(--luci-space-24)));
+  max-height: min(72vh, 620px, calc(100vh - var(--luci-y, var(--luci-space-12)) - var(--luci-bar-h, var(--luci-space-64)) - var(--luci-panel-gap, var(--luci-space-8)) - var(--luci-space-24)));
   display: flex;
   flex-direction: column;
   gap: var(--luci-space-12);
@@ -711,7 +710,7 @@ ${SPINNER_CSS}
   font-family: var(--luci-font-body);
 }
 .os-panel[data-side="right"] { left: auto; right: var(--luci-space-12); }
-:host([data-v="top"]) .os-panel { bottom: auto; top: var(--luci-panel-offset); }
+:host([data-v="top"]) .os-panel { bottom: auto; top: calc(var(--luci-y, var(--luci-space-12)) + var(--luci-bar-h, var(--luci-space-64)) + var(--luci-panel-gap, var(--luci-space-8))); }
 /* "Checking…" shows beside the toolbar where the panel would open: past it too */
 .os-panel[data-past-pill] { --luci-panel-gap: calc(var(--luci-space-40) + var(--luci-space-16)); }
 .os-head { display: flex; align-items: center; justify-content: space-between; gap: var(--luci-space-8); flex-wrap: nowrap; }
