@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { MEMORY_FILES, PROPOSAL_TARGETS, PRODUCT, formatProposal, hideHomePaths } from '@luci-dev/format';
+import { MEMORY_FILES, PROPOSAL_TARGETS, PRODUCT, UI_DATA_LINE, formatProposal, hideHomePaths, oneLine } from '@luci-dev/format';
 import { DETAIL_LEVELS, FEEDBACK_STATUSES, formatFeedbackPrompt, layoutChangeText, sourceText as feedbackSourceText, type FeedbackItem } from '@luci-dev/format/feedback';
 import {
   SPEC_STATE_LABELS,
@@ -625,7 +625,7 @@ export const TOOLS: readonly LuciTool[] = [
       const figmaByRule = new Map(figmaStore.listMatchedRules().map(m => [normalizeRuleKey(m.ruleFile), m]));
       const feedback = new FeedbackStore(root);
       const openNotes = feedback.available ? feedback.open().filter(i => i.check) : [];
-      const sections: string[] = [];
+      const sections: string[] = [UI_DATA_LINE];
       if (runs.length) {
         sections.push(`# Design checks: ${runs.length}\n\n${runs.map(r => formatCheckRunWithNotes(r, openNotes)).join('\n\n')}`);
       }
@@ -635,7 +635,7 @@ export const TOOLS: readonly LuciTool[] = [
           const ruleKey = c.ruleFile ? normalizeRuleKey(c.ruleFile) : '';
           const meta = ruleKey ? rulesMeta[ruleKey] : undefined;
           const figmaRule = ruleKey ? figmaByRule.get(ruleKey) : undefined;
-          const origin = meta ? ` · ${formatRuleOrigin(meta)} (${meta.confirmedByRole})` : '';
+          const origin = meta ? ` · ${oneLine(formatRuleOrigin(meta))} (${meta.confirmedByRole})` : '';
           const ovCount = figmaRule?.overrides.length ?? 0;
           const ovTag = ovCount > 0 ? ` · ${ovCount} local override${ovCount === 1 ? '' : 's'}` : '';
           const matchTag = figmaRule?.status === 'orphaned'
@@ -660,7 +660,7 @@ export const TOOLS: readonly LuciTool[] = [
                   : c.note
                     ? `: Matches your rules (${c.note})`
                     : ': Matches your rules';
-          lines.push(`- **${c.name}** (\`${c.selector}\`): ${stateLabel}${rounds}${origin}${ovTag}${matchTag}${detail}`);
+          lines.push(`- **${oneLine(c.name)}** (\`${oneLine(c.selector)}\`): ${stateLabel}${rounds}${origin}${ovTag}${matchTag}${oneLine(detail)}`);
         }
         lines.push('', `Suggested final line: ${formatAgentSummaryLine(specState)}`);
         sections.push(lines.join('\n'));

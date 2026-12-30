@@ -76,4 +76,4 @@ export {
   activeTaskHeaderSchema,
   parseActiveTaskHeader
 } from './memory/activeTask.js';
-export { NOTES_DATA_LINE, UI_DATA_LINE } from './untrusted.js';
+export { NOTES_DATA_LINE, oneLine, UI_DATA_LINE } from './untrusted.js';
