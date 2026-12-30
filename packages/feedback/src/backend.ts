@@ -189,7 +189,7 @@ export interface FeedbackBackend {
   /** On spec (v0.7): read current task verdicts, rule provenance, Spec report, and settings. */
   getSpec?(): Promise<SpecSnapshot>;
   /** On spec (v0.7): persist verdicts for checked/changed components; with none, only when the check started. */
-  saveSpecVerdicts?(input: { components: SpecComponent[]; widths?: number[]; replace?: boolean; lastCheckedAt?: string }): Promise<SpecSnapshot>;
+  saveSpecVerdicts?(input: { components: SpecComponent[]; widths?: number[]; replace?: boolean; page?: string; lastCheckedAt?: string }): Promise<SpecSnapshot>;
   /** On spec (v0.7): excuse drift on a component with a required reason. */
   excuseSpec?(input: { componentId: string; reason: string; role?: ReviewerRole; property?: string }): Promise<SpecSnapshot & { meta: RuleMeta | null; challenge: RuleChallengeStatus }>;
   /** On spec (v0.7): overwrite a saved rule file from the current build. */

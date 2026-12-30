@@ -457,6 +457,38 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
     expect(result.secondAfter).toBeGreaterThanOrEqual(2000);
   });
 
+  it('wave 2 check 1a: a page sends only the results of its own screen', async () => {
+    const { context, page } = await watchedPage();
+    const result = await page.evaluate(async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const w = window as any;
+      const sent: { ids: string[]; page?: string; replace?: boolean; times: number[] }[] = [];
+      const base = {
+        name: 'Card', page: '/other/', state: 'on-spec', checkedAt: '2026-11-29T12:00:00.000Z',
+        widthsChecked: [1440], matches: 1, differences: [], fixRounds: 0, needsHuman: false
+      };
+      const startedAt = Date.now();
+      await w.start(['#built'], {
+        existingVerdicts: () => [
+          { ...base, id: '.card::/other/', selector: '.card', ruleFile: '.luci/design/card.design.md' },
+          // Its rule file was removed: this page's own row turns into "No rule"
+          { ...base, id: '#design::/check/', page: '/check/', selector: '#design', ruleFile: '.luci/design/gone.design.md', state: 'drift' }
+        ],
+        onVerdicts: (verdicts: { id: string; checkedAt: string }[], _w: number[], meta: { page?: string; replace?: boolean }) => {
+          sent.push({ ids: verdicts.map(v => v.id), times: verdicts.map(v => Date.parse(v.checkedAt) - startedAt), ...meta });
+        }
+      }).run();
+      w.watcher.stop();
+      return sent;
+    });
+    await context.close();
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({ page: '/check/', replace: true });
+    expect(result[0]!.ids.sort()).toEqual(['#built::/check/', '#design::/check/']);
+    // The changed row counts from this check too, so the older saved one can't win over it
+    expect(result[0]!.times.every(t => t >= 0)).toBe(true);
+  });
+
   it('On spec A6: an edit to a text file doesn\'t hold a check back', async () => {
     const { context, page } = await watchedPage();
     const result = await page.evaluate(async () => {

@@ -475,7 +475,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
       onChecked: (lastCheckedAt) => {
         void backend.saveSpecVerdicts?.({ components: [], lastCheckedAt }).catch(() => undefined);
       },
-      onVerdicts: (components: SpecComponent[], widths: number[], meta: { replace?: boolean; lastCheckedAt: string }) => {
+      onVerdicts: (components: SpecComponent[], widths: number[], meta: { replace?: boolean; page: string; lastCheckedAt: string }) => {
         void backend.saveSpecVerdicts?.({ components, widths, ...meta }).then(snap => {
           onSpecState = snap.state;
           onSpecSettings = snap.settings;

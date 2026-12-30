@@ -67,6 +67,8 @@ export const EDITED_FILES_REL = `${PRODUCT.projectDir}/${MEMORY_FILES.local}/edi
 
 /** How long the gate waits for a check newer than the agent's last edit. Luci's Stop hook itself stops at 15 s. */
 export const GATE_CHECK_WAIT_MS = 8_000;
+/** Every open page has checked its drift again this long after an edit: 2 s without a hot reload, and the check. */
+const GATE_RECHECK_WAIT_MS = 2_500;
 export const GATE_CHECK_POLL_MS = 200;
 /** What Claude Code shows the person when no such check came in time. */
 export const GATE_NOT_CHECKED_MESSAGE = "On spec didn't check your agent's last edit. Open the page to check it.";
@@ -1335,10 +1337,17 @@ export function evaluateAgentGate(projectDir: string, options: GateEvalOptions):
       wait(Math.min(GATE_CHECK_POLL_MS, left));
       state = store.readState();
     }
+    // Another screen may finish first: give an open page with older drift time to look at it again
+    const driftNow = () => state.components.filter(c => c.state === 'drift' && hasRuleFile(projectDir, c));
+    const isFresh = (c: SpecComponent) => Date.parse(c.checkedAt) >= lastEditAt;
+    while (driftNow().length > 0 && !driftNow().some(isFresh)) {
+      const left = Math.min(lastEditAt + GATE_RECHECK_WAIT_MS, startedAt + GATE_CHECK_WAIT_MS) - clock();
+      if (left <= 0) break;
+      wait(Math.min(GATE_CHECK_POLL_MS, left));
+      state = store.readState();
+    }
     // A check covers the page it ran on: drift it didn't look at again, or without its rule, blocks nobody
-    drifting = state.components.filter(c =>
-      c.state === 'drift' && Date.parse(c.checkedAt) >= lastEditAt && hasRuleFile(projectDir, c)
-    );
+    drifting = driftNow().filter(isFresh);
     // Every new request starts with its own fix tries
     for (const c of drifting) {
       if (c.lastBlockedAt && Date.parse(c.lastBlockedAt) >= firstStopAt) continue;

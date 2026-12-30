@@ -839,8 +839,37 @@ describe('evaluateAgentGate with edit tracking', () => {
     const before = fs.readFileSync(store.stateFile, 'utf8');
     const { outcome, waits } = stopAt(dir, 60, [edit(58)]);
     expect(outcome).toMatchObject({ exitCode: 0, blocked: false, reason: 'no-drift', stdout: '' });
-    expect(waits).toEqual([]);
+    // The page with the older drift gets until 2.5 seconds after the edit to look again (wave 2 check 1a)
+    expect(waits.reduce((a, b) => a + b, 0)).toBe(500);
     expect(fs.readFileSync(store.stateFile, 'utf8')).toBe(before);
+  });
+
+  it('wave 2 check 1a: waits for another screen to check its drift again after the last edit', () => {
+    const { dir, store } = trackedProject();
+    const drift = (seconds: number) => makeDrift({ id: 'card::/b', checkedAt: at(seconds) });
+    // The agent broke /b at 55 and edited /a at 60; the tab with /a has checked that edit already
+    store.saveVerdicts({ components: [drift(56)], lastCheckedAt: at(60.4) });
+    const seen = stopAt(dir, 60.5, [edit(55), edit(60)], {
+      during: ms => { if (ms >= 1600) store.saveVerdicts({ components: [drift(62)], lastCheckedAt: at(62) }); }
+    });
+    expect(seen.outcome).toMatchObject({ blocked: true, reason: 'drift-blocked' });
+    expect(seen.waits.reduce((a, b) => a + b, 0)).toBeLessThan(2000);
+  });
+
+  it('wave 2 check 1a: a screen that is not open holds the agent 2.5 seconds after its last edit, not longer', () => {
+    const { dir, store } = trackedProject();
+    store.saveVerdicts({ components: [makeDrift({ id: 'card::/b', checkedAt: at(5) })], lastCheckedAt: at(60.4) });
+    const soon = stopAt(dir, 60.5, [edit(60)]);
+    expect(soon.outcome).toMatchObject({ blocked: false, reason: 'no-drift', stdout: '' });
+    expect(soon.waits.reduce((a, b) => a + b, 0)).toBe(2000);
+    const later = stopAt(dir, 63, [edit(60)]);
+    expect(later.outcome).toMatchObject({ blocked: false, stdout: '' });
+    expect(later.waits).toEqual([]);
+    // Drift whose rule file was removed is nobody's to wait for
+    store.saveVerdicts({ components: [makeDrift({ id: 'card::/b', checkedAt: at(5), ruleFile: '.luci/design/gone.design.md' })], lastCheckedAt: at(60.4), replace: true });
+    const removed = stopAt(dir, 60.5, [edit(60)]);
+    expect(removed.outcome).toMatchObject({ blocked: false, stdout: '' });
+    expect(removed.waits).toEqual([]);
   });
 
   it('gate B2: the loop guard looks at each component, not the whole file', () => {

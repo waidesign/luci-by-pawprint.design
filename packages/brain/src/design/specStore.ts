@@ -125,11 +125,14 @@ export class SpecStore {
    * Preserves fixRounds, needsHuman, lastBlockedAt, and active Excuses across re-checks;
    * clears fixRounds/needsHuman/excuse automatically once a component returns to on-spec.
    * `lastCheckedAt` is when the finished check started; with no components it is all that is saved.
+   * Several tabs save here: a component's older result never replaces a newer one, and with `page`
+   * (a pathname) `replace` removes only that screen's components, none of them newer than the check.
    */
   saveVerdicts(input: {
     components: SpecComponent[];
     widths?: number[];
     replace?: boolean;
+    page?: string;
     lastCheckedAt?: string;
     at?: string;
   }): SpecTaskState {
@@ -144,11 +147,15 @@ export class SpecStore {
     }
     const byId = new Map(current.components.map(c => [c.id, c]));
     const updatedAt = input.at ?? nowIso();
+    const now = Date.now();
+    // A time in the future (the clock was set back) is not newer: nothing could replace it
+    const isNewer = (saved: string, incoming: string) => Date.parse(saved) > Date.parse(incoming) && Date.parse(saved) <= now;
 
     const mergeOne = (incomingRaw: SpecComponent): SpecComponent => {
       const incoming = specComponentSchema.parse(incomingRaw);
       const prev = byId.get(incoming.id);
       if (!prev) return incoming;
+      if (isNewer(prev.checkedAt, incoming.checkedAt)) return prev;
       if (incoming.state === 'on-spec') {
         return {
           ...incoming,
@@ -183,7 +190,13 @@ export class SpecStore {
 
     let nextComponents: SpecComponent[];
     if (input.replace) {
-      nextComponents = input.components.map(mergeOne);
+      const sent = new Set(input.components.map(c => c.id));
+      const { page, lastCheckedAt: checkedAt } = input;
+      const kept = page === undefined ? [] : current.components.filter(c =>
+        !sent.has(c.id)
+        && (!c.id.endsWith(`::${page}`) || (checkedAt !== undefined && Date.parse(checkedAt) > 0 && isNewer(c.checkedAt, checkedAt)))
+      );
+      nextComponents = [...kept, ...input.components.map(mergeOne)];
     } else {
       const map = new Map(current.components.map(c => [c.id, c]));
       for (const comp of input.components) {

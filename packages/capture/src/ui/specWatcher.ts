@@ -65,7 +65,8 @@ export interface SpecWatcherOptions {
   /** Current known verdicts / bindings from `.luci/local/on-spec.json`. */
   existingVerdicts?: () => SpecComponent[];
   /** Invoked whenever changed components are evaluated. */
-  onVerdicts: (verdicts: SpecComponent[], widths: number[], meta: { replace?: boolean; lastCheckedAt: string }) => void;
+  /** The results of the checked screen (`page`, a pathname) only: another tab may know newer ones of its own. */
+  onVerdicts: (verdicts: SpecComponent[], widths: number[], meta: { replace?: boolean; page: string; lastCheckedAt: string }) => void;
   /** A check started or ended. */
   onChecking?: (checking: boolean) => void;
   /** Invoked when a check finished and changed no verdict, with the time it started. */
@@ -1142,6 +1143,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
         }
       }
 
+      const turnedNoRule = new Set<string>();
       // Prune stale entries on the current page whose element vanished,
       // or transition removed/orphaned/unbound rules into visible "No rule" rows (kept while on the page).
       let pruned = false;
@@ -1155,8 +1157,10 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
         const prevCleanRule = prev.ruleFile ? prev.ruleFile.replace(/^\.luci\/design\//, '') : null;
         if (prevCleanRule && unboundFigmaFiles.has(prevCleanRule)) {
           if (!stillOnPage || (staleEl && matchedEls.has(staleEl))) {
+            turnedNoRule.add(id);
             latestById.delete(id);
             selectorById.delete(id);
+              checkedAt: new Date(startedAt).toISOString(),
           } else {
             latestById.set(id, {
               ...prev,
@@ -1179,8 +1183,10 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
         const staleRule = Boolean(prev.ruleFile) && !matchedRuleIds.has(id);
         if (staleRule) {
           if (!stillOnPage || (staleEl && matchedEls.has(staleEl))) {
+            turnedNoRule.add(id);
             latestById.delete(id);
             selectorById.delete(id);
+              checkedAt: new Date(startedAt).toISOString(),
           } else {
             latestById.set(id, {
               ...prev,
@@ -1215,9 +1221,12 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
         await refreshEdits();
         countedThrough = countsFrom(startedAt);
         const lastCheckedAt = new Date(countedThrough).toISOString();
-        if (countedThrough > 0) for (const verdict of updated) verdict.checkedAt = lastCheckedAt;
+        const own = [...latestById.values()].filter(v => v.id.endsWith(`::${pagePath}`));
+        if (countedThrough > 0) {
+          for (const verdict of [...updated, ...own.filter(v => turnedNoRule.has(v.id))]) verdict.checkedAt = lastCheckedAt;
+        }
         if (updated.length > 0 || pruned) {
-          options.onVerdicts([...latestById.values()], widths, { ...(pruned ? { replace: true } : {}), lastCheckedAt });
+          options.onVerdicts(own, widths, { ...(pruned ? { replace: true } : {}), page: pagePath, lastCheckedAt });
         } else {
           options.onChecked?.(lastCheckedAt);
         }

@@ -104,6 +104,47 @@ describe('userProfile (~/.luci/profile.json)', () => {
 });
 
 describe('SpecStore', () => {
+  it('wave 2 check 1a: an older result never replaces a newer one, whichever tab sends it', () => {
+    const store = new SpecStore(makeProject());
+    const id = 'card::/b';
+    store.saveVerdicts({ components: [makeDriftingCard({ id, checkedAt: '2026-11-29T12:00:10.000Z' })], lastCheckedAt: '2026-11-29T12:00:10.000Z' });
+    // A second tab still holds the result from before the edit
+    const old = makeDriftingCard({ id, state: 'on-spec', differences: [], checkedAt: '2026-11-29T12:00:05.000Z' });
+    const other = makeDriftingCard({ id: 'badge::/a', name: 'Badge', checkedAt: '2026-11-29T12:00:11.000Z' });
+    const after = store.saveVerdicts({ components: [old, other], lastCheckedAt: '2026-11-29T12:00:11.000Z' });
+    expect(after.components.map(c => [c.id, c.state])).toEqual([[id, 'drift'], ['badge::/a', 'drift']]);
+    expect(after.components[0]!.differences).toHaveLength(1);
+    // The same time or a newer one does replace it
+    expect(store.saveVerdicts({ components: [{ ...old, checkedAt: '2026-11-29T12:00:10.000Z' }] }).components[0]!.state).toBe('on-spec');
+    expect(store.saveVerdicts({ components: [makeDriftingCard({ id, checkedAt: '2026-11-29T12:00:12.000Z' })] }).components[0]!.state).toBe('drift');
+  });
+
+  it('wave 2 check 1a: a result from the future (the clock was set back) can still be replaced', () => {
+    const store = new SpecStore(makeProject());
+    store.saveVerdicts({ components: [makeDriftingCard({ checkedAt: new Date(Date.now() + 3_600_000).toISOString() })] });
+    const next = makeDriftingCard({ state: 'on-spec', differences: [], checkedAt: new Date().toISOString() });
+    expect(store.saveVerdicts({ components: [next] }).components[0]!.state).toBe('on-spec');
+  });
+
+  it('wave 2 check 1a: a page that removes results removes only its own, and none newer than its check', () => {
+    const store = new SpecStore(makeProject());
+    const at = (s: number) => `2026-11-29T12:00:${String(s).padStart(2, '0')}.000Z`;
+    store.saveVerdicts({
+      components: [
+        makeDriftingCard({ id: 'old::/a', checkedAt: at(5) }),
+        makeDriftingCard({ id: 'new::/a', checkedAt: at(20) }),
+        makeDriftingCard({ id: 'card::/b', checkedAt: at(5) }),
+        makeDriftingCard({ id: 'card::/x/a', checkedAt: at(5) })
+      ]
+    });
+    const kept = makeDriftingCard({ id: 'kept::/a', checkedAt: at(10) });
+    const after = store.saveVerdicts({ components: [kept], replace: true, page: '/a', lastCheckedAt: at(10) });
+    expect(after.components.map(c => c.id).sort()).toEqual(['card::/b', 'card::/x/a', 'kept::/a', 'new::/a']);
+    // Its last result goes away too
+    const none = store.saveVerdicts({ components: [], replace: true, page: '/a', lastCheckedAt: at(30) });
+    expect(none.components.map(c => c.id).sort()).toEqual(['card::/b', 'card::/x/a']);
+  });
+
   it('gate B1: keeps when the last finished check started, also for a check that changed nothing', () => {
     const dir = makeProject();
     const store = new SpecStore(dir);
