@@ -530,6 +530,25 @@ describe('evaluateAgentGate', () => {
     expect(JSON.parse(r2.stdout)).toEqual({});
   });
 
+  it('wave 3 A8: at Cursor\'s follow-up limit only drift that was sent back needs a person', () => {
+    const dir = makeProject();
+    const store = new SpecStore(dir);
+    const stopWith = (loopCount: number) => evaluateAgentGate(dir, {
+      agent: 'cursor',
+      stdinText: JSON.stringify({ hook_event_name: 'stop', status: 'completed', loop_count: loopCount }),
+      now: '2026-11-29T12:00:05.000Z'
+    });
+    const marked = () => store.readState().components.map(c => [c.name, c.fixRounds, c.needsHuman]);
+    // Cursor counts the follow-ups of every stop hook, not only Luci's
+    store.saveVerdicts({ components: [makeDrift()], at: '2026-11-29T12:00:00.000Z' });
+    expect(stopWith(2)).toMatchObject({ blocked: false, reason: 'limit-reached', needsHumanCount: 0 });
+    expect(marked()).toEqual([['Pricing Card', 0, false]]);
+
+    expect(stopWith(0).blocked).toBe(true);
+    expect(stopWith(2)).toMatchObject({ blocked: false, reason: 'limit-reached', needsHumanCount: 1 });
+    expect(marked()).toEqual([['Pricing Card', 1, true]]);
+  });
+
   it('wave 3 A9: drift whose rule file was deleted by hand blocks nobody and is not marked, for any agent', () => {
     for (const agent of ['claude', 'codex', 'cursor'] as const) {
       const dir = makeProject();

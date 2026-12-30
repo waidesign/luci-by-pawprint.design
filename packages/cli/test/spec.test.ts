@@ -57,6 +57,39 @@ describe('luci spec', () => {
     expect(fs.readFileSync(outPath, 'utf8')).toContain('# Spec report');
   });
 
+  it('wave 3 A8: asking for the gate state yourself counts no fix round, a stopping agent does', async () => {
+    const dir = tempProject();
+    await run(['init', '--yes'], fakeContext(dir).ctx);
+    fs.mkdirSync(path.join(dir, '.luci', 'design'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.luci', 'design', 'card.design.md'), '# Card\n');
+    const store = new SpecStore(dir);
+    store.saveVerdicts({
+      components: [{
+        id: '.card::/', name: 'Pricing Card', selector: '.card', page: 'http://127.0.0.1:3000/', ruleFile: '.luci/design/card.design.md',
+        state: 'drift', checkedAt: '2026-11-29T12:00:00.000Z', widthsChecked: [1440], matches: 1,
+        differences: [{ kind: 'style', part: 'container', property: 'padding', expected: '16px', actual: '12px', comment: 'container — padding: 12px, spec 16px', priority: 'medium' }],
+        fixRounds: 0, needsHuman: false
+      }]
+    });
+    await run(['spec', 'gate', '--on'], fakeContext(dir).ctx);
+    const saved = () => fs.readFileSync(store.stateFile, 'utf8');
+    const before = saved();
+    const asked: string[] = [];
+    for (let n = 0; n < 3; n++) {
+      const direct = fakeContext(dir);
+      expect(await run(['spec', 'gate'], direct.ctx)).toBe(2);
+      asked.push(`${direct.text()}\n${direct.errors()}`);
+    }
+    expect(asked[0]).toContain('Pricing Card');
+    expect(asked[2]).toBe(asked[0]);
+    expect(saved()).toBe(before);
+
+    const stop = fakeContext(dir);
+    stop.ctx.stdinText = JSON.stringify({ stop_hook_active: false });
+    expect(await run(['spec', 'gate', '--agent', 'claude'], stop.ctx)).toBe(2);
+    expect(store.readState().components[0]).toMatchObject({ fixRounds: 1, needsHuman: false });
+  });
+
   it('toggles, installs, removes, and executes the agent gate', async () => {
     const dir = tempProject();
     await run(['init', '--yes'], fakeContext(dir).ctx);

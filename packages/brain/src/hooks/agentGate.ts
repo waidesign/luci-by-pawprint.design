@@ -1209,6 +1209,8 @@ export interface GateEvalOptions {
   editRecords?: () => readonly BlinkEditRecord[] | null;
   clock?: () => number;
   wait?: (ms: number) => void;
+  /** Only say what a stop would get: nothing is sent back, so no fix round is counted. */
+  readOnly?: boolean;
 }
 
 export interface GateOutcome {
@@ -1326,6 +1328,8 @@ export function evaluateAgentGate(projectDir: string, options: GateEvalOptions):
   const store = new SpecStore(projectDir);
   if (!store.available || !fs.existsSync(store.stateFile)) return allow('no-state');
 
+  const save = (next: SpecTaskState) => (options.readOnly ? next : store.writeState(next));
+
   const stdin = parseStdinJson(options.stdinText);
   const sentBack = stdin['stop_hook_active'] === true;
   let state = store.readState();
@@ -1390,12 +1394,13 @@ export function evaluateAgentGate(projectDir: string, options: GateEvalOptions):
     if (typeof loopCount === 'number' && loopCount >= MAX_AUTO_FIX_ROUNDS) {
       let changed = false;
       for (const c of drifting) {
-        if (!c.needsHuman) {
+        // Cursor counts the follow-ups of every stop hook, not only Luci's
+        if (c.fixRounds > 0 && !c.needsHuman) {
           c.needsHuman = true;
           changed = true;
         }
       }
-      if (changed) store.writeState(state);
+      if (changed) save(state);
       return allow('limit-reached', drifting.length, state.components.filter(c => c.needsHuman).length);
     }
   }
@@ -1412,7 +1417,7 @@ export function evaluateAgentGate(projectDir: string, options: GateEvalOptions):
         changed = true;
       }
     }
-    const saved = changed ? store.writeState(state) : state;
+    const saved = changed ? save(state) : state;
     const needsHumanCount = saved.components.filter(c => c.state === 'drift' && c.needsHuman).length;
     const summary = formatAgentSummaryLine(saved);
     return allow(
@@ -1450,7 +1455,7 @@ export function evaluateAgentGate(projectDir: string, options: GateEvalOptions):
   for (const c of exhausted) {
     c.needsHuman = true;
   }
-  const saved = store.writeState(state);
+  const saved = save(state);
   const needsHumanCount = saved.components.filter(c => c.state === 'drift' && c.needsHuman).length;
   const feedback = buildDriftFeedback(toFix, formatAgentSummaryLine(saved));
 

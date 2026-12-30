@@ -233,7 +233,8 @@ export const specCommand: Command = async (args, ctx) => {
     const outcome = evaluateAgentGate(root, {
       agent: agent ?? 'claude',
       stdinText,
-      editRecords: () => readBlinkEditRecordsCached(root)
+      editRecords: () => readBlinkEditRecordsCached(root),
+      readOnly: !agent
     });
     // Blink waits for this decision: a blocked stop means the agent's turn isn't over
     if (agent === 'claude') recordBlinkGateDecision(root, { stdinText, blocked: outcome.blocked });
