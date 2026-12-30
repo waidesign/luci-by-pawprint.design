@@ -387,7 +387,12 @@ function OnSpecView({ doc, store, callbacks, seenStore }: OnSpecViewProps) {
   const setOpen = (v: boolean) => store.setOpen(v);
 
   const { state, rulesMeta, report, settings, profile, figma, blink } = data;
-  const components = state.components;
+  // The saved state has every page; the actions of a row read its element from this one
+  const page = win.location.pathname;
+  const components = useMemo(
+    () => state.components.filter(c => !c.id.includes('::/') || c.id.endsWith(`::${page}`)),
+    [state.components, page]
+  );
   const [panelTab, setPanelTab] = useState<'on-spec' | 'changes' | 'figma'>('on-spec');
   const [keepBusy, setKeepBusy] = useState(false);
   const [activePeekRowId, setActivePeekRowId] = useState<string | null>(null);
@@ -1870,7 +1875,6 @@ function OnSpecView({ doc, store, callbacks, seenStore }: OnSpecViewProps) {
 
   // The result pill: shown for a result the person has not opened or dismissed yet
   const [seenResults, setSeenResults] = useState(() => readSeenResults(seenStore));
-  const page = win.location.pathname;
   const resultKey = useMemo(() => shortHash(JSON.stringify([
     pillLabel,
     components.filter(c => c.state === 'drift').map(c => c.id),
