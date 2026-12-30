@@ -693,6 +693,40 @@ describe('evaluateAgentGate with edit tracking', () => {
     expect(fs.readFileSync(store.stateFile, 'utf8')).toBe(before);
   });
 
+  it('gate: a turn that only edits text files is allowed at once', () => {
+    const { dir, store } = trackedProject();
+    store.saveVerdicts({ components: [makeDrift({ checkedAt: at(5) })], lastCheckedAt: at(5) });
+    const before = fs.readFileSync(store.stateFile, 'utf8');
+    for (const file of ['README.md', 'docs/NOTES.MD', 'notes.txt', 'public/Robots.Txt']) {
+      const { outcome, waits } = stopAt(dir, 60, [edit(0), stop(8), decision(8.2, false), edit(58, { file })]);
+      expect(outcome, file).toMatchObject({ exitCode: 0, blocked: false, reason: 'no-edit', stdout: '', stderr: '' });
+      expect(waits, file).toEqual([]);
+    }
+    expect(fs.readFileSync(store.stateFile, 'utf8')).toBe(before);
+  });
+
+  it('gate: a turn with a text file and a code or style file is measured against the newest code or style edit', () => {
+    const { dir, store } = trackedProject();
+    // Checked after the style edit, before the README edit: that check still counts
+    store.saveVerdicts({ components: [makeDrift({ checkedAt: at(50) })], lastCheckedAt: at(50) });
+    const checked = stopAt(dir, 60, [edit(45), edit(58, { file: 'README.md' })]);
+    expect(checked.outcome).toMatchObject({ exitCode: 2, blocked: true });
+    expect(checked.waits).toEqual([]);
+
+    // Not checked since the style edit: the README edit doesn't change that
+    const notChecked = stopAt(dir, 60, [edit(55), edit(58, { file: 'README.md' })]);
+    expect(notChecked.outcome.reason).toBe('not-checked');
+    expect(JSON.parse(notChecked.outcome.stdout)).toEqual(NOT_CHECKED);
+  });
+
+  it('gate: MDX and files that only look like text files still hold the agent', () => {
+    const { dir, store } = trackedProject();
+    store.saveVerdicts({ components: [makeDrift({ checkedAt: at(5) })], lastCheckedAt: at(5) });
+    for (const file of ['src/Page.mdx', 'src/readme.md.tsx', 'src/txt.css', undefined]) {
+      expect(stopAt(dir, 60, [edit(58, { file })]).outcome.reason, String(file)).toBe('not-checked');
+    }
+  });
+
   it('gate B2: an edit newer than the check, with no drift, waits up to 8 seconds and says it was not checked', () => {
     const { dir, store } = trackedProject();
     store.saveVerdicts({ components: [makeDrift({ state: 'on-spec', differences: [], checkedAt: at(5) })], lastCheckedAt: at(5) });

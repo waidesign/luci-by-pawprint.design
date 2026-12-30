@@ -8,6 +8,7 @@ import {
   BLINK_GATE_DECISION_WAIT_MS,
   BLINK_GUARD_MARGIN_MS,
   isSameBlinkSession,
+  isTextFileEdit,
   type BlinkEditRecord
 } from '@luci-dev/format/capture';
 
@@ -20,7 +21,7 @@ export interface GateStop {
 }
 
 export interface GateTurn {
-  /** The newest finished edit of this turn, or null when the agent edited no project file. */
+  /** The newest finished edit of this turn, or null when the agent edited no code or style file. */
   lastEditAt: number | null;
   /** Fix tries used before this belong to an earlier request. -Infinity when the records don't show it. */
   firstStopAt: number;
@@ -47,6 +48,6 @@ export function readGateTurn(records: readonly BlinkEditRecord[], stop: GateStop
   }
 
   const previousTurnEnd = stops.at(-1)?.serverAt ?? Number.NEGATIVE_INFINITY;
-  const lastEdit = own.filter(r => r.phase === 'post' && r.serverAt > previousTurnEnd).at(-1);
+  const lastEdit = own.filter(r => r.phase === 'post' && !isTextFileEdit(r) && r.serverAt > previousTurnEnd).at(-1);
   return { lastEditAt: lastEdit?.serverAt ?? null, firstStopAt };
 }

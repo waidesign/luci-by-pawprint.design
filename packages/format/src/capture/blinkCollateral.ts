@@ -2463,6 +2463,11 @@ export function isBlinkShellRecord(record: Pick<BlinkEditRecord, 'phase' | 'file
   return record.phase === 'pre' && !record.file && typeof record.tool === 'string' && BLINK_SHELL_TOOLS.has(record.tool);
 }
 
+/** True for a plain text file (`.md` or `.txt`): On spec doesn't hold an agent for its edits. MDX is code. */
+export function isTextFileEdit(record: Pick<BlinkEditRecord, 'file'>): boolean {
+  return record.file !== undefined && /\.(?:md|txt)$/i.test(record.file);
+}
+
 /** True when two edit records belong to the same session (or either omits `session`). */
 export function isSameBlinkSession(a: Pick<BlinkEditRecord, 'session'>, b: Pick<BlinkEditRecord, 'session'>): boolean {
   return !a.session || !b.session || a.session === b.session;
