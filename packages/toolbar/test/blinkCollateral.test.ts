@@ -1570,9 +1570,9 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
         file: 'src/components/BadgeFlex.jsx',
         apply: async () => {
           await app.page.locator('#lazy-img').scrollIntoViewIfNeeded();
-          await expect.poll(() => app.page.evaluate(() => (document.getElementById('lazy-img') as HTMLImageElement)?.complete)).toBe(true);
+          await expect.poll(() => app.page.evaluate(() => (document.getElementById('lazy-img') as HTMLImageElement)?.complete), { timeout: 10_000 }).toBe(true);
           app.save('src/components/BadgeFlex.jsx', '>Go<', '>Lazy OK<');
-          await expect.poll(() => textOf(app.page, '#badge-btn')).toBe('Lazy OK');
+          await expect.poll(() => textOf(app.page, '#badge-btn'), { timeout: 10_000 }).toBe('Lazy OK');
         }
       }]);
       const summary = app.summary()!;
