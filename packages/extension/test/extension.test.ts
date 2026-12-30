@@ -6,11 +6,16 @@
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { chromium, type BrowserContext, type Page } from 'playwright';
+import { FeedbackStore, initProject } from '@luci-dev/brain';
+import { SkillRegistry } from '@luci-dev/skills';
+import { startBridge } from '../../cli/src/serve/bridge.js';
 import { serveSites } from '../../capture/test/browser.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -191,6 +196,72 @@ describe.runIf(process.env['LUCI_EXTENSION_E2E'] === '1')('extension in Chromium
       await c.storage.local.remove(['reviewerNotesByOrigin', 'reviewerIdentity', 'reviewerSimpleMode', 'extensionTab']);
     }, null);
     await page.close();
+  });
+
+  /** Ask the background worker, as Luci's toolbar on a page does. */
+  const ask = (message: Record<string, unknown>) => api(async (m: Record<string, unknown>) => {
+    const c = (globalThis as unknown as { chrome: Chrome }).chrome;
+    return await c.runtime.sendMessage(m) as { ok: boolean; result?: { path?: string; message?: string }; error?: string };
+  }, message);
+
+  it('security 1: saves into a project with the key of luci serve, also after a restart, and keeps the key in the background', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'luci-ext-project-'));
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'shop' }), 'utf8');
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+    const markdown = fs.readFileSync(fileURLToPath(new URL('../../format/fixtures/capture/example-com.component.card.design.md', import.meta.url)), 'utf8');
+    let bridge = await startBridge({ projectDir: dir, port: 0, extensionIds: [extensionId] });
+    try {
+      const origin = `chrome-extension://${extensionId}`;
+      const key = async () => (await (await fetch(`${bridge.url}/connect`, { method: 'POST', headers: { origin, 'x-luci': '1', 'content-type': 'application/json' }, body: '{}' })).json() as { key: string }).key;
+      const replies = [
+        await ask({ type: 'luci:set-bridge-url', url: bridge.url }),
+        await ask({ type: 'luci:check-bridge' }),
+        await ask({ type: 'luci:save-to-project', fileName: 'example-com.component.card.design.md', markdown }),
+        await ask({ type: 'luci:propose-rule', file: 'example-com.component.card.design.md' }),
+        await ask({ type: 'luci:updates-settings', patch: { check: false } }),
+        await ask({ type: 'luci:updates-apply' })
+      ];
+      expect(replies.map(r => r.error)).toEqual(replies.map(() => undefined));
+      expect(replies.at(-1)!.result!.message).toBe('Updates start in your terminal. Run `luci upgrade`.');
+      const first = await key();
+      const port = bridge.port;
+      await bridge.close();
+      bridge = await startBridge({ projectDir: dir, port, extensionIds: [extensionId] });
+      const again = await ask({ type: 'luci:save-to-project', fileName: 'example-com.component.card.design.md', markdown });
+      expect(again).toMatchObject({ ok: true, result: { replaced: true } });
+      const second = await key();
+      expect(second).not.toBe(first);
+      const kept = await api(async () => JSON.stringify([await (globalThis as unknown as { chrome: Chrome }).chrome.storage.local.get(null), await (globalThis as unknown as { chrome: Chrome }).chrome.storage.session.get(null)]), null);
+      for (const secret of [first, second]) {
+        expect(JSON.stringify([...replies, again])).not.toContain(secret);
+        expect(kept).not.toContain(secret);
+      }
+      expect(new FeedbackStore(dir).list()).toEqual([]);
+    } finally {
+      await ask({ type: 'luci:set-bridge-url', url: '' });
+      await bridge.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('security 1: an older luci serve (404 on /connect) still gets the capture, without a key', async () => {
+    const seen: string[] = [];
+    const old = http.createServer((req, res) => {
+      seen.push(`${req.method} ${req.url} ${req.headers['x-luci-key'] ?? 'no key'}`);
+      const cors = { 'access-control-allow-origin': req.headers.origin ?? '*', 'access-control-allow-headers': 'content-type, x-luci, x-luci-figma-token' };
+      const [status, body] = req.method === 'OPTIONS' ? [204, ''] as const : req.url === '/design' ? [201, '{"path":".luci/design/a.design.md","replaced":false}'] as const : [404, '{"error":"Not found."}'] as const;
+      req.resume().on('end', () => res.writeHead(status, { ...cors, 'content-type': 'application/json' }).end(body));
+    });
+    await new Promise<void>(resolve => old.listen(0, '127.0.0.1', resolve));
+    try {
+      await ask({ type: 'luci:set-bridge-url', url: `http://127.0.0.1:${(old.address() as AddressInfo).port}` });
+      expect(await ask({ type: 'luci:save-to-project', fileName: 'a.design.md', markdown: '# a' })).toEqual({ ok: true, result: { path: '.luci/design/a.design.md', replaced: false } });
+      expect(seen.filter(s => !s.startsWith('OPTIONS'))).toEqual(['POST /connect no key', 'POST /design no key']);
+    } finally {
+      await ask({ type: 'luci:set-bridge-url', url: '' });
+      old.closeAllConnections();
+      await new Promise(r => old.close(r));
+    }
   });
 
   it('existing users with saved Capture settings default directly to Capture', async () => {

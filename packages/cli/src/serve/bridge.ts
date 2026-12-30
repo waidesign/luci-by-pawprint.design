@@ -6,7 +6,8 @@
  * Safety: it listens on 127.0.0.1 only; the Host header must name it (no DNS rebinding); browsers
  * may call it only from an app address the person allowed (`serve.allowedOrigins`, on this machine) or
  * from Luci's own extension (other extension IDs only with --allow-extension); every
- * write needs a JSON body and the X-Luci header, which a page can only send after the CORS check.
+ * write needs a JSON body, the X-Luci header, which a page can only send after the CORS check, and the
+ * key of this run, which only `POST /connect` hands out.
  * It reads and writes nothing outside .luci/feedback/ and .luci/design/.
  */
 import crypto from 'node:crypto';
@@ -37,11 +38,9 @@ import {
   readOnSpecConfig,
   readUserProfile,
   readUserRole,
-  runCliUpgrade,
   writeOnSpecConfig,
   writeUpdatePreferences,
   writeUserRole,
-  type CommandRunner,
   type FetchLike
 } from '@luci-dev/brain';
 import {
@@ -96,7 +95,6 @@ export interface BridgeOptions {
   extensionIds?: readonly string[];
   /** Optional test overrides for /updates endpoints. */
   fetchImpl?: FetchLike;
-  upgradeRunner?: CommandRunner;
   entryFile?: string;
   /** Optional test overrides for Blink edit-record reader / file-system guard. */
   blinkOptions?: BlinkGuardOptions;
@@ -104,7 +102,8 @@ export interface BridgeOptions {
   onUnknownAddress?: (address: string) => void;
   /**
    * Tests only: answer every page on this machine, as if its address were allowed. Only a test passes
-   * it; `luci serve` has no option, environment variable or setting for it.
+   * it; `luci serve` has no option, environment variable or setting for it. A write may leave the key
+   * out then, but a wrong one is still refused.
    */
   testLocalPages?: boolean;
 }
@@ -137,6 +136,12 @@ function hostOf(origin: string): string {
  * when `luci serve --allow-extension <id>` names it.
  */
 export const LUCI_EXTENSION_IDS: readonly string[] = ['hjgfoiecmdjankhmifdicejiolnfkfmn'];
+
+/**
+ * What the extension in the Chrome Web Store (0.8.2) writes without a key: it doesn't know `/connect`.
+ * Remove this one month after the extension that sends the key is in the store.
+ */
+const KEYLESS_EXTENSION_WRITES: ReadonlySet<string> = new Set(['POST /design', 'POST /rule', 'POST /updates/check', 'PATCH /updates/settings']);
 
 /** An extension ID as browsers write them: Chrome's 32 letters a-p, or Firefox and Safari's UUIDs. */
 export const EXTENSION_ID = /^(?:[a-p]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
@@ -279,7 +284,7 @@ const figmaChangeMatchBodySchema = z.object({
 const isJson = (req: http.IncomingMessage) => /^application\/json\b/i.test(req.headers['content-type'] ?? '');
 
 class HttpError extends Error {
-  constructor(readonly status: number, message: string) { super(message); }
+  constructor(readonly status: number, message: string, readonly code?: string) { super(message); }
 }
 
 function readBody(req: http.IncomingMessage, res: http.ServerResponse): Promise<unknown> {
@@ -455,6 +460,12 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
       if (write) {
         if (req.headers[BRIDGE_HEADER] !== '1') throw new HttpError(403, `Writes need the ${BRIDGE_HEADER} header.`);
         if (req.method !== 'DELETE' && !isJson(req)) throw new HttpError(415, 'Send JSON.');
+        // Not for /connect, which hands the key out, and /updates/apply, which only answers with a sentence
+        if (route !== '/connect' && route !== '/updates/apply' && !sameSecret(req.headers[BRIDGE_KEY_HEADER], key)) {
+          const publishedExtension = origin !== undefined && isExtensionOrigin(origin, extensionIds) && KEYLESS_EXTENSION_WRITES.has(`${req.method} ${route}`);
+          const mayLeaveItOut = publishedExtension || options.testLocalPages === true;
+          if (!mayLeaveItOut || req.headers[BRIDGE_KEY_HEADER] !== undefined) throw new HttpError(403, `${PRODUCT.name} restarted. Reload this page.`, 'key');
+        }
       }
 
       if (req.method === 'GET' && route === '/health') {
@@ -474,8 +485,8 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
       }
       // The keys, for the app's toolbar and Luci's extension. A page's request always has its real Origin
       if (route === '/connect' && req.method === 'POST') {
-        if (!origin) throw new HttpError(403, `${PRODUCT.name} only answers pages on this machine and its own browser extension.`);
-        send(200, isExtensionOrigin(origin, extensionIds) ? { key } : { key, figmaToken });
+        if (!origin && !options.testLocalPages) throw new HttpError(403, `${PRODUCT.name} only answers pages on this machine and its own browser extension.`);
+        send(200, origin && isExtensionOrigin(origin, extensionIds) ? { key } : { key, figmaToken });
         return;
       }
       // Server components' positions (read only: source maps inside the project)
@@ -892,7 +903,7 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
         });
         return;
       }
-      // Update checker & opt-in CLI upgrader (v0.7): works with ~/.luci/ even before project init
+      // Update checker (v0.7): works with ~/.luci/ even before project init
       const currentVersion = options.version || cliVersion();
       if (route === '/updates' && req.method === 'GET') {
         const status = await getUpdateStatus({
@@ -928,18 +939,9 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
         send(200, status);
         return;
       }
+      // Updates start in the terminal: a page can't start one. The shape older toolbars and extensions show
       if (route === '/updates/apply' && req.method === 'POST') {
-        const current = await getUpdateStatus({
-          currentVersion,
-          cacheOnly: true,
-          ...(options.entryFile ? { entryFile: options.entryFile } : {})
-        });
-        const result = runCliUpgrade({
-          targetVersion: current.latestVersion,
-          ...(options.entryFile ? { entryFile: options.entryFile } : {}),
-          ...(options.upgradeRunner ? { runner: options.upgradeRunner } : {})
-        });
-        send(200, result);
+        send(200, { ok: false, command: `${PRODUCT.command} upgrade`, message: `Updates start in your terminal. Run \`${PRODUCT.command} upgrade\`.` });
         return;
       }
       throw new HttpError(404, 'Not found.');
@@ -957,7 +959,7 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
               : err instanceof DesignError || err instanceof URIError
                 ? 400
                 : 500;
-      const code = err instanceof FigmaError ? err.code : undefined;
+      const code = err instanceof FigmaError || err instanceof HttpError ? err.code : undefined;
       if (!res.headersSent) {
         send(status, {
           error: err instanceof Error ? err.message : String(err),

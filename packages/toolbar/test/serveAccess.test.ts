@@ -65,15 +65,15 @@ async function context(): Promise<BrowserContext> {
 }
 /** The app with the loader's script tag, as `luci toolbar` adds it. */
 async function openApp(ctx: BrowserContext, bridgeUrl: string): Promise<Page> {
-  app.html = `<!doctype html><title>Shop</title><h1>Shop</h1><button id="pay">Pay now</button><script src="${bridgeUrl}/toolbar.js"></script>`;
+  app.html = `<!doctype html><title>Shop</title><h1>Shop</h1><button id="pay">Pay now</button>${[1, 2, 3, 4, 5].map(n => `<p id="part${n}" style="margin:24px 0">Part ${n}</p>`).join('')}<script src="${bridgeUrl}/toolbar.js"></script>`;
   const page = await ctx.newPage();
   await page.goto(app.origin);
   await page.locator('[data-action="annotate"]').waitFor();
   return page;
 }
-async function annotate(page: Page, comment: string): Promise<void> {
+async function annotate(page: Page, comment: string, selector = '#pay'): Promise<void> {
   if ((await page.locator('[data-action="annotate"]').getAttribute('aria-pressed')) !== 'true') await page.click('[data-action="annotate"]');
-  await page.click('#pay', { force: true });
+  await page.click(selector, { force: true });
   await page.fill('[data-part="comment"]', comment);
   await page.click('[data-action="save-note"]');
   await page.locator('[data-part="note-form"]').waitFor({ state: 'detached' });
@@ -154,5 +154,143 @@ describe('luci serve and real pages', { timeout: 90_000 }, () => {
     await page.click('[data-action="connect"]');
     await page.locator('[data-part="connection"]:text-is("Project")').waitFor();
     expect(notes(dir)).toEqual(['Written before the yes']);
+  });
+
+  it('security 1: a script in the app finds the key nowhere: not on window, in the page, storage, addresses, messages, the console or /toolbar.js', async () => {
+    const dir = await project([app.origin]);
+    const bridge = await serve(dir);
+    const ctx = await context();
+    await ctx.addInitScript(() => {
+      const heard: string[] = [];
+      Object.assign(window, { __heard: heard });
+      window.addEventListener('message', e => { try { heard.push(JSON.stringify(e.data)); } catch { heard.push(String(e.data)); } });
+      const dispatch = EventTarget.prototype.dispatchEvent;
+      EventTarget.prototype.dispatchEvent = function (e) { heard.push(`${e.type} ${JSON.stringify((e as CustomEvent).detail ?? null)}`); return dispatch.call(this, e); };
+    });
+    const written: string[] = [];
+    ctx.on('console', m => written.push(m.text()));
+    ctx.on('weberror', e => written.push(String(e.error())));
+    const page = await openApp(ctx, bridge.url);
+    const urls: string[] = [];
+    page.on('request', r => urls.push(r.url()));
+    await annotate(page, 'With the key');
+    expect(notes(dir)).toEqual(['With the key']);
+    // A failing write too: its error must not carry the key
+    await page.evaluate(async () => { await fetch('/x').catch(() => undefined); });
+
+    const { key, figmaToken } = await (await fetch(`${bridge.url}/connect`, { method: 'POST', headers: { origin: app.origin, 'x-luci': '1', 'content-type': 'application/json' }, body: '{}' })).json() as { key: string; figmaToken: string };
+    expect([key.length, figmaToken.length]).toEqual([64, 48]);
+
+    const found = await page.evaluate(async (base) => {
+      const texts: string[] = [];
+      const seen = new Set<unknown>();
+      const visit = (value: unknown, depth: number) => {
+        if (typeof value === 'string') { texts.push(value); return; }
+        if (typeof value === 'function') texts.push(Function.prototype.toString.call(value));
+        if (!value || (typeof value !== 'object' && typeof value !== 'function') || depth > 6 || seen.has(value) || seen.size > 60_000) return;
+        seen.add(value);
+        if (value instanceof Map || value instanceof Set) for (const v of value) visit(v, depth + 1);
+        for (const name of Reflect.ownKeys(value)) {
+          texts.push(String(name));
+          try { visit((value as Record<PropertyKey, unknown>)[name], depth + 1); } catch { /* a getter that throws */ }
+        }
+      };
+      visit(await (window as unknown as { luciDevToolbar: Promise<unknown> }).luciDevToolbar, 0);
+      visit(window, 0);
+      const dom = (root: Document | ShadowRoot | Element) => {
+        texts.push(root instanceof Document ? root.documentElement.outerHTML : root.innerHTML);
+        for (const el of root.querySelectorAll('*')) {
+          if ('value' in el) texts.push(String(el.value));
+          for (const a of el.attributes) texts.push(a.value);
+          visit(Object.fromEntries(Object.entries(el)), 3);
+          if (el.shadowRoot) dom(el.shadowRoot);
+        }
+      };
+      dom(document);
+      texts.push(JSON.stringify({ ...localStorage }), JSON.stringify({ ...sessionStorage }), document.cookie, location.href, JSON.stringify(history.state), window.name);
+      texts.push(...performance.getEntries().map(e => JSON.stringify(e)));
+      texts.push(await (await fetch(`${base}/toolbar.js`)).text());
+      texts.push(...(window as unknown as { __heard: string[] }).__heard);
+      return texts;
+    }, bridge.url);
+    const everything = [...found, ...written, ...urls, await page.content()];
+    // The search does see what the toolbar puts on the page
+    expect(everything.some(t => t.includes(bridge.url))).toBe(true);
+    for (const secret of [key, figmaToken]) expect(everything.filter(t => t.includes(secret))).toEqual([]);
+    // Nor is it kept for a page that is opened later
+    expect(JSON.stringify(await ctx.storageState())).not.toContain(key);
+  });
+
+  it('security 1: luci serve restarts under two open tabs: each saves its next note after one new key, with nothing lost or doubled', async () => {
+    const dir = await project([app.origin]);
+    let bridge = await serve(dir);
+    const port = bridge.port;
+    const ctx = await context();
+    const tabs = [await openApp(ctx, bridge.url), await openApp(ctx, bridge.url)];
+    const calls = tabs.map(() => [] as string[]);
+    tabs.forEach((t, i) => t.on('request', r => { if (r.method() !== 'GET' && r.method() !== 'OPTIONS') calls[i]!.push(new URL(r.url()).pathname); }));
+    await annotate(tabs[0]!, 'one');
+    await annotate(tabs[1]!, 'two', '#part1');
+    let part = 2;
+    for (const round of ['a', 'b']) {
+      await bridge.close();
+      bridge = await serve(dir, { port });
+      for (const c of calls) c.length = 0;
+      await Promise.all(tabs.map((t, i) => annotate(t, `tab ${i} ${round}`, `#part${part + i}`)));
+      part += 2;
+      for (const c of calls) {
+        // One new key per tab, and the note sent at most twice (another write may have met the old key first)
+        expect(c.filter(r => r === '/connect'), c.join(' ')).toHaveLength(1);
+        expect(c.filter(r => r === '/feedback').length, c.join(' ')).toBeLessThanOrEqual(2);
+      }
+    }
+    expect(notes(dir).sort()).toEqual(['one', 'tab 0 a', 'tab 0 b', 'tab 1 a', 'tab 1 b', 'two']);
+  });
+
+  it('security 1: a large capture that meets an old key is saved by its one retry', async () => {
+    const dir = await project([app.origin]);
+    const first = await serve(dir);
+    const ctx = await context();
+    app.html = '<!doctype html><title>Shop</title>';
+    const page = await ctx.newPage();
+    const entry = fileURLToPath(new URL('../../feedback/src/backend.ts', import.meta.url));
+    const backend = (await build({ entryPoints: [entry], bundle: true, format: 'iife', globalName: 'LuciBackend', platform: 'browser', write: false, logLevel: 'silent' })).outputFiles[0]!.text;
+    await page.goto(app.origin);
+    await page.addScriptTag({ content: backend });
+    type Backend = typeof import('../../feedback/src/backend.js');
+    await page.evaluate(async url => {
+      const w = window as unknown as { LuciBackend: Backend; b: ReturnType<Backend['bridgeBackend']> };
+      w.b = w.LuciBackend.bridgeBackend(url);
+      await w.b.list();
+    }, first.url);
+    await first.close();
+    await serve(dir, { port: first.port });
+    const text = await page.evaluate(async () => {
+      const w = window as unknown as { b: ReturnType<Backend['bridgeBackend']> };
+      return w.b.prompt({ detail: 'x'.repeat(2_900_000) as 'standard' }).then(() => 'saved', (e: Error) => e.message.slice(0, 80));
+    });
+    // The retry reached the route itself, which then says what is wrong with this body
+    expect(text).toContain('Invalid option');
+  });
+
+  it('security 1: a toolbar from before this version, still open in a tab, is told to reload, and its note is not saved', async () => {
+    const dir = await project([app.origin]);
+    const bridge = await serve(dir);
+    app.html = '<!doctype html><title>Shop</title>';
+    const page = await (await context()).newPage();
+    await page.goto(app.origin);
+    const answers = await page.evaluate(async base => {
+      const post = async (route: string) => {
+        const res = await fetch(`${base}${route}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-luci': '1' }, body: '{}' });
+        return [res.status, await res.json()] as [number, unknown];
+      };
+      return { list: (await fetch(`${base}/feedback`, { headers: { 'x-luci': '1' } })).status, add: await post('/feedback'), update: await post('/updates/apply') };
+    }, bridge.url);
+    expect(answers).toEqual({
+      list: 200,
+      add: [403, { error: 'Luci restarted. Reload this page.', code: 'key' }],
+      update: [200, { ok: false, command: 'luci upgrade', message: 'Updates start in your terminal. Run `luci upgrade`.' }]
+    });
+    expect(notes(dir)).toEqual([]);
   });
 });

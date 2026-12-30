@@ -20,7 +20,7 @@ import {
   type SourceLocation,
   type Wireframe
 } from '@luci-dev/format/feedback';
-import { askForKey, bridgeKey, type BridgeAccess } from './bridgeKey.js';
+import { askForKey, keyedWrites, type BridgeAccess } from './bridgeKey.js';
 import type { ServerResolver } from './react.js';
 import type {
   FigmaDiffGroup,
@@ -213,7 +213,7 @@ export interface FeedbackBackend {
   checkUpdates?(): Promise<UpdateStatusSnapshot>;
   /** Update check/auto-update/dismiss preferences in ~/.luci/profile.json. */
   setUpdateSettings?(patch: Partial<{ check: boolean; auto: boolean; dismissedVersion: string | null }>): Promise<UpdateStatusSnapshot>;
-  /** Run safe CLI upgrade via luci serve. */
+  /** Says how to update from the terminal: `luci serve` runs no upgrade. */
   applyUpdate?(): Promise<UpgradeApplyResult>;
   /** Figma import review (v0.8): current status, questions, pending diff & local overrides. */
   getFigma?(): Promise<FigmaBridgeSnapshot>;
@@ -250,31 +250,32 @@ export function bridgeBackend(
   fetchImpl: typeof fetch = (...a) => fetch(...a),
   figmaToken?: string
 ): FeedbackBackend {
-  const call = async <T>(method: string, path: string, body?: unknown, extraHeaders?: Record<string, string>): Promise<T> => {
-    let res: Response;
-    try {
-      res = await fetchImpl(`${url}${path}`, {
+  // The key stays in here: nothing below hands it out
+  const writes = keyedWrites(url, fetchImpl);
+  writes.prepare();
+  const call = async <T>(method: string, path: string, body?: unknown, options: { figma?: boolean } = {}): Promise<T> => {
+    const request = (access: BridgeAccess) => {
+      const figma = options.figma ? access.figmaToken ?? figmaToken : undefined;
+      return fetchImpl(`${url}${path}`, {
         method,
         headers: {
           'x-luci': '1',
-          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
-          ...(extraHeaders ?? {})
+          ...(access.key ? { 'x-luci-key': access.key } : {}),
+          ...(figma ? { 'x-luci-figma-token': figma } : {}),
+          ...(body === undefined ? {} : { 'content-type': 'application/json' })
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) })
       });
+    };
+    let res: Response;
+    try {
+      res = await (method === 'GET' ? request({}) : writes.send(request));
     } catch {
       throw new BridgeError(`Luci is not reachable at ${url}. Is \`luci serve\` still running?`);
     }
     const data = await res.json().catch(() => ({})) as { error?: string; code?: string };
     if (!res.ok) throw new BridgeError(data.error ?? `Luci answered ${res.status}.`, data.code);
     return data as T;
-  };
-  // Asked for now, so the first write does not wait for it
-  const access = bridgeKey(url, fetchImpl);
-  access().catch(() => undefined);
-  const figmaWriteHeaders = async () => {
-    const token = (await access().catch((): BridgeAccess => ({}))).figmaToken ?? figmaToken;
-    return token ? { 'x-luci-figma-token': token } : undefined;
   };
   return {
     kind: 'project',
@@ -309,11 +310,11 @@ export function bridgeBackend(
     applyUpdate: () => call<UpgradeApplyResult>('POST', '/updates/apply', {}),
     getFigma: () => call<FigmaBridgeSnapshot>('GET', '/figma'),
     getFigmaQuestions: () => call<FigmaQuestionsFile>('GET', '/figma/questions'),
-    answerFigmaQuestion: async (input) => call('POST', '/figma/answer', input, await figmaWriteHeaders()),
+    answerFigmaQuestion: (input) => call('POST', '/figma/answer', input, { figma: true }),
     getFigmaDiff: () => call<{ pendingDiff: FigmaPendingDiff | null }>('GET', '/figma/diff'),
-    decideFigmaDiff: async (input) => call('POST', '/figma/decide', input, await figmaWriteHeaders()),
-    overrideFigmaRule: async (input) => call('POST', '/figma/override', input, await figmaWriteHeaders()),
-    changeFigmaMatch: async (input) => call('POST', '/figma/change-match', input, await figmaWriteHeaders()),
+    decideFigmaDiff: (input) => call('POST', '/figma/decide', input, { figma: true }),
+    overrideFigmaRule: (input) => call('POST', '/figma/override', input, { figma: true }),
+    changeFigmaMatch: (input) => call('POST', '/figma/change-match', input, { figma: true }),
     getBlinkContext: () => call('GET', '/blink/context'),
     getBlinkRecords: () => call('GET', '/blink/records'),
     postBlinkContext: (input) => call('POST', '/blink/context', input),

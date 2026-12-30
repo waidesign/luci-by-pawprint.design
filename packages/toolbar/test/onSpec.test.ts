@@ -455,7 +455,6 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
     fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'demo' }));
     await initProject(dir, { registry: new SkillRegistry({ user: false }) });
 
-    let upgraded = false;
     const bridge = await startBridge({
       projectDir: dir,
       port: 0,
@@ -467,11 +466,7 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
         json: async () => url.includes('registry.npmjs.org')
           ? { version: '9.9.0' }
           : { tag_name: 'v9.9.0', body: '- Live On spec checks\n- Built-in update notifications', html_url: 'https://github.com/waidesign/Luci/releases/tag/v9.9.0' }
-      }),
-      upgradeRunner: () => {
-        upgraded = true;
-        return { status: 0, stdout: 'updated', stderr: '' };
-      }
+      })
     });
 
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -516,8 +511,7 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       await page.locator('[data-action="apply-update"]').waitFor();
       await page.click('[data-action="apply-update"]');
       await page.locator('[data-part="update-apply-result"]').waitFor();
-      expect(upgraded).toBe(true);
-      expect(await page.locator('[data-part="update-apply-result"]').innerText()).toContain('Updated Luci');
+      expect(await page.locator('[data-part="update-apply-result"]').innerText()).toContain('Updates start in your terminal. Run `luci upgrade`.');
     } finally {
       await ctx.close();
       await bridge.close();

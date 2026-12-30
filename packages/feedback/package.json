@@ -12,6 +12,10 @@
     "./reviewer": {
       "types": "./dist/ui/mountReviewer.d.ts",
       "default": "./dist/ui/mountReviewer.js"
+    },
+    "./bridge-key": {
+      "types": "./dist/bridgeKey.d.ts",
+      "default": "./dist/bridgeKey.js"
     }
   },
   "files": [

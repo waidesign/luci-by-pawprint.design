@@ -400,6 +400,69 @@ describe('luci serve: who may talk to it', () => {
     }
   });
 
+  it('security 1: every write needs the key of this run; without it nothing is saved', async () => {
+    const { dir, bridge } = await project();
+    const old = (await connect((await project()).bridge, APP)).json().key as string;
+    const key = (await connect(bridge, APP)).json().key as string;
+    const wrong = [undefined, '', 'x', old, key.slice(0, -1), `${key}0`, key.toUpperCase() === key ? 'x' : key.toUpperCase(), `${key}, ${key}`];
+    const before = fs.readdirSync(path.join(dir, '.luci'), { recursive: true, encoding: 'utf8' }).sort();
+    for (const [method, route] of WRITES) {
+      for (const sent of wrong) {
+        const res = await request(bridge, method, route, { origin: APP, headers: sent === undefined ? {} : { 'x-luci-key': sent } });
+        expect([res.status, res.json()], `${method} ${route} ${sent}`).toEqual([403, { error: 'Luci restarted. Reload this page.', code: 'key' }]);
+      }
+      // A program on this computer without an Origin can't get the key, so it can't write either
+      expect((await request(bridge, method, route)).status, `${method} ${route}`).toBe(403);
+    }
+    expect(fs.readdirSync(path.join(dir, '.luci'), { recursive: true, encoding: 'utf8' }).sort()).toEqual(before);
+    const body = { fileName: 'example-com.component.card.design.md', markdown: '# Card' };
+    const saved = await request(bridge, 'POST', '/design', { origin: APP, body, headers: { 'x-luci-key': key } });
+    expect(saved.json().code).toBeUndefined();
+    expect(saved.status).not.toBe(403);
+    // The key opens nothing for an address that isn't allowed, and the Figma key is still needed
+    expect((await request(bridge, 'POST', '/design', { origin: OTHER, body, headers: { 'x-luci-key': key } })).json()).toEqual(unknownAddress(OTHER));
+    const figma = await request(bridge, 'POST', '/figma/decide', { origin: APP, body: { action: 'accept' }, headers: { 'x-luci-key': key } });
+    expect([figma.status, figma.json()]).toEqual([403, { error: 'Figma diff decisions require the toolbar token.' }]);
+    // Reads need no key
+    for (const route of READS.filter(r => !r.endsWith('.md'))) expect((await request(bridge, 'GET', route, { origin: APP })).status, route).toBe(200);
+  });
+
+  it('security 1: the published extension keeps its four writes without a key, from an allowed extension ID only', async () => {
+    const { bridge } = await project();
+    const key = (await connect(bridge, EXTENSION)).json().key as string;
+    const four = ['POST /design', 'POST /rule', 'POST /updates/check', 'PATCH /updates/settings'];
+    for (const [method, route] of WRITES) {
+      const name = `${method} ${route}`;
+      const without = await request(bridge, method, route, { origin: EXTENSION });
+      const refusedForKey = without.status === 403 && without.json().code === 'key';
+      expect(refusedForKey, name).toBe(!four.includes(name));
+      // An old key is refused there too, so the new extension notices a restart
+      expect((await request(bridge, method, route, { origin: EXTENSION, headers: { 'x-luci-key': 'old' } })).json().code, name).toBe('key');
+      expect((await request(bridge, method, route, { origin: EXTENSION, headers: { 'x-luci-key': key } })).json().code, name).not.toBe('key');
+      expect((await request(bridge, method, route, { origin: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop' })).status, name).toBe(403);
+    }
+  });
+
+  it('security 1: POST /updates/apply runs nothing and says where updates start, also to an old toolbar or extension', async () => {
+    const { bridge } = await project();
+    const bin = tempProject({});
+    const ran = path.join(bin, 'ran');
+    for (const name of ['npm', 'pnpm', 'npx']) fs.writeFileSync(path.join(bin, name), `#!/bin/sh\ntouch ${ran}\n`, { mode: 0o755 });
+    const realPath = process.env['PATH'];
+    process.env['PATH'] = `${bin}${path.delimiter}${realPath}`;
+    try {
+      for (const origin of [APP, EXTENSION]) {
+        const res = await request(bridge, 'POST', '/updates/apply', { origin });
+        expect([res.status, res.json()]).toEqual([200, { ok: false, command: 'luci upgrade', message: 'Updates start in your terminal. Run `luci upgrade`.' }]);
+      }
+    } finally {
+      process.env['PATH'] = realPath;
+    }
+    expect(fs.existsSync(ran)).toBe(false);
+    // Nothing in the bridge can start an upgrade any more
+    expect(fs.readFileSync(path.join(PACKAGES, 'cli/src/serve/bridge.ts'), 'utf8')).not.toMatch(/runCliUpgrade|upgradeRunner/);
+  });
+
   it('localAddress: what counts as an address on this computer', () => {
     expect(localAddress('http://localhost:5173/')).toBe(APP);
     expect(localAddress('http://LOCALHOST:80')).toBe('http://localhost');

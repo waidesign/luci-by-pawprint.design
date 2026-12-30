@@ -550,14 +550,13 @@ describe('luci serve: the bridge (M6.3)', () => {
     expect(fs.readFileSync(ignoreFile, 'utf8')).toContain('*');
   });
 
-  it('serves /updates status, force-check, settings toggles, and upgrade apply', async () => {
+  it('serves /updates status, force-check, settings toggles, and says where updates start', async () => {
     const dir = tempProject({ 'package.json': JSON.stringify({ name: 'shop' }) });
     await initProject(dir, { registry: new SkillRegistry({ user: false }) });
     const fakeHome = tempProject({});
     const origHome = process.env['LUCI_HOME'];
     process.env['LUCI_HOME'] = fakeHome;
     try {
-      let ranUpgrade = false;
       const bridge = await startBridge({
         projectDir: dir,
         port: 0,
@@ -568,11 +567,7 @@ describe('luci serve: the bridge (M6.3)', () => {
           json: async () => url.includes('registry.npmjs.org')
             ? { version: '9.9.0' }
             : { tag_name: 'v9.9.0', body: '- Added On spec\n- Added update banner', html_url: 'https://github.com/waidesign/Luci/releases/tag/v9.9.0' }
-        }),
-        upgradeRunner: () => {
-          ranUpgrade = true;
-          return { status: 0, stdout: 'updated', stderr: '' };
-        }
+        })
       });
       bridges.push(bridge);
 
@@ -601,8 +596,7 @@ describe('luci serve: the bridge (M6.3)', () => {
 
       const applyRes = await request(bridge, 'POST', '/updates/apply', { body: {} });
       expect(applyRes.status).toBe(200);
-      expect(applyRes.json().ok).toBe(true);
-      expect(ranUpgrade).toBe(true);
+      expect(applyRes.json()).toEqual({ ok: false, command: 'luci upgrade', message: 'Updates start in your terminal. Run `luci upgrade`.' });
     } finally {
       if (origHome === undefined) delete process.env['LUCI_HOME'];
       else process.env['LUCI_HOME'] = origHome;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createViewportControl, localBridgeUrl, pickToolbarFrame, type DebuggerApi } from '../src/background-core.js';
+import { bridgeWriter, createViewportControl, localBridgeUrl, pickToolbarFrame, type DebuggerApi } from '../src/background-core.js';
 
 /** A fake chrome.debugger that behaves like Chrome's: commands fail unless attached. */
 function fakeDebugger() {
@@ -88,5 +88,59 @@ describe('background worker (B-39)', () => {
     expect(pickToolbarFrame([{ frameId: 0, result: false }, { frameId: 7, result: false }])).toBeNull();
     expect(pickToolbarFrame([])).toBeNull();
     expect(pickToolbarFrame(undefined)).toBeNull();
+  });
+});
+
+describe('writes to luci serve, from the background worker', () => {
+  /** A fake `luci serve`: what it was sent, and its answers. */
+  function fakeServe(answer: (route: string, key: string | undefined) => [number, unknown]) {
+    const sent: { url: string; key: string | undefined }[] = [];
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      const key = (init?.headers as Record<string, string> | undefined)?.['x-luci-key'];
+      sent.push({ url, key });
+      const [status, body] = answer(new URL(url).pathname, key);
+      return new Response(JSON.stringify(body), { status });
+    }) as typeof fetch;
+    return { sent, fetchImpl };
+  }
+  const base = 'http://127.0.0.1:4545';
+
+  it('security 1: sends the key, and after a restart of luci serve asks once for the new one', async () => {
+    let key = 'k1';
+    const s = fakeServe((route, sent) => (route === '/connect' ? [200, { key }] : sent === key ? [201, { path: 'x' }] : [403, { error: 'Luci restarted. Reload this page.', code: 'key' }]));
+    const write = bridgeWriter(s.fetchImpl);
+    expect((await write(base, 'POST', '/design', {})).status).toBe(201);
+    key = 'k2';
+    const res = await write(base, 'POST', '/rule', {});
+    expect([res.status, await res.text()]).toEqual([201, '{"path":"x"}']);
+    expect(s.sent.map(x => `${new URL(x.url).pathname} ${x.key ?? ''}`.trim())).toEqual(['/connect', '/design k1', '/rule k1', '/connect', '/rule k2']);
+  });
+
+  it('security 1: an older luci serve has no /connect (404) and gets the write without a key', async () => {
+    const s = fakeServe(route => (route === '/connect' ? [404, { error: 'Not found.' }] : [201, { path: 'x' }]));
+    const write = bridgeWriter(s.fetchImpl);
+    expect((await write(base, 'POST', '/design', {})).status).toBe(201);
+    expect((await write(base, 'POST', '/rule', {})).status).toBe(201);
+    expect(s.sent.map(x => [new URL(x.url).pathname, x.key])).toEqual([['/connect', undefined], ['/design', undefined], ['/rule', undefined]]);
+  });
+
+  it("security 1: a build whose ID isn't allowed gets luci serve's own sentence; another port has its own key", async () => {
+    const s = fakeServe(() => [403, { error: 'Luci only answers its own browser extension.' }]);
+    const res = await bridgeWriter(s.fetchImpl)(base, 'POST', '/design', {});
+    expect([res.status, await res.json()]).toEqual([403, { error: 'Luci only answers its own browser extension.' }]);
+    expect(s.sent).toHaveLength(1);
+
+    const keys: Record<string, string> = { '4545': 'a', '4546': 'b' };
+    const sent: string[] = [];
+    const write = bridgeWriter((async (url: string, init?: RequestInit) => {
+      const u = new URL(url);
+      if (u.pathname === '/connect') return new Response(JSON.stringify({ key: keys[u.port] }));
+      sent.push(`${u.port} ${(init!.headers as Record<string, string>)['x-luci-key']}`);
+      return new Response('{}');
+    }) as typeof fetch);
+    await write(base, 'POST', '/design', {});
+    await write('http://127.0.0.1:4546', 'POST', '/design', {});
+    await write(base, 'POST', '/design', {});
+    expect(sent).toEqual(['4545 a', '4546 b', '4545 a']);
   });
 });

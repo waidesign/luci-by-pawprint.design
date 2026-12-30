@@ -3,6 +3,7 @@
  * responsive-capture viewport (debugger) bookkeeping. background.ts wires these to `browser`; tests
  * drive them with fakes.
  */
+import { keyedWrites, type KeyedWrites } from '@luci-dev/feedback/bridge-key';
 
 export const DEFAULT_BRIDGE_URL = 'http://127.0.0.1:4545';
 
@@ -19,6 +20,23 @@ export function localBridgeUrl(raw: unknown): string | null {
   if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) return null;
   if (url.username || url.password || (url.pathname !== '/' && url.pathname !== '') || url.search || url.hash) return null;
   return `${url.protocol}//${url.host}`;
+}
+
+/**
+ * Writes to `luci serve` with its key. The key stays in the background worker: the page, and Luci's
+ * toolbar in it, only get the answers. An older `luci serve` gets the write without a key.
+ */
+export function bridgeWriter(fetchImpl: typeof fetch) {
+  const byUrl = new Map<string, KeyedWrites>();
+  return (base: string, method: string, route: string, body: unknown): Promise<Response> => {
+    const writes = byUrl.get(base) ?? keyedWrites(base, fetchImpl);
+    byUrl.set(base, writes);
+    return writes.send(({ key }) => fetchImpl(`${base}${route}`, {
+      method,
+      headers: { 'content-type': 'application/json', 'x-luci': '1', ...(key ? { 'x-luci-key': key } : {}) },
+      body: JSON.stringify(body)
+    }));
+  };
 }
 
 export interface FrameProbeResult {

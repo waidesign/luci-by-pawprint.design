@@ -3,6 +3,7 @@ import { defineBackground } from 'wxt/utils/define-background';
 import { readStatesViaCdp, type CdpReadOptions, type ForcedReading } from '@luci-dev/capture/states';
 import {
   DEFAULT_BRIDGE_URL,
+  bridgeWriter,
   createViewportControl,
   isStorybookCanvasFrame,
   localBridgeUrl,
@@ -26,6 +27,8 @@ export const UPDATES_GET = 'luci:updates-get';
 export const UPDATES_CHECK = 'luci:updates-check';
 export const UPDATES_SETTINGS = 'luci:updates-settings';
 export const UPDATES_APPLY = 'luci:updates-apply';
+
+const write = bridgeWriter((...args) => fetch(...args));
 
 async function bridgeUrl(): Promise<string> {
   try {
@@ -107,11 +110,7 @@ export default defineBackground(() => {
       void (async () => {
         const base = await bridgeUrl();
         try {
-          const res = await fetch(`${base}/design`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json', 'x-luci': '1' },
-            body: JSON.stringify({ fileName: m.fileName, markdown: m.markdown })
-          });
+          const res = await write(base, 'POST', '/design', { fileName: m.fileName, markdown: m.markdown });
           const data = await res.json().catch(() => ({})) as { path?: string; replaced?: boolean; error?: string };
           if (!res.ok) {
             sendResponse({ ok: false, error: data.error || `Bridge answered status ${res.status}.` });
@@ -221,11 +220,7 @@ export default defineBackground(() => {
       void (async () => {
         try {
           const base = await bridgeUrl();
-          const res = await fetch(`${base}/rule`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json', 'x-luci': '1' },
-            body: JSON.stringify({ file: m.file })
-          });
+          const res = await write(base, 'POST', '/rule', { file: m.file });
           const data = await res.json().catch(() => ({})) as { path?: string; existed?: boolean; rule?: string; error?: string };
           if (!res.ok) {
             sendResponse({ ok: false, error: data.error || `Bridge answered status ${res.status}.` });
@@ -268,13 +263,9 @@ export default defineBackground(() => {
           const method = m.type === UPDATES_GET ? 'GET'
             : m.type === UPDATES_SETTINGS ? 'PATCH'
             : 'POST';
-          const headers: Record<string, string> = { 'x-luci': '1' };
-          let body: string | undefined;
-          if (method !== 'GET') {
-            headers['content-type'] = 'application/json';
-            body = JSON.stringify(m.type === UPDATES_SETTINGS ? (m.patch ?? {}) : {});
-          }
-          const res = await fetch(`${base}${route}`, { method, headers, ...(body !== undefined ? { body } : {}) });
+          const res = method === 'GET'
+            ? await fetch(`${base}${route}`, { headers: { 'x-luci': '1' } })
+            : await write(base, method, route, m.type === UPDATES_SETTINGS ? (m.patch ?? {}) : {});
           const data = await res.json().catch(() => ({})) as Record<string, unknown>;
           if (!res.ok) {
             sendResponse({ ok: false, error: String(data['error'] ?? `Bridge answered status ${res.status}.`) });
