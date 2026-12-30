@@ -637,6 +637,8 @@ ${SPINNER_CSS}
 .os-popover > * { min-width: 0; max-width: 100%; }
 /* The popover and the panel clip what passes their edges, so card tooltips (popover and list rows) wrap at 240 to stay inside the card (Lucas, 12 Dec) */
 .luci-theme :is(.os-popover, .os-row) [data-tip]::after { max-width: calc(var(--luci-space-80) * 3); }
+/* On phones the card is narrower than that tooltip needs, so they wrap at 160 (Lucas, 18 Dec) */
+@media (max-width: 639px) { .luci-theme :is(.os-popover, .os-row) [data-tip]::after { max-width: calc(var(--luci-space-80) * 2); } }
 
 .os-panel {
   position: fixed;

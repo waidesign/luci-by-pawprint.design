@@ -1880,9 +1880,9 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
     /**
      * Every kit tooltip shown in `where` (the panel, the pin popover or the pill): no native title anywhere
      * (the on-page pins aside), the words, and the tooltip box inside the panel or popover (or the window,
-     * for the pill), where nothing clips it.
+     * for the pill), where nothing clips it. `scope` reads one card only.
      */
-    const readTips = (page: import('playwright').Page) => page.evaluate(() => {
+    const readTips = (page: import('playwright').Page, scope?: string) => page.evaluate((s) => {
       const root = document.querySelector('luci-on-spec')!.shadowRoot!;
       const visible = (el: Element) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
       const tipBox = (el: Element) => {
@@ -1897,7 +1897,7 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
       const titles = Array.from(root.querySelectorAll('[title]'))
         .filter(el => !el.closest('[data-part="on-spec-pin"]'))
         .map(el => `${el.getAttribute('data-action') ?? el.getAttribute('data-part') ?? el.className} title="${el.getAttribute('title')}"`);
-      const tips = Array.from(root.querySelectorAll('[data-tip]')).filter(visible).map(el => {
+      const tips = Array.from((s ? root.querySelector(s)! : root).querySelectorAll('[data-tip]')).filter(visible).map(el => {
         const clip = el.closest('.os-panel, .os-popover');
         const c = clip ? clip.getBoundingClientRect() : { left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight };
         const b = tipBox(el);
@@ -1915,7 +1915,7 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
         };
       });
       return { titles, tips };
-    });
+    }, scope);
 
     it('re-test S-8: the On spec panel, cards, pin popover, Rule removed bar and pill use the kit tooltip with the same words, never a native title, and no tooltip is cut off, light and dark', async () => {
       const p = await openCtaProject('luci-retest-s8-');
@@ -2088,6 +2088,56 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
         expect(failing).toEqual([]);
       } finally {
         await p.close();
+      }
+    });
+
+    it('re-test 11 narrow tooltips: under 640 px every card tooltip wraps at 160 and none is cut off, in the list cards and the pin popover at 320 to 400; at 640 they wrap at 240 as before', async () => {
+      const page = await openOnSpecGallery(browser, await captureBundle());
+      const failing: string[] = [];
+      const CARDS = ['g-on', 'g-drift', 'g-norule', 'g-excused', 'g-figma', 'g-ambiguous'] as const;
+      try {
+        // One column, so every pin is on the narrow page
+        await page.addStyleTag({ content: 'main { margin-left: 0 !important; grid-template-columns: 200px !important; }' });
+        let widest = 0;
+        const check = async (where: string, scope: string, cap: number) => {
+          // The card's own end in view, so only its own edges can cut a tooltip
+          await page.evaluate(s => document.querySelector('luci-on-spec')!.shadowRoot!.querySelector(s)!.scrollIntoView({ block: 'end' }), scope);
+          const { tips } = await readTips(page, scope);
+          for (const t of tips) {
+            if (!t.inside) failing.push(`${where}: ${t.who} tooltip ${t.box} is cut off by ${t.clip}`);
+            if (t.width > cap + 1) failing.push(`${where}: ${t.who} tooltip is ${Math.round(t.width)} px wide, expected at most ${cap}`);
+            widest = Math.max(widest, t.width);
+          }
+          return tips.map(t => t.who);
+        };
+        for (const width of [320, 344, 360, 375, 400, 640]) {
+          const cap = width < 640 ? 160 : 240;
+          widest = 0;
+          await page.setViewportSize({ width, height: 1000 });
+          await openGalleryTab(page, 'on-spec');
+          for (const id of CARDS) {
+            const seen = await check(`${width} list card ${id}`, galleryRow(id), cap);
+            if (id === 'g-drift') {
+              for (const action of ['excuse-open', 'update-rule-open', 'send-back-open', 'why-rule', 'remove-rule-open']) {
+                if (!seen.includes(action)) failing.push(`${width} list card ${id}: ${action} has no tooltip`);
+              }
+            }
+          }
+          // The wide cap is still used at 640 (not a narrower one)
+          if (width === 640 && widest <= 160) failing.push(`640: the widest card tooltip is ${Math.round(widest)} px, expected up to 240 as before`);
+          await page.locator('[data-action="close-on-spec"]').click();
+          // Pins follow a scroll or resize, and the resize above can come before On spec listens for it
+          await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+          for (const id of CARDS) {
+            await openGalleryPopover(page, id);
+            await check(`${width} pin popover ${id}`, GALLERY_POPOVER, cap);
+          }
+          await page.locator(`${GALLERY_POPOVER} [data-action="close-popover"]`).click();
+          await page.locator(GALLERY_POPOVER).waitFor({ state: 'detached' });
+        }
+        expect(failing).toEqual([]);
+      } finally {
+        await page.context().close();
       }
     });
   });
