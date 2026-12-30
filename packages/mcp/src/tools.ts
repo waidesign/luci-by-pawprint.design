@@ -909,12 +909,13 @@ function formatPageChangesSection(root: string): string | null {
     .reduce((last, r) => (r?.phase === 'post' && r.file && !isTextFileEdit(r) ? Math.max(last, r.serverAt) : last), 0);
   const summary = blinkSummarySchema.safeParse(parse(read('blink.json'))).data;
   if (!summary && !lastEditAt) return null;
-  const lines = !summary || summary.preview || Date.parse(summary.updatedAt) < lastEditAt
+  const readAt = summary ? Date.parse(summary.updatedAt) : Number.NaN;
+  // Without a headline the panel still says which changes Luci couldn't check: so does this
+  const status = summary?.summaryLine ? [summary.summaryLine] : [...new Set(summary?.findings.filter(f => f.bucket === 'not-checked').map(f => f.reason))];
+  // A time in the future (the clock was set back) proves nothing
+  const lines = !summary || summary.preview || !(readAt >= lastEditAt && readAt <= Date.now())
     ? [`- Status: ${BLINK_TEXT.previewDetail}`]
-    : [
-        `- Side effects: ${summary.counts.sideEffects} waiting for you`,
-        ...(summary.summaryLine ? [`- Status: ${oneLine(summary.summaryLine)}`] : [])
-      ];
+    : [`- Side effects: ${summary.counts.sideEffects} waiting for you`, ...status.map(s => `- Status: ${oneLine(s)}`)];
   return ['## Recent page changes', ...lines].join('\n');
 }
 

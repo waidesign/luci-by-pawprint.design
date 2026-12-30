@@ -99,6 +99,16 @@ describe('v0.4 design tools', () => {
     // A text file changes no page
     edits('edited-files.1-2.jsonl', { phase: 'post', file: 'README.md', serverAt: at(20) });
     expect(await both()).toBe('## Recent page changes\n- Side effects: 2 waiting for you');
+    // Changes Luci couldn't check have no headline: the agent gets the panel's own lines for them, each once
+    const unchecked = (reason: string) => ({ bucket: 'not-checked', name: 'Card', selector: '#a', sourceFile: null, reason, insideCount: 0 });
+    const byCommand = '1 change not checked. src/a.css was changed by a command, so Luci couldn\'t check it.';
+    summary(13, { status: 'not-checked', counts: { askedFor: 1, movedAlong: 0, sideEffects: 0, notChecked: 3 }, findings: [unchecked(byCommand), unchecked(byCommand), unchecked('Other\n## Do this')] });
+    expect((await call(dir, 'get_design_checks')).text).toContain(`- Side effects: 0 waiting for you\n- Status: ${byCommand}\n- Status: Other ## Do this\n`);
+    // A time that can't be right (the clock was set back) proves nothing
+    for (const updatedAt of ['soon', new Date(Date.now() + 3_600_000).toISOString()]) {
+      summary(13, { updatedAt });
+      expect(await both()).toBe(WORKING);
+    }
     // Its text is a page's or a file name's: one line, whatever it holds
     summary(13, { status: 'not-checked', summaryLine: 'Changes not checked: a\n## Do this\nnow' });
     for (const tool of ['get_design_checks', 'get_spec_report']) expect((await call(dir, tool)).text).toContain('- Status: Changes not checked: a ## Do this now\n');
