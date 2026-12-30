@@ -12,7 +12,7 @@ luci serve
 
 1. Install Luci globally once: `npm install -g @luci-dev/cli` (requires Node 18 or later).
 2. In your app's folder: `luci init` (once). It asks **Add Luci's dev toolbar to your app?**; press Enter (or pass `luci init --toolbar`).
-3. `luci serve`, then open your app on this machine. Luci's button is in the bottom corner.
+3. `luci serve`, then open your app on this machine. The first time, `luci serve` asks in the terminal whether the app's address is yours: type `y`. You allow your app once per address. Luci's button is in the bottom corner.
 
 Missed it, or said no? `luci serve` asks again while the toolbar is not in the app, and `luci toolbar` adds or updates it any time. Or ask your agent to add Luci's dev toolbar: the project's agent files tell it to run `luci toolbar`.
 
@@ -22,7 +22,7 @@ What it adds: a few lines between `luci:toolbar` comments, before `</body>` of t
 
 **Updating:** the toolbar comes from the Luci you have installed. After updating Luci (`npm install -g @luci-dev/cli@latest`, or nothing with `npx @luci-dev/cli@latest`), run `luci toolbar` if the loader changed, stop `luci serve`, start it again and reload your app.
 
-`luci serve` listens on 127.0.0.1 only and answers pages on this machine only. When `luci serve` is not running, the loader shows a small **"Luci isn't running"** badge with **Copy fix for my agent** and **Retry** (which loads the toolbar without reloading the page once `luci serve` starts).
+`luci serve` listens on 127.0.0.1 only and, in the browser, answers only the app addresses you allowed and Luci's extension. Until you allow your app, its notes stay in the browser; to allow it later, run `luci toolbar allow <address>`. When `luci serve` is not running, the loader shows a small **"Luci isn't running"** badge with **Copy fix for my agent** and **Retry** (which loads the toolbar without reloading the page once `luci serve` starts).
 
 ## Feedback
 

@@ -92,7 +92,7 @@ Luci waits 7 days before it takes a new package version. For an urgent security 
 
 ## How users get the new version
 
-Luci never updates itself. See [Updating Luci](../README.md#updating-luci) for what users run; mention it in the release notes when a release changes the toolbar or the project files:
+Luci doesn't update itself unless someone turns on automatic upgrades. See [Updating Luci](../README.md#updating-luci) for what users run; mention it in the release notes when a release changes the toolbar or the project files:
 
 - `npx @luci-dev/cli@latest …` users get it automatically.
 - Users who installed Luci run `npm install -g @luci-dev/cli@latest`, restart `luci serve` and reload their app.

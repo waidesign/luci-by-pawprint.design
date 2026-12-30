@@ -19,6 +19,7 @@ luci serve
   - **Layout:** resize, move and space elements on the live page, then send the plan to your agent.
   - **Capture:** take a component, text, color or spacing as a design file the agent can read.
 - **On spec.** Luci checks what your agent built against your saved rules: On spec, Drift, No rule or Excused.
+- **Blink.** After your agent's turn, Luci lists what changed on the page and marks the side effects you didn't ask for. It works with React apps on Vite today, styles from CSS-in-JS show as not checked, and it needs edit tracking, which works with Claude Code.
 - **MCP server.** `luci-mcp` lets the agent read the project context, your notes and saved captures itself.
 
 ## Requirements
@@ -49,7 +50,7 @@ Node.js 18 or later.
    luci serve
    ```
 
-   Open your app on this machine in Chrome or Edge. Luci's button is in the bottom corner. Notes and captures go into `.luci/`, where your agent reads them.
+   Open your app on this machine in Chrome or Edge. The first time, `luci serve` asks in the terminal whether the app's address is yours: type `y`. You allow your app once per address (`luci toolbar allow <address>` does the same). Luci's button is in the bottom corner. Notes and captures go into `.luci/`, where your agent reads them.
 
 4. **Optional: connect your agent to `luci-mcp`.** Claude Code, from the project folder:
 
@@ -76,12 +77,12 @@ Node.js 18 or later.
 
 ## Updating
 
-Luci never checks for updates on its own. A new version reaches you when you fetch it:
+Luci checks npm and GitHub Releases for a new version at most once a day, and sends no ID or project data. Turn that off with `luci upgrade --check-updates off`. It installs nothing on its own unless you turn on automatic upgrades (`luci upgrade --auto on`).
 
 | How you run Luci | How to update |
 | :--- | :--- |
 | `npx @luci-dev/cli@latest …` | Nothing to do: `@latest` fetches the newest version every time. |
-| Installed with `npm install -g @luci-dev/cli` | `npm install -g @luci-dev/cli@latest` |
+| Installed with `npm install -g @luci-dev/cli` | Run `luci upgrade` (or `npm install -g @luci-dev/cli@latest`) |
 | `luci-mcp` through `npx -y @luci-dev/mcp@latest` | Nothing to do: restart your agent to start the new version. |
 
 **After updating:**
@@ -93,9 +94,9 @@ Luci never checks for updates on its own. A new version reaches you when you fet
 
 ## Privacy
 
-- Everything runs on your machine. `luci serve` listens on 127.0.0.1 only.
+- Everything runs on your machine. `luci serve` listens on 127.0.0.1 only and, in the browser, answers only the app addresses you allowed and Luci's extension.
 - No telemetry, accounts or API keys.
-- Luci goes online only when you run a command that needs the network: `luci skills add <github-link>`, `luci skills licenses`, `luci map --install` (installs third-party software after you say yes: Graphify 0.9.132, and `uv` 0.14.0 if you don't have it), or `luci capture crawl <urls...>`.
+- Luci goes online for the daily update check (see Updating), and when you run a command that needs the network: `luci upgrade`, `luci skills add <github-link>`, `luci skills licenses`, `luci map --install` (installs third-party software: Graphify 0.9.132, and `uv` 0.14.0 if you don't have it; it asks before it installs `uv`), or `luci capture crawl <urls...>`.
 
 ## Links
 

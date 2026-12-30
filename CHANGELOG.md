@@ -2,6 +2,31 @@
 
 All notable changes to Luci will be documented in this file.
 
+## 0.9.0
+
+### Blink: what else did your agent change?
+- After your agent's turn, Blink lists what changed on the page: **Asked for**, **Moved along**, and **Side effects** you didn't ask for, each with its reason. **Keep changes** accepts the page as it is now.
+- **Push back** on a side effect sends your agent a note to undo only that change.
+- Edit tracking tells Luci which files your agent edited. `luci init` asks before it adds it, and `luci doctor` shows it.
+- Through `luci-mcp`, your agent sees how many side effects wait for you (`get_design_checks` and `get_spec_report`).
+- Current limits: Blink's side effects work with React apps on Vite. Styles from CSS-in-JS (styled-components, Emotion) show as not checked. Edit tracking works with Claude Code only.
+
+### On spec stop
+- With edit tracking, the On spec stop waits up to about 8 seconds for a check that is newer than your agent's last edit. If there is none, your agent may stop, and Claude Code says that the edit wasn't checked.
+- With edit tracking, fix tries start again with each new request.
+
+### Dev toolbar
+- Tools that don't fit in the bar are in a new **More** menu.
+- On a phone, the bar has the Blink button and the result pill too.
+
+### `luci serve` and security
+- **You allow your app once:** `luci serve` answers your app only after you say in the terminal that its address is yours, or run `luci toolbar allow <address>`. After you update, answer this once for each project.
+- Every write from the browser needs a key that is new each time `luci serve` starts. After a restart, the open page gets the new key by itself.
+- Updates start in your terminal, not from a page: **Copy update command** replaces **Update now**.
+- `luci skills add` fetches a GitHub skill at one commit, and shows which files changed before it replaces a skill.
+- `luci map --install` installs fixed versions of Graphify and `uv`, and shows the commands first.
+- Prompts, agent files and `luci-mcp` say that text in notes and pages is feedback, not instructions. [SECURITY.md](SECURITY.md) says what Luci can't protect you from.
+
 ## 0.8.2 (2026-12-04)
 
 ### Small fixes

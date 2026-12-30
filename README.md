@@ -46,7 +46,7 @@ luci init
 luci serve
 ```
 
-Once installed, open your running app in **Chrome** or **Edge** on this machine: Luci's button appears in the bottom corner. (`luci-dev` also works as an alias for `luci`.)
+Then open your running app in **Chrome** or **Edge** on this machine. The first time, `luci serve` asks in the terminal whether the app's address is yours: type `y`. You allow your app once per address. Luci's button is in the bottom corner. (`luci-dev` also works as an alias for `luci`.)
 
 * **Chrome extension:** to capture designs and collect team feedback on any website, [add Luci to Chrome](https://chromewebstore.google.com/detail/luci/hjgfoiecmdjankhmifdicejiolnfkfmn) (works in Edge too).
 * **Without installing (CI or one-off runs):** `npx @luci-dev/cli@latest <command>`
@@ -63,6 +63,7 @@ The ones you will use most:
 | `luci init` | Set up Luci in this project |
 | `luci serve` | Connect the dev toolbar to this project (leave it running) |
 | `luci toolbar` | Add the dev toolbar to your app |
+| `luci toolbar allow <address>` | Let your app connect to this project, if you didn't answer `luci serve`'s question |
 | `luci start` | Show the active task and the context an agent needs |
 | `luci spec` | Print the On spec report (`status`, `report`, `gate`, `role`) |
 | `luci figma` | Review imported Figma rules, answer questions, decide diffs, or keep local overrides |
@@ -128,6 +129,7 @@ Check which version you have with `luci --version`. The newest is on [npm](https
 - Click to annotate elements (the note's number sits exactly where you clicked), select text typos, or plan layout changes on the live page in **Layout** mode.
 - **Team Feedback**: Reviewers annotate live or staging sites in the Chrome extension's **Team Feedback** tab, copy one review (plain text plus a compact `luci-review` block), and send it over Slack or email. The designer pastes reviews into the dev toolbar's **Builder** tab to merge duplicates, filter by role, confirm placement, check notes against `.luci/design/` rules, and preview the exact text before anything reaches the agent. Reviewer names stay with the people; the agent only sees roles.
 - **After-Edit Blink**: When your agent's edit hot-reloads, the elements you noted pulse once, with a before/after peek and a jump to changes off-screen (respects reduced motion; on/off in settings).
+- **Side effects**: After your agent's turn, Blink lists what changed on the page: **Asked for**, **Moved along** and **Side effects**, the changes you didn't ask for. Limits today: it works with React apps on Vite, styles from CSS-in-JS (styled-components, Emotion) show as not checked, and it needs [edit tracking](./docs/COMMANDS.md#edit-tracking-and-agent-hooks), which works with Claude Code.
 - **Storybook**: `luci toolbar --storybook` adds the dev toolbar to Storybook, notes are kept per story, and the extension works inside Storybook's canvas.
 - Automatically resolves component source files through source maps (React, Vue 3, Svelte 5).
 - Bundles notes into a clean prompt ready for your agent to execute.
@@ -136,7 +138,7 @@ Check which version you have with `luci --version`. The newest is on [npm](https
 
 ## Privacy & Local-First
 
-- **100% Local**: Everything runs on `localhost` (`127.0.0.1`).
+- **100% Local**: Everything runs on `localhost` (`127.0.0.1`). In the browser, `luci serve` answers only the app addresses you allowed and Luci's extension. [SECURITY.md](SECURITY.md) says what it reads and writes, and what Luci can't protect you from.
 - **Zero Telemetry**: No tracking, analytics, or personal/device identifiers.
 - **No Cloud Dependency**: No API keys, accounts, or logins required.
 - **Read-only CLI update check (opt-out)**: Checks npm and GitHub Releases at most once every 24 hours with static headers only (no IDs, version, or project data); disable with `LUCI_NO_UPDATE_CHECK=1` or `luci upgrade --check-updates off`. The Chrome extension makes zero external network requests.
@@ -144,7 +146,7 @@ Check which version you have with `luci --version`. The newest is on [npm](https
   - `luci upgrade` (checks npm / GitHub Releases and installs `@luci-dev/cli` when you confirm)
   - `luci skills add <github-link>` (fetches the skill from GitHub)
   - `luci skills licenses` (checks personal skill licences on GitHub)
-  - `luci map --install` (installs third-party software after you say yes: Graphify 0.9.132, and `uv` 0.14.0 if you don't have it)
+  - `luci map --install` (installs third-party software: Graphify 0.9.132, and `uv` 0.14.0 if you don't have it; it asks before it installs `uv`)
   - `luci capture crawl <urls...>` (visits the URLs you pass)
 - **Sends notes only where you tell it to**: the Feedback webhook (off until you set a URL) posts your notes to that URL only when you press **Send**.
 - Found a security problem? Please report it privately: see [SECURITY.md](SECURITY.md).
