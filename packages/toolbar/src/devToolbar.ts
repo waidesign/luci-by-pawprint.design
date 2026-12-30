@@ -691,7 +691,8 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         },
         verdictForElement: (el) => watcher.verdictForElement(el),
         onBlinkButton: setBlinkButton,
-        onPillRoom: (px) => { pillRoom = px; if (current) applyPlace(current.host); }
+        onPillRoom: (px) => { pillRoom = px; if (current) applyPlace(current.host); },
+        onPillClosedByKey: () => current?.host.shadowRoot?.querySelector<HTMLElement>('[data-action="blink"]')?.focus()
       },
       seenStore: storage
     });

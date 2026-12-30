@@ -70,7 +70,6 @@ export const PENDING_REVEAL_TTL_MS = 5000;
 /** Per page: the result the person opened or dismissed. Its pill stays away until the result changes. */
 export const SEEN_RESULT_KEY = 'luci.onSpec.seenResult';
 /** Phones keep the corner pill: the toolbar's Blink button does not fit there. */
-const PHONE_QUERY = '(max-width: 639px)';
 /** Between the toolbar, the result pill and whatever opens past it (space-8). */
 const PILL_GAP = 8;
 
@@ -115,6 +114,8 @@ export interface OnSpecCallbacks {
   onBlinkButton?: (state: BlinkButtonState) => void;
   /** The room the result pill takes beside the toolbar (0 while it is away): cards open past it. */
   onPillRoom?: (px: number) => void;
+  /** The result pill was dismissed with the keyboard: its button is gone, so the focus needs a place. */
+  onPillClosedByKey?: () => void;
 }
 
 export interface BlinkChangesViewData {
@@ -1835,7 +1836,6 @@ function OnSpecView({ doc, store, callbacks, seenStore }: OnSpecViewProps) {
   };
 
   const summaryText = formatSpecSummary(components);
-  const hasDrift = components.some(c => c.state === 'drift');
   const pendingFigmaDiffCount = figma?.pendingDiff?.items.filter(i => i.decision === 'pending').length ?? 0;
   const pendingFigmaQuestionsCount = figma?.questions.length ?? 0;
   const hasFigmaContent = Boolean(figma && (figma.status.layersCount > 0 || pendingFigmaQuestionsCount > 0 || pendingFigmaDiffCount > 0));
@@ -1869,13 +1869,6 @@ function OnSpecView({ doc, store, callbacks, seenStore }: OnSpecViewProps) {
     || (blinkEnabled && (sideEffectCount > 0 || Boolean(blinkResult?.changesNotChecked) || Boolean(blinkResult?.partlyChecked) || Boolean(blink?.disconnected)));
 
   // The result pill: shown for a result the person has not opened or dismissed yet
-  const [phone, setPhone] = useState(() => Boolean(win.matchMedia?.(PHONE_QUERY).matches));
-  useEffect(() => {
-    const query = win.matchMedia?.(PHONE_QUERY);
-    const sync = () => setPhone(Boolean(query?.matches));
-    query?.addEventListener?.('change', sync);
-    return () => query?.removeEventListener?.('change', sync);
-  }, [win]);
   const [seenResults, setSeenResults] = useState(() => readSeenResults(seenStore));
   const page = win.location.pathname;
   const resultKey = useMemo(() => shortHash(JSON.stringify([
@@ -1898,12 +1891,12 @@ function OnSpecView({ doc, store, callbacks, seenStore }: OnSpecViewProps) {
   const resultPill = showPill && !open && seenResults[page] !== resultKey
     // A seen result is only known again once the first checks have run
     && !(data.loading && seenResults[page] !== undefined);
-  const pillVisible = !phone && !data.toolbarClosed && (checkingPill || resultPill);
+  const pillVisible = !data.toolbarClosed && (checkingPill || resultPill);
   const pillRef = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     const height = pillVisible ? pillRef.current?.offsetHeight ?? 0 : 0;
     callbacks.onPillRoom?.(height ? height + PILL_GAP : 0);
-  }, [pillVisible]);
+  }, [pillVisible, checkingPill, pillLabel]);
   // "Checking…" over the open panel: the panel opens past it, like the toolbar's cards, until it closes
   const [pastPill, setPastPill] = useState(false);
   useLayoutEffect(() => {
@@ -2062,35 +2055,13 @@ function OnSpecView({ doc, store, callbacks, seenStore }: OnSpecViewProps) {
                 </span>
                 <span data-part="result-text">{pillLabel}</span>
                 <button type="button" class="btn-primary btn-sm" data-action="open-result" onClick={togglePanel}>Open</button>
-                <button type="button" class="btn-ghost btn-sm btn-icon" data-action="dismiss-result" aria-label="Dismiss" data-tip="Dismiss" onClick={markResultSeen}>
+                <button type="button" class="btn-ghost btn-sm btn-icon" data-action="dismiss-result" aria-label="Dismiss" data-tip="Dismiss" onClick={e => { markResultSeen(); if (e.detail === 0) callbacks.onPillClosedByKey?.(); }}>
                   <Icon icon={IconClose} size="compact" />
                 </button>
               </>
             )}
           </div>
         </div>
-      )}
-
-      {phone && showPill && (
-        <button
-          type="button"
-          class="os-pill"
-          data-part="on-spec-pill"
-          data-side={side}
-          data-has-drift={hasDrift ? 'true' : undefined}
-          data-has-side-effects={sideEffectCount > 0 ? 'true' : undefined}
-          aria-expanded={open}
-          aria-label={`On spec: ${pillLabel}`}
-          data-tip="On spec: click to view component verdicts, Figma imports, drift actions and Spec report"
-          data-tip-pos="above"
-          data-tip-align={side}
-          onClick={togglePanel}
-        >
-          <span class={pillEarned ? 'os-paw-earned' : undefined}>
-            <Icon icon={urgentPill.icon === 'warning' ? IconWarning : IconOnSpec} size="compact" />
-          </span>
-          <span>{pillLabel}</span>
-        </button>
       )}
 
       {open && (

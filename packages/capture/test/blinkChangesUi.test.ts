@@ -1868,7 +1868,7 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 60_000 }, () => {
         const small = getComputedStyle(probe);
         const want = { size: small.fontSize, line: small.lineHeight };
         probe.remove();
-        const own = /\b(btn-sm|btn-md|btn-lg|btn-link|btn-danger-text|os-comp-link|os-pill|os-pin|os-group-toggle)\b/;
+        const own = /\b(btn-sm|btn-md|btn-lg|btn-link|btn-danger-text|os-comp-link|os-pin|os-group-toggle)\b/;
         const buttons = Array.from(panel.querySelectorAll('button'))
           .filter(b => b.offsetParent !== null && !own.test(b.className))
           .map(b => ({ label: (b.getAttribute('aria-label') ?? b.textContent ?? '').trim(), height: b.getBoundingClientRect().height }));

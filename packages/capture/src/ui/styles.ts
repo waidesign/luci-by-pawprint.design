@@ -128,10 +128,10 @@ ${COMPACT_CSS}
 .blink-dot { position: absolute; right: 0; bottom: 0; width: var(--luci-space-8); height: var(--luci-space-8); border-radius: var(--luci-radius-full); background: var(--luci-color-primary); pointer-events: none; }
 
 /* A menu that opens from a bar: Copy prompt's, and More's */
-.menu { position: fixed; top: 64px; right: var(--luci-space-12); z-index: 2147483647; display: flex; flex-direction: column; gap: 2px; padding: var(--luci-space-8); min-width: 280px;
+.menu { position: fixed; top: var(--luci-space-64); right: var(--luci-space-12); z-index: 2147483647; display: flex; flex-direction: column; gap: calc(var(--luci-space-4) / 2); padding: var(--luci-space-8); min-width: calc(var(--luci-space-40) * 7);
   background: var(--luci-color-surface-raised); border-radius: var(--luci-radius-md); box-shadow: var(--luci-elevation); }
 .luci-theme[data-dock="left"] .menu { right: auto; left: var(--luci-space-12); }
-.luci-theme .menu button { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; min-height: 48px; padding: var(--luci-space-8) var(--luci-space-12);
+.luci-theme .menu button { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: calc(var(--luci-space-4) / 2); min-height: var(--luci-size-toolbar-button); padding: var(--luci-space-8) var(--luci-space-12);
   border-radius: var(--luci-radius-sm); text-align: left; white-space: normal; }
 /* The bar's short forms, when it is too wide for the window: the connection as its dot, the basket as its icon and count */
 .bar[data-size] .conn { width: calc(var(--luci-space-4) * 7); justify-content: center; padding: 0; font-size: 0; }
@@ -147,11 +147,11 @@ ${COMPACT_CSS}
 .luci-theme:has(> .more-menu) .sub { display: none; }
 /* More: the moved tools as rows with their icon, name and help text */
 .luci-theme .bar .more-btn { --luci-btn-pad: var(--luci-space-12); }
-.more-menu { box-sizing: border-box; max-width: calc(100vw - var(--luci-space-24)); overflow-y: auto; overscroll-behavior: contain;
+.more-menu { box-sizing: border-box; max-width: calc(100vw - var(--luci-space-16)); overflow-y: auto; overscroll-behavior: contain;
   max-height: calc(100vh - var(--luci-y, var(--luci-space-12)) - var(--luci-bar-h, var(--luci-space-64)) - var(--luci-space-12)); }
 .more-item, .more-item .split { display: flex; }
 .luci-theme .more-menu .more-row { flex: 1 1 auto; flex-direction: row; align-items: center; justify-content: flex-start; gap: var(--luci-space-12); }
-.more-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.more-text { display: flex; flex-direction: column; gap: calc(var(--luci-space-4) / 2); min-width: 0; }
 .more-menu .btn-badge { position: static; margin-left: auto; }
 .luci-theme .more-menu .caret { flex: none; align-items: center; }
 
@@ -216,8 +216,6 @@ ${COMPACT_CSS}
   :host([data-v]) .bar > [data-action="close"] { order: 1; }
   :host([data-v]) .bar > .modes + .bar-sep { order: 2; flex-basis: 100%; width: 0; height: 0; margin: 0; background: none; }
   :host([data-v]) .bar > .bar-sep:not(.modes + .bar-sep) { display: none; }
-  /* The Blink button does not fit row 1: phones keep the corner pill */
-  :host([data-v]) .bar > .blink-tool { display: none; }
   :host([data-v]) .bar .modes { flex: 1 1 auto; margin: 0 var(--luci-space-4); }
   :host([data-v]) .bar .modes button { flex: 1 1 0; padding-inline: var(--luci-space-8); }
   :host([data-v]) .luci-theme .bar :is(.tool, .split .caret) { --luci-btn-h: var(--luci-size-touch-target); }
@@ -577,30 +575,6 @@ ${SPINNER_CSS}
 @media (prefers-reduced-motion: reduce) {
   .os-paw-earned, .os-spin, .highlight.os-highlight { animation: none; transition: none; }
 }
-.luci-theme button.os-pill {
-  position: fixed;
-  bottom: var(--luci-space-12);
-  left: var(--luci-space-12);
-  z-index: 2147483646;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--luci-space-8);
-  min-height: var(--luci-space-40);
-  padding: var(--luci-space-8) var(--luci-space-16) var(--luci-space-8) var(--luci-space-12);
-  border: 0;
-  border-radius: var(--luci-radius-full);
-  background: var(--luci-color-bar);
-  color: var(--luci-color-bar-ink);
-  font: 500 var(--luci-type-small-size)/var(--luci-type-small-line) var(--luci-font-body);
-  box-shadow: var(--luci-shadow-edge), var(--luci-shadow-float);
-  cursor: pointer;
-  transition: background-color var(--luci-motion-fast);
-}
-.luci-theme button.os-pill[data-side="right"] { left: auto; right: var(--luci-space-12); }
-.luci-theme button.os-pill:hover:not(:disabled) { background: var(--luci-color-bar-hover); }
-.luci-theme button.os-pill:focus:not(:focus-visible) { outline: none; }
-.luci-theme button.os-pill:focus-visible { outline: 2px solid var(--luci-color-focus); outline-offset: 2px; }
-@media (prefers-reduced-motion: reduce) { .luci-theme button.os-pill { transition: none; } }
 
 /*
  * The result pill: beside the dev toolbar, above it (or below a bar at the top), centred on it. A pill
@@ -635,6 +609,12 @@ ${SPINNER_CSS}
   white-space: nowrap;
   box-shadow: var(--luci-shadow-edge), var(--luci-shadow-float);
   pointer-events: auto;
+}
+/* On phones a long result takes a second line instead of leaving the window */
+@media (max-width: 639px) {
+  :host([data-h]) .os-result-place { left: var(--luci-space-8); right: var(--luci-space-8); min-width: 0; }
+  .os-result { flex: 0 1 auto; border-radius: var(--luci-radius-xl); white-space: normal; }
+  .os-result button { flex: none; }
 }
 .os-result > [data-part="result-text"]:last-child { padding-right: var(--luci-space-8); }
 .luci-theme .os-result .btn-ghost { color: var(--luci-color-bar-ink); }

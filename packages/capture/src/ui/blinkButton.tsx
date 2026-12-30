@@ -32,6 +32,7 @@ export function BlinkButton(props: BlinkButtonProps) {
       <span class="bar-sep" aria-hidden="true" />
       <span class="blink-tool">
         <Button iconOnly size="lg" class="tool" icon={IconOnSpec} label="Blink" badge={state.count || undefined}
+          {...(state.count ? { 'aria-label': `Blink (${state.count})` } : {})}
           aria-pressed={state.open} data-action="blink" onClick={props.onToggle} />
         {state.checking && <span class="blink-dot" data-part="blink-dot" aria-hidden="true" />}
       </span>

@@ -1545,8 +1545,6 @@ describe('Hand re-test fixes (Batch 10c)', { timeout: 60_000 }, () => {
       ['TOOLBAR', '.luci-theme .seg button', 'min-height', 'var(--luci-space-32)'],
       ['TOOLBAR', '.status-dot', 'margin-top', 'var(--luci-space-4)'],
       ['TOOLBAR', ':host([data-v]) .bar', 'padding', 'var(--luci-space-8)'],
-      ['ON_SPEC', '.luci-theme button.os-pill', 'padding', 'var(--luci-space-8) var(--luci-space-16) var(--luci-space-8) var(--luci-space-12)'],
-      ['ON_SPEC', '.luci-theme button.os-pill', 'min-height', 'var(--luci-space-40)'],
       ['ON_SPEC', '.confirm-card input:not([type="radio"]):not([type="checkbox"])', 'padding', 'var(--luci-space-8)'],
       ['KIT', '.luci-theme .repo-btn', 'gap', 'var(--luci-space-8)'],
       ['ON_SPEC', '.luci-theme button.os-pin', 'padding', 'var(--luci-space-4) var(--luci-space-8)'],
@@ -1639,8 +1637,6 @@ describe('Hand re-test fixes (Batch 10c)', { timeout: 60_000 }, () => {
     const wantOnSpecRaw = [
       '.confirm-card input:not([type="radio"]):not([type="checkbox"]) | border: 1px solid var(--luci-color-stroke-subtle)',
       '.highlight.os-highlight | border: 2px solid var(--luci-color-pick)',
-      '.luci-theme button.os-pill:focus-visible | outline-offset: 2px',
-      '.luci-theme button.os-pill:focus-visible | outline: 2px solid var(--luci-color-focus)',
       '.luci-theme button.os-pin:focus-visible | outline-offset: 2px',
       '.luci-theme button.os-pin:focus-visible | outline: 2px solid var(--luci-color-focus)',
       '.luci-theme button.os-pin[data-selected="true"] | box-shadow: 0 0 0 2px var(--luci-color-focus), var(--luci-shadow-float)',
@@ -1700,7 +1696,6 @@ describe('Hand re-test fixes (Batch 10c)', { timeout: 60_000 }, () => {
             + '  <div class="swatches"><button type="button" aria-pressed="true"></button></div>'
             + '  <ul class="diffs"><li class="high"><label><input type="checkbox"><span>Diff</span></label><span class="dim">kind</span></li></ul>'
             + '</div>'
-            + '<button type="button" class="os-pill">On spec</button>'
             + '<button type="button" class="os-pin">1</button>'
             + '<button type="button" class="os-comp-link">Button</button>'
             + '<div class="sub image-drop">Drop</div>'
@@ -1710,8 +1705,6 @@ describe('Hand re-test fixes (Batch 10c)', { timeout: 60_000 }, () => {
           const sepCs = getComputedStyle(root.querySelector('.bar-sep')!);
           const segBtn = root.querySelector('.seg button')!;
           const segBtnCs = getComputedStyle(segBtn);
-          const pill = root.querySelector('button.os-pill')!;
-          const pillCs = getComputedStyle(pill);
           const pinCs = getComputedStyle(root.querySelector('button.os-pin')!);
           const compLinkCs = getComputedStyle(root.querySelector('button.os-comp-link')!);
           const kbdCs = getComputedStyle(root.querySelector('.kbd')!);
@@ -1732,9 +1725,6 @@ describe('Hand re-test fixes (Batch 10c)', { timeout: 60_000 }, () => {
             sepMargin: sepCs.margin,
             segBtnHeight: segBtn.getBoundingClientRect().height,
             segBtnPadding: segBtnCs.padding,
-            pillHeight: pill.getBoundingClientRect().height,
-            pillPadding: pillCs.padding,
-            pillMinHeight: pillCs.minHeight,
             pinPadding: pinCs.padding,
             pinMinWidth: pinCs.minWidth,
             pinMinHeight: pinCs.minHeight,
@@ -1770,9 +1760,6 @@ describe('Hand re-test fixes (Batch 10c)', { timeout: 60_000 }, () => {
         if (got.sepMargin !== '0px 4px') failing.push(`${theme}: .bar-sep margin ${got.sepMargin}, expected 0px 4px`);
         if (got.segBtnHeight !== 32) failing.push(`${theme}: .seg button height ${got.segBtnHeight}, expected 32`);
         if (got.segBtnPadding !== '4px 12px') failing.push(`${theme}: .seg button padding ${got.segBtnPadding}, expected 4px 12px`);
-        if (got.pillHeight !== 40) failing.push(`${theme}: button.os-pill height ${got.pillHeight}, expected 40`);
-        if (got.pillPadding !== '8px 16px 8px 12px') failing.push(`${theme}: button.os-pill padding ${got.pillPadding}, expected 8px 16px 8px 12px`);
-        if (got.pillMinHeight !== '40px') failing.push(`${theme}: button.os-pill min-height ${got.pillMinHeight}, expected 40px`);
         if (got.pinPadding !== '4px 8px') failing.push(`${theme}: button.os-pin padding ${got.pinPadding}, expected 4px 8px`);
         if (got.pinMinWidth !== '28px' || got.pinMinHeight !== '28px') failing.push(`${theme}: button.os-pin min ${got.pinMinWidth}x${got.pinMinHeight}, expected 28pxx28px`);
         if (got.compLinkPadding !== '4px') failing.push(`${theme}: button.os-comp-link padding ${got.compLinkPadding}, expected 4px`);

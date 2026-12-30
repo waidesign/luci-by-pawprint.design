@@ -1063,7 +1063,7 @@ describe('Blink in the toolbar (Batch 11 U-7)', { timeout: 120_000 }, () => {
             size: [button.offsetWidth, button.offsetHeight]
           };
         });
-        const want = { name: 'Blink', tip: 'Blink', title: null, count: '2', look: { background: true, color: true }, next: 'close', before: 'bar-sep', size: [48, 48] };
+        const want = { name: 'Blink (2)', tip: 'Blink', title: null, count: '2', look: { background: true, color: true }, next: 'close', before: 'bar-sep', size: [48, 48] };
         if (JSON.stringify(r) !== JSON.stringify(want)) failing.push(`${theme} ${mode}: ${JSON.stringify(r)}`);
       }
       await ctx.close();
@@ -1317,41 +1317,52 @@ describe('Blink in the toolbar (Batch 11 U-7)', { timeout: 120_000 }, () => {
     await ctx.close();
   });
 
-  it('wave 2 check: phones keep the pill in the corner, without the result pill, and it opens the panel', async () => {
-    seed(1);
-    for (const width of [320, 375, 639, 640]) {
+  it('re-test 11 U-2: phones have the Blink button in the tools\' row and the result pill above the bar, in no more rows than before', async () => {
+    seed(2);
+    for (const width of [320, 360, 375, 390, 410, 639]) {
       const { ctx, page } = await start({ width, height: 740 });
-      const corner = page.locator('[data-part="on-spec-pill"]'), result = page.locator('[data-part="result-pill"]');
-      if (width === 640) {
-        await result.waitFor();
-        expect(await corner.count(), `${width}`).toBe(0);
-      } else {
-        await corner.waitFor();
-        expect(await result.count(), `${width}`).toBe(0);
-        // The open toolbar covers it at the bottom
-        await page.locator('luci-feedback [data-action="close"]').click();
-        await page.locator('luci-feedback').waitFor({ state: 'detached' });
-        const at = (await corner.boundingBox())!;
-        expect(at.x, `${width}`).toBeGreaterThanOrEqual(0);
-        expect(at.x + at.width, `${width}`).toBeLessThanOrEqual(width);
-        await corner.click();
-        await page.locator('[data-part="on-spec-panel"]').waitFor();
+      for (const mode of ['feedback', 'layout', 'capture']) {
+        const label = `${mode} ${width}`;
+        const host = page.locator(`luci-${mode === 'capture' ? 'toolbar' : mode}`), bar = host.locator('.bar'), blink = bar.locator('[data-action="blink"]');
+        await page.locator(`[data-mode="${mode}"]`).click();
+        await blink.waitFor();
+        const rows = () => bar.evaluate(b => new Set([...b.children].map(el => el.getBoundingClientRect())
+          .filter(r => r.height > 8).map(r => Math.round((r.top + r.height / 2) / 8))).size);
+        // Row 1 with Close and the tools' row from 375 up; Close takes a row of its own at 320 and 360
+        await expect.poll(rows, { message: label, timeout: 3_000 }).toBeLessThanOrEqual(width < 375 ? 3 : 2);
+        const inside = await bar.evaluate(b => [...b.querySelectorAll('button')].every(el => { const r = el.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.height >= 32; }));
+        expect(inside, label).toBe(true);
+        const size = (await blink.boundingBox())!;
+        expect(Math.min(size.width, size.height), label).toBeGreaterThanOrEqual(44);
+        const pill = (await page.locator('[data-part="result-pill"]').boundingBox())!, box = (await bar.boundingBox())!;
+        expect(pill.x >= 0 && pill.x + pill.width <= width && pill.y + pill.height <= box.y, `${label} pill`).toBe(true);
       }
+      expect(await page.locator('[data-part="on-spec-pill"]').count(), `${width}`).toBe(0);
+      await page.locator('luci-toolbar [data-action="blink"]').click();
+      await page.locator('[data-part="on-spec-panel"]').waitFor();
       await ctx.close();
     }
   });
 
-  it('re-test 11 U-7: phones keep their toolbar as it is: the Blink button does not fit there', async () => {
-    seed(1);
-    for (const width of [320, 360, 375, 390, 410]) {
-      const { ctx, page } = await start({ width, height: 740 });
-      const rows = () => page.locator('luci-feedback .bar').evaluate(bar => new Set([...bar.children].map(el => el.getBoundingClientRect())
-        .filter(b => b.height > 8).map(b => Math.round((b.top + b.height / 2) / 8))).size);
-      expect(await page.locator('luci-feedback [data-action="blink"]').isVisible(), `${width}`).toBe(false);
-      // Row 1 with Close and the tools' row from 375 up; Close already takes a row of its own at 320 and 360
-      expect(await rows(), `${width}`).toBe(width < 375 ? 3 : 2);
-      await ctx.close();
-    }
+  it('11d: the Blink button says its count, and dismissing the pill with the keyboard goes to it', async () => {
+    seed(3);
+    const { ctx, page } = await start();
+    const blink = page.locator('luci-feedback [data-action="blink"]'), dismiss = page.locator('[data-action="dismiss-result"]');
+    await expect.poll(() => blink.getAttribute('aria-label')).toBe('Blink (3)');
+    expect(await blink.getAttribute('data-tip')).toBe('Blink');
+    const focused = () => page.evaluate(() => (document.activeElement?.shadowRoot?.activeElement as HTMLElement | null)?.dataset['action']);
+    await dismiss.focus();
+    await page.keyboard.press('Enter');
+    await dismiss.waitFor({ state: 'detached' });
+    expect(await focused()).toBe('blink');
+    await ctx.close();
+    // By mouse the focus stays out of the bar
+    seed(2);
+    const again = await start();
+    await again.page.locator('[data-action="dismiss-result"]').click();
+    await again.page.locator('[data-action="dismiss-result"]').waitFor({ state: 'detached' });
+    expect(await again.page.evaluate(() => (document.activeElement?.shadowRoot?.activeElement as HTMLElement | null)?.dataset['action'])).not.toBe('blink');
+    await again.ctx.close();
   });
 
   const PILL = '[data-part="result-pill"]';
