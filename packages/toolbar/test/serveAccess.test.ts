@@ -156,6 +156,23 @@ describe('luci serve and real pages', { timeout: 90_000 }, () => {
     expect(notes(dir)).toEqual(['Written before the yes']);
   });
 
+  it('security 1: notes written before the yes move to the project after a reload too, once each, also with two tabs', async () => {
+    const dir = await project([]);
+    const bridge = await serve(dir);
+    const ctx = await context();
+    const tabs = [await openApp(ctx, bridge.url), await openApp(ctx, bridge.url)];
+    await annotate(tabs[0]!, 'Written before the yes');
+    await annotate(tabs[1]!, 'In the other tab', '#part1');
+    expect(notes(dir)).toEqual([]);
+
+    allowOrigin(dir, app.origin);
+    await Promise.all(tabs.map(t => t.reload()));
+    await Promise.all(tabs.map(t => t.locator('[data-part="connection"]:text-is("Project")').waitFor()));
+    expect(notes(dir).sort()).toEqual(['In the other tab', 'Written before the yes']);
+    // Nothing is left behind in the browser
+    expect(await tabs[0]!.evaluate(() => localStorage.getItem('luci.feedback'))).toBe('[]');
+  });
+
   it('security 1: a script in the app finds the key nowhere: not on window, in the page, storage, addresses, messages, the console or /toolbar.js', async () => {
     const dir = await project([app.origin]);
     const bridge = await serve(dir);

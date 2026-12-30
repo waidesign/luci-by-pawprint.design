@@ -202,40 +202,50 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
   let connectNote = noteFor(health);
   if (!connected) console.info(`Luci: ${connectNote}`);
 
+  /**
+   * Notes written while the page wasn't connected go to the project. One tab at a time, so two tabs that
+   * reload together add each note once; a note leaves the browser only after the project has it.
+   */
+  const moveBrowserNotes = async (project: FeedbackBackend): Promise<void> => {
+    const kept = browserBackend(storage, KEYS.items);
+    if (!(await kept.list()).length) return;
+    const move = async () => {
+      const existing = new Set((await project.list()).map(b => `${b.target?.selector ?? ''}::${b.comment}`));
+      for (const item of await kept.list()) {
+        if (!existing.has(`${item.target?.selector ?? ''}::${item.comment}`)) {
+          await project.add({
+            page: item.page,
+            target: item.target,
+            comment: item.comment,
+            intent: item.intent,
+            priority: item.priority,
+            ...(item.layout ? { layout: item.layout } : {}),
+            ...(item.wireframe ? { wireframe: item.wireframe } : {}),
+            ...(item.check ? { check: item.check } : {}),
+            ...(item.reviewerRoles?.length ? { reviewerRoles: item.reviewerRoles } : {})
+          });
+        }
+        await kept.remove(item.ref);
+      }
+    };
+    try {
+      const locks = win.navigator.locks as LockManager | undefined;
+      await (locks ? locks.request('luci.feedback.move', move) : move());
+    } catch (err) {
+      console.warn('Luci: failed to migrate offline notes to bridge:', err);
+    }
+  };
+  if (connected) await moveBrowserNotes(backend);
+
   /** Check again (the person started luci serve): switch to the project when it answers. */
   const connect = async (): Promise<string | null> => {
     const h = await bridgeReachable(bridge, { attempts: 1 });
     connectNote = noteFor(h);
     if (!(h.ok && h.initialized)) return connectNote;
-    const offlineItems = await backend.list();
     connected = true;
     health = h;
     const bridgeB = wrapBackendWithBlinkSync(bridgeBackend(bridge, undefined, figmaToken));
-    if (offlineItems.length > 0) {
-      try {
-        const existingBridge = await bridgeB.list();
-        const existingKeys = new Set(existingBridge.map(b => `${b.target?.selector ?? ''}::${b.comment}`));
-        for (const item of offlineItems) {
-          const key = `${item.target?.selector ?? ''}::${item.comment}`;
-          if (!existingKeys.has(key)) {
-            await bridgeB.add({
-              page: item.page,
-              target: item.target,
-              comment: item.comment,
-              intent: item.intent,
-              priority: item.priority,
-              ...(item.layout ? { layout: item.layout } : {}),
-              ...(item.wireframe ? { wireframe: item.wireframe } : {}),
-              ...(item.check ? { check: item.check } : {}),
-              ...(item.reviewerRoles?.length ? { reviewerRoles: item.reviewerRoles } : {})
-            });
-          }
-        }
-        await backend.clear('all');
-      } catch (err) {
-        console.warn('Luci: failed to migrate offline notes to bridge:', err);
-      }
-    }
+    await moveBrowserNotes(bridgeB);
     backend = bridgeB;
     startOnSpec();
     startUpdateBanner();
