@@ -14,7 +14,7 @@ import {
   type BlinkElementState
 } from '@luci-dev/format/capture';
 import { SkillRegistry } from '@luci-dev/skills';
-import { BRIDGE_HEADER, startBridge } from '../src/serve/bridge.js';
+import { BRIDGE_HEADER, startBridge } from './bridge.js';
 import {
   BLINK_SUMMARY_FILE,
   EDITED_FILES_FILE,

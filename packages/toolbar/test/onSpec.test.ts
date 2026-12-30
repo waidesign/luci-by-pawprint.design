@@ -9,7 +9,7 @@ import type { Browser } from 'playwright';
 import { BLINK_TEXT, type BlinkClassificationResult, type RuleMeta, type SpecComponent } from '@luci-dev/format/capture';
 import { DesignStore, FigmaStore, SpecStore, initProject, installedAgentHooks, readOnSpecConfig, readUpdatePreferences, readUserRole } from '@luci-dev/brain';
 import { SkillRegistry } from '@luci-dev/skills';
-import { startBridge } from '../../cli/src/serve/bridge.js';
+import { startBridge } from '../../cli/test/bridge.js';
 import { serveApp, type AppServer } from '../../feedback/test/app.js';
 import { captureBundle, launch } from '../../capture/test/browser.js';
 import { waitForLuciServer } from './helpers.js';

@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Browser } from 'playwright';
 import { DesignStore, FeedbackStore, initProject } from '../../brain/src/index.js';
-import { startBridge, type Bridge } from '../../cli/src/serve/bridge.js';
+import { startBridge, type Bridge } from '../../cli/test/bridge.js';
 import { serveApp, type AppServer } from '../../feedback/test/app.js';
 import { launch } from '../../capture/test/browser.js';
 import { formatTeamReview, type TeamReview } from '@luci-dev/format/feedback';

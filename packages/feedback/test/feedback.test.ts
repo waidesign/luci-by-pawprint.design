@@ -11,7 +11,7 @@ import type { Browser, Page } from 'playwright';
 import { FeedbackStore, initProject } from '../../brain/src/index.js';
 import { SkillRegistry } from '../../skills/src/index.js';
 import { browserBackend, bridgeBackend, decodeMappings, frameworkDetails, originalPosition, projectPath, stackFrames, type CodeFrame, type NewItem } from '../src/index.js';
-import { startBridge } from '../../cli/src/serve/bridge.js';
+import { startBridge } from '../../cli/test/bridge.js';
 import { serveApp, serveSvelteApp, serveVueApp, type AppServer } from './app.js';
 import { tempProject } from '../../cli/test/helpers.js';
 import { launch } from '../../capture/test/browser.js';

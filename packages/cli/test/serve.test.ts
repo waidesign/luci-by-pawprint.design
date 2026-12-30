@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CheckStore, FeedbackStore, initProject } from '@luci-dev/brain';
 import { SkillRegistry } from '@luci-dev/skills';
-import { LUCI_EXTENSION_IDS, MAX_BODY_BYTES, MAX_DISCARD_BYTES, MAX_DISCARD_MS, isAllowedOrigin, isExtensionOrigin, isLoopbackOrigin, relativeSource, startBridge, type Bridge } from '../src/serve/bridge.js';
+import { LUCI_EXTENSION_IDS, MAX_BODY_BYTES, MAX_DISCARD_BYTES, MAX_DISCARD_MS, isAllowedOrigin, isExtensionOrigin, isLoopbackOrigin, relativeSource, startBridge, type Bridge } from './bridge.js';
 import { run } from '../src/index.js';
 import { fakeContext, tempProject } from './helpers.js';
 

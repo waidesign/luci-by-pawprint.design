@@ -9,7 +9,7 @@ import type { Browser, BrowserContext, Page } from 'playwright';
 import { DesignStore, FigmaStore, SpecStore, initProject } from '@luci-dev/brain';
 import type { FigmaImportPayload } from '@luci-dev/format/figma';
 import { SkillRegistry } from '@luci-dev/skills';
-import { startBridge, type Bridge } from '../../cli/src/serve/bridge.js';
+import { startBridge, type Bridge } from '../../cli/test/bridge.js';
 import { serveApp, type AppServer } from '../../feedback/test/app.js';
 import { captureBundle, launch } from '../../capture/test/browser.js';
 import { waitForLuciServer } from './helpers.js';

@@ -12,7 +12,7 @@ import { launch } from '../../capture/test/browser.js';
 import { FigmaStore, SpecStore, initProject } from '@luci-dev/brain';
 import type { FigmaImportPayload } from '@luci-dev/format/figma';
 import { SkillRegistry } from '@luci-dev/skills';
-import { startBridge, type Bridge } from '../../cli/src/serve/bridge.js';
+import { startBridge, type Bridge } from '../../cli/test/bridge.js';
 import { clickBlink, waitForResult } from './blinkPanel.js';
 
 const FILE_KEY = 'c2Udyeu6M7UTYFEfRX4RQx';

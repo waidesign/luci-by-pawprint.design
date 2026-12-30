@@ -20,7 +20,7 @@ import type { SpecComponent } from '@luci-dev/format/capture';
 import { refsIn } from '@luci-dev/format/feedback';
 import { LUCI_VERSION } from '@luci-dev/ui';
 import { handleTool } from '../../mcp/src/index.js';
-import { startBridge, type Bridge } from '../../cli/src/serve/bridge.js';
+import { startBridge, type Bridge } from '../../cli/test/bridge.js';
 import { serveApp, type AppServer } from '../../feedback/test/app.js';
 import { captureBundle, launch } from '../../capture/test/browser.js';
 import { waitForLuciServer } from './helpers.js';

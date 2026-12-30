@@ -14,7 +14,7 @@ import { createServer, type ViteDevServer } from 'vite';
 import { BLINK_SHIM_REL, DesignStore, SpecStore, initProject, installAgentHooks } from '@luci-dev/brain';
 import { SkillRegistry } from '@luci-dev/skills';
 import { type BlinkSummary } from '@luci-dev/format/capture';
-import { startBridge, type Bridge } from '../../cli/src/serve/bridge.js';
+import { startBridge, type Bridge } from '../../cli/test/bridge.js';
 import { waitForLuciServer } from './helpers.js';
 import { clickBlink } from './blinkPanel.js';
 

@@ -95,6 +95,11 @@ export interface BridgeOptions {
   entryFile?: string;
   /** Optional test overrides for Blink edit-record reader / file-system guard. */
   blinkOptions?: BlinkGuardOptions;
+  /**
+   * Tests only: answer every page on this machine, as if its address were allowed. Only a test passes
+   * it; `luci serve` has no option, environment variable or setting for it.
+   */
+  testLocalPages?: boolean;
 }
 
 export interface Bridge {

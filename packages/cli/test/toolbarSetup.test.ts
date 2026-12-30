@@ -14,7 +14,7 @@ import { build, transform } from 'esbuild';
 import { initProject } from '@luci-dev/brain';
 import { run } from '../src/run.js';
 import type { CliContext } from '../src/context.js';
-import { startBridge } from '../src/serve/bridge.js';
+import { startBridge } from './bridge.js';
 import { addToolbar, agentFixPrompt, detectWrapperFolder, findAllToolbarTargets, findToolbarTarget, loaderLines, removeToolbar, toolbarInstalledIn } from '../src/toolbarSetup.js';
 import { launch } from '../../capture/test/browser.js';
 

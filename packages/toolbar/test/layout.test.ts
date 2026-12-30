@@ -15,7 +15,7 @@ import type { Browser, Page } from 'playwright';
 import { DesignStore, FeedbackStore, initProject } from '@luci-dev/brain';
 import { SkillRegistry } from '@luci-dev/skills';
 import { handleTool } from '../../mcp/src/index.js';
-import { startBridge, type Bridge } from '../../cli/src/serve/bridge.js';
+import { startBridge, type Bridge } from '../../cli/test/bridge.js';
 import { serveApp, type AppServer } from '../../feedback/test/app.js';
 import { launch } from '../../capture/test/browser.js';
 import { waitForLuciServer } from './helpers.js';
