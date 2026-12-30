@@ -1201,6 +1201,106 @@ describe('Blink in the toolbar (Batch 11 U-7)', { timeout: 120_000 }, () => {
     await ctx.close();
   });
 
+  it('re-test 11 U-2: from 1280 down to 640 every bar is one row, and what does not fit is in More, one at a time', async () => {
+    seed(2);
+    const { ctx, page } = await start();
+    const MODES = {
+      feedback: { all: ['annotate', 'copy-prompt', 'items', 'pause'], order: ['pause', 'items', 'copy-prompt'], stay: ['annotate'] },
+      layout: { all: ['select', 'insert', 'new-page', 'undo', 'redo', 'reset', 'copy-layout-prompt'], order: ['reset', 'redo', 'undo', 'new-page', 'insert'], stay: ['select', 'copy-layout-prompt'] },
+      capture: { all: ['component', 'text', 'color', 'spacing', 'whole-page', 'check'], order: ['check', 'whole-page', 'spacing', 'color', 'text'], stay: ['component', 'basket'] }
+    };
+    const sel = (id: string) => `:is([data-action="${id}"], [data-tool="${id}"])`;
+    for (const [mode, tools] of Object.entries(MODES)) {
+      const host = `luci-${mode === 'capture' ? 'toolbar' : mode}`;
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.locator(`[data-mode="${mode}"]`).click();
+      const bar = page.locator(`${host} .bar`), more = bar.locator('[data-action="more"]'), menu = page.locator(`${host} [data-part="more-menu"]`);
+      await bar.waitFor();
+      const inBar = () => bar.evaluate((b, ids) => ids.filter(id => b.querySelector(`:is([data-action="${id}"], [data-tool="${id}"])`)), tools.all);
+      const seen: number[] = [];
+      for (const width of [1280, 1024, 960, 900, 860, 820, 780, 740, 700, 670, 640, 820, 1280]) {
+        await page.setViewportSize({ width, height: 800 });
+        const label = `${mode} ${width}`;
+        const oneRow = () => bar.evaluate(b => {
+          const mids = [...b.children].map(el => el.getBoundingClientRect()).filter(r => r.height > 8).map(r => Math.round((r.top + r.height / 2) / 8));
+          const box = b.getBoundingClientRect();
+          return new Set(mids).size === 1 && box.left >= 0 && box.right <= innerWidth;
+        });
+        // The bar answers the new width in the next frame: read it once it stays the same for ten frames
+        await bar.evaluate((b, w) => new Promise<void>(resolve => {
+          let same = 0, before = '';
+          const look = () => {
+            const now = innerWidth === w ? [...b.querySelectorAll('button')].map(el => el.dataset['action'] ?? el.dataset['tool'] ?? el.dataset['mode']).join() : '';
+            same = now && now === before ? same + 1 : 0;
+            before = now;
+            if (same >= 10) resolve(); else requestAnimationFrame(look);
+          };
+          look();
+        }), width);
+        expect(await oneRow(), label).toBe(true);
+        const shown = await inBar(), moved = tools.all.filter(id => !shown.includes(id));
+        seen.push(moved.length);
+        // The approved order, and the bar keeps its own
+        expect(new Set(moved), label).toEqual(new Set(tools.order.slice(0, moved.length)));
+        for (const id of [...tools.stay, 'blink', 'close']) expect(await bar.locator(sel(id)).count(), `${label} ${id}`).toBe(1);
+        expect(await bar.locator('[data-part="modes"]').count(), label).toBe(1);
+        expect(await more.count(), label).toBe(moved.length ? 1 : 0);
+        if (!moved.length) continue;
+        await more.click();
+        expect(await menu.evaluate((m, ids) => ids.filter(id => m.querySelector(`:is([data-action="${id}"], [data-tool="${id}"])`)), tools.all), label).toEqual(moved);
+        const box = (await menu.boundingBox())!, barBox = (await bar.boundingBox())!;
+        expect(box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= 800, `${label} inside`).toBe(true);
+        expect(box.y + box.height <= barBox.y || box.y >= barBox.y + barBox.height, `${label} clear of the bar`).toBe(true);
+        await page.keyboard.press('Escape');
+        await menu.waitFor({ state: 'detached' });
+      }
+      expect(seen[0], mode).toBe(0);
+      expect(seen.at(-1), mode).toBe(0);
+      expect(seen[10], mode).toBeGreaterThan(0);
+      // The same window, the same bar, whether it got narrower or wider
+      expect(seen[11], mode).toBe(seen[5]);
+    }
+    await ctx.close();
+  });
+
+  it('re-test 11 U-2: More works with the keyboard, its tools keep their shortcuts, and a choice closes it', async () => {
+    seed(0);
+    const { ctx, page } = await start({ width: 640 });
+    const bar = page.locator('luci-feedback .bar'), more = bar.locator('[data-action="more"]'), menu = page.locator('luci-feedback [data-part="more-menu"]');
+    const focused = () => page.evaluate(() => (document.querySelector('luci-feedback')!.shadowRoot!.activeElement as HTMLElement | null)?.dataset['action']);
+    const pause = menu.locator('[data-action="pause"]');
+    await more.focus();
+    expect(await more.getAttribute('aria-expanded')).toBe('false');
+    await page.keyboard.press('Enter');
+    await menu.waitFor();
+    expect(await more.getAttribute('aria-expanded')).toBe('true');
+    const first = await focused();
+    await page.keyboard.press('End');
+    expect(await focused()).toBe('pause');
+    await page.keyboard.press('ArrowDown');
+    expect(await focused()).toBe(first);
+    await page.keyboard.press('ArrowUp');
+    expect(await focused()).toBe('pause');
+    await page.keyboard.press('Escape');
+    await menu.waitFor({ state: 'detached' });
+    expect(await focused()).toBe('more');
+    // A choice does what the button does, and More shows that a tool in it is on
+    await more.click();
+    await pause.click();
+    await menu.waitFor({ state: 'detached' });
+    await expect.poll(() => more.getAttribute('aria-pressed')).toBe('true');
+    await more.click();
+    expect(await pause.getAttribute('aria-pressed')).toBe('true');
+    // A click elsewhere closes it
+    await page.mouse.click(5, 5);
+    await menu.waitFor({ state: 'detached' });
+    // The shortcut works while its tool is in the menu
+    await page.locator('body').focus();
+    await page.keyboard.press(await more.click().then(() => pause.getAttribute('aria-keyshortcuts')).then(async k => { await page.keyboard.press('Escape'); await page.evaluate(() => (document.querySelector('luci-feedback')!.shadowRoot!.activeElement as HTMLElement | null)?.blur()); return k!; }));
+    await expect.poll(() => more.getAttribute('aria-pressed')).toBeNull();
+    await ctx.close();
+  });
+
   it('a check without new results still reads what another tab saved', async () => {
     seed(0);
     const sent: Request[] = [];

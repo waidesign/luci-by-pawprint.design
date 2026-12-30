@@ -67,11 +67,6 @@ export const FEEDBACK_CSS = `${TOOLBAR_CSS}
 .split { display: inline-flex; }
 .split > button:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .luci-theme .bar .split .caret { --luci-btn-h: 48px; width: 28px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
-.menu { position: fixed; top: 64px; right: var(--luci-space-12); z-index: 2147483647; display: flex; flex-direction: column; gap: 2px; padding: var(--luci-space-8); min-width: 280px;
-  background: var(--luci-color-surface-raised); border-radius: var(--luci-radius-md); box-shadow: var(--luci-elevation); }
-.luci-theme[data-dock="left"] .menu { right: auto; left: var(--luci-space-12); }
-.luci-theme .menu button { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; min-height: 48px; padding: var(--luci-space-8) var(--luci-space-12);
-  border-radius: var(--luci-radius-sm); text-align: left; white-space: normal; }
 .field { min-height: var(--luci-btn-h); }
 .tabs { align-self: flex-start; }
 

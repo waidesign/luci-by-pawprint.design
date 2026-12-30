@@ -127,6 +127,34 @@ ${COMPACT_CSS}
 .blink-tool [aria-pressed="true"] .btn-badge { background: var(--luci-color-bar); color: var(--luci-color-bar-ink); }
 .blink-dot { position: absolute; right: 0; bottom: 0; width: var(--luci-space-8); height: var(--luci-space-8); border-radius: var(--luci-radius-full); background: var(--luci-color-primary); pointer-events: none; }
 
+/* A menu that opens from a bar: Copy prompt's, and More's */
+.menu { position: fixed; top: 64px; right: var(--luci-space-12); z-index: 2147483647; display: flex; flex-direction: column; gap: 2px; padding: var(--luci-space-8); min-width: 280px;
+  background: var(--luci-color-surface-raised); border-radius: var(--luci-radius-md); box-shadow: var(--luci-elevation); }
+.luci-theme[data-dock="left"] .menu { right: auto; left: var(--luci-space-12); }
+.luci-theme .menu button { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; min-height: 48px; padding: var(--luci-space-8) var(--luci-space-12);
+  border-radius: var(--luci-radius-sm); text-align: left; white-space: normal; }
+/* The bar's short forms, when it is too wide for the window: the connection as its dot, the basket as its icon and count */
+.bar[data-size] .conn { width: calc(var(--luci-space-4) * 7); justify-content: center; padding: 0; font-size: 0; }
+.bar[data-size] .conn::before { width: var(--luci-space-8); height: var(--luci-space-8); }
+.luci-theme .bar[data-size] .basket-pill { gap: var(--luci-space-4); padding: 0 var(--luci-space-12) 0 var(--luci-space-8); }
+.bar[data-size] .basket-full { display: none; }
+.bar[data-size] .basket-n { display: inline; }
+/* Still too wide with every tool it can move in More: as on phones, no separators or gaps, and a narrower mode switch */
+.bar[data-size="tight"] { column-gap: 0; }
+.bar[data-size="tight"] .bar-sep { display: none; }
+.luci-theme .bar[data-size="tight"] .modes button { padding-inline: var(--luci-space-8); }
+/* The hint steps aside for the menu, as it does for Copy prompt's */
+.luci-theme:has(> .more-menu) .sub { display: none; }
+/* More: the moved tools as rows with their icon, name and help text */
+.luci-theme .bar .more-btn { --luci-btn-pad: var(--luci-space-12); }
+.more-menu { box-sizing: border-box; max-width: calc(100vw - var(--luci-space-24)); overflow-y: auto; overscroll-behavior: contain;
+  max-height: calc(100vh - var(--luci-y, var(--luci-space-12)) - var(--luci-bar-h, var(--luci-space-64)) - var(--luci-space-12)); }
+.more-item, .more-item .split { display: flex; }
+.luci-theme .more-menu .more-row { flex: 1 1 auto; flex-direction: row; align-items: center; justify-content: flex-start; gap: var(--luci-space-12); }
+.more-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.more-menu .btn-badge { position: static; margin-left: auto; }
+.luci-theme .more-menu .caret { flex: none; align-items: center; }
+
 /*
  * The dev toolbar is placed by its host: data-h and data-v name the corner it is nearest, --luci-x and
  * --luci-y its distances from that corner's edges (default bottom right, 12 px, by its button; the

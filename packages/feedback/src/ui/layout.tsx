@@ -6,12 +6,15 @@
  * name its token. Everything is previewed on the real page (LayoutPreview); copying the prompt (or
  * adding the plan to Feedback notes) puts the page back as it was.
  */
+import { Fragment } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Button, IconAdd, IconClose, IconCopy, IconNewPage, IconRedo, IconReset, IconSelect, IconUndo, Mascot, RepoButton, Select, useShortcuts } from '@luci-dev/ui';
 
 /** Layout's single-key shortcuts (in each tooltip); Undo and Redo keep Ctrl+Z and Ctrl+Shift+Z. */
 export const LAYOUT_KEYS = { select: 'S', insert: 'I', newPage: 'N' } as const;
-import { AppearanceControls, BlinkButton, ButtonSpinner, DevSettingsPanel, Loading, LuciLogo, ModeSwitch, elementAt, isLuciUi, parentOf, scrollableAncestor, selectorFor, touchScreen, useUiPrefs, type BlinkButtonProps, type DevSettingsPanelProps, type ModeSwitchProps, type OnSpecSettingsBridge, type StorageLike, type UpdatesBridge } from '@luci-dev/capture';
+/** What moves into "More" when the bar is too narrow, first to move first. */
+const LAYOUT_MORE_ORDER = ['reset', 'redo', 'undo', 'new-page', 'insert'];
+import { AppearanceControls, BlinkButton, ButtonSpinner, DevSettingsPanel, Loading, LuciLogo, ModeSwitch, MoreButton, MoreMenu, ToolButton, useBarFit, type BarTool, elementAt, isLuciUi, parentOf, scrollableAncestor, selectorFor, touchScreen, useUiPrefs, type BlinkButtonProps, type DevSettingsPanelProps, type ModeSwitchProps, type OnSpecSettingsBridge, type StorageLike, type UpdatesBridge } from '@luci-dev/capture';
 import { normalizeFlowAlignment } from '@luci-dev/format/capture';
 import { formatLayoutPrompt, layoutChangeText, routeOf, type LayoutPromptElement, type Part } from '@luci-dev/format/feedback';
 import type { FeedbackBackend } from '../backend.js';
@@ -167,6 +170,8 @@ export function Layout(props: LayoutProps) {
   const [sketching, setSketching] = useState(false);
   const [uiPrefs, setUiPrefs] = useUiPrefs(doc);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const barRef = useRef<HTMLDivElement>(null);
   const [, setTick] = useState(0);
   const bump = () => setTick(t => t + 1);
 
@@ -611,31 +616,42 @@ export function Layout(props: LayoutProps) {
     { key: LAYOUT_KEYS.newPage, run: toggleSketch }
   ]);
 
+  // Select and Copy prompt always stay in the bar; these move into "More" when it is too narrow
+  const newPage: BarTool = {
+    id: 'new-page', active: sketching,
+    render: row => <ToolButton row={row} icon={IconNewPage} label="New page" tip="Sketch it from your parts" shortcut={LAYOUT_KEYS.newPage}
+      aria-pressed={sketching} data-action="new-page" disabled={!scale} onClick={toggleSketch} />
+  };
+  const tools: BarTool[] = sketching ? [newPage] : [
+    {
+      id: 'insert', active: catalog || Boolean(placing),
+      render: row => <ToolButton row={row} icon={IconAdd} label="Insert" tip="A component, a saved capture or a block" shortcut={LAYOUT_KEYS.insert}
+        aria-pressed={catalog || Boolean(placing)} data-action="insert" onClick={openCatalog} />
+    },
+    newPage,
+    { id: 'undo', render: row => <ToolButton row={row} icon={IconUndo} label="Undo" shortcut="Ctrl+Z" data-action="undo" disabled={!p.canUndo} onClick={() => { p.undo(); bump(); }} /> },
+    { id: 'redo', render: row => <ToolButton row={row} icon={IconRedo} label="Redo" shortcut="Ctrl+Shift+Z" data-action="redo" disabled={!p.canRedo} onClick={() => { p.redo(); bump(); }} /> },
+    { id: 'reset', render: row => <ToolButton row={row} icon={IconReset} label="Reset" tip="Back to what your code has" data-action="reset" disabled={!plannedCount && !p.canUndo} onClick={() => { p.reset(); bump(); }} /> }
+  ];
+  const fit = useBarFit(win, barRef, LAYOUT_MORE_ORDER.filter(id => tools.some(t => t.id === id)), Boolean(props.modes));
+  const more = { win, tools: tools.filter(t => fit.moved.has(t.id)), open: moreOpen, setOpen: setMoreOpen };
+
   return (
     <div class="luci luci-theme" data-theme={uiPrefs.theme} data-dock={uiPrefs.dock}>
-      <div class="bar" role="toolbar" aria-label="Luci layout">
+      <div class="bar" role="toolbar" aria-label="Luci layout" ref={barRef} data-size={fit.size}>
         <button type="button" class="menu-btn" data-action="settings" aria-label="Menu and settings" aria-pressed={settingsOpen} data-tip="Menu" onClick={() => setSettingsOpen(s => !s)}><LuciLogo size={48} /></button>
         {props.modes && <ModeSwitch {...props.modes} />}
         <span class="bar-sep" aria-hidden="true" />
         {!sketching && (
-          <>
-            <Button iconOnly size="lg" class="tool" icon={IconSelect} label="Select" tip="Click an element to change its layout" shortcut={LAYOUT_KEYS.select}
-              aria-pressed={selecting && !placing} data-action="select" onClick={toggleSelect} />
-            <Button iconOnly size="lg" class="tool" icon={IconAdd} label="Insert" tip="A component, a saved capture or a block" shortcut={LAYOUT_KEYS.insert}
-              aria-pressed={catalog || Boolean(placing)} data-action="insert" onClick={openCatalog} />
-          </>
+          <Button iconOnly size="lg" class="tool" icon={IconSelect} label="Select" tip="Click an element to change its layout" shortcut={LAYOUT_KEYS.select}
+            aria-pressed={selecting && !placing} data-action="select" onClick={toggleSelect} />
         )}
-        <Button iconOnly size="lg" class="tool" icon={IconNewPage} label="New page" tip="Sketch it from your parts" shortcut={LAYOUT_KEYS.newPage}
-          aria-pressed={sketching} data-action="new-page" disabled={!scale} onClick={toggleSketch} />
+        {tools.filter(t => !fit.moved.has(t.id)).map(t => <Fragment key={t.id}>{t.render(false)}</Fragment>)}
+        <MoreButton {...more} />
         {!sketching && (
-          <>
-            <Button iconOnly size="lg" class="tool" icon={IconUndo} label="Undo" shortcut="Ctrl+Z" data-action="undo" disabled={!p.canUndo} onClick={() => { p.undo(); bump(); }} />
-            <Button iconOnly size="lg" class="tool" icon={IconRedo} label="Redo" shortcut="Ctrl+Shift+Z" data-action="redo" disabled={!p.canRedo} onClick={() => { p.redo(); bump(); }} />
-            <Button iconOnly size="lg" class="tool" icon={IconReset} label="Reset" tip="Back to what your code has" data-action="reset" disabled={!plannedCount && !p.canUndo} onClick={() => { p.reset(); bump(); }} />
-            <Button iconOnly size="lg" variant="primary" class="tool" icon={IconCopy} data-action="copy-layout-prompt" disabled={!plannedCount || Boolean(busy)} loading={busy === 'copy'}
-              badge={plannedCount || undefined} label={busy === 'copy' ? 'Copying' : `Copy prompt${plannedCount ? ` (${plannedCount})` : ''}`} tip="The page goes back as it was"
-              onClick={() => void copyPrompt()} />
-          </>
+          <Button iconOnly size="lg" variant="primary" class="tool" icon={IconCopy} data-action="copy-layout-prompt" disabled={!plannedCount || Boolean(busy)} loading={busy === 'copy'}
+            badge={plannedCount || undefined} label={busy === 'copy' ? 'Copying' : `Copy prompt${plannedCount ? ` (${plannedCount})` : ''}`} tip="The page goes back as it was"
+            onClick={() => void copyPrompt()} />
         )}
         <span class={`conn ${backend.kind}`} data-part="connection" title={backend.kind === 'project' ? 'Notes are saved in the project' : props.connectNote ?? ''}>
           {backend.kind === 'project' ? 'Project' : 'This browser'}
@@ -643,6 +659,8 @@ export function Layout(props: LayoutProps) {
         {props.blink && <BlinkButton {...props.blink} />}
         <Button iconOnly size="lg" class="tool" icon={IconClose} label="Close Luci" data-action="close" onClick={props.onClose} />
       </div>
+
+      <MoreMenu {...more} />
 
       {settingsOpen && (
         props.modes ? (

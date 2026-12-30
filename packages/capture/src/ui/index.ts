@@ -20,6 +20,7 @@ export { UPDATE_BANNER_TAG, mountUpdateBanner, type UpdateBannerHandle } from '.
 export { ButtonSpinner, Loading, nextPaint } from './loading.js';
 export { ModeSwitch, type Mode, type ModeSwitchProps } from './modeSwitch.js';
 export { BlinkButton, type BlinkButtonProps, type BlinkButtonState } from './blinkButton.js';
+export { MoreButton, MoreMenu, ToolButton, useBarFit, type BarTool } from './barMore.js';
 export { CHECK_HINT, CheckResultPanel, DEFAULT_DIFF_OVERLAY, DiffOverlay, DesignChooser, type AddCheckNotes, type DesignSource, type DiffOverlayState, type SavedDesign } from './check.js';
 export * from './theme.js';
 export {

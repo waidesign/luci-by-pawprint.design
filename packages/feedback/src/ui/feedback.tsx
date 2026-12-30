@@ -5,8 +5,9 @@
  * the marker color, the prompt's detail level and a webhook; pause animations to annotate one frame.
  * Notes live in a FeedbackBackend.
  */
+import { Fragment } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { AppearanceControls, BlinkButton, ButtonSpinner, DevSettingsPanel, LuciLogo, ModeSwitch, elementAt, isLuciUi, parentOf, scrollableAncestor, touchScreen, useUiPrefs, type BlinkButtonProps, type DevSettingsPanelProps, type ModeSwitchProps, type OnSpecSettingsBridge, type StorageLike, type UiPrefs, type UpdatesBridge } from '@luci-dev/capture';
+import { AppearanceControls, BlinkButton, ButtonSpinner, DevSettingsPanel, LuciLogo, ModeSwitch, MoreButton, MoreMenu, ToolButton, useBarFit, type BarTool, elementAt, isLuciUi, parentOf, scrollableAncestor, touchScreen, useUiPrefs, type BlinkButtonProps, type DevSettingsPanelProps, type ModeSwitchProps, type OnSpecSettingsBridge, type StorageLike, type UiPrefs, type UpdatesBridge } from '@luci-dev/capture';
 import {
   DETAIL_LEVELS,
   FEEDBACK_INTENTS,
@@ -122,6 +123,8 @@ const popAt = (win: Window, x: number, y: number) => ({
   top: `${Math.max(12, Math.min(y + 12, win.innerHeight - 320))}px`
 });
 
+/** What moves into "More" when the bar is too narrow, first to move first. */
+const FEEDBACK_MORE_ORDER = ['pause', 'notes', 'copy-prompt'];
 /** The window width under which the dev toolbar takes its phone layout (the styles' max-width: 639px). */
 const NARROW = 640;
 /**
@@ -188,6 +191,8 @@ export function Feedback(props: FeedbackProps) {
   const [paused, setPaused] = useState(false);
   const [checking, setChecking] = useState(false);
   const [copyMenu, setCopyMenu] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const barRef = useRef<HTMLDivElement>(null);
   const [prompt, setPrompt] = useState<{ text: string | null; refs: string[]; copied: boolean } | null>(null);
   const [uiPrefs, setUiPrefs] = useUiPrefs(doc);
   const [, setTick] = useState(0);
@@ -817,9 +822,43 @@ export function Feedback(props: FeedbackProps) {
     { key: FEEDBACK_KEYS.menu, run: toggleSettings }
   ]);
 
+  // Annotate always stays in the bar; these move into "More" when it is too narrow
+  const tools: BarTool[] = [
+    {
+      id: 'copy-prompt',
+      render: row => (
+        <span class="split">
+          <ToolButton row={row} icon={IconCopy} data-action="copy-prompt" disabled={!scope.count} badge={scope.count || undefined}
+            label={`Copy prompt${scope.count ? ` (${scope.label})` : ''}`}
+            tip="Copy open notes from every page into one prompt for your agent"
+            onClick={() => void copyPrompt(scope.includeSent)} />
+          <Button iconOnly class="caret" icon={IconChevron} label="Choose what to copy" data-action="copy-menu" aria-expanded={copyMenu} disabled={!openCount} onClick={() => setCopyMenu(m => !m)} />
+        </span>
+      )
+    },
+    {
+      id: 'notes', active: panel === 'items',
+      render: row => (
+        <ToolButton row={row} icon={IconNotes} label={`Notes (${items.length})`}
+          tip="Review notes by page, mark done, or import Team Feedback reviews"
+          badge={items.length || undefined} shortcut={FEEDBACK_KEYS.notes}
+          aria-pressed={panel === 'items'} data-action="items" onClick={toggleNotes} />
+      )
+    },
+    {
+      id: 'pause', active: paused,
+      render: row => (
+        <ToolButton row={row} icon={IconPause} label={paused ? 'Resume' : 'Pause'} tip={paused ? undefined : 'Freezes the page\'s animations'} shortcut={FEEDBACK_KEYS.pause}
+          aria-pressed={paused} data-action="pause" onClick={() => setPaused(p => !p)} />
+      )
+    }
+  ];
+  const fit = useBarFit(win, barRef, FEEDBACK_MORE_ORDER, Boolean(props.modes));
+  const more = { win, tools: tools.filter(t => fit.moved.has(t.id)), open: moreOpen, setOpen: setMoreOpen };
+
   return (
     <div class="luci luci-theme" data-theme={uiPrefs.theme} data-dock={uiPrefs.dock} style={{ '--marker': settings.markerColor, '--marker-ink': markerInk(settings.markerColor) }}>
-      <div class="bar" role="toolbar" aria-label="Luci feedback">
+      <div class="bar" role="toolbar" aria-label="Luci feedback" ref={barRef} data-size={fit.size}>
         <button type="button" class="menu-btn" data-action="settings" aria-label="Menu and settings" aria-pressed={panel === 'settings'} aria-keyshortcuts={FEEDBACK_KEYS.menu}
           data-tip={`Menu  ${FEEDBACK_KEYS.menu}`} onClick={toggleSettings}><LuciLogo size={48} /></button>
         {props.modes && <ModeSwitch {...props.modes} />}
@@ -827,19 +866,8 @@ export function Feedback(props: FeedbackProps) {
         <Button iconOnly size="lg" class="tool" icon={IconAnnotate} label="Annotate"
           tip="Click an element to pin a note with its source file (or select text directly)"
           shortcut={FEEDBACK_KEYS.annotate} aria-pressed={annotating} data-action="annotate" onClick={toggleAnnotate} />
-        <span class="split">
-          <Button iconOnly size="lg" class="tool" icon={IconCopy} data-action="copy-prompt" disabled={!scope.count} badge={scope.count || undefined}
-            label={`Copy prompt${scope.count ? ` (${scope.label})` : ''}`}
-            tip="Copy open notes from every page into one prompt for your agent"
-            onClick={() => void copyPrompt(scope.includeSent)} />
-          <Button iconOnly class="caret" icon={IconChevron} label="Choose what to copy" data-action="copy-menu" aria-expanded={copyMenu} disabled={!openCount} onClick={() => setCopyMenu(m => !m)} />
-        </span>
-        <Button iconOnly size="lg" class="tool" icon={IconNotes} label={`Notes (${items.length})`}
-          tip="Review notes by page, mark done, or import Team Feedback reviews"
-          badge={items.length || undefined} shortcut={FEEDBACK_KEYS.notes}
-          aria-pressed={panel === 'items'} data-action="items" onClick={toggleNotes} />
-        <Button iconOnly size="lg" class="tool" icon={IconPause} label={paused ? 'Resume' : 'Pause'} tip={paused ? undefined : 'Freezes the page\'s animations'} shortcut={FEEDBACK_KEYS.pause}
-          aria-pressed={paused} data-action="pause" onClick={() => setPaused(p => !p)} />
+        {tools.filter(t => !fit.moved.has(t.id)).map(t => <Fragment key={t.id}>{t.render(false)}</Fragment>)}
+        <MoreButton {...more} />
         {backend.kind === 'project' || !props.onConnect ? (
           <span class={`conn ${backend.kind}`} data-part="connection" title={backend.kind === 'project' ? 'Notes are saved in the project, where your agent reads them' : props.connectNote ?? ''}>
             {backend.kind === 'project' ? 'Project' : 'This browser'}
@@ -854,6 +882,7 @@ export function Feedback(props: FeedbackProps) {
         <Button iconOnly size="lg" class="tool" icon={IconClose} label="Close Luci" data-action="close" onClick={props.onClose} />
       </div>
 
+      <MoreMenu {...more} />
       {copyMenu && (
         <div class="menu" role="menu" data-part="copy-menu">
           <button type="button" role="menuitem" data-copy="new" disabled={!fresh} onClick={() => void copyPrompt(false)}>

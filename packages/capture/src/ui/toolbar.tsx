@@ -3,7 +3,9 @@
  * the eligibility check, the two outputs per pick, and the preview with copy and download.
  * Rendered by mount.ts inside a shadow root.
  */
+import { Fragment } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { MoreButton, MoreMenu, ToolButton, useBarFit, type BarTool } from './barMore.js';
 import { RemapSection, pageTokenStore, remapOutput, type MyTokensSource } from './remap.js';
 import type { ViewportWidth } from '../responsive.js';
 import {
@@ -544,6 +546,8 @@ function Loupe(props: { shot: { ctx: CanvasRenderingContext2D; scale: number }; 
 
 /** The toolbar's single-key shortcuts (in each tooltip; the menu lists them under Keys). */
 export const KEYS = { component: 'V', text: 'T', color: 'C', spacing: 'S', page: 'P', check: 'K', basket: 'B', menu: 'M' } as const;
+/** What moves into "More" when the dev toolbar's bar is too narrow, first to move first. */
+const CAPTURE_MORE_ORDER = ['check', 'page', 'spacing', 'color', 'text'];
 /** Each tool's icon in the toolbar (brand/luci-icons.json). */
 const TOOL_ICONS: Readonly<Record<ToolId, LucideIcon>> = { component: IconComponent, text: IconText, color: IconColour, spacing: IconSpacing };
 /** Luci's pose in each tool's hint (brand/BRAND.md section 5, tool table). Check uses "compare". */
@@ -589,6 +593,7 @@ export function Toolbar(props: ToolbarProps) {
   // A movable bar (the extension): dragged by its own background or Luci's head, then kept where it was dropped
   const shellRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
   const moveRef = useRef<{ id: number; x: number; y: number; shell: DOMRect; bar: DOMRect; moved: boolean; isBtn?: boolean } | null>(null);
   const justMoved = useRef(false);
   const [moving, setMoving] = useState<{ left: number; top: number } | null>(null);
@@ -1866,38 +1871,59 @@ export function Toolbar(props: ToolbarProps) {
   const isDevToolbar = Boolean(props.modes && !props.movable);
   const isExtensionToolbar = Boolean(props.modes && props.movable);
 
+  // Component always stays in the bar; in the dev toolbar the others move into "More" when it is too narrow
+  const barTools: BarTool[] = [
+    ...TOOLS.map((t): BarTool => ({
+      id: t, active: currentTool === t,
+      render: row => (
+        <ToolButton row={row} icon={TOOL_ICONS[t]} label={COPY.capture.tools[t]}
+          tip={t === 'component'
+            ? 'Measure styles, tokens, states and anatomy of an element'
+            : t === 'text'
+              ? 'Read font family, size, weight and line height'
+              : t === 'color'
+                ? 'Inspect fill colour, token and contrast, or Pixel eyedropper'
+                : 'Measure padding, margin or drag between two elements'}
+          shortcut={KEYS[t]} data-tool={t}
+          aria-pressed={currentTool === t} onClick={() => pickTool(t)} />
+      )
+    })),
+    {
+      id: 'page', active: wholePage && (pageBusy || Boolean(result)),
+      render: row => (
+        <ToolButton row={row} icon={IconPage} label={COPY.capture.tools.page}
+          tip="Capture text, colours, spacing, components and sections for this whole page"
+          shortcut={KEYS.page} data-action="whole-page"
+          aria-pressed={wholePage && (pageBusy || Boolean(result))} onClick={captureWholePage} />
+      )
+    },
+    {
+      id: 'check', active: checking,
+      render: row => (
+        <ToolButton row={row} icon={IconCheck} label={COPY.capture.tools.check}
+          tip="Compare a built element against a saved .design.md file, part by part"
+          shortcut={KEYS.check} data-action="check"
+          aria-pressed={checking} onClick={openCheck} />
+      )
+    }
+  ];
+  const fit = useBarFit(win, barRef, CAPTURE_MORE_ORDER, isDevToolbar);
+  const more = { win, tools: barTools.filter(t => fit.moved.has(t.id)), open: moreOpen, setOpen: setMoreOpen };
+
   return (
     <div class="luci luci-theme" data-theme={uiPrefs.theme} data-dock={uiPrefs.dock}>
       <div class="shell" data-part="shell" ref={shellRef} style={shellStyle}
         {...(props.movable ? { 'data-movable': '' } : {})} {...(moving ? { 'data-moving': '' } : {})}
         {...(place ? { 'data-h': place.h, 'data-v': place.v } : {})}>
-        <div class="bar" role="toolbar" aria-label={isDevToolbar ? COPY.capture.devTitle : COPY.capture.title} ref={barRef}
+        <div class="bar" role="toolbar" aria-label={isDevToolbar ? COPY.capture.devTitle : COPY.capture.title} ref={barRef} data-size={fit.size}
           onPointerDown={startMove} onClickCapture={swallowDragClick}>
           <button type="button" class="menu-btn" data-action="settings" aria-label={COPY.common.menu} aria-pressed={settingsOpen} aria-keyshortcuts={KEYS.menu}
             data-tip={`${COPY.common.menu}  ${KEYS.menu}`} onClick={toggleMenu}><LuciLogo size={48} /></button>
           {props.modes && <ModeSwitch {...props.modes} />}
           <span class="bar-sep" aria-hidden="true" />
           {/* The tool in use stays marked while the menu or the basket is open: the pill always says where you are */}
-          {TOOLS.map(t => (
-            <Button iconOnly size="lg" class="tool" icon={TOOL_ICONS[t]} label={COPY.capture.tools[t]}
-              tip={t === 'component'
-                ? 'Measure styles, tokens, states and anatomy of an element'
-                : t === 'text'
-                  ? 'Read font family, size, weight and line height'
-                  : t === 'color'
-                    ? 'Inspect fill colour, token and contrast, or Pixel eyedropper'
-                    : 'Measure padding, margin or drag between two elements'}
-              shortcut={KEYS[t]} data-tool={t}
-              aria-pressed={currentTool === t} onClick={() => pickTool(t)} />
-          ))}
-          <Button iconOnly size="lg" class="tool" icon={IconPage} label={COPY.capture.tools.page}
-            tip="Capture text, colours, spacing, components and sections for this whole page"
-            shortcut={KEYS.page} data-action="whole-page"
-            aria-pressed={wholePage && (pageBusy || Boolean(result))} onClick={captureWholePage} />
-          <Button iconOnly size="lg" class="tool" icon={IconCheck} label={COPY.capture.tools.check}
-            tip="Compare a built element against a saved .design.md file, part by part"
-            shortcut={KEYS.check} data-action="check"
-            aria-pressed={checking} onClick={openCheck} />
+          {barTools.filter(t => !fit.moved.has(t.id)).map(t => <Fragment key={t.id}>{t.render(false)}</Fragment>)}
+          <MoreButton {...more} />
           <span class="bar-sep" aria-hidden="true" />
           <button type="button" class="basket-pill" data-action="basket" aria-pressed={basketOpen && !settingsOpen} aria-label={COPY.capture.basketLabel(basket.length)}
             aria-keyshortcuts={KEYS.basket} data-tip={`Basket  ${KEYS.basket} · Collect, compare, merge or send captures`} onClick={toggleBasket}>
@@ -2621,6 +2647,7 @@ export function Toolbar(props: ToolbarProps) {
           </div>
         )}
       </div>
+      <MoreMenu {...more} />
 
       {picking && tool && (
         // Takes every pointer event while picking: the page cannot react to a press, click or drag
