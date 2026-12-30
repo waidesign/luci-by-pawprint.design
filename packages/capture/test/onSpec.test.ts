@@ -429,11 +429,11 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
       const w = window as any;
       w.records = [];
       await w.start(['#built']).run();
-      // As Vite does it: the changed file is asked for again with ?t=, then the hook's record arrives
+      // The hook's record arrives, then the changed file is asked for again with ?t=, as Vite does it
       const preAt = Date.now();
-      await fetch(`${location.origin}/check/index.html?t=${preAt}`).then(r => r.text());
       await new Promise(r => setTimeout(r, 300));
       const editAt = Date.now();
+      setTimeout(() => void fetch(`${location.origin}/check/index.html?t=${editAt}`), 50);
       w.records = [
         { phase: 'pre', file: 'check/index.html', agent: 'claude', toolUseId: 'a', serverAt: preAt },
         { phase: 'post', file: 'check/index.html', agent: 'claude', toolUseId: 'a', serverAt: editAt }
@@ -455,6 +455,31 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
     await context.close();
     expect(result.firstAfter).toBeLessThan(1000);
     expect(result.secondAfter).toBeGreaterThanOrEqual(2000);
+  });
+
+  it('wave 2 check 1b: a reload between the start of an edit and its end doesn\'t show the edit', async () => {
+    const { context, page } = await watchedPage();
+    const result = await page.evaluate(async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const w = window as any;
+      w.records = [];
+      await w.start(['#built']).run();
+      const preAt = Date.now();
+      // The reload of an earlier edit arrives late, after this edit began and before it was written
+      await fetch(`${location.origin}/check/index.html?t=${preAt}`).then(r => r.text());
+      await new Promise(r => setTimeout(r, 300));
+      const editAt = Date.now();
+      w.records = [
+        { phase: 'pre', file: 'check/index.html', agent: 'claude', toolUseId: 'a', serverAt: preAt },
+        { phase: 'post', file: 'check/index.html', agent: 'claude', toolUseId: 'a', serverAt: editAt }
+      ];
+      await w.until(() => w.reports.some((r: { at: number }) => r.at >= editAt));
+      w.watcher.stop();
+      return w.reports.find((r: { at: number }) => r.at >= editAt)?.at - editAt;
+    });
+    await context.close();
+    expect(result).toBeGreaterThanOrEqual(2000);
+    expect(result).toBeLessThan(3000);
   });
 
   it('wave 2 check 1a: a page sends only the results of its own screen', async () => {

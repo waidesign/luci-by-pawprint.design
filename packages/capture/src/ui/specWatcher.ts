@@ -851,10 +851,10 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
   const recordPollMs = options.recordPollMs ?? BLINK_RECORDS_POLL_MS;
   const hotReloadWaitMs = options.hotReloadWaitMs ?? BLINK_HOT_RELOAD_WAIT_MS;
   const timeOrigin = win.performance.timeOrigin;
-  /** Finished edits: `since` is when the edit began, so a hot reload after it shows this edit. */
-  let edits: { file: string; since: number; at: number }[] = [];
-  /** When each file last arrived again from the dev server (Vite asks for it with `?t=`). */
-  const reloadedAt = new Map<string, number>();
+  /** Finished edits: `at` is when the edit was finished, so only a hot reload after it shows this edit. */
+  let edits: { file: string; at: number }[] = [];
+  /** When each file was last asked for again from the dev server (Vite adds `?t=`), and when it arrived. */
+  const reloads = new Map<string, { asked: number; arrived: number }>();
   /** When `edits` was last read; 0 while Luci doesn't know them. */
   let editsReadAt = 0;
   let countedThrough: number | null = null;
@@ -864,7 +864,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
     for (const entry of entries) {
       if (!HMR_TIMESTAMP_QUERY_RE.test(entry.name)) continue;
       const file = normalizeBlinkSheetFile(entry.name, { origin: win.location.origin, projectDir: options.projectDir });
-      if (file) reloadedAt.set(file, timeOrigin + (entry as PerformanceResourceTiming).responseEnd);
+      if (file) reloads.set(file, { asked: timeOrigin + entry.startTime, arrived: timeOrigin + (entry as PerformanceResourceTiming).responseEnd });
     }
   };
   let reloadObserver: PerformanceObserver | null = null;
@@ -885,20 +885,17 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
     // The server also answers with an empty list when it can't read the records just now
     if (res && records.length === 0 && edits.length > 0) return;
     editsReadAt = askedAt;
-    edits = records.flatMap((r, i) => {
-      if (r.phase !== 'post' || !r.file || isTextFileEdit(r)) return [];
-      const pre = records.slice(0, i).reverse().find(p =>
-        p.phase === 'pre' && p.file === r.file && p.toolUseId === r.toolUseId
-      );
-      return [{ file: r.file, since: pre?.serverAt ?? r.serverAt, at: r.serverAt }];
-    });
+    edits = records.flatMap(r =>
+      r.phase === 'post' && r.file && !isTextFileEdit(r) ? [{ file: r.file, at: r.serverAt }] : []
+    );
   };
 
   /** True when a check that starts at `time` sees this edit, as far as Luci can tell. */
-  const isOnPage = (edit: { file: string; since: number; at: number }, time: number): boolean => {
+  const isOnPage = (edit: { file: string; at: number }, time: number): boolean => {
     if (time >= edit.at + hotReloadWaitMs) return true;
-    const reloaded = Math.max(timeOrigin, reloadedAt.get(edit.file) ?? 0);
-    return reloaded >= edit.since && time >= reloaded + debounceMs;
+    const reload = reloads.get(edit.file);
+    return [{ asked: timeOrigin, arrived: timeOrigin }, ...(reload ? [reload] : [])]
+      .some(r => r.asked >= edit.at && time >= r.arrived + debounceMs);
   };
 
   /**
@@ -1143,10 +1140,10 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
         }
       }
 
-      const turnedNoRule = new Set<string>();
       // Prune stale entries on the current page whose element vanished,
       // or transition removed/orphaned/unbound rules into visible "No rule" rows (kept while on the page).
       let pruned = false;
+      const turnedNoRule = new Set<string>();
       const unboundFigmaFiles = new Set(
         rules.filter(r => isUnboundFigmaRule(r)).map(r => r.file)
       );
@@ -1157,13 +1154,13 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
         const prevCleanRule = prev.ruleFile ? prev.ruleFile.replace(/^\.luci\/design\//, '') : null;
         if (prevCleanRule && unboundFigmaFiles.has(prevCleanRule)) {
           if (!stillOnPage || (staleEl && matchedEls.has(staleEl))) {
-            turnedNoRule.add(id);
             latestById.delete(id);
             selectorById.delete(id);
-              checkedAt: new Date(startedAt).toISOString(),
           } else {
+            turnedNoRule.add(id);
             latestById.set(id, {
               ...prev,
+              checkedAt: new Date(startedAt).toISOString(),
               ruleFile: null,
               state: 'no-rule',
               matches: 0,
@@ -1183,13 +1180,13 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
         const staleRule = Boolean(prev.ruleFile) && !matchedRuleIds.has(id);
         if (staleRule) {
           if (!stillOnPage || (staleEl && matchedEls.has(staleEl))) {
-            turnedNoRule.add(id);
             latestById.delete(id);
             selectorById.delete(id);
-              checkedAt: new Date(startedAt).toISOString(),
           } else {
+            turnedNoRule.add(id);
             latestById.set(id, {
               ...prev,
+              checkedAt: new Date(startedAt).toISOString(),
               ruleFile: null,
               state: 'no-rule',
               matches: 0,
