@@ -3456,6 +3456,72 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     watcher.stop();
   });
 
+  for (const kind of ['font', 'stylesheet'] as const) {
+    it(`a ${kind} that finishes while Blink takes its first baseline is in the baseline soon after`, async () => {
+      const { doc, cardEl, storage } = installDomHarness({ viteSupported: true });
+      const fontListeners = new Set<() => void>();
+      const loadListeners = new Set<(e: Event) => void>();
+      const target = doc as unknown as Record<string, unknown>;
+      target.fonts = {
+        ready: Promise.resolve(),
+        addEventListener: (_type: string, fn: () => void) => fontListeners.add(fn),
+        removeEventListener: (_type: string, fn: () => void) => fontListeners.delete(fn)
+      };
+      const add = (target.addEventListener as (...args: unknown[]) => void).bind(doc);
+      target.addEventListener = (type: string, fn: (e: Event) => void, ...rest: unknown[]) => {
+        if (type === 'load') loadListeners.add(fn);
+        else add(type, fn, ...rest);
+      };
+      const watcher = startBlinkWatcher({
+        doc,
+        skipSettleWait: true,
+        debounceMs: 5,
+        recordPollMs: 60_000,
+        now: () => 1_000,
+        bridge: {
+          getBlinkContext: async () => ({
+            supported: true, framework: 'react', buildSystem: 'vite', editTracking: { active: true, agents: ['claude'], turnEnd: true }, serverBaselineAt: 1_000
+          }),
+          getBlinkRecords: async () => ({ serverNow: 1_000, records: [] }),
+          postBlinkContext: async () => ({
+            editedFiles: [], externalEditedFiles: [], sharedFileEdited: null, singleComponentStylesheets: [],
+            noRecords: false, guardError: false, editTrackingActive: true, serverNow: 1_000, records: []
+          }),
+          postBlinkSummary: async () => ({ ok: true })
+        },
+        onUpdate: () => {}
+      });
+      // It finishes right after the first baseline measured the card
+      const card = cardEl as unknown as { getBoundingClientRect(): DOMRect };
+      const measure = card.getBoundingClientRect.bind(cardEl);
+      let finished = false;
+      card.getBoundingClientRect = () => {
+        const rect = measure();
+        if (!finished) {
+          finished = true;
+          queueMicrotask(() => {
+            cardEl.setRect(20, 224, 300, 120);
+            if (kind === 'font') for (const fn of fontListeners) fn();
+            else {
+              const link = Object.assign(Object.create(Element.prototype) as Element, {
+                tagName: 'LINK', localName: 'link', getAttribute: (name: string) => (({ rel: 'stylesheet', href: '/late.css' }) as Record<string, string>)[name] ?? null
+              });
+              for (const fn of loadListeners) fn({ target: link } as unknown as Event);
+            }
+          });
+        }
+        return rect;
+      };
+      await watcher.run();
+      expect(finished).toBe(true);
+      await vi.waitFor(() => {
+        const saved = unpackRollingBaseline(storage.getItem(BLINK_ROLLING_BASELINE_KEY)!, '/');
+        expect(saved && !('lost' in saved) && saved.elements.find(e => e.selector === '#side-card')?.rect.top).toBe(224);
+      });
+      watcher.stop();
+    });
+  }
+
   it('A4: refreshes baseline quietly when document.fonts fires loadingdone after initial settle', async () => {
     const { doc, cardEl, storage } = installDomHarness({ viteSupported: true });
     const fontListeners = new Set<() => void>();

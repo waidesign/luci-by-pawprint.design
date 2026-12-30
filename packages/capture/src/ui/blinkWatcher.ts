@@ -4931,19 +4931,21 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     const t = e.target;
     const href = t instanceof Element ? stylesheetLinkHref(t) : null;
     if (href) {
-      if (!serverSupported || !currentBaseline) return;
+      if (!serverSupported) return;
       // Styles change when the sheet loads, with no further DOM mutation
       sawStylesheetInBatch = true;
       changedSinceBaseline = true;
       changedSinceShadow = true;
-      markUpdatedFile(href);
+      // While the first baseline is taken it may miss these styles: look again after it, nothing was edited
+      if (currentBaseline) markUpdatedFile(href);
       scheduleEvaluation();
     }
   };
   doc.addEventListener('load', onSheetLoad, true);
 
   const onFontsLoadingDone = () => {
-    if (stopped || !serverSupported || !currentBaseline) return;
+    // Also while the first baseline is taken: it may have measured the text before this font
+    if (stopped || !serverSupported) return;
     changedSinceBaseline = true;
     changedSinceShadow = true;
     scheduleEvaluation();
