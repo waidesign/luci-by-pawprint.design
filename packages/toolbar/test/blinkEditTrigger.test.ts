@@ -1210,15 +1210,19 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 90_000 }, () => {
   it('re-test 11 Q-1: a preview says so in the headline and the line under it, and both go at Stop even when the result is the same', async () => {
     const app = await openPreview();
     await expect.poll(() => topLines(app.page), { timeout: 10_000 }).toEqual([CLEAN_PREVIEW, PREVIEW_LINE]);
-    // Only the Changes tab: the pill and what is written to the project stay as they were
+    // Only the Changes tab says it: the pill and the saved headline don't. Agents read the saved mark instead.
     expect((await readChangesTop(app.page)).pill).not.toMatch(/preview/i);
     expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.cleanSummary);
-    expect(JSON.stringify(app.summary())).not.toMatch(/preview/i);
+    const { preview, ...rest } = app.summary()!;
+    expect(preview).toBe(true);
+    expect(JSON.stringify(rest)).not.toMatch(/preview/i);
 
     // The waiting edit is denied, so the final result is the same as the preview's
     app.stop();
     await expect.poll(() => app.compares.length, { timeout: 15_000 }).toBe(2);
     await expect.poll(() => topLines(app.page), { timeout: 10_000 }).toEqual([BLINK_TEXT.cleanSummary]);
+    expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+    expect(app.summary()).not.toHaveProperty('preview');
 
     // The finished result is remembered as finished
     await app.page.reload();
