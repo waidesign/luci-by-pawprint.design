@@ -486,6 +486,18 @@ describe('luci serve: the bridge (M6.3)', () => {
       expect(checked.json().state).toEqual({ ...saved.json().state, lastCheckedAt: '2026-11-29T12:05:00.000Z' });
       expect((await request(bridge, 'POST', '/spec/verdicts', { body: { components: [], lastCheckedAt: 'yesterday' } })).status).toBe(400);
 
+      // wave 2 check 1a: results bring their check's time, and `replace` with a page keeps the other screens' results
+      const elsewhere = { ...comp, id: '.card::/b', checkedAt: '2026-11-29T12:06:00.000Z' };
+      const replaced = await request(bridge, 'POST', '/spec/verdicts', {
+        body: { components: [elsewhere], replace: true, page: '/b', lastCheckedAt: '2026-11-29T12:06:00.000Z' }
+      });
+      expect(replaced.json().state.lastCheckedAt).toBe('2026-11-29T12:06:00.000Z');
+      expect(replaced.json().state.components.map((c: { id: string }) => c.id)).toEqual(['.card::/', '.card::/b']);
+      const left = await request(bridge, 'POST', '/spec/verdicts', {
+        body: { components: [], replace: true, page: '/b', lastCheckedAt: '2026-11-29T12:07:00.000Z' }
+      });
+      expect(left.json().state.components.map((c: { id: string }) => c.id)).toEqual(['.card::/']);
+
       // Excuse requires non-empty reason
       expect((await request(bridge, 'POST', '/spec/excuse', { body: { componentId: '.card::/', reason: '  ' } })).status).toBe(400);
       const excused = await request(bridge, 'POST', '/spec/excuse', { body: { componentId: '.card::/', reason: 'Compact banner' } });

@@ -296,6 +296,108 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
     }
   });
 
+  it('wave 2 check: the Blink button counts side effects and Figma items, shows its dot for every check, and the panel opens on the most urgent tab', async () => {
+    const page = await openTestPage();
+    try {
+      await page.evaluate(() => {
+        const w = window as any;
+        const noop = async () => {};
+        const comp = (id: string, state: string) => ({
+          id: `${id}::/`, name: id, selector: `#${id}`, page: '/', state, ruleFile: `.luci/design/${id}.design.md`,
+          checkedAt: '2026-12-05T00:00:00.000Z', widthsChecked: [1280], matches: 1, fixRounds: 0, needsHuman: false, differences: []
+        });
+        const effect = (key: string) => ({ name: key, selector: `#${key}`, structuralKey: key, kind: 'rule', reason: 'r', sourceFile: 'src/a.tsx', descendantCount: 0 });
+        const question = (key: string) => ({ kind: 'layer', layerKey: key, fileKey: 'f', nodeId: '1', id: key, question: 'Which one?', options: [], label: 'Hero', reasons: ['ambiguous'], candidates: [] });
+        w.data = (o: { drift?: string; effects?: string[]; questions?: string[]; clean?: boolean; preview?: boolean; checking?: string }) => ({
+          state: { version: 1, taskKey: 't', updatedAt: '2026-12-05T00:00:00.000Z', widths: [1280], components: ['a', 'b'].map(id => comp(id, o.drift === id ? 'drift' : 'on-spec')) },
+          checking: o.checking,
+          blink: {
+            enabled: true, supported: true, editTrackingActive: true, preview: Boolean(o.preview),
+            classification: o.effects || o.clean ? {
+              status: o.effects ? 'side-effects' : 'clean', summaryLine: o.clean ? 'Only the changes you asked for.' : null, changesNotChecked: false, partlyChecked: false,
+              canShowCleanLine: Boolean(o.clean), sideEffects: (o.effects ?? []).map(effect), askedFor: [], movedAlong: [], externalNotChecked: [], unattributedNotChecked: []
+            } : null
+          },
+          figma: {
+            status: { matched: 0, matchedRules: [], layersCount: 1, unmatchedLayersCount: 0, unconfirmedTokensCount: 0 },
+            questions: (o.questions ?? []).map(question), pendingDiff: null, tokens: { tokens: {} }, layers: { layers: {} }
+          }
+        });
+        w.release = () => {};
+        w.__handle = w.LuciCapture.mountOnSpec({
+          initial: { rulesMeta: {}, report: '', settings: { blockDone: true, hoverBadge: false }, profile: { role: 'Designer', saved: true }, ...w.data({}) },
+          callbacks: {
+            onExcuse: noop, onUpdateRule: noop, onSendBack: noop, onMarkReviewed: noop, onAddRule: async () => undefined, onSaveRole: noop,
+            onCheckNow: () => new Promise<void>(resolve => { w.release = resolve; }),
+            onBlinkButton: (state: unknown) => { w.button = state; }
+          }
+        });
+      });
+      const WAIT = { timeout: 5_000 };
+      const show = (o: object) => page.evaluate(data => { const w = window as any; w.__handle.update(w.data(data)); }, o);
+      const button = () => page.evaluate(() => (window as any).button);
+      const pill = page.locator('[data-part="result-pill"]'), panel = page.locator('[data-part="on-spec-panel"]');
+      const tab = (id: string) => panel.locator(`[data-tab="${id}"]`).getAttribute('aria-selected');
+
+      // What needs the person: side effects and Figma items, each on its own and together
+      await show({ effects: ['one', 'two'] });
+      await expect.poll(button, WAIT).toEqual({ count: 2, checking: false, open: false });
+      await show({ questions: ['q'] });
+      await expect.poll(button, WAIT).toMatchObject({ count: 1 });
+      await show({ effects: ['one', 'two'], questions: ['q'] });
+      await expect.poll(button, WAIT).toMatchObject({ count: 3 });
+
+      // A dismissed result comes back only when it is another one, also with the same words
+      for (const [first, next] of [
+        [{ effects: ['one'] }, { effects: ['two'] }],
+        [{ drift: 'a' }, { drift: 'b' }],
+        [{ questions: ['q'] }, { questions: ['r'] }]
+      ]) {
+        await show(first!);
+        await pill.locator('[data-action="dismiss-result"]').click();
+        await pill.waitFor({ state: 'detached' });
+        await show(first!);
+        expect(await pill.count()).toBe(0);
+        const words = await page.locator('[data-part="pill-live"]').textContent();
+        await show(next!);
+        await pill.waitFor();
+        expect((await pill.locator('[data-part="result-text"]').textContent())?.trim()).toBe(words?.trim());
+      }
+
+      // While the agent still works, the pill doesn't say that all is well
+      await show({ clean: true, preview: true });
+      await expect.poll(() => pill.locator('[data-part="result-text"]').textContent(), WAIT).toBe('2/2 on spec');
+      await show({ clean: true });
+      await expect.poll(() => pill.locator('[data-part="result-text"]').textContent(), WAIT).toBe('2/2 on spec · Only the changes you asked for.');
+
+      // The most urgent tab
+      for (const [data, id] of [[{ effects: ['one'], questions: ['q'] }, 'changes'], [{ questions: ['q'] }, 'figma'], [{ drift: 'a' }, 'on-spec']] as const) {
+        await show(data);
+        await clickBlink(page);
+        await panel.waitFor();
+        await expect.poll(() => tab(id), { ...WAIT, message: id }).toBe('true');
+        await clickBlink(page);
+        await panel.waitFor({ state: 'detached' });
+      }
+
+      // The dot: a check after an agent's turn, any other check, and Re-check in the panel
+      for (const checking of ['turn', 'other']) {
+        await show({ checking });
+        await expect.poll(button, { ...WAIT, message: checking }).toMatchObject({ checking: true });
+        expect(await pill.locator('[data-part="result-text"]').filter({ hasText: 'Checking…' }).count(), checking).toBe(checking === 'turn' ? 1 : 0);
+      }
+      await show({});
+      await expect.poll(button, WAIT).toMatchObject({ checking: false });
+      await clickBlink(page);
+      await panel.locator('[data-action="check-now"]').click();
+      await expect.poll(button, WAIT).toMatchObject({ checking: true, open: true });
+      await page.evaluate(() => (window as any).release());
+      await expect.poll(button, WAIT).toMatchObject({ checking: false });
+    } finally {
+      await page.close();
+    }
+  });
+
   it('renders Changes tab section order, singular forms, null summaryLine, Show on page, Before/After peek, Keep changes, and hides when off', async () => {
     const page = await openTestPage();
     try {

@@ -1178,6 +1178,48 @@ describe('Blink in the toolbar (Batch 11 U-7)', { timeout: 120_000 }, () => {
     await ctx.close();
   });
 
+  it('wave 2 check: a page saves its own results with the check\'s time and leaves the other screens\' results alone', async () => {
+    seed(1);
+    const { ctx, page } = await start();
+    const posted = page.waitForRequest(r => r.url().endsWith('/spec/verdicts') && (r.postDataJSON() as { components: unknown[] }).components.length > 0);
+    // Changed after the page's first check: one new result
+    await page.waitForResponse(r => r.url().endsWith('/spec/verdicts')).catch(() => undefined);
+    await page.evaluate(() => { [...document.querySelectorAll<HTMLElement>('main *')].find(el => el.textContent === 'Get started')!.style.paddingTop = '9px'; });
+    const body = (await posted).postDataJSON() as { page: string; lastCheckedAt: string; components: SpecComponent[] };
+    expect(body.page).toBe('/');
+    expect(body.components.every(c => c.id.endsWith('::/'))).toBe(true);
+    await expect.poll(() => new SpecStore(dir).readState().lastCheckedAt! >= body.lastCheckedAt).toBe(true);
+    expect(Date.now() - Date.parse(body.lastCheckedAt)).toBeLessThan(30_000);
+    const saved = new SpecStore(dir).readState().components;
+    expect(saved.filter(c => c.id.endsWith('::/other'))).toHaveLength(5);
+    expect(saved.some(c => c.id === body.components[0]!.id)).toBe(true);
+    await ctx.close();
+  });
+
+  it('wave 2 check: phones keep the pill in the corner, without the result pill, and it opens the panel', async () => {
+    seed(1);
+    for (const width of [320, 375, 639, 640]) {
+      const { ctx, page } = await start({ width, height: 740 });
+      const corner = page.locator('[data-part="on-spec-pill"]'), result = page.locator('[data-part="result-pill"]');
+      if (width === 640) {
+        await result.waitFor();
+        expect(await corner.count(), `${width}`).toBe(0);
+      } else {
+        await corner.waitFor();
+        expect(await result.count(), `${width}`).toBe(0);
+        // The open toolbar covers it at the bottom
+        await page.locator('luci-feedback [data-action="close"]').click();
+        await page.locator('luci-feedback').waitFor({ state: 'detached' });
+        const at = (await corner.boundingBox())!;
+        expect(at.x, `${width}`).toBeGreaterThanOrEqual(0);
+        expect(at.x + at.width, `${width}`).toBeLessThanOrEqual(width);
+        await corner.click();
+        await page.locator('[data-part="on-spec-panel"]').waitFor();
+      }
+      await ctx.close();
+    }
+  });
+
   it('re-test 11 U-7: phones keep their toolbar as it is: the Blink button does not fit there', async () => {
     seed(1);
     for (const width of [320, 360, 375, 390, 410]) {
