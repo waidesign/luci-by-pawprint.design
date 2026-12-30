@@ -3900,6 +3900,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       await waitForPostReloadSkeletons(2_000);
       if (isStaleRun()) return state;
     }
+    // The result's time: an edit made while this compare still runs is newer than it
+    const readAt = new Date().toISOString();
     const afterSnapPerf = nowPerf();
     const afterSnap = await captureSnapshot(lockedKeysOf(currentBaseline), currentBaseline.coverage);
     if (isStaleRun()) return state;
@@ -4087,13 +4089,13 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       }
     }
 
-    const summary = keepEarlierResult ? earlier.summary : buildBlinkSummaryPayload(result, getPageUrl());
+    const summary = keepEarlierResult ? earlier.summary : buildBlinkSummaryPayload(result, getPageUrl(), readAt);
     // Agents read this too: a result from the middle of a turn says so, and is saved again once the turn is over
     const notFinal = isPreview || waitingForLateUpdate;
     if (summary && (!keepEarlierResult || (earlier.preview && !notFinal))) {
       try {
         await options.bridge.postBlinkSummary({
-          ...summary, ...(keepEarlierResult ? { updatedAt: new Date().toISOString() } : {}), ...(notFinal ? { preview: true } : {})
+          ...summary, ...(keepEarlierResult ? { updatedAt: readAt } : {}), ...(notFinal ? { preview: true } : {})
         });
       } catch {
         // best-effort summary write

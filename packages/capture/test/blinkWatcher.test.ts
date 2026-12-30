@@ -1414,7 +1414,7 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     /** A page, a fake `luci serve`, and a way to start a watcher on it again, as a reload or a toolbar restart does. */
     const setup = () => {
       const env = installDomHarness({ viteSupported: true });
-      const serve = { failing: false, records: [] as BlinkEditRecord[], serverNow: 1_000, compares: [] as BlinkContextPostRequest[], summaries: [] as BlinkSummary[] };
+      const serve = { failing: false, records: [] as BlinkEditRecord[], serverNow: 1_000, compares: [] as BlinkContextPostRequest[], summaries: [] as BlinkSummary[], compareMs: 0, readBy: 0 };
       const logs: string[] = [];
       const start = (extra: { lastResultMaxChars?: number } = {}) => startBlinkWatcher({
         doc: env.doc,
@@ -1442,7 +1442,11 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
           }),
           getBlinkRecords: async () => ({ serverNow: serve.serverNow, records: serve.records }),
           postBlinkContext: async req => {
-            if (req.mode === 'compare') serve.compares.push(req);
+            if (req.mode === 'compare') {
+              serve.compares.push(req);
+              serve.readBy = Date.now();
+              await new Promise(resolve => setTimeout(resolve, serve.compareMs));
+            }
             return {
               editedFiles: serve.records.some(r => r.phase === 'post') ? ['src/SharedCard.tsx'] : [],
               externalEditedFiles: [],
@@ -1470,6 +1474,24 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
       };
       return { ...env, serve, logs, start, showAResult };
     };
+
+    it('recheck: a saved result has the time the page was read, so an edit during the compare is newer', async () => {
+      const t = setup();
+      t.serve.compareMs = 60;
+      const watcher = t.start();
+      await watcher.run();
+      t.serve.records = [
+        { phase: 'pre', file: 'src/SharedCard.tsx', serverAt: 20_000, toolUseId: 'a', session: 's' },
+        { phase: 'post', file: 'src/SharedCard.tsx', serverAt: 20_100, toolUseId: 'a', session: 's' },
+        { phase: 'stop', serverAt: 21_000, session: 's' }
+      ];
+      t.serve.serverNow = 22_000;
+      t.primaryEl.setComputed('background-color', 'rgb(219, 234, 254)');
+      await watcher.run();
+      expect(t.serve.compares.length).toBeGreaterThan(0);
+      expect(Date.parse(t.serve.summaries.at(-1)!.updatedAt)).toBeLessThanOrEqual(t.serve.readBy);
+      watcher.stop();
+    });
 
     it('saves a kept preview result again as finished once the turn has ended', async () => {
       const t = setup();
