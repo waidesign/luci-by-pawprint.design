@@ -25,6 +25,7 @@ import { serveApp, type AppServer } from '../../feedback/test/app.js';
 import { captureBundle, launch } from '../../capture/test/browser.js';
 import { waitForLuciServer } from './helpers.js';
 import { clickBlink, resultText, waitForResult } from './blinkPanel.js';
+import { CONTRAST_SCRIPT } from './themeContrast.js';
 
 /** A project that lives for the whole file (the cli helper's projects are removed after each test). */
 const projects: string[] = [];
@@ -1344,6 +1345,43 @@ describe('Blink in the toolbar (Batch 11 U-7)', { timeout: 120_000 }, () => {
     await page.keyboard.press(await more.click().then(() => pause.getAttribute('aria-keyshortcuts')).then(async k => { await page.keyboard.press('Escape'); await page.evaluate(() => (document.querySelector('luci-feedback')!.shadowRoot!.activeElement as HTMLElement | null)?.blur()); return k!; }));
     await expect.poll(() => more.getAttribute('aria-pressed')).toBeNull();
     await ctx.close();
+  });
+
+  it('wave 3 A3: the help text of a More row whose tool is in use is readable, light and dark', async () => {
+    seed(0);
+    const low: string[] = [], seen = new Set<string>();
+    for (const theme of ['light', 'dark'] as const) {
+      const { ctx, page } = await start({ width: 640, theme });
+      await page.evaluate(CONTRAST_SCRIPT);
+      for (const [mode, tag] of [['feedback', 'luci-feedback'], ['layout', 'luci-layout'], ['capture', 'luci-toolbar']] as const) {
+        await page.locator(`[data-mode="${mode}"]`).click();
+        await page.locator(`${tag} .bar`).waitFor();
+        const more = page.locator(`${tag} [data-action="more"]`);
+        if (!await more.waitFor({ timeout: 2_000 }).then(() => true, () => false)) continue;
+        await more.click();
+        const menu = page.locator(`${tag} [data-part="more-menu"]`);
+        await menu.waitFor();
+        // Every row as it looks while its tool is in use, then as it looks at rest
+        for (const on of [true, false]) {
+          await menu.locator('.more-row').evaluateAll((rows, on) => rows.forEach(row => { if (on) row.setAttribute('aria-pressed', 'true'); else row.removeAttribute('aria-pressed'); }), on);
+          await page.waitForTimeout(300);
+          const found = await menu.locator('.more-row:not(:disabled) .more-text').evaluateAll(els => els.flatMap(el => {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const lc = (window as any).__lc, row = el.closest('button')!;
+            return [[row, 'name'], [el.querySelector('.dim'), 'help']].filter(([part]) => part).map(([part, what]) => [`${row.dataset['action'] ?? row.dataset['tool']} ${what}`, lc.contrast(part)] as [string, number]);
+          }));
+          for (const [what, ratio] of found) {
+            seen.add(what.split(' ')[1]!);
+            if (process.env['LUCI_CONTRAST_LOG']) fs.appendFileSync(process.env['LUCI_CONTRAST_LOG'], `${theme} ${mode} ${what} ${on ? 'in use' : 'at rest'} ${ratio}\n`);
+            if (ratio < 4.5) low.push(`${theme} ${mode} ${what} ${on ? 'in use' : 'at rest'}: ${ratio}`);
+          }
+        }
+        await page.keyboard.press('Escape');
+      }
+      await ctx.close();
+    }
+    expect([...seen].sort()).toEqual(['help', 'name']);
+    expect(low).toEqual([]);
   });
 
   it('a check without new results still reads what another tab saved', async () => {

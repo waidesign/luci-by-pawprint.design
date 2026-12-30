@@ -152,6 +152,8 @@ ${COMPACT_CSS}
 .more-item, .more-item .split { display: flex; }
 .luci-theme .more-menu .more-row { flex: 1 1 auto; flex-direction: row; align-items: center; justify-content: flex-start; gap: var(--luci-space-12); }
 .more-text { display: flex; flex-direction: column; gap: calc(var(--luci-space-4) / 2); min-width: 0; }
+/* On the fill of a tool in use, the help text has the name's color */
+.more-row[aria-pressed="true"] .dim { color: inherit; }
 .more-menu .btn-badge { position: static; margin-left: auto; }
 .luci-theme .more-menu .caret { flex: none; align-items: center; }
 
