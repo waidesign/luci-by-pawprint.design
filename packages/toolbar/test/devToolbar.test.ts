@@ -1201,6 +1201,25 @@ describe('Blink in the toolbar (Batch 11 U-7)', { timeout: 120_000 }, () => {
     await ctx.close();
   });
 
+  it('recheck: a bar that is a fraction of a pixel too wide still becomes one row', async () => {
+    seed(2);
+    const { ctx, page } = await start();
+    for (const mode of ['feedback', 'layout', 'capture']) {
+      await page.locator(`[data-mode="${mode}"]`).click();
+      const bar = page.locator(`luci-${mode === 'capture' ? 'toolbar' : mode} .bar`);
+      await bar.waitFor();
+      const oneRow = await bar.evaluate(b => {
+        const { width, height } = b.getBoundingClientRect();
+        b.style.maxWidth = `${width - 0.3}px`;
+        window.dispatchEvent(new Event('resize'));
+        return height;
+      });
+      await expect.poll(() => bar.getAttribute('data-size'), { message: mode }).toBe('short');
+      expect(await bar.evaluate(b => b.getBoundingClientRect().height), mode).toBe(oneRow);
+    }
+    await ctx.close();
+  });
+
   it('re-test 11 U-2: from 1280 down to 640 every bar is one row, and what does not fit is in More, one at a time', async () => {
     seed(2);
     const { ctx, page } = await start();

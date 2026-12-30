@@ -85,7 +85,7 @@ export function useBarFit(win: Window, barRef: RefObject<HTMLDivElement>, order:
     if (!width) return;
     if (last.current && level === last.current.level + 1) saved.current[level] = last.current.width - width;
     last.current = { key, level, width };
-    if (width > room + 0.5) {
+    if (width > room) {
       if (level < order.length + 2) setLevel(level + 1);
       return;
     }
