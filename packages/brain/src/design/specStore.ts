@@ -124,14 +124,24 @@ export class SpecStore {
    * Merge newly checked component verdicts into the current task state.
    * Preserves fixRounds, needsHuman, lastBlockedAt, and active Excuses across re-checks;
    * clears fixRounds/needsHuman/excuse automatically once a component returns to on-spec.
+   * `lastCheckedAt` is when the finished check started; with no components it is all that is saved.
    */
   saveVerdicts(input: {
     components: SpecComponent[];
     widths?: number[];
     replace?: boolean;
+    lastCheckedAt?: string;
     at?: string;
   }): SpecTaskState {
     const current = this.readState();
+    // Two tabs can finish out of order: keep the check that started last
+    const lastCheckedAt = [current.lastCheckedAt, input.lastCheckedAt]
+      .filter((t): t is string => t !== undefined)
+      .sort((a, b) => Date.parse(a) - Date.parse(b))
+      .pop();
+    if (input.lastCheckedAt && input.components.length === 0 && !input.replace) {
+      return this.writeState({ ...current, lastCheckedAt });
+    }
     const byId = new Map(current.components.map(c => [c.id, c]));
     const updatedAt = input.at ?? nowIso();
 
@@ -186,6 +196,7 @@ export class SpecStore {
       version: 1,
       taskKey: current.taskKey,
       updatedAt,
+      ...(lastCheckedAt ? { lastCheckedAt } : {}),
       widths: input.widths && input.widths.length > 0 ? input.widths : current.widths,
       components: nextComponents
     });

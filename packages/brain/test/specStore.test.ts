@@ -104,6 +104,36 @@ describe('userProfile (~/.luci/profile.json)', () => {
 });
 
 describe('SpecStore', () => {
+  it('gate B1: keeps when the last finished check started, also for a check that changed nothing', () => {
+    const dir = makeProject();
+    const store = new SpecStore(dir);
+    const first = store.saveVerdicts({
+      components: [makeDriftingCard()],
+      lastCheckedAt: '2026-11-29T12:00:00.000Z',
+      at: '2026-11-29T12:00:01.000Z'
+    });
+    expect(first.lastCheckedAt).toBe('2026-11-29T12:00:00.000Z');
+
+    // A finished check with no change saves only its time: verdicts and "Checked" in the report stay
+    const same = store.saveVerdicts({ components: [], lastCheckedAt: '2026-11-29T12:05:00.000Z', at: '2026-11-29T12:05:01.000Z' });
+    expect(same).toEqual({ ...first, lastCheckedAt: '2026-11-29T12:05:00.000Z' });
+    expect(store.readState()).toEqual(same);
+
+    // A second tab's slower check that started earlier, and a save without the time, never move it back
+    expect(store.saveVerdicts({ components: [], lastCheckedAt: '2026-11-29T12:03:00.000Z' }).lastCheckedAt).toBe('2026-11-29T12:05:00.000Z');
+    expect(store.saveVerdicts({ components: [makeDriftingCard()] }).lastCheckedAt).toBe('2026-11-29T12:05:00.000Z');
+    expect(store.sendBack({ componentId: makeDriftingCard().id }).state.lastCheckedAt).toBe('2026-11-29T12:05:00.000Z');
+  });
+
+  it('gate B1: a saved state from before the check time still reads', () => {
+    const dir = makeProject();
+    const store = new SpecStore(dir);
+    store.saveVerdicts({ components: [makeDriftingCard()] });
+    expect(JSON.parse(fs.readFileSync(store.stateFile, 'utf8'))).not.toHaveProperty('lastCheckedAt');
+    expect(store.readState().components).toHaveLength(1);
+    expect(store.readState().lastCheckedAt).toBeUndefined();
+  });
+
   it('saves verdicts, generates spec-report.md, preserves counters, and resets on on-spec', () => {
     const dir = makeProject();
     new DesignStore(dir).save('example-com.component.pricing-card.design.md', SAMPLE_CARD_MD);

@@ -195,7 +195,9 @@ const ruleSchema = z.object({ file: z.string().min(1).max(200) });
 const specVerdictsSchema = z.object({
   components: z.array(specComponentSchema).max(500),
   widths: z.array(z.number().int().positive()).min(1).max(4).optional(),
-  replace: z.boolean().optional()
+  replace: z.boolean().optional(),
+  /** When the finished check started. A check that changed nothing sends this with no components. */
+  lastCheckedAt: z.iso.datetime().optional()
 });
 const specExcuseBodySchema = z.object({
   componentId: z.string().min(1).max(1200),
@@ -588,7 +590,8 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
         const state = spec.saveVerdicts({
           components: body.components,
           ...(body.widths ? { widths: body.widths } : {}),
-          ...(body.replace !== undefined ? { replace: body.replace } : {})
+          ...(body.replace !== undefined ? { replace: body.replace } : {}),
+          ...(body.lastCheckedAt ? { lastCheckedAt: body.lastCheckedAt } : {})
         });
         const rulesMeta = spec.listRulesMeta();
         send(200, { state, rulesMeta, report: spec.formatReport(), settings: readOnSpecConfig(options.projectDir) });

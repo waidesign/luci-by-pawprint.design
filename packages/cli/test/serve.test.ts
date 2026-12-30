@@ -480,6 +480,12 @@ describe('luci serve: the bridge (M6.3)', () => {
       expect(saved.status).toBe(200);
       expect(saved.json().report).toContain('# Spec report');
 
+      // gate B1: a finished check with no change sends only the time it started
+      const checked = await request(bridge, 'POST', '/spec/verdicts', { body: { components: [], lastCheckedAt: '2026-11-29T12:05:00.000Z' } });
+      expect(checked.status).toBe(200);
+      expect(checked.json().state).toEqual({ ...saved.json().state, lastCheckedAt: '2026-11-29T12:05:00.000Z' });
+      expect((await request(bridge, 'POST', '/spec/verdicts', { body: { components: [], lastCheckedAt: 'yesterday' } })).status).toBe(400);
+
       // Excuse requires non-empty reason
       expect((await request(bridge, 'POST', '/spec/excuse', { body: { componentId: '.card::/', reason: '  ' } })).status).toBe(400);
       const excused = await request(bridge, 'POST', '/spec/excuse', { body: { componentId: '.card::/', reason: 'Compact banner' } });

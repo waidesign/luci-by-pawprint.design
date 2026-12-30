@@ -138,6 +138,8 @@ export const specTaskStateSchema = z.object({
   version: z.literal(1),
   taskKey: z.string().min(1).max(200),
   updatedAt: z.iso.datetime(),
+  /** When the last finished check started, whether or not it changed a verdict. Older files don't have it. */
+  lastCheckedAt: z.iso.datetime().optional(),
   widths: z.array(z.number().int().positive()).min(1).max(4),
   components: z.array(specComponentSchema).max(500)
 });
