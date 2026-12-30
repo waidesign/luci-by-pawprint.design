@@ -6583,29 +6583,30 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
     const CARD_TAG = '<section id={id} className="card-box">';
 
     /** Every Card moves on a timer, the way a slider in the component would. */
-    const startCardTimer = (page: Page, ms: number) => page.evaluate(everyMs => {
+    const startCardTimer = (page: Page, ms: number, prop: 'transform' | 'backgroundPositionX' = 'transform') => page.evaluate(([everyMs, prop]) => {
       const w = window as unknown as { __cardTicks: number };
       w.__cardTicks = 0;
       const cards = [...document.querySelectorAll<HTMLElement>('.card-box')];
       setInterval(() => {
         w.__cardTicks += 1;
-        for (const card of cards) card.style.transform = `translateX(${w.__cardTicks % 40}px)`;
+        const px = `${w.__cardTicks % 40}px`;
+        for (const card of cards) card.style[prop] = prop === 'transform' ? `translateX(${px})` : px;
       }, everyMs);
-    }, ms);
+    }, [ms, prop] as const);
     const cardTicks = (page: Page) => page.evaluate(() => (window as unknown as { __cardTicks: number }).__cardTicks);
 
     /** One turn on Card.jsx with a note on Card 1, while every Card moves on a timer. */
-    async function turnWithCardTimer(ms: number, start: 'before' | 'during', edit: { from: string; to: string }) {
+    async function turnWithCardTimer(ms: number, start: 'before' | 'during', edit: { from: string; to: string }, prop?: 'backgroundPositionX') {
       const app = await openFixtureApp({ browser, bundle, cleanups });
       await app.annotate('#card-1', 'Change this');
       if (start === 'before') {
-        await startCardTimer(app.page, ms);
+        await startCardTimer(app.page, ms, prop);
         await expect.poll(() => cardTicks(app.page), { timeout: 10_000 }).toBeGreaterThanOrEqual(Math.ceil(2400 / ms));
       }
       await runAgentTurn(app, [{
         file: CARD,
         apply: async () => {
-          if (start === 'during') await startCardTimer(app.page, ms);
+          if (start === 'during') await startCardTimer(app.page, ms, prop);
           app.save(CARD, edit.from, edit.to);
           // The timer has moved every Card at least once before the turn ends
           const ticks = await cardTicks(app.page);
@@ -6639,6 +6640,27 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
         });
         expect(summary.counts.sideEffects).toBe(1);
         expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+        expect(findingsText(summary)).toContain('card-2');
+      });
+    }
+
+    // Only the moving property is left out: what else really changed on that Card is judged as always
+    for (const [ms, start] of [[300, 'before'], [500, 'before'], [300, 'during']] as const) {
+      it(`wave 2 check 1c: another class on Card 2 is reported while every Card moves each ${ms} ms, started ${start} the turn`, async () => {
+        const summary = await turnWithCardTimer(ms, start, {
+          from: CARD_TAG,
+          to: "<section id={id} className={id === 'card-2' ? 'card-box card-fixed-btn' : 'card-box'} title={id === 'card-1' ? 'New' : undefined}>"
+        });
+        expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+        expect(findingsText(summary)).toContain('card-2');
+      });
+
+      it(`wave 2 check 1c: a new background on every Card is a Side effect while a timer moves its position each ${ms} ms, started ${start} the turn`, async () => {
+        const summary = await turnWithCardTimer(ms, start, {
+          from: CARD_TAG,
+          to: '<section id={id} className="card-box" style={{ background: \'rgb(254, 226, 226)\' }}>'
+        }, 'backgroundPositionX');
+        expect(summary.counts.sideEffects).toBe(1);
         expect(findingsText(summary)).toContain('card-2');
       });
     }

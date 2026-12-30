@@ -1568,6 +1568,39 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     expect(res.movedAlong).toEqual([]);
   });
 
+  it('wave 2 check 1c: a property a timer moves is left out, the element\'s other changes are not', () => {
+    const card = (n: number, extra: Partial<BlinkElementState> = {}) => el({
+      name: 'Card', selector: `#card-${n}`, liveId: `card-${n}`, structuralKey: `root|Card||src/Card.tsx|${n}`,
+      sourceFile: 'src/Card.tsx', ownerFiles: ['src/Card.tsx'], domOrder: n, classes: ['card'],
+      inlineStyle: 'transform: translateX(1px);', declared: { transform: { value: 'translateX(1px)' } }, styles: { color: 'rgb(0, 0, 0)' },
+      ...extra
+    });
+    const moved = { inlineStyle: 'transform: translateX(9px);', declared: { transform: { value: 'translateX(9px)' } }, rect: { left: 8, top: 0, width: 120, height: 40 } };
+    const turn = (after: Partial<BlinkElementState>, prop = 'transform', before: Partial<BlinkElementState> = {}, animatedMarkupKeys?: string[]) => classifyBlinkCollateral({
+      supportedDevServer: true, hooksInstalled: true, editedFiles: ['src/Card.tsx'],
+      annotatedSelectors: ['#card-0'], annotatedName: 'Card',
+      before: [card(0), card(1, before)],
+      after: [card(0, { ...moved, ownText: 'New' }), card(1, { ...moved, ...after })],
+      animatedInlineProps: { 'root|Card||src/Card.tsx|1': [prop] },
+      ...(animatedMarkupKeys ? { animatedMarkupKeys } : {})
+    });
+    const others = (r: ReturnType<typeof turn>) =>
+      JSON.stringify([r.sideEffects, r.externalNotChecked, r.unattributedNotChecked, r.sharedPageChanges]).includes('#card-1') && r.status !== 'clean';
+    expect(others(turn({}))).toBe(false);
+    expect(others(turn({ classes: ['card', 'blue'], styles: { color: 'rgb(0, 0, 255)' } }))).toBe(true);
+    expect(others(turn({ ownText: 'Other' }))).toBe(true);
+    expect(others(turn({ inlineStyle: 'transform: translateX(9px); color: blue;', styles: { color: 'rgb(0, 0, 255)' } }))).toBe(true);
+    // Blink saw the card move before the turn: which property moves says more than that it moves
+    const blue = { classes: ['card', 'blue'], styles: { color: 'rgb(0, 0, 255)' }, animatedQuiet: true };
+    expect(others(turn(blue, 'transform', { animatedQuiet: true }))).toBe(true);
+    // Its class changes on its own too, as in a carousel: the whole element is left out
+    expect(others(turn(blue, 'transform', { animatedQuiet: true }, ['root|Card||src/Card.tsx|1']))).toBe(false);
+    // What a moving size, font or variable changes with it is part of the same movement
+    const variable = (v: string) => ({ inlineStyle: `--x: ${v};`, declared: { '--x': { value: v } } });
+    expect(others(turn({ ...variable('2'), rect: { left: 0, top: 0, width: 150, height: 40 }, styles: { color: 'rgb(9, 9, 9)' } }, '--x', variable('1')))).toBe(false);
+    expect(others(turn({ ...variable('2'), classes: ['card', 'blue'] }, '--x', variable('1')))).toBe(true);
+  });
+
   it('counts Asked for and mirrored markup as usual on animatedQuiet elements', () => {
     const card = (n: number, extra: Partial<BlinkElementState> = {}) =>
       el({

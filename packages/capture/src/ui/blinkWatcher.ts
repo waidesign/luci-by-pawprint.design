@@ -3811,20 +3811,26 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
    * an inline style property that changes again with no hot reload is the page's own animation. Only looked
    * at for elements about to be a Side effect because their markup changed like the noted one's.
    */
+  const markupOf = (el: Element): string => JSON.stringify([
+    readOwnText(el),
+    ...Array.from(el.attributes, a => (a.name === 'style' || a.name.startsWith('data-luci-') ? '' : `${a.name}=${a.value}`))
+  ]);
   const findAnimatedInlineProps = async (
     result: BlinkClassificationResult,
     before: readonly BlinkElementState[],
     after: readonly BlinkElementState[],
     elByKey: ReadonlyMap<string, Element>,
     snapPerf: number
-  ): Promise<Record<string, string[]> | null> => {
+  ): Promise<Pick<BlinkClassifyInput, 'animatedInlineProps' | 'animatedMarkupKeys'> | null> => {
     if (options.skipSettleWait || typeof MutationObserver === 'undefined') return null;
     const watched = result.sideEffects.flatMap(se => {
       const el = se.kind === 'markup' ? elByKey.get(se.structuralKey) : undefined;
       const styleIn = (list: readonly BlinkElementState[]) => list.find(s => s.structuralKey === se.structuralKey)?.inlineStyle ?? '';
       const last = styleIn(after);
       const waiting = new Map(changedInlineStyleProps(styleIn(before), last).map(prop => [prop, BLINK_STYLE_REPEATS]));
-      return el && waiting.size > 0 ? [{ el, key: se.structuralKey, last, waiting, animated: [] as string[] }] : [];
+      return el && waiting.size > 0
+        ? [{ el, key: se.structuralKey, last, waiting, animated: [] as string[], markup: markupOf(el), movesMore: false }]
+        : [];
     });
     if (watched.length === 0) return null;
 
@@ -3838,6 +3844,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         for (const w of watched) {
           const now = w.el.getAttribute('style') ?? '';
           if (now === w.last || w.el.hasAttribute(BLINK_PEEK_ATTR)) continue;
+          w.movesMore ||= markupOf(w.el) !== w.markup;
           for (const prop of changedInlineStyleProps(w.last, now)) {
             const left = w.waiting.get(prop);
             if (left === undefined) continue;
@@ -3861,7 +3868,12 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     flushResourceObserver();
     if ([...updatedFilesSinceBaseline.values()].some(at => at >= snapPerf)) return null;
     const animated = watched.filter(w => w.animated.length > 0);
-    return animated.length > 0 ? Object.fromEntries(animated.map(w => [w.key, w.animated])) : null;
+    return animated.length > 0
+      ? {
+          animatedInlineProps: Object.fromEntries(animated.map(w => [w.key, w.animated])),
+          animatedMarkupKeys: animated.filter(w => w.movesMore).map(w => w.key)
+        }
+      : null;
   };
 
   /** The one compare: an ended turn, or a change on disk that no record explains. */
@@ -4015,12 +4027,12 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       };
       result = await classifyCompare(compareInput);
       if (isStaleRun()) return state;
-      const animatedInlineProps = await findAnimatedInlineProps(
+      const animatedInput = await findAnimatedInlineProps(
         result, beforeWithSheets, maskedAfterEls, afterSnap.elByKey, afterSnapPerf
       );
       if (isStaleRun()) return state;
-      if (animatedInlineProps) {
-        result = await classifyCompare({ ...compareInput, animatedInlineProps });
+      if (animatedInput) {
+        result = await classifyCompare({ ...compareInput, ...animatedInput });
         if (isStaleRun()) return state;
       }
 

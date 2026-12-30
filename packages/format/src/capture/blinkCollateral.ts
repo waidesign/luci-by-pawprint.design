@@ -658,6 +658,9 @@ export function isIgnoredStateAttribute(name: string): boolean {
   return lower.startsWith('aria-') || lower.startsWith('data-luci-') || STATE_ATTR_EXACT.has(lower);
 }
 
+/** What `readInlineStyleProps` needs of a browser's CSSStyleDeclaration (this package has no DOM types). */
+type InlineStyleParts = ArrayLike<string> & { cssText: string; getPropertyValue(prop: string): string };
+
 /** The declarations of a `style` attribute, by property. A `;` inside quotes or brackets doesn't split. */
 function readInlineStyleProps(style: string): Map<string, string> {
   const props = new Map<string, string>();
@@ -665,7 +668,15 @@ function readInlineStyleProps(style: string): Map<string, string> {
     const colon = decl.indexOf(':');
     if (colon > 0) props.set(decl.slice(0, colon).trim(), decl.slice(colon + 1).trim());
   }
-  return props;
+  // In a browser a shorthand counts by its parts: `background` holds a color and a position
+  const parsed = (globalThis as { document?: { createElement(tag: string): { style: InlineStyleParts } } }).document?.createElement('i').style;
+  if (!parsed) return props;
+  parsed.cssText = style;
+  const parts = new Map<string, string>();
+  for (const prop of Array.from(parsed)) parts.set(prop, parsed.getPropertyValue(prop));
+  // The parts of a shorthand with var() are empty, and what the browser can't read has none
+  for (const [prop, value] of props) if (value.includes('var(') || !parsed.getPropertyValue(prop)) parts.set(prop, value);
+  return parts;
 }
 
 /** The properties two `style` attributes don't share, or hold with another value. */
@@ -684,6 +695,33 @@ function isSameInlineStyleChange(
   if (!animatedProps?.length) return a.from === b.from && a.to === b.to;
   const edited = (from: string, to: string) => changedInlineStyleProps(from, to).filter(prop => !animatedProps.includes(prop));
   return edited(a.from, a.to).length > 0 && edited(a.from, b.from).length === 0 && edited(a.to, b.to).length === 0;
+}
+
+/** Moving one of these changes no other computed style of the element (a color or font size can). */
+const STANDALONE_ANIMATED_RE = /^(?:transform|translate|rotate|scale|opacity|filter|backdrop-filter|box-shadow|clip-path|left|top|right|bottom|inset(?:-.+)?|background-.+|object-position|outline(?:-.+)?|stroke-dash.+)$/;
+const PAINT_ONLY_ANIMATED_RE = /^(?:opacity|filter|backdrop-filter|box-shadow|clip-path|background-.+|object-position|outline(?:-.+)?|stroke-dash.+)$/;
+
+/** The pair without what the page moves on its own, so the element's other changes are still judged. */
+function withoutAnimatedProps(
+  before: BlinkElementState,
+  after: BlinkElementState,
+  animated: readonly string[]
+): [BlinkElementState, BlinkElementState] {
+  const isAnimated = (prop: string) => animated.some(a => a === prop || a.startsWith(`${prop}-`) || prop.startsWith(`${a}-`));
+  const without = <T>(values: Record<string, T>): Record<string, T> =>
+    Object.fromEntries(Object.entries(values).filter(([prop]) => !isAnimated(prop)));
+  const movesOthers = animated.some(a => !STANDALONE_ANIMATED_RE.test(a));
+  const movesVariable = animated.some(a => a.startsWith('--'));
+  const sameInline = changedInlineStyleProps(before.inlineStyle ?? '', after.inlineStyle ?? '').every(prop => animated.includes(prop));
+  const mask = (el: BlinkElementState): BlinkElementState => ({
+    ...el,
+    inlineStyle: sameInline ? '' : el.inlineStyle ?? '',
+    styles: movesOthers ? {} : without(el.styles),
+    declared: movesVariable ? {} : without(el.declared),
+    ...(el.untracedDeclared ? { untracedDeclared: movesVariable ? {} : without(el.untracedDeclared) } : {}),
+    ...(animated.every(a => PAINT_ONLY_ANIMATED_RE.test(a)) ? {} : { rect: before.rect })
+  });
+  return [mask(before), mask(after)];
 }
 
 export interface BlinkClassifyBaseInput {
@@ -716,6 +754,8 @@ export interface BlinkClassifyBaseInput {
   sharedComponentCounts?: Readonly<Record<string, number>>;
   /** Per after `structuralKey`: inline style properties that kept changing after the agent's turn ended (a timer animation). */
   animatedInlineProps?: Readonly<Record<string, readonly string[]>>;
+  /** Of those elements, the ones whose class, attributes or text the page changes on its own too: all of them is left out. */
+  animatedMarkupKeys?: readonly string[];
 }
 
 export type BlinkAnnotationInput =
@@ -1645,13 +1685,15 @@ function createClassifyRuntime(
   const analyzed: AnalyzedPair[] = [];
   const analyzePairItem = (pair: MatchedElementPair<BlinkElementState>) => {
     const { before, after, remounted } = pair;
-    const animatedQuiet = Boolean(
-      before.animatedQuiet || after.animatedQuiet || input.animatedInlineProps?.[after.structuralKey]?.length
-    );
-    const diff = computeMatchedPairDiff(before, after, input.compareOptions);
+    const movesMore = Boolean(input.animatedMarkupKeys?.includes(after.structuralKey));
+    const animatedProps = movesMore ? undefined : input.animatedInlineProps?.[after.structuralKey];
+    // Knowing which properties move says more than that the element moves
+    const animatedQuiet = movesMore || Boolean((before.animatedQuiet || after.animatedQuiet) && !animatedProps?.length);
+    const [from, to] = animatedProps?.length ? withoutAnimatedProps(before, after, animatedProps) : [before, after];
+    const diff = computeMatchedPairDiff(from, to, input.compareOptions);
     const item: AnalyzedPair = {
-      before,
-      after,
+      before: from === before ? before : { ...before, styles: from.styles, declared: from.declared },
+      after: to === after ? after : { ...after, styles: to.styles, declared: to.declared },
       remounted,
       askedFor: isAskedForElement(after),
       insideAnnotated: isInsideAnnotatedAfter(after),
