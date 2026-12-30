@@ -482,6 +482,39 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
     expect(result).toBeLessThan(3000);
   });
 
+  it('a hot reload after the file was written shows the edit, also when the edit\'s record comes later', async () => {
+    const { context, page } = await watchedPage();
+    const result = await page.evaluate(async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const w = window as any;
+      w.records = [];
+      await w.start(['#built']).run();
+      const reload = () => fetch(`${location.origin}/check/index.html?t=${Date.now()}`).then(r => r.text());
+      const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
+      const counted = async (writtenAt: number, id: string) => {
+        const editAt = Date.now();
+        w.records = [...w.records, { phase: 'post', file: 'check/index.html', agent: 'claude', toolUseId: id, serverAt: editAt, writtenAt }];
+        await w.until(() => w.reports.some((r: { at: number }) => r.at >= editAt));
+        return w.reports.find((r: { at: number }) => r.at >= editAt)?.at - editAt;
+      };
+      // Written, hot reloaded, recorded: a fast dev server
+      const first = Date.now();
+      await wait(20);
+      await reload();
+      await wait(300);
+      const fast = await counted(first, 'a');
+      // Hot reloaded by an earlier edit, then written and recorded
+      await reload();
+      await wait(300);
+      const early = await counted(Date.now(), 'b');
+      w.watcher.stop();
+      return { fast, early };
+    });
+    await context.close();
+    expect(result.fast).toBeLessThan(1000);
+    expect(result.early).toBeGreaterThanOrEqual(2000);
+  });
+
   it('wave 2 check 1a: a page sends only the results of its own screen', async () => {
     const { context, page } = await watchedPage();
     const result = await page.evaluate(async () => {

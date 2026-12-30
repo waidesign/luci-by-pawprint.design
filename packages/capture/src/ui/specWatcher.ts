@@ -851,8 +851,11 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
   const recordPollMs = options.recordPollMs ?? BLINK_RECORDS_POLL_MS;
   const hotReloadWaitMs = options.hotReloadWaitMs ?? BLINK_HOT_RELOAD_WAIT_MS;
   const timeOrigin = win.performance.timeOrigin;
-  /** Finished edits: `at` is when the edit was finished, so only a hot reload after it shows this edit. */
-  let edits: { file: string; at: number }[] = [];
+  /**
+   * Finished edits: `at` is the edit's record, `written` when its file was written (the record's time when unknown).
+   * Only a hot reload after `written` shows this edit.
+   */
+  let edits: { file: string; at: number; written: number }[] = [];
   /** When each file was last asked for again from the dev server (Vite adds `?t=`), and when it arrived. */
   const reloads = new Map<string, { asked: number; arrived: number }>();
   /** When `edits` was last read; 0 while Luci doesn't know them. */
@@ -886,16 +889,16 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
     if (res && records.length === 0 && edits.length > 0) return;
     editsReadAt = askedAt;
     edits = records.flatMap(r =>
-      r.phase === 'post' && r.file && !isTextFileEdit(r) ? [{ file: r.file, at: r.serverAt }] : []
+      r.phase === 'post' && r.file && !isTextFileEdit(r) ? [{ file: r.file, at: r.serverAt, written: Math.min(r.writtenAt ?? r.serverAt, r.serverAt) }] : []
     );
   };
 
   /** True when a check that starts at `time` sees this edit, as far as Luci can tell. */
-  const isOnPage = (edit: { file: string; at: number }, time: number): boolean => {
+  const isOnPage = (edit: { at: number; file: string; written: number }, time: number): boolean => {
     if (time >= edit.at + hotReloadWaitMs) return true;
     const reload = reloads.get(edit.file);
     return [{ asked: timeOrigin, arrived: timeOrigin }, ...(reload ? [reload] : [])]
-      .some(r => r.asked >= edit.at && time >= r.arrived + debounceMs);
+      .some(r => r.asked >= edit.written && time >= r.arrived + debounceMs);
   };
 
   /**

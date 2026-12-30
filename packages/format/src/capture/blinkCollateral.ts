@@ -2520,6 +2520,8 @@ export const blinkEditRecordSchema = z.object({
   /** Before an edit, after it, the agent's Stop, or the On spec gate's decision on that Stop. */
   phase: z.enum(['pre', 'post', 'stop', 'gate']),
   serverAt: z.number(),
+  /** `post` only: when the file was last written, by its own time stamp. Absent in older records. */
+  writtenAt: z.number().optional(),
   /** Project-relative; on file `pre` and `post` records (absent on `stop`, `gate`, and shell `pre`). */
   file: z.string().optional(),
   agent: z.string().optional(),

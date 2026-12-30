@@ -264,6 +264,9 @@ describe('blink-hook.mjs phases: before an edit, after it, and at the end of the
   it('records the tool call and session before and after an edit, and the stop without a file; prints nothing', () => {
     const dir = makeProject();
     writeBlinkShim(dir);
+    fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'src', 'Button.tsx'), '// Button\n');
+    fs.utimesSync(path.join(dir, 'src', 'Button.tsx'), 1_700_000_000, 1_700_000_000);
 
     const runs = [
       runBlinkHook(dir, loadPayload('pre-tool-use-edit.json', dir), ['--phase', 'pre']),
@@ -294,6 +297,9 @@ describe('blink-hook.mjs phases: before an edit, after it, and at the end of the
     expect(records[1]).toMatchObject({
       phase: 'post', file: 'src/Button.tsx', toolUseId: post['tool_use_id'], session: post['session_id']
     });
+    // When the file was written: a hot reload after it shows the edit, also one before this record
+    expect(records[1]!['writtenAt']).toBe(1_700_000_000_000);
+    for (const i of [0, 2, 3, 4]) expect(records[i]).not.toHaveProperty('writtenAt');
     expect(records[2]).toMatchObject({ phase: 'pre', file: 'notes.ipynb', tool: 'NotebookEdit' });
     expect(records[3]).toEqual({
       phase: 'stop', serverAt: expect.any(Number), agent: 'claude', session: pre['session_id'], stopHookActive: false

@@ -860,7 +860,7 @@ async function openChangesSummaryForRetest(page: Page): Promise<string> {
 }
 
 describe('On spec tells the gate which edits it checked (real Vite and React)', { timeout: 90_000 }, () => {
-  it('On spec A6: an edit counts soon once it is hot reloaded after its record, any other after 2 seconds', async () => {
+  it('On spec A6: a hot reloaded edit counts soon, one with no hot reload after 2 seconds', async () => {
     const app = await openApp();
     const store = new SpecStore(app.dir);
     const checkedAt = () => Date.parse(store.readState().lastCheckedAt ?? '') || 0;
@@ -871,17 +871,8 @@ describe('On spec tells the gate which edits it checked (real Vite and React)', 
     app.save('src/Card.css', 'padding: 12px', 'padding: 30px');
     await expect.poll(() => style(app.page, '#card', 'padding-top')).toBe('30px');
     app.after('src/Card.css');
-    // This hot reload came before the edit's record: it may show an earlier edit, so it doesn't count (wave 2 check 1b)
-    const early = lastEditAt();
-    await expect.poll(checkedAt, { timeout: 8_000, interval: 50 }).toBeGreaterThanOrEqual(early);
-    expect(checkedAt() - early).toBeGreaterThanOrEqual(2_000);
-
-    app.before('src/Card.css');
-    app.save('src/Card.css', 'padding: 30px', 'padding: 31px');
-    app.after('src/Card.css');
+    // The hot reload came before the edit's record and after the file was written: it shows this edit
     const hotReloaded = lastEditAt();
-    // The file arrives again after the record, as with a slow hot reload
-    app.save('src/Card.css', 'padding: 31px', 'padding: 32px');
     await expect.poll(checkedAt, { timeout: 5_000, interval: 50 }).toBeGreaterThanOrEqual(hotReloaded);
     expect(checkedAt() - hotReloaded).toBeLessThan(2_000);
 
