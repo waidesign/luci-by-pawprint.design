@@ -119,4 +119,4 @@ code map is optional; Luci works without it.
 | Tool | What Luci uses it for | Source | Licence |
 | --- | --- | --- | --- |
 | Graphify (`graphifyy` on PyPI), Copyright 2026 Safi Shamsi and the Graphify contributors | The code map: a graph of the project's code that agents query instead of reading whole files | https://github.com/Graphify-Labs/graphify, https://graphify.com | Apache License 2.0 (parts contributed earlier remain under the MIT License, as its NOTICE says) |
-| uv, by Astral | Installs Graphify (`uv tool install graphifyy`) | https://github.com/astral-sh/uv | MIT or Apache License 2.0, at your option |
+| uv, by Astral | Installs Graphify (`uv tool install graphifyy==0.9.132`) | https://github.com/astral-sh/uv | MIT or Apache License 2.0, at your option |

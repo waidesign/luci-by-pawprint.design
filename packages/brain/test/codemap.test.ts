@@ -306,6 +306,8 @@ describe('installing Graphify needs consent (B6)', () => {
       const line = fs.readFileSync(path.join(root, file), 'utf8').split('\n').find(l => l.includes('map') && l.includes('--install')) ?? '';
       for (const text of texts) expect(line, file).toContain(text);
     }
+    const notices = fs.readFileSync(path.join(root, 'THIRD_PARTY_NOTICES.md'), 'utf8');
+    expect(notices.match(/uv tool install [^`]+/g)).toEqual([`uv tool install ${PINNED}`]);
   });
 
   it('security 5: the texts name the Python that the tested Graphify needs', async () => {
