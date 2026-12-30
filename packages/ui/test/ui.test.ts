@@ -391,4 +391,25 @@ describe('Hand re-test fixes (Batch 10b)', () => {
     expect(source).toContain('`Preview: ${');
     expect(source).toContain(previewLine);
   });
+
+  it('re-test 11 Words: the Blink button and result pill words are in the BRAND.md Words table, sections 8 and 9, and in the code', () => {
+    const repo = (rel: string) => readFileSync(fileURLToPath(new URL(`../../../${rel}`, import.meta.url)), 'utf8');
+    const doc = brand('BRAND.md');
+    const wordsTable = doc.split('### Words')[1]!.split('## 3. Colour')[0]!;
+    for (const term of ['Blink', 'Checking…', 'Open', 'Dismiss']) {
+      const rows = wordsTable.split(/\r?\n/).filter(line => line.startsWith(`| \`${term}\` |`));
+      expect(rows, term).toHaveLength(1);
+      expect(rows[0], term).not.toMatch(/!|\u2014/);
+    }
+    expect(repo('packages/capture/src/ui/blinkButton.tsx')).toContain('label="Blink"');
+    const onSpec = repo('packages/capture/src/ui/onSpec.tsx');
+    expect(onSpec).toContain('<span data-part="result-text">Checking…</span>');
+    expect(onSpec).toContain('data-action="open-result" onClick={togglePanel}>Open</button>');
+    expect(onSpec).toContain('data-action="dismiss-result" aria-label="Dismiss" data-tip="Dismiss"');
+    // The approved lines in sections 8 and 9
+    expect(doc).toContain('- **Blink button and result pill:** The approved Lucide `paw-print` icon (`IconOnSpec`) is a toolbar button, just before Close.');
+    expect(doc).toContain('Clean state: `12/12 on spec · Only the changes you asked for.`, or `12/12 on spec` when Luci hasn\'t checked an agent\'s changes.');
+    expect(doc).toContain('on the toolbar\'s Blink button, in the result pill, On spec list, and optional hover badge');
+    expect(doc).not.toContain('after-edit pill');
+  });
 });
