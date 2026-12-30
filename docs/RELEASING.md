@@ -86,16 +86,7 @@ Open the failed run in **Actions** and look at the first red step.
 
 A version can never be published twice on npm, even after deleting it. If a published release is broken, release a fixed one with the next version.
 
-**Without GitHub (until January 2027):** the same steps work on a Mac with an npm token that may publish:
-
-```bash
-node scripts/bump-version.mjs 0.5.7
-pnpm check
-node scripts/release.mjs pack release
-node scripts/release.mjs publish release
-```
-
-npm stops accepting tokens that bypass two-factor authentication for publishing in January 2027, and after step 4 of the setup no token can publish at all, so this is for emergencies only.
+Luci waits 7 days before it takes a new package version. For an urgent security fix, add that version to `minimumReleaseAgeExclude` in `pnpm-workspace.yaml`, and remove it after 7 days.
 
 ---
 
