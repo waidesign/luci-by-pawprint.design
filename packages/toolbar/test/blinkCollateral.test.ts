@@ -6612,7 +6612,7 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
 
     /** Every Card moves on a timer, the way a slider in the component would. */
     type MovedProp = 'transform' | 'backgroundPositionX' | 'width' | 'height' | 'marginLeft';
-    const startCardTimer = (page: Page, ms: number, prop: MovedProp = 'transform', carousel = false) => page.evaluate(([everyMs, prop, carousel]) => {
+    const startCardTimer = (page: Page, ms: number, prop: MovedProp = 'transform', carousel: boolean | 'title' = false) => page.evaluate(([everyMs, prop, carousel]) => {
       const w = window as unknown as { __cardTicks: number };
       w.__cardTicks = 0;
       const cards = [...document.querySelectorAll<HTMLElement>('.card-box')];
@@ -6621,14 +6621,15 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
         const px = `${(prop === 'width' || prop === 'height' ? 200 : 0) + w.__cardTicks % 40}px`;
         for (const card of cards) {
           card.style[prop] = prop === 'transform' ? `translateX(${px})` : px;
-          if (carousel) card.classList.toggle('is-on', w.__cardTicks % 2 === 0);
+          if (carousel === 'title') card.title = `Slide ${w.__cardTicks}`;
+          else if (carousel) card.classList.toggle('is-on', w.__cardTicks % 2 === 0);
         }
       }, everyMs);
     }, [ms, prop, carousel] as const);
     const cardTicks = (page: Page) => page.evaluate(() => (window as unknown as { __cardTicks: number }).__cardTicks);
 
     /** One turn on Card.jsx with a note on Card 1, while every Card moves on a timer. */
-    async function turnWithCardTimer(ms: number, start: 'before' | 'during', edit: { from: string; to: string; commandCss?: string }, prop?: MovedProp, carousel = false) {
+    async function turnWithCardTimer(ms: number, start: 'before' | 'during', edit: { from: string; to: string; commandCss?: string }, prop?: MovedProp, carousel: boolean | 'title' = false) {
       const app = await openFixtureApp({ browser, bundle, cleanups });
       await app.annotate('#card-1', 'Change this');
       if (start === 'before') {
@@ -6734,6 +6735,13 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
         }
       });
     }
+
+    // The same attribute change on every Card looks like one the edit gave them all, but it goes on after the turn
+    it('wave 3 A11: a carousel that counts in an attribute of every Card is not a Side effect', async () => {
+      const summary = await turnWithCardTimer(300, 'before', { from: '{title}</h3>', to: "{id === 'card-1' ? 'New Bench' : title}</h3>" }, undefined, 'title');
+      expect(summary.counts.sideEffects).toBe(0);
+      expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+    });
 
     // An edit's own few steps end; an animation goes on
     for (const steps of [[300], [300, 600], [300, 600, 900]]) {

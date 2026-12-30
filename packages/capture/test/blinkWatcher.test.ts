@@ -1522,8 +1522,12 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
         { phase: 'stop', serverAt: 161_000, session: 's' }
       ];
       t.serve.serverNow = 161_500;
+      await new Promise(resolve => setTimeout(resolve, 5));
+      const finishedFrom = Date.now();
       const finished = await watcher.run();
       expect(finished.classification?.status).toBe('clean');
+      // It covers the finished turn, so an agent doesn't read it as older than the last edit
+      expect(Date.parse(t.serve.summaries.at(-1)!.updatedAt)).toBeGreaterThanOrEqual(finishedFrom);
       expect(t.serve.summaries).toHaveLength(previews + 1);
       expect(t.serve.summaries.at(-1)).toMatchObject({ status: 'clean' });
       expect(t.serve.summaries.at(-1)).not.toHaveProperty('preview');
@@ -2734,6 +2738,7 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     let serverNow = 1_000;
     let records: BlinkEditRecord[] = [];
     const compareCalls: Array<{ baselineAt: number; until?: number }> = [];
+    const summaries: BlinkSummary[] = [];
 
     const watcher = startBlinkWatcher({
       doc,
@@ -2781,7 +2786,7 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
             ...(req.mode === 'quiet' ? { serverNow, records } : {})
           };
         },
-        postBlinkSummary: async () => ({ ok: true })
+        postBlinkSummary: async summary => { summaries.push(summary); return { ok: true }; }
       },
       onUpdate: () => {}
     });
@@ -2809,6 +2814,8 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     expect(missed.classification?.status).toBe('not-checked');
     expect(missed.classification?.summaryLine).toBe(BLINK_TEXT.editedPageDidNotUpdate('src/PrimaryCard.tsx'));
     expect(missed.serverBaselineAt).toBe(1_000);
+    // What agents read isn't final either: the page may still update
+    expect(summaries.at(-1)).toMatchObject({ status: 'not-checked', preview: true });
     const storedBeforeLate = unpackRollingBaseline(storage.getItem(BLINK_ROLLING_BASELINE_KEY)!);
     expect(storedBeforeLate && !('lost' in storedBeforeLate) ? storedBeforeLate.serverBaselineAt : null).toBe(1_000);
     expect(compareCalls).toHaveLength(1);
@@ -2829,6 +2836,8 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     expect(compareCalls[1]).toEqual({ baselineAt: 1_000, until: 20_200 });
     const afterLate = watcher.getState();
     expect(afterLate.classification?.status).toBe('clean');
+    expect(summaries.at(-1)).toMatchObject({ status: 'clean' });
+    expect(summaries.at(-1)).not.toHaveProperty('preview');
     expect(afterLate.classification?.askedFor.map(a => a.selector)).toEqual(['#primary-card']);
     expect(afterLate.serverBaselineAt).toBeGreaterThan(20_200);
 

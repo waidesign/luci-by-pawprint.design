@@ -300,6 +300,12 @@ describe('blink-hook.mjs phases: before an edit, after it, and at the end of the
     // When the file was written: a hot reload after it shows the edit, also one before this record
     expect(records[1]!['writtenAt']).toBe(1_700_000_000_000);
     for (const i of [0, 2, 3, 4]) expect(records[i]).not.toHaveProperty('writtenAt');
+    // A file time later than the record says nothing about when it was written
+    const later = Math.floor(Date.now() / 1000) + 3_600;
+    fs.utimesSync(path.join(dir, 'src', 'Button.tsx'), later, later);
+    expect(runBlinkHook(dir, loadPayload('post-tool-use-edit.json', dir)).status).toBe(0);
+    expect(readRecords(dir).at(-1)).toMatchObject({ phase: 'post', file: 'src/Button.tsx' });
+    expect(readRecords(dir).at(-1)).not.toHaveProperty('writtenAt');
     expect(records[2]).toMatchObject({ phase: 'pre', file: 'notes.ipynb', tool: 'NotebookEdit' });
     expect(records[3]).toEqual({
       phase: 'stop', serverAt: expect.any(Number), agent: 'claude', session: pre['session_id'], stopHookActive: false

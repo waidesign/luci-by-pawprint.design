@@ -221,6 +221,22 @@ describe('edit-record reader, piece lifecycle, and Windows rename retries (v0.9 
     expect(of(saveResult(dir, '/other', now - 2_000))).toEqual(['/other', 0, 0]);
   });
 
+  it('wave 3 A11: a saved result with a time in the future, or a preview of another page, doesn\'t keep a new result out', async () => {
+    const dir = await makeViteProject();
+    const now = Date.now();
+    writeJsonl(path.join(dir, '.luci', 'local', EDITED_FILES_FILE), [{ phase: 'post', file: 'src/Card.tsx', serverAt: now - 9_000, agent: 'claude', tool: 'Edit' }]);
+    const newResult = () => new URL(saveResult(dir, '/other', now - 1_000).pageUrl).pathname;
+    // Both would be kept if they were a finished result from after the edit
+    saveResult(dir, '/cards', now - 5_000, { sideEffects: 2 });
+    expect(newResult()).toBe('/cards');
+    // The clock was set back
+    saveResult(dir, '/cards', now + 3_600_000, { sideEffects: 2 });
+    expect(newResult()).toBe('/other');
+    writeBlinkSummary(dir, { ...saveResult(dir, '/cards', now - 5_000, { sideEffects: 2 }), preview: true });
+    expect(savedResult(dir)).toMatchObject({ preview: true, pageUrl: 'http://localhost:5173/cards' });
+    expect(newResult()).toBe('/other');
+  });
+
   it('recheck: when the record of an edit goes, an older result stays marked as not covering it', async () => {
     const dir = await makeViteProject();
     const now = Date.now(), editAt = now - PIECE_MAX_AGE_MS - 60_000;

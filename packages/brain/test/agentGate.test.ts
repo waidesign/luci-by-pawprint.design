@@ -936,6 +936,16 @@ describe('evaluateAgentGate with edit tracking', () => {
     expect(removed.waits).toEqual([]);
   });
 
+  it('wave 3 A11: the wait for another screen ends after 8 seconds in all, also when the edit\'s time is ahead of the gate', () => {
+    const { dir, store } = trackedProject();
+    store.saveVerdicts({ components: [makeDrift({ id: 'card::/b', checkedAt: at(5) })], lastCheckedAt: at(5) });
+    const ahead = stopAt(dir, 60, [edit(65)], { during: ms => {
+      if (ms === 5_200) store.saveVerdicts({ components: [], lastCheckedAt: at(65.1) });
+    } });
+    expect(ahead.outcome).toMatchObject({ blocked: false, reason: 'no-drift' });
+    expect(ahead.waits.reduce((a, b) => a + b, 0)).toBe(8000);
+  });
+
   it('wave 3 A2: a saved time in the future (the clock was set back) is no check of the last edit', () => {
     const { dir, store } = trackedProject();
     const ahead = new Date(Date.now() + 3_600_000).toISOString();

@@ -16,7 +16,7 @@ import { build } from 'esbuild';
 import type { Browser, BrowserContext, Page, Request } from 'playwright';
 import { FeedbackStore, SpecStore, initProject } from '@luci-dev/brain';
 import { SkillRegistry } from '@luci-dev/skills';
-import type { SpecComponent } from '@luci-dev/format/capture';
+import { formatUrgentPillText, type SpecComponent } from '@luci-dev/format/capture';
 import { refsIn } from '@luci-dev/format/feedback';
 import { LUCI_VERSION } from '@luci-dev/ui';
 import { handleTool } from '../../mcp/src/index.js';
@@ -1001,8 +1001,7 @@ describe('Blink in the toolbar (Batch 11 U-7)', { timeout: 120_000 }, () => {
   }, 60_000);
   afterAll(async () => { await bridge?.close(); });
 
-  /** Components of another page of the app, `needYou` of them waiting for the person. */
-  /** Results a check of this page leaves alone: they name no page, or with `pathname` another one. */
+  /** Components a check of this page leaves alone (they name no page, or with `pathname` another one), `needYou` of them waiting for the person. */
   const seed = (needYou: number, total = 5, pathname = '') => {
     const store = new SpecStore(dir);
     // From an empty state: a save never changes who "needs you" on a component it already has
@@ -1452,6 +1451,19 @@ describe('Blink in the toolbar (Batch 11 U-7)', { timeout: 120_000 }, () => {
       await page.locator('[data-part="on-spec-panel"]').waitFor();
       await ctx.close();
     }
+  });
+
+  it('wave 3 A11: a long result takes a second line on the smallest phones instead of leaving the window', async () => {
+    seed(2);
+    const { ctx, page } = await start({ width: 320, height: 740 });
+    const pill = page.locator('[data-part="result-pill"]');
+    await pill.locator('[data-part="result-text"]').evaluate((el, text) => { el.textContent = text; },
+      formatUrgentPillText({ needYou: 12, sideEffects: 12, partlyChecked: true, onSpec: 0, onSpecTotal: 12 }));
+    const box = (await pill.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(320);
+    expect(await pill.evaluate(el => [...el.querySelectorAll('*')].every(c => c.getBoundingClientRect().right <= el.getBoundingClientRect().right))).toBe(true);
+    await ctx.close();
   });
 
   it('11d: the Blink button says its count, and dismissing the pill with the keyboard goes to it', async () => {

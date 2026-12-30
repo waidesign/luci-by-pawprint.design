@@ -515,6 +515,43 @@ describe('On spec changed-component watcher (v0.7)', { timeout: 60_000 }, () => 
     expect(result.early).toBeGreaterThanOrEqual(2000);
   });
 
+  it('wave 3 A11: a hot reload asked for before the file was written doesn\'t show the edit, also when it arrives after it', async () => {
+    const { context, page } = await watchedPage();
+    await page.route(/check\/index\.html\?t=/, async route => {
+      await new Promise(resolve => setTimeout(resolve, 400));
+      await route.continue();
+    });
+    const result = await page.evaluate(async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const w = window as any;
+      w.records = [];
+      await w.start(['#built']).run();
+      const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
+      const counted = async (record: object) => {
+        const editAt = Date.now();
+        w.records = [...w.records, { phase: 'post', file: 'check/index.html', agent: 'claude', serverAt: editAt, ...record }];
+        await w.until(() => w.reports.some((r: { at: number }) => r.at >= editAt));
+        return w.reports.find((r: { at: number }) => r.at >= editAt)?.at - editAt;
+      };
+      // Asked for by an earlier edit: its answer has the file as it was then
+      const reload = fetch(`${location.origin}/check/index.html?t=1`).then(r => r.text());
+      await wait(150);
+      const writtenAt = Date.now();
+      await reload;
+      const early = await counted({ writtenAt, toolUseId: 'a' });
+      // A file time later than its record says nothing: the reload after the record shows the edit
+      const next = counted({ writtenAt: Date.now() + 3_600_000, toolUseId: 'b' });
+      await wait(20);
+      await fetch(`${location.origin}/check/index.html?t=2`).then(r => r.text());
+      const ahead = await next;
+      w.watcher.stop();
+      return { early, ahead };
+    });
+    await context.close();
+    expect(result.early).toBeGreaterThanOrEqual(2000);
+    expect(result.ahead).toBeLessThan(1500);
+  });
+
   /** A page that just reloaded for an edit, with drift saved for #built, which isn't on the page yet. */
   async function reloadedPage(how: { tracked: boolean; back?: number }) {
     const { context, page } = await watchedPage();
