@@ -72,6 +72,8 @@ import { DETAIL_LEVELS, FEEDBACK_INTENTS, FEEDBACK_PRIORITIES, REVIEWER_ROLES, d
 export const DEFAULT_PORT = 4545;
 /** The header every write must carry (a page cannot send it without passing the CORS check). */
 export const BRIDGE_HEADER = 'x-luci';
+/** Carries the key of this run, which `POST /connect` hands to the app's toolbar and Luci's extension. */
+export const BRIDGE_KEY_HEADER = 'x-luci-key';
 /** Toolbar-only header required for human Figma answer/diff/override writes. */
 export const BRIDGE_FIGMA_TOKEN_HEADER = 'x-luci-figma-token';
 export const MAX_BODY_BYTES = 3 * 1024 * 1024;
@@ -109,13 +111,19 @@ export interface Bridge {
   close(): Promise<void>;
 }
 
-function hasValidFigmaToken(headerVal: string | string[] | undefined, expectedToken: string): boolean {
-  if (typeof headerVal !== 'string' || headerVal.length !== expectedToken.length) return false;
+/** Compares a secret from a header in constant time. */
+function sameSecret(headerVal: string | string[] | undefined, expected: string): boolean {
+  if (typeof headerVal !== 'string' || headerVal.length !== expected.length) return false;
   try {
-    return crypto.timingSafeEqual(Buffer.from(headerVal, 'utf8'), Buffer.from(expectedToken, 'utf8'));
+    return crypto.timingSafeEqual(Buffer.from(headerVal, 'utf8'), Buffer.from(expected, 'utf8'));
   } catch {
     return false;
   }
+}
+
+/** An origin's host; empty for "null" (a sandboxed page) and anything else that is no URL. */
+function hostOf(origin: string): string {
+  try { return new URL(origin).hostname; } catch { return ''; }
 }
 
 /** An origin a page on this machine has: http(s) on localhost, 127.0.0.1, [::1] or a *.localhost name. */
@@ -383,6 +391,8 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
   if (figma.available) {
     try { figma.refreshCodeComponentChanges(); } catch { /* ignore unreadable layers */ }
   }
+  // Both live in this process only: never in a file, a log or /toolbar.js, which any web page can load
+  const key = crypto.randomBytes(32).toString('hex');
   const figmaToken = crypto.randomBytes(24).toString('hex');
   const resolveServer = serverResolver(options.projectDir);
   const extensionIds = [...LUCI_EXTENSION_IDS, ...(options.extensionIds ?? [])];
@@ -406,7 +416,7 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
           'access-control-allow-origin': origin,
           vary: 'Origin',
           'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-          'access-control-allow-headers': `content-type, ${BRIDGE_HEADER}, ${BRIDGE_FIGMA_TOKEN_HEADER}`,
+          'access-control-allow-headers': `content-type, ${BRIDGE_HEADER}, ${BRIDGE_KEY_HEADER}, ${BRIDGE_FIGMA_TOKEN_HEADER}`,
           'access-control-allow-private-network': 'true',
           'access-control-max-age': '600'
         });
@@ -419,8 +429,9 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
       const host = (req.headers.host ?? '').toLowerCase();
       if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) throw new HttpError(403, 'Unknown host.');
       if (origin && !allowed(origin)) {
-        throw new HttpError(403, isExtensionOrigin(origin, [new URL(origin).hostname])
-          ? `${PRODUCT.name} only answers its own browser extension. For a build you loaded yourself, start \`${PRODUCT.command} serve --allow-extension ${new URL(origin).hostname}\`.`
+        const id = hostOf(origin);
+        throw new HttpError(403, id && isExtensionOrigin(origin, [id])
+          ? `${PRODUCT.name} only answers its own browser extension. For a build you loaded yourself, start \`${PRODUCT.command} serve --allow-extension ${id}\`.`
           : `${PRODUCT.name} only answers pages on this machine and its own browser extension.`);
       }
       if (req.method === 'OPTIONS') { send(204, ''); return; }
@@ -443,9 +454,15 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
         if (!script) throw new HttpError(404, 'The toolbar script is not built. Run `pnpm build` in the Luci repository.');
         send(
           200,
-          `window.__LUCI_BRIDGE__ = ${JSON.stringify(`http://${host}`)};\nwindow.__LUCI_FIGMA_TOKEN__ = ${JSON.stringify(figmaToken)};\n${script}`,
+          `window.__LUCI_BRIDGE__ = ${JSON.stringify(`http://${host}`)};\n${script}`,
           'text/javascript; charset=utf-8'
         );
+        return;
+      }
+      // The keys, for the app's toolbar and Luci's extension. A page's request always has its real Origin
+      if (route === '/connect' && req.method === 'POST') {
+        if (!origin) throw new HttpError(403, `${PRODUCT.name} only answers pages on this machine and its own browser extension.`);
+        send(200, isExtensionOrigin(origin, extensionIds) ? { key } : { key, figmaToken });
         return;
       }
       // Server components' positions (read only: source maps inside the project)
@@ -767,7 +784,7 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
         return;
       }
       if (route === '/figma/answer' && req.method === 'POST') {
-        if (!hasValidFigmaToken(req.headers[BRIDGE_FIGMA_TOKEN_HEADER], figmaToken)) {
+        if (!sameSecret(req.headers[BRIDGE_FIGMA_TOKEN_HEADER], figmaToken)) {
           throw new HttpError(403, 'Figma answers require the toolbar token.');
         }
         const body = parse(figmaAnswerBodySchema, await readBody(req, res));
@@ -796,7 +813,7 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
         return;
       }
       if (route === '/figma/decide' && req.method === 'POST') {
-        if (!hasValidFigmaToken(req.headers[BRIDGE_FIGMA_TOKEN_HEADER], figmaToken)) {
+        if (!sameSecret(req.headers[BRIDGE_FIGMA_TOKEN_HEADER], figmaToken)) {
           throw new HttpError(403, 'Figma diff decisions require the toolbar token.');
         }
         const body = parse(figmaDecideBodySchema, await readBody(req, res));
@@ -820,7 +837,7 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
         return;
       }
       if (route === '/figma/override' && req.method === 'POST') {
-        if (!hasValidFigmaToken(req.headers[BRIDGE_FIGMA_TOKEN_HEADER], figmaToken)) {
+        if (!sameSecret(req.headers[BRIDGE_FIGMA_TOKEN_HEADER], figmaToken)) {
           throw new HttpError(403, 'Figma overrides require the toolbar token.');
         }
         const body = parse(figmaOverrideBodySchema, await readBody(req, res));
@@ -842,7 +859,7 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
         return;
       }
       if (route === '/figma/change-match' && req.method === 'POST') {
-        if (!hasValidFigmaToken(req.headers[BRIDGE_FIGMA_TOKEN_HEADER], figmaToken)) {
+        if (!sameSecret(req.headers[BRIDGE_FIGMA_TOKEN_HEADER], figmaToken)) {
           throw new HttpError(403, 'Figma match changes require the toolbar token.');
         }
         const body = parse(figmaChangeMatchBodySchema, await readBody(req, res));

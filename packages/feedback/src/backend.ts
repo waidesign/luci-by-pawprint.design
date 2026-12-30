@@ -20,6 +20,7 @@ import {
   type SourceLocation,
   type Wireframe
 } from '@luci-dev/format/feedback';
+import { bridgeKey, type BridgeAccess } from './bridgeKey.js';
 import type { ServerResolver } from './react.js';
 import type {
   FigmaDiffGroup,
@@ -268,7 +269,13 @@ export function bridgeBackend(
     if (!res.ok) throw new BridgeError(data.error ?? `Luci answered ${res.status}.`, data.code);
     return data as T;
   };
-  const figmaWriteHeaders = () => (figmaToken ? { 'x-luci-figma-token': figmaToken } : undefined);
+  // Asked for now, so the first write does not wait for it
+  const access = bridgeKey(url, fetchImpl);
+  access().catch(() => undefined);
+  const figmaWriteHeaders = async () => {
+    const token = (await access().catch((): BridgeAccess => ({}))).figmaToken ?? figmaToken;
+    return token ? { 'x-luci-figma-token': token } : undefined;
+  };
   return {
     kind: 'project',
     list: async () => (await call<{ items: FeedbackItem[] }>('GET', '/feedback')).items,
@@ -302,11 +309,11 @@ export function bridgeBackend(
     applyUpdate: () => call<UpgradeApplyResult>('POST', '/updates/apply', {}),
     getFigma: () => call<FigmaBridgeSnapshot>('GET', '/figma'),
     getFigmaQuestions: () => call<FigmaQuestionsFile>('GET', '/figma/questions'),
-    answerFigmaQuestion: (input) => call('POST', '/figma/answer', input, figmaWriteHeaders()),
+    answerFigmaQuestion: async (input) => call('POST', '/figma/answer', input, await figmaWriteHeaders()),
     getFigmaDiff: () => call<{ pendingDiff: FigmaPendingDiff | null }>('GET', '/figma/diff'),
-    decideFigmaDiff: (input) => call('POST', '/figma/decide', input, figmaWriteHeaders()),
-    overrideFigmaRule: (input) => call('POST', '/figma/override', input, figmaWriteHeaders()),
-    changeFigmaMatch: (input) => call('POST', '/figma/change-match', input, figmaWriteHeaders()),
+    decideFigmaDiff: async (input) => call('POST', '/figma/decide', input, await figmaWriteHeaders()),
+    overrideFigmaRule: async (input) => call('POST', '/figma/override', input, await figmaWriteHeaders()),
+    changeFigmaMatch: async (input) => call('POST', '/figma/change-match', input, await figmaWriteHeaders()),
     getBlinkContext: () => call('GET', '/blink/context'),
     getBlinkRecords: () => call('GET', '/blink/records'),
     postBlinkContext: (input) => call('POST', '/blink/context', input),

@@ -280,7 +280,7 @@ describe('luci serve: the bridge (M6.3)', () => {
     const script = await request(bridge, 'GET', '/toolbar.js', { headers: { origin: '' } });
     expect(script.headers['content-type']).toMatch(/javascript/);
     expect(script.text).toBe(
-      `window.__LUCI_BRIDGE__ = "http://127.0.0.1:${bridge.port}";\nwindow.__LUCI_FIGMA_TOKEN__ = ${JSON.stringify(bridge.figmaToken)};\nwindow.luciToolbarLoaded = true;`
+      `window.__LUCI_BRIDGE__ = "http://127.0.0.1:${bridge.port}";\nwindow.luciToolbarLoaded = true;`
     );
     expect((await request(bridge, 'GET', '/health')).json()).toMatchObject({ ok: true, initialized: false });
     const r = await request(bridge, 'GET', '/feedback');
@@ -627,11 +627,10 @@ describe('luci serve: the bridge (M6.3)', () => {
     const store = new FigmaStore(dir);
     store.importFrame(make(24), { codeCandidates: [{ name: 'MetricTile', file: 'src/MetricTile.tsx' }] });
 
-    // Extract toolbar-only Figma token from /toolbar.js and confirm /health and /figma never leak it
-    const tbText = (await request(bridge, 'GET', '/toolbar.js')).text;
-    const tokenMatch = /__LUCI_FIGMA_TOKEN__\s*=\s*("[^"]+")/.exec(tbText);
-    expect(tokenMatch).not.toBeNull();
-    const toolbarToken = JSON.parse(tokenMatch![1]!) as string;
+    // The app's toolbar gets the Figma token from /connect; /toolbar.js, /health and /figma never leak it
+    const toolbarToken = (await request(bridge, 'POST', '/connect', { body: {} })).json().figmaToken as string;
+    expect(toolbarToken).toBe(bridge.figmaToken);
+    expect((await request(bridge, 'GET', '/toolbar.js')).text).not.toContain(toolbarToken);
     const healthRes = await request(bridge, 'GET', '/health');
     expect(healthRes.text).not.toContain(toolbarToken);
     const getRes = await request(bridge, 'GET', '/figma');
