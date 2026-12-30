@@ -9,6 +9,7 @@
 // package with provenance through Trusted Publishing: no token is needed.
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 const [mode, dirArg, ...flags] = process.argv.slice(2);
@@ -41,6 +42,49 @@ function publicPackages() {
 }
 const tarball = (p) => path.join(dir, `${p.json.name.replace(/^@/, '').replace('/', '-')}-${p.json.version}.tgz`);
 
+/** The folder of every package inside a node_modules folder, nested ones too. */
+function packagesIn(nodeModules) {
+  if (!fs.existsSync(nodeModules)) return [];
+  return fs.readdirSync(nodeModules)
+    .flatMap(name => (name.startsWith('@') ? fs.readdirSync(path.join(nodeModules, name)).map(sub => path.join(name, sub)) : [name]))
+    .map(name => path.join(nodeModules, name))
+    .flatMap(d => [d, ...packagesIn(path.join(d, 'node_modules'))]);
+}
+
+/**
+ * Stops the release when a package with bundleDependencies (@luci-dev/mcp) doesn't carry exactly the
+ * outside packages that pnpm-lock.yaml lists for them, indirect ones too: the versions Luci was tested with.
+ */
+function checkBundled(p) {
+  const bundled = p.json.bundleDependencies ?? [];
+  if (!bundled.length) return;
+  const ls = run('pnpm', ['ls', '--prod', '--depth', 'Infinity', '--json', '--lockfile-only', '--filter', p.json.name], { maxBuffer: 64 * 1024 * 1024 });
+  if (ls.status !== 0) { console.error(ls.stdout, ls.stderr); process.exit(1); }
+  const tested = new Set();
+  const add = (deps) => {
+    for (const [name, dep] of Object.entries(deps ?? {})) {
+      tested.add(`${dep.from ?? name}@${dep.version}`);
+      add(dep.dependencies);
+    }
+  };
+  const listed = JSON.parse(ls.stdout)[0].dependencies;
+  add(Object.fromEntries(bundled.map(name => [name, listed[name]])));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'luci-release-'));
+  execFileSync('tar', ['-xzf', tarball(p), '-C', tmp]);
+  const inside = new Set(packagesIn(path.join(tmp, 'package', 'node_modules')).map(d => {
+    const json = JSON.parse(fs.readFileSync(path.join(d, 'package.json'), 'utf8'));
+    return `${json.name}@${json.version}`;
+  }));
+  fs.rmSync(tmp, { recursive: true, force: true });
+  const missing = [...tested].filter(id => !inside.has(id));
+  const untested = [...inside].filter(id => !tested.has(id));
+  if (missing.length || untested.length) {
+    console.error(`${p.json.name}: the packages inside are not the ones in pnpm-lock.yaml. Missing: ${missing.join(', ') || 'none'}. Not in the lockfile: ${untested.join(', ') || 'none'}`);
+    process.exit(1);
+  }
+  console.log(`${p.json.name}: ${inside.size} outside packages inside, as in pnpm-lock.yaml`);
+}
+
 if (mode === 'pack') {
   fs.mkdirSync(dir, { recursive: true });
   for (const p of publicPackages()) {
@@ -49,6 +93,7 @@ if (mode === 'pack') {
     if (res.status !== 0) { console.error(res.stdout, res.stderr); process.exit(1); }
     const manifest = execFileSync('tar', ['-xOzf', tarball(p), 'package/package.json'], { encoding: 'utf8' });
     if (manifest.includes('workspace:')) { console.error(`${p.json.name}: workspace: left in its package.json`); process.exit(1); }
+    checkBundled(p);
     console.log(`packed ${path.basename(tarball(p))}`);
   }
 } else {

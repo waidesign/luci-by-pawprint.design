@@ -93,6 +93,18 @@ font's full licence is next to it.
 | Inter | Copyright 2016 The Inter Project Authors | `packages/ui/src/fonts/inter-OFL.txt` |
 | JetBrains Mono | Copyright 2020 The JetBrains Mono Project Authors | `packages/ui/src/fonts/jetbrains-mono-OFL.txt` |
 
+## Packages inside `@luci-dev/mcp`
+
+The npm package `@luci-dev/mcp` contains the MCP library, Zod and the packages they need, at the
+versions in `pnpm-lock.yaml`. Each one's own licence file is inside the npm package, next to its code.
+
+| Licence | Packages |
+| --- | --- |
+| MIT | `@hono/node-server`, `@modelcontextprotocol/sdk`, `accepts`, `ajv`, `ajv-formats`, `body-parser`, `bytes`, `call-bind-apply-helpers`, `call-bound`, `content-disposition`, `content-type`, `cookie`, `cookie-signature`, `cors`, `cross-spawn`, `debug`, `depd`, `dunder-proto`, `ee-first`, `encodeurl`, `es-define-property`, `es-errors`, `es-object-atoms`, `escape-html`, `etag`, `eventsource`, `eventsource-parser`, `express`, `express-rate-limit`, `fast-deep-equal`, `finalhandler`, `forwarded`, `fresh`, `function-bind`, `get-intrinsic`, `get-proto`, `gopd`, `has-symbols`, `hasown`, `hono`, `http-errors`, `iconv-lite`, `ip-address`, `ipaddr.js`, `is-promise`, `jose`, `json-schema-traverse`, `math-intrinsics`, `media-typer`, `merge-descriptors`, `mime-db`, `mime-types`, `ms`, `negotiator`, `object-assign`, `object-inspect`, `on-finished`, `parseurl`, `path-key`, `path-to-regexp`, `pkce-challenge`, `proxy-addr`, `range-parser`, `raw-body`, `require-from-string`, `router`, `safer-buffer`, `send`, `serve-static`, `shebang-command`, `shebang-regex`, `side-channel`, `side-channel-list`, `side-channel-map`, `side-channel-weakmap`, `statuses`, `toidentifier`, `type-is`, `unpipe`, `vary`, `zod` |
+| ISC | `inherits`, `isexe`, `once`, `setprototypeof`, `which`, `wrappy`, `zod-to-json-schema` |
+| BSD-3-Clause | `fast-uri`, `qs` |
+| BSD-2-Clause | `json-schema-typed` |
+
 ## Formats Luci writes
 
 Luci can export captures as DESIGN.md in the open format of [google-labs-code/design.md](https://github.com/google-labs-code/design.md) (Apache License 2.0, version "alpha"), the format Google Stitch reads. Luci contains none of that project's code: it writes files that follow its specification.
