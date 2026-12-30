@@ -171,9 +171,10 @@ export class SpecStore {
       if (incoming.state === 'drift') {
         return {
           ...incoming,
-          fixRounds: Math.max(prev.fixRounds, incoming.fixRounds),
-          needsHuman: prev.needsHuman || incoming.needsHuman,
-          lastBlockedAt: incoming.lastBlockedAt ?? prev.lastBlockedAt ?? null,
+          // Only the gate and Send back change these; a page may still hold older ones
+          fixRounds: prev.fixRounds,
+          needsHuman: prev.needsHuman,
+          lastBlockedAt: prev.lastBlockedAt ?? null,
           excuse: null
         };
       }

@@ -125,6 +125,16 @@ describe('SpecStore', () => {
     expect(store.sendBack({ componentId: makeDriftingCard().id }).state.lastCheckedAt).toBe('2026-11-29T12:05:00.000Z');
   });
 
+  it('gate B3: a page that still remembers old fix tries does not bring them back', () => {
+    const dir = makeProject();
+    const store = new SpecStore(dir);
+    const old = { fixRounds: 2, needsHuman: true, lastBlockedAt: '2026-11-29T12:00:00.000Z' };
+    store.saveVerdicts({ components: [makeDriftingCard(old)] });
+    store.sendBack({ componentId: makeDriftingCard().id });
+    const after = store.saveVerdicts({ components: [makeDriftingCard(old)] });
+    expect(after.components[0]).toMatchObject({ state: 'drift', fixRounds: 0, needsHuman: false, lastBlockedAt: null });
+  });
+
   it('gate B1: a saved state from before the check time still reads', () => {
     const dir = makeProject();
     const store = new SpecStore(dir);

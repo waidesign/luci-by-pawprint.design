@@ -787,6 +787,45 @@ describe('evaluateAgentGate with edit tracking', () => {
     expect(stopAt(dir, 80, [...records, stop(70, true), decision(70.2, true)], { sentBack: true }).outcome.reason).toBe('loop-guard');
   });
 
+  it('gate B3: every new request gives 2 new fix tries, being sent back does not', () => {
+    const { dir, store } = trackedProject();
+    const records: BlinkEditRecord[] = [];
+    /** The agent edits, the page checks it (still drift), the agent stops. */
+    const round = (seconds: number, sentBack: boolean) => {
+      records.push(edit(seconds));
+      store.saveVerdicts({ components: [makeDrift({ checkedAt: at(seconds + 1) })], lastCheckedAt: at(seconds + 1) });
+      records.push(stop(seconds + 2, sentBack));
+      const { outcome } = stopAt(dir, seconds + 2, records, { sentBack });
+      records.push(decision(seconds + 2.2, outcome.blocked));
+      const { fixRounds, needsHuman } = store.readState().components[0]!;
+      return [outcome.reason, fixRounds, needsHuman];
+    };
+    for (const start of [0, 100, 200]) {
+      expect(round(start, false)).toEqual(['drift-blocked', 1, false]);
+      expect(round(start + 10, true)).toEqual(['drift-blocked', 2, false]);
+      expect(round(start + 20, true)).toEqual(['limit-reached', 2, true]);
+    }
+
+    // A question without an edit changes nothing: the component still needs the person
+    expect(stopAt(dir, 300, [...records, stop(300)]).outcome.reason).toBe('no-edit');
+    expect(store.readState().components[0]).toMatchObject({ fixRounds: 2, needsHuman: true });
+  });
+
+  it('gate B3: tries of an earlier request are not carried over when another hook sent the agent back', () => {
+    const { dir, store } = trackedProject();
+    const old = { fixRounds: 2, needsHuman: true, lastBlockedAt: at(10) };
+    // New request: its first Stop had no edit, another Stop hook sent the agent back, then it edited
+    const records = [edit(0), stop(10), decision(10.2, true), stop(20, true), decision(20.2, false), stop(60), decision(60.2, false), edit(70)];
+    store.saveVerdicts({ components: [makeDrift({ ...old, checkedAt: at(71) })], lastCheckedAt: at(71) });
+    expect(stopAt(dir, 72, records, { sentBack: true }).outcome.reason).toBe('drift-blocked');
+    expect(store.readState().components[0]).toMatchObject({ fixRounds: 1, needsHuman: false });
+
+    // Without the request's first Stop in the records nothing shows a new request: the tries stay used
+    fs.rmSync(store.stateFile);
+    store.saveVerdicts({ components: [makeDrift({ ...old, checkedAt: at(91) })], lastCheckedAt: at(91) });
+    expect(stopAt(dir, 92, [edit(90)], { sentBack: true }).outcome.reason).toBe('limit-reached');
+  });
+
   it('gate B2: without edit tracking, and for other agents, the gate decides at once as before', () => {
     const { dir, store } = trackedProject();
     const save = () => store.saveVerdicts({ components: [makeDrift({ checkedAt: at(5) })], lastCheckedAt: at(5) });

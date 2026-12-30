@@ -34,7 +34,7 @@ import { isRecord } from '../fs/readJson.js';
 import { ensureLuciIgnore, memoryDir, readBrainJsonObject } from '../layout/brainLayout.js';
 import { writeAtomic } from '../feedback/feedbackStore.js';
 import { SpecStore, normalizeRuleKey } from '../design/specStore.js';
-import { lastEditThisTurn } from './gateTurn.js';
+import { readGateTurn } from './gateTurn.js';
 
 export const GATE_AGENTS = ['claude', 'cursor', 'codex'] as const;
 export type GateAgent = (typeof GATE_AGENTS)[number];
@@ -1281,7 +1281,7 @@ function hasRuleFile(projectDir: string, component: SpecComponent): boolean {
 
 /**
  * Evaluate whether an agent stop should be blocked for On spec drift.
- * Enforces the 2-round per-component limit per task and infinite-loop guards.
+ * Enforces the 2-round per-component limit (per request with edit tracking, else per task) and infinite-loop guards.
  * With edit tracking, only a check that started after the agent's last edit counts: the gate waits a few
  * seconds for one, and otherwise lets the agent stop and says the edit wasn't checked.
  */
@@ -1318,7 +1318,7 @@ export function evaluateAgentGate(projectDir: string, options: GateEvalOptions):
     const needsHuman = drifting.filter(c => c.needsHuman).length;
     const session = stdin['session_id'];
     // Without a readable record there is no edit to hold the agent for, or to name as not checked
-    const lastEditAt = lastEditThisTurn(options.editRecords?.() ?? [], {
+    const { lastEditAt, firstStopAt } = readGateTurn(options.editRecords?.() ?? [], {
       ...(typeof session === 'string' && session ? { session } : {}),
       sentBack,
       startedAt
@@ -1338,6 +1338,13 @@ export function evaluateAgentGate(projectDir: string, options: GateEvalOptions):
     drifting = state.components.filter(c =>
       c.state === 'drift' && Date.parse(c.checkedAt) >= lastEditAt && hasRuleFile(projectDir, c)
     );
+    // Every new request starts with its own fix tries
+    for (const c of drifting) {
+      if (c.lastBlockedAt && Date.parse(c.lastBlockedAt) >= firstStopAt) continue;
+      c.fixRounds = 0;
+      c.needsHuman = false;
+      c.lastBlockedAt = null;
+    }
   }
   if (drifting.length === 0) return allow('no-drift');
 

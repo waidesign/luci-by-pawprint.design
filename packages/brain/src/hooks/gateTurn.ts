@@ -4,7 +4,12 @@
  * the agent back. Claude Code marks those later Stops with `stop_hook_active`, so a Stop without it is the
  * first of a new request.
  */
-import { BLINK_GATE_DECISION_WAIT_MS, isSameBlinkSession, type BlinkEditRecord } from '@luci-dev/format/capture';
+import {
+  BLINK_GATE_DECISION_WAIT_MS,
+  BLINK_GUARD_MARGIN_MS,
+  isSameBlinkSession,
+  type BlinkEditRecord
+} from '@luci-dev/format/capture';
 
 export interface GateStop {
   session?: string;
@@ -14,8 +19,14 @@ export interface GateStop {
   startedAt: number;
 }
 
-/** The newest finished edit of this turn, or null when the agent edited no project file. */
-export function lastEditThisTurn(records: readonly BlinkEditRecord[], stop: GateStop): number | null {
+export interface GateTurn {
+  /** The newest finished edit of this turn, or null when the agent edited no project file. */
+  lastEditAt: number | null;
+  /** Fix tries used before this belong to an earlier request. -Infinity when the records don't show it. */
+  firstStopAt: number;
+}
+
+export function readGateTurn(records: readonly BlinkEditRecord[], stop: GateStop): GateTurn {
   const own = records.filter(r => isSameBlinkSession(r, stop)).sort((a, b) => a.serverAt - b.serverAt);
   const stops = own.filter(r => r.phase === 'stop');
 
@@ -28,12 +39,14 @@ export function lastEditThisTurn(records: readonly BlinkEditRecord[], stop: Gate
     && !own.some(r => r.phase === 'gate' && r.serverAt >= newest.serverAt)
   ) stops.pop();
 
+  let firstStopAt = stop.startedAt;
   if (stop.sentBack) {
     while (stops.at(-1)?.stopHookActive === true) stops.pop();
-    stops.pop(); // the request's first Stop
+    const firstStop = stops.pop();
+    firstStopAt = firstStop ? firstStop.serverAt - BLINK_GUARD_MARGIN_MS : Number.NEGATIVE_INFINITY;
   }
 
   const previousTurnEnd = stops.at(-1)?.serverAt ?? Number.NEGATIVE_INFINITY;
   const lastEdit = own.filter(r => r.phase === 'post' && r.serverAt > previousTurnEnd).at(-1);
-  return lastEdit?.serverAt ?? null;
+  return { lastEditAt: lastEdit?.serverAt ?? null, firstStopAt };
 }
