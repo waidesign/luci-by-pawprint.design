@@ -190,6 +190,8 @@ export function Feedback(props: FeedbackProps) {
   const [selection, setSelection] = useState<{ el: Element; text: string; x: number; y: number } | null>(null);
   const [paused, setPaused] = useState(false);
   const [checking, setChecking] = useState(false);
+  // Why the last try didn't connect: the tooltip says what holds now, not what held when Luci opened
+  const [connectNote, setConnectNote] = useState(props.connectNote ?? '');
   const [copyMenu, setCopyMenu] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const barRef = useRef<HTMLDivElement>(null);
@@ -873,8 +875,8 @@ export function Feedback(props: FeedbackProps) {
             {backend.kind === 'project' ? 'Project' : 'This browser'}
           </span>
         ) : (
-          <button type="button" class={`conn ${backend.kind}`} data-part="connection" data-action="connect" title={props.connectNote ?? ''} disabled={checking}
-            onClick={() => { setChecking(true); void props.onConnect!().then(why => { setChecking(false); setError(why); }); }}>
+          <button type="button" class={`conn ${backend.kind}`} data-part="connection" data-action="connect" title={connectNote} disabled={checking}
+            onClick={() => { setChecking(true); void props.onConnect!().then(why => { setChecking(false); setError(why); if (why) setConnectNote(why); }); }}>
             {checking ? <><ButtonSpinner />Checking…</> : 'This browser'}
           </button>
         )}

@@ -14,6 +14,8 @@ export interface LayoutMountOptions {
   modes?: ModeSwitchProps;
   blink?: BlinkButtonProps;
   connectNote?: string;
+  /** Check for the project again: its backend, or why not. `stay`: keep Layout open with its plan. */
+  onConnect?: (stay: boolean) => Promise<string | FeedbackBackend>;
   onClose?: () => void;
   /** Active project details (from luci serve /health). */
   projectInfo?: {
@@ -59,6 +61,7 @@ export function mountLayout(options: LayoutMountOptions): { host: HTMLElement; d
     ...(options.modes ? { modes: options.modes } : {}),
     ...(options.blink ? { blink: options.blink } : {}),
     ...(options.connectNote ? { connectNote: options.connectNote } : {}),
+    ...(options.onConnect ? { onConnect: options.onConnect } : {}),
     ...(options.projectInfo ? { projectInfo: options.projectInfo } : {}),
     ...(options.store ? { store: options.store } : {}),
     ...(options.onSpecSettings ? { onSpecSettings: options.onSpecSettings } : {}),

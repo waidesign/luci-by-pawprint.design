@@ -31,6 +31,8 @@ export interface LayoutProps {
   modes?: ModeSwitchProps;
   blink?: BlinkButtonProps;
   connectNote?: string;
+  /** Check for the project again: its backend, or why not. `stay`: keep Layout open with its plan. */
+  onConnect?: (stay: boolean) => Promise<string | FeedbackBackend>;
   onClose: () => void;
   /** Active project details (from luci serve /health). */
   projectInfo?: {
@@ -144,7 +146,11 @@ function handleStyle(edge: Edge, b: DOMRect): Record<string, string> {
 }
 
 export function Layout(props: LayoutProps) {
-  const { doc, backend } = props;
+  const { doc } = props;
+  const [backend, setBackend] = useState(props.backend);
+  const [checking, setChecking] = useState(false);
+  const [connectNote, setConnectNote] = useState(props.connectNote ?? '');
+  const [connectError, setConnectError] = useState<string | null>(null);
   const win = doc.defaultView ?? window;
   const preview = useRef<LayoutPreview | null>(null);
   preview.current ??= new LayoutPreview(doc, el => selectorFor(el, el.getRootNode() as Document | ShadowRoot));
@@ -385,6 +391,15 @@ export function Layout(props: LayoutProps) {
     } finally {
       setBusy(null);
     }
+  };
+  const connect = async () => {
+    setChecking(true);
+    // Opening Layout again would drop the plan, so with one it only changes where notes go
+    const next = await props.onConnect!(plannedCount > 0 || sketching);
+    setChecking(false);
+    if (typeof next !== 'string') { setBackend(next); setConnectError(null); return; }
+    setConnectNote(next);
+    setConnectError(next);
   };
   const addToNotes = async () => {
     if (!planned.length) return;
@@ -653,14 +668,27 @@ export function Layout(props: LayoutProps) {
             badge={plannedCount || undefined} label={busy === 'copy' ? 'Copying' : `Copy prompt${plannedCount ? ` (${plannedCount})` : ''}`} tip="The page goes back as it was"
             onClick={() => void copyPrompt()} />
         )}
-        <span class={`conn ${backend.kind}`} data-part="connection" title={backend.kind === 'project' ? 'Notes are saved in the project' : props.connectNote ?? ''}>
-          {backend.kind === 'project' ? 'Project' : 'This browser'}
-        </span>
+        {backend.kind === 'project' || !props.onConnect ? (
+          <span class={`conn ${backend.kind}`} data-part="connection" title={backend.kind === 'project' ? 'Notes are saved in the project' : connectNote}>
+            {backend.kind === 'project' ? 'Project' : 'This browser'}
+          </span>
+        ) : (
+          <button type="button" class={`conn ${backend.kind}`} data-part="connection" data-action="connect" title={connectNote} disabled={checking} onClick={() => void connect()}>
+            {checking ? <><ButtonSpinner />Checking…</> : 'This browser'}
+          </button>
+        )}
         {props.blink && <BlinkButton {...props.blink} />}
         <Button iconOnly size="lg" class="tool" icon={IconClose} label="Close Luci" data-action="close" onClick={props.onClose} />
       </div>
 
       <MoreMenu {...more} />
+
+      {connectError && (
+        <div class="sub" role="alert" data-part="error" style={{ top: 'auto', bottom: '12px', left: '12px', right: 'auto' }}>
+          <p class="error">{connectError}</p>
+          <div class="row"><button type="button" onClick={() => setConnectError(null)}>Dismiss</button></div>
+        </div>
+      )}
 
       {settingsOpen && (
         props.modes ? (

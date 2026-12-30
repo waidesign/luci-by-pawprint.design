@@ -147,13 +147,73 @@ describe('luci serve and real pages', { timeout: 90_000 }, () => {
     await annotate(page, 'Written before the yes');
     await page.keyboard.press('Escape');
     await page.click('[data-action="connect"]');
-    expect(await page.locator('[data-part="error"]').innerText()).toContain(`Luci doesn't know this address yet: ${app.origin}. If it's your app, run \`luci toolbar allow ${app.origin}\` in your project.`);
+    expect(await page.locator('[data-part="error"]').innerText()).toContain(`Luci doesn't know this address yet: ${app.origin}. If it's your app, run \`luci toolbar allow ${app.origin}\` in your project, then click here.`);
     expect(notes(dir)).toEqual([]);
 
     allowOrigin(dir, app.origin);
     await page.click('[data-action="connect"]');
     await page.locator('[data-part="connection"]:text-is("Project")').waitFor();
     expect(notes(dir)).toEqual(['Written before the yes']);
+  });
+
+  it("security 1: the chip tells apart an address Luci doesn't know, luci serve not running, and no .luci/ yet, and follows a new try", async () => {
+    const chip = (page: Page) => page.locator('[data-part="connection"]');
+    const unknown = `Luci doesn't know this address yet: ${app.origin}. If it's your app, run \`luci toolbar allow ${app.origin}\` in your project, then click here.`;
+    const dir = await project([]);
+    let bridge = await serve(dir);
+    const page = await openApp(await context(), bridge.url);
+    expect(await chip(page).getAttribute('title')).toBe(unknown);
+
+    // luci serve stops: a click says so, in the message and in the tooltip
+    const { port, url } = bridge;
+    await bridge.close();
+    await page.click('[data-action="connect"]');
+    await expect.poll(() => chip(page).getAttribute('title')).toMatch(/^Not connected to your project \(.*\)\. Run `luci serve` in it to save notes where your agent reads them, then click here\. Until then, they stay in this browser\.$/);
+    // It runs again, and still doesn't know the address
+    bridge = await serve(dir, { port });
+    expect(bridge.url).toBe(url);
+    await page.click('[data-action="connect"]');
+    await expect.poll(() => chip(page).getAttribute('title')).toBe(unknown);
+    expect(await page.locator('[data-part="error"] .error').innerText()).toBe(unknown);
+
+    // Allowed, but the folder has no .luci/ yet: today's words
+    allowOrigin(dir, app.origin);
+    const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'luci-empty-'));
+    cleanups.push(() => fs.rmSync(empty, { recursive: true, force: true }));
+    await bridge.close();
+    const noLuci = await serve(empty, { port, testLocalPages: true });
+    await page.click('[data-action="connect"]');
+    await expect.poll(() => chip(page).getAttribute('title')).toBe(`luci serve is running, but ${empty} has no .luci/ yet: run \`luci init\` there. Until then, notes stay in this browser.`);
+    await noLuci.close();
+    await serve(dir, { port });
+    await page.click('[data-action="connect"]');
+    await page.locator('[data-part="connection"]:text-is("Project")').waitFor();
+  });
+
+  it('security 1: in Layout a click on the chip tries again too, and a plan that is not sent yet stays', async () => {
+    const dir = await project([]);
+    const bridge = await serve(dir);
+    const page = await openApp(await context(), bridge.url);
+    await annotate(page, 'Written before the yes');
+    await page.keyboard.press('Escape');
+    await page.click('[data-mode="layout"]');
+    const chip = page.locator('luci-layout [data-part="connection"]');
+    const unknown = `Luci doesn't know this address yet: ${app.origin}. If it's your app, run \`luci toolbar allow ${app.origin}\` in your project, then click here.`;
+    expect(await chip.getAttribute('title')).toBe(unknown);
+    await page.click('luci-layout [data-action="connect"]');
+    expect(await page.locator('luci-layout [data-part="error"] .error').innerText()).toBe(unknown);
+
+    await page.click('#pay', { force: true });
+    await page.fill('#input-width', '300px');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => page.locator('#pay').evaluate(el => el.getBoundingClientRect().width)).toBe(300);
+    allowOrigin(dir, app.origin);
+    await page.click('luci-layout [data-action="connect"]');
+    await page.locator('luci-layout [data-part="connection"]:text-is("Project")').waitFor();
+    expect(notes(dir)).toEqual(['Written before the yes']);
+    expect(await page.locator('#pay').evaluate(el => el.getBoundingClientRect().width)).toBe(300);
+    await page.click('[data-action="add-layout-notes"]');
+    await expect.poll(() => notes(dir).length).toBe(2);
   });
 
   it('security 1: notes written before the yes move to the project after a reload too, once each, also with two tabs', async () => {

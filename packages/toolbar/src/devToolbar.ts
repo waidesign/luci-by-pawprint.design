@@ -153,7 +153,9 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
 
   const noteFor = (h: BridgeHealth) => (h.ok
     ? `luci serve is running, but ${h.project ?? 'its folder'} has no .luci/ yet: run \`luci init\` there. Until then, notes stay in this browser.`
-    : `Not connected to your project (${bridge}: ${h.reason ?? 'no answer'}). Run \`luci serve\` in it to save notes where your agent reads them, then click here. Until then, they stay in this browser.`);
+    : h.unknownAddress && h.reason
+      ? `${h.reason.replace(/\.$/, '')}, then click here.`
+      : `Not connected to your project (${bridge}: ${h.reason ?? 'no answer'}). Run \`luci serve\` in it to save notes where your agent reads them, then click here. Until then, they stay in this browser.`);
   /*
    * Where the bar is: its dock's bottom corner by default (next to Luci's button), or where the person
    * dragged it (kept in the UI preferences as devPlace: the nearest corner and the distances from its
@@ -237,8 +239,11 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
   };
   if (connected) await moveBrowserNotes(backend);
 
-  /** Check again (the person started luci serve): switch to the project when it answers. */
-  const connect = async (): Promise<string | null> => {
+  /**
+   * Check again (the person started luci serve or allowed the address): switch to the project when it
+   * answers. `stay` keeps the open mode as it is, for a Layout plan that would be lost with it.
+   */
+  const connect = async (stay = false): Promise<string | null> => {
     const h = await bridgeReachable(bridge, { attempts: 1 });
     connectNote = noteFor(h);
     if (!(h.ok && h.initialized)) return connectNote;
@@ -249,7 +254,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
     backend = bridgeB;
     startOnSpec();
     startUpdateBanner();
-    show(mode);
+    if (!stay) show(mode);
     return null;
   };
 
@@ -1042,7 +1047,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
       current = mountFeedback({
         doc,
         backend,
-        ...(connected ? {} : { connectNote, onConnect: connect }),
+        ...(connected ? {} : { connectNote, onConnect: () => connect() }),
         settings: readJson<FeedbackSettings>(storage, KEYS.feedback, DEFAULT_FEEDBACK_SETTINGS),
         onSettingsChange: s => storage.setItem(KEYS.feedback, JSON.stringify(s)),
         modes: modeSwitch(),
@@ -1061,7 +1066,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         backend,
         modes: modeSwitch(),
         ...blinkButtonProps(),
-        ...(connected ? {} : { connectNote }),
+        ...(connected ? {} : { connectNote, onConnect: async (stay: boolean) => { const why = await connect(stay); return why ?? backend; } }),
         projectInfo,
         ...(onSpecSettingsBridge ? { onSpecSettings: onSpecSettingsBridge } : {}),
         blinkSettings,

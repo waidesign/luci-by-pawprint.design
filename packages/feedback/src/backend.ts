@@ -330,6 +330,8 @@ export interface BridgeHealth {
   lastModifiedAt?: string;
   /** Why it is not reachable: refused, timed out, or an unexpected answer. */
   reason?: string;
+  /** `luci serve` runs, but the person hasn't allowed this app's address (reason: its sentence with the command). */
+  unknownAddress?: true;
 }
 
 /** Is `luci serve` answering at this address? One try, at most `timeoutMs`. */
@@ -341,7 +343,11 @@ export async function bridgeHealth(url: string, timeoutMs = 3000): Promise<Bridg
     const data = await res.json() as { ok?: boolean; initialized?: boolean; project?: string; lastModifiedAt?: string; error?: string };
     // An app address the project doesn't know yet: asking for the key makes `luci serve` ask the person about it
     if (res.status === 403) askForKey(url, fetch).catch(() => undefined);
-    if (!res.ok || !data.ok) return { ok: false, initialized: false, reason: data.error ?? `answered ${res.status}` };
+    if (!res.ok || !data.ok) {
+      // Its refusals have no code (that answer holds nothing but this sentence); only this one names the command
+      const unknownAddress = res.status === 403 && /`luci toolbar allow http/.test(data.error ?? '');
+      return { ok: false, initialized: false, reason: data.error ?? `answered ${res.status}`, ...(unknownAddress ? { unknownAddress } : {}) };
+    }
     return {
       ok: true,
       initialized: Boolean(data.initialized),
