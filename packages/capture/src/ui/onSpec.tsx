@@ -1,6 +1,6 @@
 /**
  * On spec devtool UI (v0.7, Brief 01 req. 1-4, 14-20, 22-23, 25):
- * - Calm after-edit pill ("1/1 on spec" / "0/1 on spec · 1 drift") with Lucide paw-print
+ * - Calm result pill beside the dev toolbar ("1/1 on spec" / "0/1 on spec · 1 drift") with Lucide paw-print
  *   that settles over 200ms ease-out when earned (off under prefers-reduced-motion).
  * - Annotate-style on-page component pins anchored directly to each tracked element,
  *   with a focused single-component popover + element highlight ring on hover/click.
@@ -10,7 +10,7 @@
  * - Optional on-page hover badge (off by default).
  */
 import { h, render } from 'preact';
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   BLINK_TEXT,
   SPEC_MATCHES_PHRASE,
@@ -63,9 +63,26 @@ import type { BlinkButtonState } from './blinkButton.js';
 import { ButtonSpinner } from './loading.js';
 import { COMPACT_CSS, ON_SPEC_CSS } from './styles.js';
 import { readUiPrefs, UI_PREFS_EVENT } from './theme.js';
+import type { StorageLike } from './devSettings.js';
 
 export const ON_SPEC_TAG = 'luci-on-spec';
 export const PENDING_REVEAL_TTL_MS = 5000;
+/** Per page: the result the person opened or dismissed. Its pill stays away until the result changes. */
+export const SEEN_RESULT_KEY = 'luci.onSpec.seenResult';
+/** Phones keep the corner pill: the toolbar's Blink button does not fit there. */
+const PHONE_QUERY = '(max-width: 639px)';
+/** Between the toolbar, the result pill and whatever opens past it (space-8). */
+const PILL_GAP = 8;
+
+function readSeenResults(store: StorageLike | undefined): Record<string, string> {
+  try { return (JSON.parse(store?.getItem(SEEN_RESULT_KEY) ?? 'null') as Record<string, string> | null) ?? {}; } catch { return {}; }
+}
+
+const shortHash = (text: string): string => {
+  let h = 0;
+  for (let i = 0; i < text.length; i++) h = (Math.imul(h, 31) + text.charCodeAt(i)) | 0;
+  return h.toString(36);
+};
 
 export interface OnSpecRemovedRuleUndo {
   fileName: string;
@@ -96,6 +113,8 @@ export interface OnSpecCallbacks {
   verdictForElement?: (el: Element) => SpecComponent | null;
   /** What the toolbar's Blink button shows. */
   onBlinkButton?: (state: BlinkButtonState) => void;
+  /** The room the result pill takes beside the toolbar (0 while it is away): cards open past it. */
+  onPillRoom?: (px: number) => void;
 }
 
 export interface BlinkChangesViewData {
@@ -119,12 +138,18 @@ export interface OnSpecStateView {
   blink?: BlinkChangesViewData;
   /** A check is running: of the agent's changes after its turn, or any other. */
   checking?: 'turn' | 'other' | undefined;
+  /** The first checks after a page load are still running. */
+  loading?: boolean;
+  /** The toolbar is closed to its round button: the result pill waits until it opens. */
+  toolbarClosed?: boolean;
 }
 
 export interface OnSpecMountOptions {
   doc?: Document;
   initial: OnSpecStateView;
   callbacks: OnSpecCallbacks;
+  /** Where the results the person has seen are kept, for a reload. */
+  storage?: StorageLike;
 }
 
 export interface OnSpecHandle {
@@ -225,6 +250,7 @@ interface OnSpecViewProps {
   doc: Document;
   store: OnSpecStore;
   callbacks: OnSpecCallbacks;
+  storage?: StorageLike | undefined;
 }
 
 const CHANGES_LANDMARK_NAMES: Readonly<Record<string, string>> = {
@@ -347,7 +373,7 @@ interface ChangesGroup {
   differentFromOtherCount: number;
 }
 
-function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
+function OnSpecView({ doc, store, callbacks, storage }: OnSpecViewProps) {
   const win = doc.defaultView ?? window;
   const [snap, setSnap] = useState<ExternalSnapshot>(() => store.get());
   useEffect(() => store.subscribe(() => setSnap(store.get())), [store]);
@@ -1781,13 +1807,16 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
   const blinkResult = blinkEnabled ? blink?.classification ?? null : null;
   const isBlinkPreview = Boolean(blink?.preview) && blinkResult?.summaryLine !== BLINK_TEXT.hooksMissingLead;
   const sideEffectCount = blinkResult?.sideEffects.length ?? 0;
+  // Final results only: while the agent still works, only the Changes tab says so ("Preview: ")
+  const cleanLine = blinkResult?.summaryLine === BLINK_TEXT.cleanSummary && !isBlinkPreview ? BLINK_TEXT.cleanSummary : undefined;
   const urgentPill = formatUrgentPill({
     components,
     sideEffects: sideEffectCount,
     changesNotChecked: Boolean(blinkResult?.changesNotChecked),
     partlyChecked: Boolean(blinkResult?.partlyChecked),
     figmaQuestions: pendingFigmaQuestionsCount,
-    figmaChanges: pendingFigmaDiffCount
+    figmaChanges: pendingFigmaDiffCount,
+    cleanLine
   });
   const pillLabel = urgentPill.text;
   const needsPersonCount = summarizeSpecCounts(components).needsHuman + sideEffectCount + figmaReviewCount;
@@ -1799,7 +1828,45 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
     || open
     || figmaReviewCount > 0
     || hasFigmaContent
+    || cleanLine !== undefined
     || (blinkEnabled && (sideEffectCount > 0 || Boolean(blinkResult?.changesNotChecked) || Boolean(blinkResult?.partlyChecked) || Boolean(blink?.disconnected)));
+
+  // The result pill: shown for a result the person has not opened or dismissed yet
+  const [phone, setPhone] = useState(() => Boolean(win.matchMedia?.(PHONE_QUERY).matches));
+  useEffect(() => {
+    const query = win.matchMedia?.(PHONE_QUERY);
+    const sync = () => setPhone(Boolean(query?.matches));
+    query?.addEventListener?.('change', sync);
+    return () => query?.removeEventListener?.('change', sync);
+  }, [win]);
+  const [seenResults, setSeenResults] = useState(() => readSeenResults(storage));
+  const page = win.location.pathname;
+  const resultKey = useMemo(() => shortHash(JSON.stringify([
+    pillLabel,
+    components.filter(c => c.state === 'drift').map(c => c.id),
+    blinkResult ? [blinkResult.sideEffects, blinkResult.askedFor].map(items => items.map(i => i.structuralKey)) : null,
+    blinkResult ? blink?.peekStylesByKey : null,
+    figma?.questions,
+    figma?.pendingDiff?.items
+  ])), [pillLabel, components, blinkResult, blink?.peekStylesByKey, figma]);
+  const markResultSeen = () => {
+    const next = { ...readSeenResults(storage), [page]: resultKey };
+    setSeenResults(next);
+    try { storage?.setItem(SEEN_RESULT_KEY, JSON.stringify(next)); } catch { /* shown again after a reload */ }
+  };
+  useEffect(() => {
+    if (open && seenResults[page] !== resultKey) markResultSeen();
+  }, [open, page, resultKey]);
+  const checkingPill = data.checking === 'turn' || checkState === 'checking';
+  const resultPill = showPill && !open && seenResults[page] !== resultKey
+    // A seen result is only known again once the first checks have run
+    && !(data.loading && seenResults[page] !== undefined);
+  const pillVisible = !phone && !data.toolbarClosed && (checkingPill || resultPill);
+  const pillRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const height = pillVisible ? pillRef.current?.offsetHeight ?? 0 : 0;
+    callbacks.onPillRoom?.(height ? height + PILL_GAP : 0);
+  }, [pillVisible]);
 
   useEffect(() => {
     if (!blinkEnabled && panelTab === 'changes') {
@@ -1939,9 +2006,28 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
         </div>
       )}
 
-      <span class="os-sr-only" aria-live="polite" data-part="pill-live">{showPill ? pillLabel : ''}</span>
+      <span class="os-sr-only" aria-live="polite" data-part="pill-live">{checkingPill ? 'Checking…' : showPill ? pillLabel : ''}</span>
 
-      {showPill && (
+      {pillVisible && (
+        <div class="os-result-place">
+          <div class="os-result" data-part="result-pill" data-has-side-effects={sideEffectCount > 0 ? 'true' : undefined} ref={pillRef}>
+            {checkingPill ? <span data-part="result-text">Checking…</span> : (
+              <>
+                <span class={pillEarned ? 'os-paw-earned' : undefined}>
+                  <Icon icon={urgentPill.icon === 'warning' ? IconWarning : IconOnSpec} size="compact" />
+                </span>
+                <span data-part="result-text">{pillLabel}</span>
+                <button type="button" class="btn-primary btn-sm" data-action="open-result" onClick={togglePanel}>Open</button>
+                <button type="button" class="btn-ghost btn-sm btn-icon" data-action="dismiss-result" aria-label="Dismiss" data-tip="Dismiss" onClick={markResultSeen}>
+                  <Icon icon={IconClose} size="compact" />
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {phone && showPill && (
         <button
           type="button"
           class="os-pill"
@@ -2631,7 +2717,7 @@ export function mountOnSpec(options: OnSpecMountOptions): OnSpecHandle {
   };
 
   // Mount Preact root ONCE; all subsequent updates flow through React/Preact state via `store`
-  render(<OnSpecView doc={doc} store={store} callbacks={options.callbacks} />, mountEl);
+  render(<OnSpecView doc={doc} store={store} callbacks={options.callbacks} storage={options.storage} />, mountEl);
 
   return {
     host,

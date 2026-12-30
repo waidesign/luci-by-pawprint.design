@@ -49,6 +49,11 @@ function el(overrides: Partial<BlinkElementState> & { name: string; selector: st
 describe('urgent-first status pill (v0.9 §3.5)', () => {
   it('orders urgent parts, enforces 2-part cap with +N more, lets Changes not checked override Partly checked, and orders Figma questions before changes', () => {
     expect(formatUrgentPillText({ onSpec: 12, onSpecTotal: 12 })).toBe('12/12 on spec');
+    // Batch 11 U-7: a checked, clean result says so, never beside something that needs the person
+    const cleanLine = BLINK_TEXT.cleanSummary;
+    expect(formatUrgentPillText({ onSpec: 12, onSpecTotal: 12, cleanLine })).toBe('12/12 on spec · Only the changes you asked for.');
+    expect(formatUrgentPillText({ cleanLine })).toBe('Only the changes you asked for.');
+    expect(formatUrgentPillText({ needYou: 1, onSpec: 11, onSpecTotal: 12, cleanLine })).toBe('1 need you · 11/12 on spec');
     expect(formatUrgentPill({ onSpec: 12, onSpecTotal: 12 }).icon).toBe('on-spec');
 
     // Side effects use calm warning icon

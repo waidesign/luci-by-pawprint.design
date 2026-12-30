@@ -13,6 +13,7 @@ import { FigmaStore, SpecStore, initProject } from '@luci-dev/brain';
 import type { FigmaImportPayload } from '@luci-dev/format/figma';
 import { SkillRegistry } from '@luci-dev/skills';
 import { startBridge, type Bridge } from '../../cli/src/serve/bridge.js';
+import { clickBlink, waitForResult } from './blinkPanel.js';
 
 const FILE_KEY = 'c2Udyeu6M7UTYFEfRX4RQx';
 const projects: string[] = [];
@@ -403,9 +404,8 @@ describe('MetricsSection Figma import regression (round 2)', { timeout: 90_000 }
 
     try {
       await page.goto(`${origin}/`);
-      const pill = page.locator('[data-part="on-spec-pill"]');
-      await pill.waitFor();
-      await pill.click();
+      await waitForResult(page, 10_000);
+      await clickBlink(page);
       await page.locator('[data-part="on-spec-panel"]').waitFor();
       await page.locator('[data-tab="figma"]').click();
       await page.locator('[data-part="figma-panel"]').waitFor();
@@ -479,7 +479,7 @@ describe('MetricsSection Figma import regression (round 2)', { timeout: 90_000 }
       prodPage.setDefaultTimeout(10_000);
       try {
         await prodPage.goto(`${origin}/prod`);
-        await prodPage.locator('[data-part="on-spec-pill"]').click();
+        await clickBlink(prodPage);
         await prodPage.locator('[data-action="check-now"]').click();
         await expect.poll(async () => {
           const state = new SpecStore(dir).readState();
@@ -522,7 +522,7 @@ describe('MetricsSection Figma import regression (round 2)', { timeout: 90_000 }
     varPage.setDefaultTimeout(10_000);
     try {
       await varPage.goto(`${origin}/variant`);
-      await varPage.locator('[data-part="on-spec-pill"]').click();
+      await clickBlink(varPage);
       await varPage.locator('[data-action="check-now"]').click();
       await expect.poll(async () => {
         const state = new SpecStore(dirVar).readState();

@@ -16,6 +16,7 @@ import { SkillRegistry } from '@luci-dev/skills';
 import { type BlinkSummary } from '@luci-dev/format/capture';
 import { startBridge, type Bridge } from '../../cli/src/serve/bridge.js';
 import { waitForLuciServer } from './helpers.js';
+import { clickBlink, waitForResult } from './blinkPanel.js';
 
 export const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 export const CLAUDE_PAYLOAD_FIXTURES = path.join(REPO_ROOT, 'packages', 'brain', 'test', 'fixtures', 'claude-code-payloads');
@@ -348,7 +349,7 @@ export async function openFixtureApp(opts: OpenFixtureOptions) {
   const settled = async (targetPage: Page = page) => {
     await targetPage.locator('[data-action="annotate"]').waitFor({ timeout: 30_000 });
     if (opts.withSpecRule) {
-      await targetPage.locator('[data-part="on-spec-pill"]').waitFor({ timeout: 30_000 });
+      await waitForResult(targetPage, 30_000);
     }
     if (opts.startServer !== false && fixtureKind === 'react-vite' && !opts.mismatchHtml) {
       await targetPage.waitForFunction(
@@ -393,7 +394,7 @@ export async function openFixtureApp(opts: OpenFixtureOptions) {
   const openChangesTab = async (targetPage: Page = page) => {
     const panel = targetPage.locator('[data-part="on-spec-panel"]');
     if ((await panel.count()) === 0) {
-      await targetPage.click('[data-part="on-spec-pill"]');
+      await clickBlink(targetPage);
       await panel.waitFor({ timeout: 10_000 });
     }
     const changesTab = targetPage.locator('[data-tab="changes"]');

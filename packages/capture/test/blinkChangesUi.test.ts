@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Browser, Page } from 'playwright';
 import { BLINK_TEXT, type BlinkClassificationResult, type SpecComponent, type SpecTaskState } from '@luci-dev/format/capture';
 import { captureBundle, launch } from './browser.js';
+import { clickBlink } from '../../toolbar/test/blinkPanel.js';
 import { CONTRAST_SCRIPT } from '../../toolbar/test/themeContrast.js';
 
 let browser: Browser;
@@ -153,13 +154,13 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
         });
       }, cleanState);
 
-      const pill = page.locator('[data-part="on-spec-pill"]');
+      const pill = page.locator('[data-part="result-pill"]');
       await pill.waitFor();
-      expect((await pill.textContent())?.trim()).toBe('12/12 on spec');
+      expect((await pill.locator('[data-part="result-text"]').textContent())?.trim()).toBe('12/12 on spec');
       expect(await page.locator('[data-part="pill-live"][aria-live="polite"]').textContent()).toBe('12/12 on spec');
 
       // Capture paw icon HTML in clean state
-      const pawSvgHtml = await pill.locator('svg').evaluate(el => el.outerHTML);
+      const pawSvgHtml = await pill.locator('svg').first().evaluate(el => el.outerHTML);
 
       // 2. Side effects + needYou + Changes not checked + Partly checked + Figma question + Figma change -> max 2 parts + +K more
       const mixedComps = [
@@ -211,12 +212,12 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
         });
       }, { comps: mixedComps, cls: sideClassification });
 
-      expect((await pill.textContent())?.trim()).toBe('2 need you · 1 side effect · +4 more');
+      expect((await pill.locator('[data-part="result-text"]').textContent())?.trim()).toBe('2 need you · 1 side effect · +4 more');
       expect(await page.locator('[data-part="pill-live"][aria-live="polite"]').textContent()).toBe('2 need you · 1 side effect · +4 more');
       expect(await pill.getAttribute('data-has-side-effects')).toBe('true');
 
       // Icon switched to IconWarning and Charcoal background stays (never red)
-      const warnSvgHtml = await pill.locator('svg').evaluate(el => el.outerHTML);
+      const warnSvgHtml = await pill.locator('svg').first().evaluate(el => el.outerHTML);
       expect(warnSvgHtml).not.toBe(pawSvgHtml);
       const pillColors = await pill.evaluate(el => {
         const s = getComputedStyle(el);
@@ -249,7 +250,7 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
           }
         });
       });
-      expect((await pill.textContent())?.trim()).toBe('Changes not checked');
+      expect((await pill.locator('[data-part="result-text"]').textContent())?.trim()).toBe('Changes not checked');
 
       // 4. Figma singular vs plural on pill without drift/side-effects
       await page.evaluate(() => {
@@ -268,7 +269,7 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
           }
         });
       });
-      expect((await pill.textContent())?.trim()).toBe('1 Figma change');
+      expect((await pill.locator('[data-part="result-text"]').textContent())?.trim()).toBe('1 Figma change');
 
       await page.evaluate(() => {
         const H = (window as any).__handle;
@@ -289,7 +290,7 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
           }
         });
       });
-      expect((await pill.textContent())?.trim()).toBe('3 Figma changes');
+      expect((await pill.locator('[data-part="result-text"]').textContent())?.trim()).toBe('3 Figma changes');
     } finally {
       await page.close();
     }
@@ -399,7 +400,7 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
         });
       }, { cls: fullResult });
 
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await clickBlink(page);
       const changesTab = page.locator('[data-tab="changes"]');
       await changesTab.waitFor();
       // Text-only tab label "Changes" (no number, no leading icon)
@@ -631,11 +632,11 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
         });
       });
 
-      const pill = page.locator('[data-part="on-spec-pill"]');
+      const pill = page.locator('[data-part="result-pill"]');
       await pill.waitFor();
-      expect((await pill.textContent())?.trim()).toBe('1 side effect');
-      expect(await pill.evaluate(el => getComputedStyle(el).transitionDuration)).toBe('0s');
-      await pill.click();
+      expect((await pill.locator('[data-part="result-text"]').textContent())?.trim()).toBe('1 side effect');
+      expect(await pill.locator('[data-action="open-result"]').evaluate(el => getComputedStyle(el).transitionDuration)).toBe('0s');
+      await pill.locator('[data-action="open-result"]').click();
       await page.locator('[data-part="on-spec-panel"]').waitFor();
       expect(await page.locator('[data-tab="changes"]').getAttribute('aria-selected')).toBe('true');
       await page.locator('[data-action="close-on-spec"]').click();
@@ -647,19 +648,15 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
       }, specState);
 
       await pill.waitFor();
-      expect((await pill.textContent())?.trim()).toBe('1 side effect · 1/1 on spec');
-      expect(await pill.evaluate(el => getComputedStyle(el).transitionDuration)).toBe('0s');
+      expect((await pill.locator('[data-part="result-text"]').textContent())?.trim()).toBe('1 side effect · 1/1 on spec');
+      expect(await pill.locator('[data-action="open-result"]').evaluate(el => getComputedStyle(el).transitionDuration)).toBe('0s');
 
-      // Clicking a "1 side effect" pill opens Changes even when on-spec components are present
-      await pill.click();
-      await page.locator('[data-part="on-spec-panel"]').waitFor();
-      expect(await page.locator('[data-tab="changes"]').getAttribute('aria-selected')).toBe('true');
-      await page.locator('[data-action="close-on-spec"]').click();
-
-      // Keyboard order: focus pill -> Enter opens panel -> Tab traverses header controls, tabs, then Blink row actions in DOM order
-      await pill.focus();
+      // Keyboard order: focus Open on the pill -> Enter opens panel -> Tab traverses header controls, tabs, then Blink row actions in DOM order
+      await pill.locator('[data-action="open-result"]').focus();
       await page.keyboard.press('Enter');
       await page.locator('[data-part="on-spec-panel"]').waitFor();
+      // Opening a "1 side effect" result opens Changes even when on-spec components are present
+      expect(await page.locator('[data-tab="changes"]').getAttribute('aria-selected')).toBe('true');
 
       const reached: string[] = [];
       for (let i = 0; i < 16; i += 1) {
@@ -1190,8 +1187,8 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
       expect(leakState.askedFor).toContain('#hero');
       expect(leakState.sideEffects).toContain('#quiet-box');
       expect(leakState.sideEffects).toContain('#css-anim');
-      const pill = page.locator('[data-part="on-spec-pill"]');
-      expect((await pill.textContent())?.trim()).toContain('2 side effects');
+      const pill = page.locator('[data-part="result-pill"]');
+      expect((await pill.locator('[data-part="result-text"]').textContent())?.trim()).toContain('2 side effects');
 
       // 4. Inserted <style data-emotion>, lazily added style[data-vite-dev-id], and first-time .tsx/.css loads post nothing, keep earlier result, and keep input guard
       await page.evaluate(async () => {
@@ -1227,7 +1224,7 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
         status: 'side-effects',
         sideEffectCount: 2
       });
-      expect((await pill.textContent())?.trim()).toContain('2 side effects');
+      expect((await pill.locator('[data-part="result-text"]').textContent())?.trim()).toContain('2 side effects');
 
       // 5. Carousel slide and hover menu keep the earlier result on screen (not only "0 posts")
       await page.evaluate(() => {
@@ -1249,7 +1246,7 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
       expect(afterCarouselAndMenu.summaries).toBe(0);
       expect(afterCarouselAndMenu.status).toBe('side-effects');
       expect(afterCarouselAndMenu.sideEffects).toEqual(['#quiet-box', '#css-anim']);
-      expect((await pill.textContent())?.trim()).toContain('2 side effects');
+      expect((await pill.locator('[data-part="result-text"]').textContent())?.trim()).toContain('2 side effects');
 
       await page.evaluate(() => (window as any).__watcher?.stop?.());
     } finally {
@@ -1470,7 +1467,7 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
         });
       }, specState);
 
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await clickBlink(page);
       await page.locator('[data-tab="changes"]').click();
       const keepBtn = page.locator('[data-action="keep-changes"]');
       expect(await keepBtn.count()).toBe(0);
@@ -1632,7 +1629,7 @@ describe('Blink 0.9 pill, Changes tab, and Dev Settings UI', { timeout: 60_000 }
         untracedFile: 'src/Card.css',
         reason: "Luci can't check this style change from src/Card.css yet."
       }]);
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await clickBlink(page);
       await page.locator('[data-part="changes-panel"]').waitFor();
       expect(await page.locator('[data-part="changes-panel"] .os-changes-heading').allInnerTexts()).toEqual([
         "1 change not checked. Luci can't check this style change from src/Card.css yet."
@@ -1737,7 +1734,7 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 60_000 }, () => {
           }
         });
       }, { comps: [makeSpecComponent('d1', 'drift', true)], cls: classification });
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await clickBlink(page);
       await page.locator('[data-part="on-spec-panel"]').waitFor();
 
       /** Buttons in the open tab that take the surface's default size, and the panel's text size. */
@@ -1797,7 +1794,7 @@ describe('Hand re-test fixes (Batch 8)', { timeout: 120_000 }, () => {
           }
         });
       }, [makeSpecComponent('d1', 'drift')]);
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await clickBlink(page);
       await page.locator('[data-part="on-spec-panel"]').waitFor();
       await page.locator('[data-part="on-spec-row"] .os-badge[data-state="drift"]').waitFor();
 

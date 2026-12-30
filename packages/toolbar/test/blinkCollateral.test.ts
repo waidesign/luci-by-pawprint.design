@@ -20,6 +20,7 @@ import {
   styleOf,
   textOf
 } from './blinkHelpers.js';
+import { clickBlink, resultText as pillText, waitForResult } from './blinkPanel.js';
 import { GALLERY_THEMES, badgeProblems, openGalleryTab, openOnSpecGallery, readGallery, setGalleryTheme } from './onSpecGallery.js';
 import { CONTRAST_SCRIPT, setOnSpecTheme } from './themeContrast.js';
 
@@ -36,10 +37,6 @@ const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
-
-async function pillText(page: Page): Promise<string> {
-  return (await page.locator('[data-part="on-spec-pill"]').innerText()).trim();
-}
 
 /**
  * From the next load on, count how often Blink's post-reload skeleton wait starts: it is the only
@@ -1405,7 +1402,7 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
         { timeout: 10_000 }
       ).toBe(true);
       await app.page.reload();
-      await app.page.locator('[data-part="on-spec-pill"]').waitFor({ timeout: 30_000 });
+      await waitForResult(app.page, 30_000);
       await expect.poll(() => app.summary()?.summaryLine ?? null, { timeout: 15_000 }).toBe(BLINK_TEXT.pageReloaded);
     });
 
@@ -2027,10 +2024,50 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       }
 
       await app.page.reload();
-      await app.page.locator('[data-part="on-spec-pill"]').waitFor({ timeout: 30_000 });
+      await waitForResult(app.page, 30_000);
       await expect.poll(() => app.summary()?.status ?? null, { timeout: 15_000 }).toBe('not-checked');
       expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.pageReloaded);
       expect(app.summary()!.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+    });
+  });
+
+  describe('Result pill (Batch 11 U-7)', () => {
+    it("re-test 11 U-7: after the agent's turn the result pill says Checking…, then the clean result, and a dismissed one comes back only for a new result", async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups, withSpecRule: true });
+      const pill = app.page.locator('[data-part="result-pill"]');
+      await app.page.click('[data-action="dismiss-result"]');
+      expect(await pill.count()).toBe(0);
+      // Everything the pill says from here on
+      await app.page.evaluate(() => {
+        const root = document.querySelector('luci-on-spec')!.shadowRoot!;
+        const said: string[] = (window as unknown as { __said: string[] }).__said = [];
+        new MutationObserver(() => {
+          const text = root.querySelector('[data-part="result-text"]')?.textContent ?? '';
+          if (text && text !== said.at(-1)) said.push(text);
+        }).observe(root, { childList: true, subtree: true, characterData: true });
+      });
+      const said = () => app.page.evaluate(() => (window as unknown as { __said: string[] }).__said);
+      const edit = (from: string, to: string) => runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          app.save('src/components/BadgeFlex.jsx', `<button id="badge-btn" type="button" className="primary-btn"${from}>`, `<button id="badge-btn" type="button" className="primary-btn"${to}>`);
+          await expect.poll(() => styleOf(app.page, '#badge-btn', 'background-color')).toBe(/rgb\([^)]+\)/.exec(to)![0]);
+        }
+      }]);
+      const amber = ' style={{ backgroundColor: "rgb(180, 83, 9)" }}', blue = ' style={{ backgroundColor: "rgb(29, 78, 216)" }}';
+      await edit('', amber);
+      expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+      const clean = /^\d+\/\d+ on spec · Only the changes you asked for\.$/;
+      await expect.poll(async () => (await said()).at(-1)).toMatch(clean);
+      expect(await said()).toEqual(['Checking…', expect.stringMatching(clean)]);
+
+      await app.page.click('[data-action="dismiss-result"]');
+      await app.page.waitForTimeout(1_000);
+      expect(await pill.count()).toBe(0);
+      // The same words, another change: a new result
+      await edit(amber, blue);
+      await pill.locator('[data-action="open-result"]').waitFor();
+      expect(await said()).toEqual(['Checking…', expect.stringMatching(clean), 'Checking…', expect.stringMatching(clean)]);
     });
   });
 
@@ -2049,11 +2086,11 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
         }
       }]);
 
-      const pill = app.page.locator('[data-part="on-spec-pill"]');
+      const pill = app.page.locator('[data-part="result-pill"]');
       const pillLive = app.page.locator('[data-part="pill-live"]');
       expect(await pillLive.getAttribute('aria-live')).toBe('polite');
-      await expect.poll(async () => (await pillLive.innerText()).trim()).toBe(await pillText(app.page));
-      await pill.focus();
+      await expect.poll(async () => (await pillLive.innerText()).trim()).toBe((await pill.locator('[data-part="result-text"]').innerText()).trim());
+      await pill.locator('[data-action="open-result"]').focus();
       await app.page.keyboard.press('Enter');
       await app.page.locator('[data-part="on-spec-panel"]').waitFor();
 
@@ -4668,7 +4705,7 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(singularSummary.findings.find(f => f.selector === '#c3')?.reason).toBe(
         "Luci can't check this style change from src/Card.css yet."
       );
-      await app.page.locator('[data-part="on-spec-pill"]').click();
+      await clickBlink(app.page);
       const panel = app.page.locator('[data-part="changes-panel"]');
       await panel.waitFor();
       expect(await panel.locator('.os-changes-heading').allInnerTexts()).toEqual([

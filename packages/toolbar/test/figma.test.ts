@@ -13,6 +13,7 @@ import { startBridge, type Bridge } from '../../cli/src/serve/bridge.js';
 import { serveApp, type AppServer } from '../../feedback/test/app.js';
 import { captureBundle, launch } from '../../capture/test/browser.js';
 import { waitForLuciServer } from './helpers.js';
+import { clickBlink, resultText, waitForResult } from './blinkPanel.js';
 import { GALLERY_POPOVER, GALLERY_THEMES, badgeProblems, boxProblems, galleryRow, openGalleryPopover, openGalleryTab, openOnSpecGallery, readGallery, setGalleryTheme, type GalleryLook } from './onSpecGallery.js';
 
 const FILE_KEY = 'SampleFileKey12345678901';
@@ -71,7 +72,7 @@ async function openWithBridge(
   await waitForLuciServer(bridgeUrl);
   const page = await ctx.newPage();
   await page.goto(`${app.origin}/pricing`);
-  await page.locator('[data-part="on-spec-pill"]').waitFor();
+  await waitForResult(page);
   return { ctx, page };
 }
 
@@ -89,9 +90,8 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
     const { ctx, page } = await openWithBridge(bridge.url, bridge.figmaToken);
     try {
       // Pill opens directly to Figma tab when questions exist
-      const pill = page.locator('[data-part="on-spec-pill"]');
-      expect(await pill.textContent()).toContain('Figma question');
-      await pill.click();
+      expect(await page.locator('[data-part="result-text"]').textContent()).toContain('Figma question');
+      await page.locator('[data-action="open-result"]').click();
 
       await page.locator('[data-part="figma-question-card"]').waitFor();
       expect(await page.locator('[data-part="figma-questions-section"]').textContent()).toContain('Question waiting for you');
@@ -168,9 +168,9 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       // 2. Re-import with renamed layer label + padding change -> Renamed group + Reject with required reason
       store.importFrame(makePayload(32, 'Primary Action'), { now: '2026-12-01T11:00:00.000Z', role: 'Designer' });
       await page.reload();
-      await page.locator('[data-part="on-spec-pill"]').waitFor();
-      expect(await page.locator('[data-part="on-spec-pill"]').textContent()).toContain('1 Figma change');
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await waitForResult(page);
+      expect(await resultText(page)).toContain('1 Figma change');
+      await clickBlink(page);
       await page.locator('[data-tab="figma"]').click();
 
       await page.locator('[data-part="figma-diff-section"]').waitFor();
@@ -214,8 +214,8 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       };
       store.importFrame(orphanPayload, { now: '2026-12-01T12:00:00.000Z', role: 'Designer' });
       await page.reload();
-      await page.locator('[data-part="on-spec-pill"]').waitFor();
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await waitForResult(page);
+      await clickBlink(page);
 
       // Verify On spec tab shows "No rule" for the orphaned rule
       await page.locator('[data-tab="on-spec"]').click();
@@ -278,7 +278,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
 
     const { ctx, page } = await openWithBridge(bridge.url, bridge.figmaToken, { reducedMotion: 'reduce' });
     try {
-      const pill = page.locator('[data-part="on-spec-pill"]');
+      const pill = page.locator('[data-action="open-result"]');
       // Under prefers-reduced-motion: reduce, transitions are disabled (0s)
       const pillDur = await pill.evaluate(el => getComputedStyle(el).transitionDuration);
       expect(pillDur === '0s' || pillDur === '0ms' || pillDur === '').toBe(true);
@@ -366,7 +366,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
         await route.fulfill({ response: res });
       });
 
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await clickBlink(page);
       await page.locator('[data-tab="figma"]').click();
       await page.locator('[data-action="figma-use-this-one"]').first().click();
 
@@ -411,7 +411,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
 
     const { ctx, page } = await openWithBridge(bridge.url, bridge.figmaToken);
     try {
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await clickBlink(page);
       await page.locator('[data-action="figma-point-element"]').first().click();
       await page.locator('[data-part="pick-layer"]').waitFor();
 
@@ -473,7 +473,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
 
     const { ctx, page } = await openWithBridge(bridge.url, bridge.figmaToken);
     try {
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await clickBlink(page);
       await page.locator('[data-tab="on-spec"]').click();
       const row = page.locator('[data-part="on-spec-row"][data-component-id*="h1"]').first();
       await row.waitFor();
@@ -561,7 +561,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
 
     const { ctx, page } = await openWithBridge(bridge.url, bridge.figmaToken);
     try {
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await clickBlink(page);
       const optBtn = page.locator('[data-action="figma-answer-option"][data-option-id="cand-long"]');
       await optBtn.waitFor();
 
@@ -612,7 +612,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
     bridges.push(bridge);
     const { ctx, page } = await openWithBridge(bridge.url, bridge.figmaToken);
     try {
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await clickBlink(page);
       await page.locator('[data-action="figma-answer-option"]').first().waitFor();
       const failing: string[] = [];
       for (const theme of ['light', 'dark'] as const) {
@@ -686,7 +686,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
     bridges.push(bridge);
     const { ctx, page } = await openWithBridge(bridge.url, bridge.figmaToken);
     try {
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await clickBlink(page);
       await page.locator('[data-tab="on-spec"]').click();
       await page.locator('[data-part="on-spec-row"] [data-action="change-figma-match"]').first().waitFor();
       const failing: string[] = [];
@@ -777,7 +777,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
     // Case 1: Figma questions waiting -> offers "Open Figma questions" (never "Add a rule?") and switches to Figma tab
     const { ctx: ctx1, page: page1 } = await openWithBridge(bridge.url, bridge.figmaToken);
     try {
-      await page1.locator('[data-part="on-spec-pill"]').click();
+      await clickBlink(page1);
       await page1.locator('[data-tab="on-spec"]').click();
       const row = page1.locator('[data-part="on-spec-row"]').first();
       await row.waitFor();
@@ -799,7 +799,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
     store.writeQuestions({ version: 1, questions: [] });
     const { ctx: ctx2, page: page2 } = await openWithBridge(bridge.url, bridge.figmaToken);
     try {
-      await page2.locator('[data-part="on-spec-pill"]').click();
+      await clickBlink(page2);
       const row = page2.locator('[data-part="on-spec-row"]').first();
       await row.waitFor();
       expect(await row.locator('[data-action="add-rule"]').count()).toBe(0);
@@ -835,7 +835,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
     });
     const { ctx: ctx3, page: page3 } = await openWithBridge(bridge.url, bridge.figmaToken);
     try {
-      await page3.locator('[data-part="on-spec-pill"]').click();
+      await clickBlink(page3);
       const row = page3.locator('[data-part="on-spec-row"]').first();
       await row.waitFor();
       await row.locator('[data-action="change-figma-match"]').click();
@@ -872,7 +872,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
 
     const { ctx, page } = await openWithBridge(bridge.url, bridge.figmaToken);
     try {
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await clickBlink(page);
       await page.locator('[data-action="figma-point-element"]').click();
       await page.locator('[data-part="pick-layer"]').waitFor();
 
@@ -930,7 +930,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
 
     const { ctx, page } = await openWithBridge(bridge.url, bridge.figmaToken);
     try {
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await clickBlink(page);
       await page.locator('[data-tab="on-spec"]').click();
       await page.locator('[data-part="on-spec-row"]').first().waitFor();
       expect(await page.locator('[data-part="on-spec-row"]').first().getAttribute('data-spec-state')).toMatch(/on-spec|drift/);
@@ -946,7 +946,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       expect(store.readLayers().layers[layerKey]?.status).toBe('orphaned');
 
       await page.reload();
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await clickBlink(page);
       await page.locator('[data-tab="on-spec"]').click();
       const orphanedRow = page.locator('[data-part="on-spec-row"][data-spec-state="no-rule"]').first();
       await orphanedRow.waitFor();
@@ -965,7 +965,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       expect(store.readLayers().layers[layerKey]?.status).toBe('matched');
 
       await page.reload();
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await clickBlink(page);
       await page.locator('[data-tab="on-spec"]').click();
       await page.locator('[data-part="on-spec-row"]').first().waitFor();
       await expect.poll(async () => page.locator('[data-part="on-spec-row"]').first().getAttribute('data-spec-state')).toMatch(/on-spec|drift/);
@@ -1010,7 +1010,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
 
     const { ctx, page } = await openWithBridge(bridge.url, bridge.figmaToken);
     try {
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await clickBlink(page);
       await page.locator('[data-tab="on-spec"]').click();
       const row = page.locator('[data-part="on-spec-row"]', { hasText: 'PlanCard' }).first();
       await row.waitFor();
@@ -1042,7 +1042,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       expect(reimportOffer.diffItems.some(i => i.group === 'removed-in-luci')).toBe(true);
 
       await page.reload();
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await clickBlink(page);
       await page.locator('[data-tab="figma"]').click();
       const offerCard = page.locator('[data-part="figma-diff-item"]', { hasText: 'Removed in Luci: Plan Card' });
       await offerCard.waitFor();
@@ -1061,7 +1061,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       changedPayload.nodes[1]!.layout!.padding = [32, 32, 32, 32];
       store.importFrame(changedPayload, { now: '2026-12-01T11:30:00.000Z', role: 'Designer' });
       await page.reload();
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await clickBlink(page);
       await page.locator('[data-tab="figma"]').click();
       const offerAgain = page.locator('[data-part="figma-diff-item"]', { hasText: 'Removed in Luci: Plan Card' });
       await offerAgain.waitFor();
@@ -1115,7 +1115,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
 
     const { ctx, page } = await openWithBridge(bridge.url, bridge.figmaToken);
     try {
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await clickBlink(page);
       await page.locator('[data-tab="figma"]').click();
 
       const backGroup = page.locator('[data-group="back-in-figma"]');
@@ -1221,7 +1221,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       };
       store.writePendingDiff(currentPending);
       await page.reload();
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await clickBlink(page);
       await page.locator('[data-tab="figma"]').click();
       await page.locator('[data-group="removed-in-luci"]').waitFor();
       expect(await page.locator('[data-group="removed-in-luci"] .fg-chip').allTextContents()).toEqual(['Kept removed', 'Restored']);
@@ -1232,7 +1232,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
       // Next clean import clears it
       store.importFrame(basePayload, { now: '2026-12-01T12:10:00.000Z', role: 'Designer' });
       await page.reload();
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await clickBlink(page);
       await page.locator('[data-tab="figma"]').click();
       await page.locator('[data-part="figma-panel"]').waitFor();
       expect(await page.locator('[data-group="back-in-figma"]').count()).toBe(0);
@@ -1296,7 +1296,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
 
     const { ctx, page } = await openWithBridge(bridge.url, bridge.figmaToken);
     try {
-      const pill = page.locator('[data-part="on-spec-pill"]');
+      const pill = page.locator('[data-part="result-text"]');
       await expect.poll(async () => (await pill.textContent()) ?? '', { timeout: 5_000 }).toMatch(/\b2 Figma changes\b/);
     } finally {
       await ctx.close();
@@ -1311,7 +1311,7 @@ describe('Figma devtool UI & icons (v0.8, Brief 02)', { timeout: 60_000 }, () =>
     bridges.push(bridge);
     const { ctx, page } = await openWithBridge(bridge.url, bridge.figmaToken);
     try {
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await clickBlink(page);
       await page.locator('[data-part="figma-custom-input"]').first().waitFor();
       const failing: string[] = [];
       for (const theme of ['light', 'dark'] as const) {
@@ -1400,7 +1400,7 @@ describe('Hand re-test fixes (Batch 9)', { timeout: 120_000 }, () => {
       await row.locator('[data-action="change-figma-match"]').click();
       await row.locator('[data-part="choose-figma-rule-option"]').first().click();
       await row.locator('[data-action="choose-figma-rule-confirm"]').click();
-      if ((await page.locator('[data-part="on-spec-panel"]').count()) === 0) await page.locator('[data-part="on-spec-pill"]').click();
+      if ((await page.locator('[data-part="on-spec-panel"]').count()) === 0) await clickBlink(page);
       await page.locator('[data-part="figma-pointing-banner"]').waitFor();
       await check(page, '[data-part="on-spec-panel"]', 'figma-pointing-banner');
     } finally {
@@ -1584,7 +1584,7 @@ describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
       await row.locator('[data-action="change-figma-match"]').click();
       await row.locator('[data-part="choose-figma-rule-option"]').first().click();
       await row.locator('[data-action="choose-figma-rule-confirm"]').click();
-      if ((await cardPage.locator('[data-part="on-spec-panel"]').count()) === 0) await cardPage.locator('[data-part="on-spec-pill"]').click();
+      if ((await cardPage.locator('[data-part="on-spec-panel"]').count()) === 0) await clickBlink(cardPage);
       await cardPage.locator(BANNER).waitFor();
       await checkBanner(cardPage, 'card');
       await cancelAndVerifyDetached(cardPage, 'card');
@@ -1597,7 +1597,7 @@ describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
     try {
       await openGalleryTab(figmaPage, 'figma');
       await figmaPage.locator('[data-action="figma-point-element"]').first().click();
-      if ((await figmaPage.locator('[data-part="on-spec-panel"]').count()) === 0) await figmaPage.locator('[data-part="on-spec-pill"]').click();
+      if ((await figmaPage.locator('[data-part="on-spec-panel"]').count()) === 0) await clickBlink(figmaPage);
       await figmaPage.locator(BANNER).waitFor();
       await checkBanner(figmaPage, 'figma');
       await cancelAndVerifyDetached(figmaPage, 'figma');

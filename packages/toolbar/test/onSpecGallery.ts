@@ -8,6 +8,7 @@ import type { Browser, Page } from 'playwright';
 import { BLINK_TEXT, type BlinkClassificationResult, type RuleMeta, type SpecComponent } from '@luci-dev/format/capture';
 import { FIGMA_ERROR_CODES, type FigmaDiffItem, type FigmaLayerStatus, type FigmaQuestion } from '@luci-dev/format/figma';
 import { CONTRAST_SCRIPT } from './themeContrast.js';
+import { clickBlink, waitForResult } from './blinkPanel.js';
 
 const AT = '2026-12-11T04:00:00.000Z';
 const LONG_FILE = 'src/components/membership/plans/StudioMembershipPlanSelectionCard.css';
@@ -137,7 +138,7 @@ export async function openOnSpecGallery(browser: Pick<Browser, 'newContext'>, bu
       }
     });
   }, { components: COMPONENTS, rulesMeta: RULES_META, figma: figmaData(options.question ?? false), classification: CLASSIFICATION, swapCode: FIGMA_ERROR_CODES.SWAP_CONFIRM_REQUIRED } as any);
-  await page.locator('[data-part="on-spec-pill"]').waitFor();
+  await waitForResult(page);
   return page;
 }
 
@@ -155,7 +156,7 @@ export type GalleryTab ='on-spec' | 'changes' | 'figma';
 
 /** The panel open on one tab (a pin popover closes first). */
 export async function openGalleryTab(page: Page, tab: GalleryTab): Promise<void> {
-  if ((await page.locator('[data-part="on-spec-panel"]').count()) === 0) await page.locator('[data-part="on-spec-pill"]').click();
+  if ((await page.locator('[data-part="on-spec-panel"]').count()) === 0) await clickBlink(page);
   await page.locator(`[data-tab="${tab}"]`).click();
 }
 

@@ -21,6 +21,7 @@ import { BLINK_TEXT, type BlinkSummary } from '@luci-dev/format/capture';
 import { startBridge, type Bridge } from '../../cli/src/serve/bridge.js';
 import { captureBundle, launch } from '../../capture/test/browser.js';
 import { waitForLuciServer } from './helpers.js';
+import { clickBlink } from './blinkPanel.js';
 import { openGalleryTab, openOnSpecGallery } from './onSpecGallery.js';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -468,7 +469,7 @@ describe('Blink compares at the end of the agent turn (real Vite and React)', { 
     expect(await savedResult()).toBeNull();
 
     // Open Changes tab and confirm it shows "No visible change on this page."
-    await app.page.locator('[data-part="on-spec-pill"]').evaluate(el => (el as HTMLElement).click());
+    await clickBlink(app.page);
     await app.page.locator('[data-tab="changes"]').click();
     await expect.poll(() => app.page.locator('[data-part="changes-summary"]').innerText()).toBe(BLINK_TEXT.noVisibleChange);
   });
@@ -566,7 +567,7 @@ describe('Blink compares at the end of the agent turn (real Vite and React)', { 
   async function openChangesSummary(page: Page): Promise<string> {
     const changesTab = page.locator('[data-tab="changes"]');
     if ((await changesTab.count()) === 0) {
-      await page.locator('[data-part="on-spec-pill"]').evaluate(el => (el as HTMLElement).click());
+      await clickBlink(page);
     }
     await changesTab.click();
     return (await page.locator('[data-part="changes-summary"]').innerText()).trim();
@@ -722,7 +723,7 @@ describe('Blink compares at the end of the agent turn (real Vite and React)', { 
     );
 
     // Open Changes tab and click Keep changes to end the post-Esc command state
-    await app.page.locator('[data-part="on-spec-pill"]').evaluate(el => (el as HTMLElement).click());
+    await clickBlink(app.page);
     await app.page.locator('[data-tab="changes"]').click();
     await app.page.locator('[data-action="keep-changes"]').click();
     await expect.poll(() => app.summary()?.status ?? null, { timeout: 10_000 }).toBe('no-change');
@@ -770,7 +771,7 @@ describe('Blink compares at the end of the agent turn (real Vite and React)', { 
     await shellApp.page.waitForTimeout(1_200);
     expect(shellApp.compares).toHaveLength(0);
     expect(shellApp.summary()).toBeNull();
-    expect(await shellApp.page.locator('[data-part="on-spec-pill"]').count()).toBe(0);
+    expect(await shellApp.page.locator('[data-part="result-pill"]').count()).toBe(0);
 
     // Finish an edit, then simulate Esc during a command -> mid-turn line shows
     let offsetMs = 0;
@@ -852,7 +853,7 @@ describe('Blink compares at the end of the agent turn (real Vite and React)', { 
 async function openChangesSummaryForRetest(page: Page): Promise<string> {
   const changesTab = page.locator('[data-tab="changes"]');
   if ((await changesTab.count()) === 0) {
-    await page.locator('[data-part="on-spec-pill"]').evaluate(el => (el as HTMLElement).click());
+    await clickBlink(page);
   }
   await changesTab.click();
   return (await page.locator('[data-part="changes-summary"]').innerText()).trim();
@@ -1137,14 +1138,14 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 90_000 }, () => {
   async function readChangesTop(page: Page): Promise<{ lines: string[]; pill: string }> {
     const changesTab = page.locator('[data-tab="changes"]');
     if ((await changesTab.count()) === 0) {
-      await page.locator('[data-part="on-spec-pill"]').evaluate(el => (el as HTMLElement).click());
+      await clickBlink(page);
     }
     await changesTab.click();
     return page.evaluate(() => {
       const root = document.querySelector('luci-on-spec')!.shadowRoot!;
       return {
         lines: Array.from(root.querySelectorAll('[data-part="changes-panel"] > p')).map(p => (p.textContent ?? '').trim()),
-        pill: (root.querySelector('[data-part="on-spec-pill"]')?.textContent ?? '').trim()
+        pill: (root.querySelector('[data-part="pill-live"]')?.textContent ?? '').trim()
       };
     });
   }

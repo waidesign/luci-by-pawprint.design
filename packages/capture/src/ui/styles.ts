@@ -66,8 +66,10 @@ ${COMPACT_CSS}
   /* Charcoal in both themes, so always with the inner edge: it stays apart from a dark page */
   box-shadow: var(--luci-elevation-bar);
 }
-/* Above the cards, so the tools' tooltips are never under a card */
+/* Above the cards, so the tools' tooltips are never under a card; the dev toolbar's result pill sits between the two */
 .shell > .bar { position: relative; z-index: 2; }
+:host([data-v="bottom"]) .shell > .bar { margin-top: var(--luci-pill-room, 0); }
+:host([data-v="top"]) .shell > .bar { margin-bottom: var(--luci-pill-room, 0); }
 /* In the column the shell is what is placed: the bar's own offsets would move it a second time */
 .luci-theme .shell > .bar { inset: auto; }
 /*
@@ -569,6 +571,45 @@ ${SPINNER_CSS}
 .luci-theme button.os-pill:focus:not(:focus-visible) { outline: none; }
 .luci-theme button.os-pill:focus-visible { outline: 2px solid var(--luci-color-focus); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .luci-theme button.os-pill { transition: none; } }
+
+/*
+ * The result pill: beside the dev toolbar, above it (or below a bar at the top), centred on it. A pill
+ * wider than the bar lines up with the bar's side instead. The toolbar puts its own place on this host
+ * (data-h, data-v, --luci-x, --luci-y, --luci-bar-h, --luci-bar-w), so the two move together.
+ */
+.os-result-place {
+  position: fixed;
+  right: var(--luci-x, var(--luci-space-12));
+  bottom: calc(var(--luci-y, var(--luci-space-12)) + var(--luci-bar-h, var(--luci-space-64)) + var(--luci-space-8));
+  z-index: 2147483646;
+  display: flex;
+  justify-content: center;
+  min-width: var(--luci-bar-w, 0);
+  pointer-events: none;
+}
+:host([data-h="left"]) .os-result-place { right: auto; left: var(--luci-x); }
+:host([data-v="top"]) .os-result-place { bottom: auto; top: calc(var(--luci-y) + var(--luci-bar-h, var(--luci-space-64)) + var(--luci-space-8)); }
+.os-result {
+  --luci-color-focus: var(--luci-color-muzzle-50);
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--luci-space-8);
+  min-height: var(--luci-space-40);
+  box-sizing: border-box;
+  padding: var(--luci-space-4) var(--luci-space-4) var(--luci-space-4) var(--luci-space-12);
+  border-radius: var(--luci-radius-full);
+  background: var(--luci-color-bar);
+  color: var(--luci-color-bar-ink);
+  font: 500 var(--luci-type-small-size)/var(--luci-type-small-line) var(--luci-font-body);
+  white-space: nowrap;
+  box-shadow: var(--luci-shadow-edge), var(--luci-shadow-float);
+  pointer-events: auto;
+}
+.os-result > [data-part="result-text"]:last-child { padding-right: var(--luci-space-8); }
+.luci-theme .os-result .btn-ghost { color: var(--luci-color-bar-ink); }
+.luci-theme .os-result .btn-ghost:hover:not(:disabled) { background: var(--luci-color-bar-hover); }
+:host([data-v="bottom"]) .os-result [data-tip]::after { top: auto; bottom: calc(100% + var(--luci-space-8)); }
 
 /* Annotate-style on-page component pins & highlight overlay */
 .highlight.os-highlight {

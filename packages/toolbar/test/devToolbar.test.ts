@@ -24,6 +24,7 @@ import { startBridge, type Bridge } from '../../cli/src/serve/bridge.js';
 import { serveApp, type AppServer } from '../../feedback/test/app.js';
 import { captureBundle, launch } from '../../capture/test/browser.js';
 import { waitForLuciServer } from './helpers.js';
+import { clickBlink, resultText, waitForResult } from './blinkPanel.js';
 
 /** A project that lives for the whole file (the cli helper's projects are removed after each test). */
 const projects: string[] = [];
@@ -612,11 +613,11 @@ describe('dev toolbar with luci serve (M6 Done when, automated)', { timeout: 90_
     expect(await page.locator('[data-action="save-to-project"]').innerText()).toContain('Saved to project');
     expect(await page.locator('[data-action="unsave-from-project"]').innerText()).toBe('Unsave');
     expect(await page.locator('[data-action="view-on-spec-pin"]').count()).toBe(1);
-    // Clicking "Show on page" reveals the pin popover without duplicating the On spec tree or pill
-    await page.locator('[data-part="on-spec-pill"]').waitFor();
+    // Clicking "Show on page" reveals the pin popover without duplicating the On spec tree
+    await waitForResult(page);
     await page.click('[data-action="view-on-spec-pin"]');
     await page.locator('[data-part="on-spec-popover"]').waitFor();
-    expect(await page.locator('[data-part="on-spec-pill"]').count()).toBe(1);
+    expect(await page.locator('[data-part="pill-live"]').count()).toBe(1);
     expect(await page.locator('[data-part="on-spec-pin"]').count()).toBe(1);
     await page.click('[data-action="close-popover"]');
     const name = savedMsg.replace(/^Saved \.luci\/design\//, '');
@@ -890,13 +891,13 @@ describe('dev toolbar with luci serve (M6 Done when, automated)', { timeout: 90_
       await page.click('luci-feedback [data-action="settings"]');
 
       // On load: pill is the 0.8.2 pill (no "Changes not checked"), clicking opens On spec tab, Changes tab already explains unsupported stack
-      const pill = page.locator('[data-part="on-spec-pill"]');
+      const pill = page.locator('[data-part="result-text"]');
       await pill.waitFor();
       const loadPillText = ((await pill.textContent()) ?? '').trim();
       expect(loadPillText).toMatch(/^\d+\/2 on spec$/);
       expect(loadPillText).not.toContain('Changes not checked');
 
-      await pill.click();
+      await page.locator('[data-action="open-result"]').click();
       await page.locator('[data-part="on-spec-panel"]').waitFor();
       expect(await page.locator('[data-tab="on-spec"]').getAttribute('aria-selected')).toBe('true');
       await page.locator('[data-tab="changes"]').click();
@@ -915,7 +916,7 @@ describe('dev toolbar with luci serve (M6 Done when, automated)', { timeout: 90_
         await fetch('/_next/static/webpack/abc.hot-update.json').catch(() => undefined);
       });
       await expect.poll(async () => ((await pill.textContent()) ?? '').trim()).toContain('Changes not checked');
-      await pill.click();
+      await page.locator('[data-action="open-result"]').click();
       expect(await page.locator('[data-tab="changes"]').getAttribute('aria-selected')).toBe('true');
       expect(await page.locator('[data-part="changes-summary"]').textContent()).toBe(
         'Changes not checked: side effects work with Vite apps for now.'
@@ -1020,6 +1021,17 @@ describe('Blink in the toolbar (Batch 11 U-7)', { timeout: 120_000 }, () => {
     await page.locator('luci-feedback [data-action="blink"]').waitFor({ state: 'attached' });
     return { ctx, page };
   };
+
+  /** Boxes once nothing in Luci's bars and cards moves any more. */
+  const box = async (page: Page, sel: string) => {
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-luci-ui]')].every(h => (h.shadowRoot?.getAnimations() ?? [])
+      .every(a => !/^luci-(rise|drop)$/.test((a as CSSAnimation).animationName ?? '') || a.playState !== 'running')));
+    const b = (await page.locator(sel).first().boundingBox())!;
+    return { ...b, right: b.x + b.width, bottom: b.y + b.height, middle: b.x + b.width / 2 };
+  };
+
+  const apart = (a: { x: number; y: number; right: number; bottom: number }, b: typeof a) =>
+    a.right <= b.x || b.right <= a.x || a.bottom <= b.y || b.bottom <= a.y;
 
   it('re-test 11 U-7: the Blink button is on all three bars just before Close, named Blink, with a ginger count of what needs you', async () => {
     seed(2);
@@ -1129,5 +1141,213 @@ describe('Blink in the toolbar (Batch 11 U-7)', { timeout: 120_000 }, () => {
       expect(await rows(), `${width}`).toBe(width < 375 ? 3 : 2);
       await ctx.close();
     }
+  });
+
+  const PILL = '[data-part="result-pill"]';
+  const PLACES = {
+    bottom: { h: 'right', v: 'bottom', x: 240, y: 12 }, top: { h: 'right', v: 'top', x: 240, y: 12 },
+    left: { h: 'left', v: 'bottom', x: 12, y: 300 }, right: { h: 'right', v: 'bottom', x: 12, y: 300 }
+  };
+
+  it('re-test 11 U-7: the result pill is centred above the toolbar, and below it at the top edge, in every mode', async () => {
+    seed(2);
+    const failing: string[] = [];
+    for (const theme of THEMES) {
+      for (const [name, place] of Object.entries(PLACES)) {
+        const { ctx, page } = await start({ theme, place });
+        await page.locator(PILL).waitFor();
+        expect(await page.locator('[data-part="result-text"]').textContent()).toBe('2 need you · 3/5 on spec');
+        for (const [mode, tag] of BARS) {
+          if (mode !== 'feedback') await page.locator(`[data-mode="${mode}"]`).click();
+          const bar = await box(page, `${tag} .bar`), pill = await box(page, PILL);
+          const gap = place.v === 'top' ? pill.y - bar.bottom : bar.y - pill.bottom;
+          if (Math.abs(gap - 8) > 0.6) failing.push(`${theme} ${name} ${mode}: gap ${gap}`);
+          if (Math.abs(pill.middle - bar.middle) > 1) failing.push(`${theme} ${name} ${mode}: pill middle ${pill.middle}, bar middle ${bar.middle}`);
+          // The × names itself in a tooltip on the side away from the bar, inside the window
+          const tip = await page.locator('[data-action="dismiss-result"]').evaluate(el => {
+            const cs = getComputedStyle(el, '::after'), b = el.getBoundingClientRect(), h = parseFloat(cs.height) + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+            const box = cs.boxSizing === 'border-box' ? parseFloat(cs.height) : h;
+            return { text: cs.content, top: b.top + parseFloat(cs.top), bottom: b.top + parseFloat(cs.top) + box };
+          });
+          if (tip.text !== '"Dismiss"' || (place.v === 'top' ? tip.top < pill.y + 32 : tip.bottom > pill.y + 8) || tip.top < 0 || tip.bottom > 800) failing.push(`${theme} ${name} ${mode}: tooltip ${JSON.stringify(tip)}`);
+          if (pill.height !== 40) failing.push(`${theme} ${name} ${mode}: pill height ${pill.height}`);
+        }
+        await ctx.close();
+      }
+    }
+    expect(failing).toEqual([]);
+  });
+
+  it('re-test 11 U-7: a result pill wider than the toolbar lines up with the toolbar\'s side, inside the window', async () => {
+    seed(2);
+    for (const h of ['left', 'right'] as const) {
+      const { ctx, page } = await start({ place: { h, v: 'bottom', x: 12, y: 12 } });
+      await page.locator(PILL).waitFor();
+      // A narrow toolbar: only Luci, Blink and Close
+      await page.locator('luci-feedback .bar').evaluate(bar => {
+        for (const el of [...bar.children] as HTMLElement[]) if (!el.matches('.menu-btn, .blink-tool, [data-action="close"]')) el.style.display = 'none';
+      });
+      await expect.poll(async () => (await box(page, 'luci-feedback .bar')).width).toBeLessThan(200);
+      await expect.poll(async () => {
+        const bar = await box(page, 'luci-feedback .bar'), pill = await box(page, PILL);
+        return pill.width > bar.width && Math.abs(h === 'left' ? pill.x - bar.x : pill.right - bar.right) < 1 && pill.x >= 8 && pill.right <= 1272;
+      }, { message: h }).toBe(true);
+      await ctx.close();
+    }
+  });
+
+  it('re-test 11 U-7: the result pill moves with the toolbar at every step of a drag', async () => {
+    seed(1);
+    const { ctx, page } = await start();
+    await page.locator(PILL).waitFor();
+    const bar = await box(page, 'luci-feedback .bar');
+    const x = bar.x + 3, y = bar.y + bar.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    const steps: string[] = [];
+    for (const [dx, dy] of [[-60, -40], [-160, -160], [-300, -320], [-420, -420]] as const) {
+      await page.mouse.move(x + dx, y + dy);
+      const b = await box(page, 'luci-feedback .bar'), p = await box(page, PILL);
+      expect(Math.abs(b.x - (bar.x + dx)), `the bar follows ${dx}`).toBeLessThan(1);
+      steps.push(`${Math.round(b.y - p.bottom)} ${Math.round(p.middle - b.middle)}`);
+    }
+    expect(steps).toEqual(['8 0', '8 0', '8 0', '8 0']);
+    // Dropped in the top half, it goes below the toolbar
+    await page.mouse.move(x - 420, 60);
+    await page.mouse.up();
+    await expect.poll(async () => Math.round((await box(page, PILL)).y - (await box(page, 'luci-feedback .bar')).bottom)).toBe(8);
+    await ctx.close();
+  });
+
+  it('re-test 11 U-7: the result pill stays until Open or ×, stays away after a reload, and comes back for a new result; the count stays', async () => {
+    seed(2);
+    const { ctx, page } = await start();
+    const pill = page.locator(PILL), badge = page.locator('luci-feedback [data-action="blink"] .btn-badge');
+    await pill.waitFor();
+    await page.clock.install();
+    await page.clock.runFor(10 * 60_000);
+    expect(await pill.isVisible()).toBe(true);
+    const words = await pill.locator('button').evaluateAll(bs => bs.map(b => [b.textContent, b.getAttribute('aria-label')]));
+    expect(words).toEqual([['Open', null], ['', 'Dismiss']]);
+
+    // ×
+    await pill.locator('[data-action="dismiss-result"]').click();
+    await pill.waitFor({ state: 'detached' });
+    expect(await badge.textContent()).toBe('2');
+    await page.reload();
+    await expect.poll(() => badge.textContent()).toBe('2');
+    await expect.poll(() => page.locator('luci-feedback [data-part="blink-dot"]').count()).toBe(0);
+    await page.waitForTimeout(500);
+    expect(await pill.count()).toBe(0);
+
+    // A new result, then Open
+    seed(1);
+    await page.reload();
+    await pill.waitFor();
+    expect(await pill.locator('[data-part="result-text"]').textContent()).toBe('1 need you · 4/5 on spec');
+    await pill.locator('[data-action="open-result"]').click();
+    await page.locator('[data-part="on-spec-panel"]').waitFor();
+    expect(await pill.count()).toBe(0);
+    await page.locator('[data-action="close-on-spec"]').click();
+    await page.locator('[data-part="on-spec-panel"]').waitFor({ state: 'detached' });
+    expect(await pill.count()).toBe(0);
+    expect(await badge.textContent()).toBe('1');
+
+    // Opened from the Blink button: seen too
+    seed(3);
+    await page.reload();
+    await pill.waitFor();
+    await page.locator('luci-feedback [data-action="blink"]').click();
+    await pill.waitFor({ state: 'detached' });
+    await page.locator('luci-feedback [data-action="blink"]').click();
+    await page.locator('[data-part="on-spec-panel"]').waitFor({ state: 'detached' });
+    expect(await pill.count()).toBe(0);
+    await ctx.close();
+  });
+
+  it('re-test 11 U-7: the result pill says Checking… during a Re-check, not during the page\'s own checks', async () => {
+    seed(1);
+    const { ctx, page } = await start();
+    const text = page.locator('[data-part="result-text"]'), dot = page.locator('luci-feedback [data-part="blink-dot"]');
+    await page.locator('[data-action="dismiss-result"]').click();
+    await expect.poll(() => dot.count()).toBe(0);
+    let release = () => {};
+    let held = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/design', async route => { await held; await route.continue(); });
+    await page.evaluate(() => { document.querySelector('h1')!.style.paddingTop = '9px'; });
+    await dot.waitFor();
+    expect(await text.count()).toBe(0);
+    release();
+    await dot.waitFor({ state: 'detached' });
+
+    await page.locator('luci-feedback [data-action="blink"]').click();
+    held = new Promise<void>(resolve => { release = resolve; });
+    await page.locator('[data-action="check-now"]').click();
+    await text.waitFor();
+    expect(await text.textContent()).toBe('Checking…');
+    expect(await page.locator(`${PILL} button`).count()).toBe(0);
+    await dot.waitFor();
+    expect(await page.locator('[data-part="pill-live"]').textContent()).toBe('Checking…');
+    release();
+    await text.waitFor({ state: 'detached' });
+    await ctx.close();
+  });
+
+  it('re-test 11 U-7: cards, panels, the copy menu and the Updated chip open past the result pill', async () => {
+    seed(2);
+    const failing: string[] = [];
+    for (const [v, noted] of [['bottom', 'h1'], ['top', 'main p']] as const) {
+      const { ctx, page } = await start({ place: { h: 'right', v, x: 12, y: 12 } });
+      await page.locator(PILL).waitFor();
+      const check = async (tag: string, sel: string) => {
+        await page.locator(`${tag} ${sel}`).first().waitFor();
+        const card = await box(page, `${tag} ${sel}`), pill = await box(page, PILL), bar = await box(page, `${tag} .bar`);
+        if (!apart(card, pill) || !apart(card, bar) || !apart(pill, bar)) failing.push(`${v} ${sel}: ${JSON.stringify({ card, pill, bar })}`);
+      };
+      await check('luci-feedback', '[data-part="intro"]');
+      await annotate(page, noted, 'Shorter');
+      await page.click('[data-action="annotate"]');
+      await page.click('luci-feedback [data-action="copy-menu"]');
+      await check('luci-feedback', '[data-part="copy-menu"]');
+      await page.click('luci-feedback [data-action="copy-menu"]');
+      await page.click('luci-feedback [data-action="items"]');
+      await check('luci-feedback', '[data-part="items"]');
+      await page.click('luci-feedback [data-action="items"]');
+      await page.click('luci-feedback [data-action="settings"]');
+      await check('luci-feedback', '[data-part="settings"]');
+      await page.click('luci-feedback [data-action="settings"]');
+      // The noted element changes: the Updated chip
+      await page.evaluate(sel => { document.querySelector<HTMLElement>(sel)!.style.color = 'rgb(200, 0, 0)'; }, noted);
+      await check('luci-feedback', '[data-part="blink-bar"]');
+      await page.click('[data-mode="layout"]');
+      await page.click('luci-layout [data-action="insert"]');
+      await check('luci-layout', '.panel');
+      await page.click('[data-mode="capture"]');
+      await check('luci-toolbar', '[data-part="intro"]');
+      await page.click('luci-toolbar [data-action="settings"]');
+      await check('luci-toolbar', '[data-part="settings"]');
+      // Dismissed: the cards come back beside the toolbar
+      await page.click('[data-action="dismiss-result"]');
+      await expect.poll(async () => {
+        const card = await box(page, 'luci-toolbar [data-part="settings"]'), bar = await box(page, 'luci-toolbar .bar');
+        return v === 'top' ? card.y - bar.bottom : bar.y - card.bottom;
+      }).toBeLessThan(24);
+      await ctx.close();
+    }
+    expect(failing).toEqual([]);
+  });
+
+  it('re-test 11 U-7: closed to its round button, the toolbar hides the pill and count, and shows them when it opens again', async () => {
+    seed(2);
+    const { ctx, page } = await start();
+    await page.locator(PILL).waitFor();
+    await page.click('luci-feedback [data-action="close"]');
+    await page.locator('[data-action="open-luci"]').waitFor();
+    expect(await page.locator(PILL).count()).toBe(0);
+    expect(await page.locator('.btn-badge').count()).toBe(0);
+    await page.click('[data-action="open-luci"]');
+    await page.locator(PILL).waitFor();
+    expect(await page.locator('luci-feedback [data-action="blink"] .btn-badge').textContent()).toBe('2');
+    await ctx.close();
   });
 });

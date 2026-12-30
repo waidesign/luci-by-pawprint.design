@@ -265,6 +265,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
     blinkButton = next;
     for (const listener of blinkButtonListeners) listener();
   };
+  let pillRoom = 0;
   let specChecking = false;
   let blinkChecking: 'turn' | 'preview' | null = null;
   const syncChecking = () => onSpecUi?.update({ checking: blinkChecking === 'turn' ? 'turn' : specChecking || blinkChecking ? 'other' : undefined });
@@ -392,7 +393,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
       onChecking: (check) => { blinkChecking = check; syncChecking(); }
     });
     blinkWatcher = watcher;
-    void watcher.run();
+    await watcher.run();
   };
 
   const stopOnSpec = () => {
@@ -492,7 +493,9 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         report: '',
         settings: onSpecSettings,
         profile: onSpecProfile,
-        ...(blinkView ? { blink: blinkView } : {})
+        ...(blinkView ? { blink: blinkView } : {}),
+        loading: true,
+        toolbarClosed: !current
       },
       callbacks: {
         onExcuse: async ({ componentId, reason, role }) => {
@@ -680,10 +683,13 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
           if (blinkWatcher) await blinkWatcher.keepChanges();
         },
         verdictForElement: (el) => watcher.verdictForElement(el),
-        onBlinkButton: setBlinkButton
-      }
+        onBlinkButton: setBlinkButton,
+        onPillRoom: (px) => { pillRoom = px; if (current) applyPlace(current.host); }
+      },
+      storage
     });
     onSpecUi = ui;
+    if (current) applyPlace(current.host);
 
     void Promise.all([
       backend.getSpec().catch(() => null),
@@ -702,8 +708,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         ...(prof ? { profile: prof } : {}),
         ...(figmaSnap ? { figma: { status: figmaSnap.status, questions: figmaSnap.questions, pendingDiff: figmaSnap.pendingDiff, layerSizes: figmaLayerSizes } } : {})
       });
-      void watcher.run();
-      void startBlink();
+      void Promise.allSettled([watcher.run(), startBlink()]).then(() => ui.update({ loading: false }));
     });
   };
 
@@ -716,6 +721,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
   const removeLauncher = () => { launcher?.remove(); launcher = null; };
   const showLauncher = () => {
     removeLauncher();
+    onSpecUi?.update({ toolbarClosed: true });
     launcher = doc.createElement(LAUNCHER_TAG);
     launcher.setAttribute(LUCI_UI_ATTRIBUTE, '');
     const root = launcher.attachShadow({ mode: 'open' });
@@ -807,12 +813,19 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
     const bar = host.shadowRoot?.querySelector<HTMLElement>('.bar');
     const x = clamp(place.x, EDGE, win.innerWidth - EDGE - (bar?.offsetWidth ?? 0));
     const y = clamp(place.y, EDGE, win.innerHeight - EDGE - (bar?.offsetHeight ?? 0));
-    host.setAttribute('data-h', place.h);
-    host.setAttribute('data-v', place.v);
-    host.style.setProperty('--luci-x', `${x}px`);
-    host.style.setProperty('--luci-y', `${y}px`);
-    // The bar's real height (it takes two rows on a phone): cards open just past it, never under it
-    if (bar?.offsetHeight) host.style.setProperty('--luci-bar-h', `${bar.offsetHeight}px`);
+    // On spec's host gets the same place: its result pill sits beside the bar and moves with it
+    for (const h of onSpecUi ? [host, onSpecUi.host] : [host]) {
+      h.setAttribute('data-h', place.h);
+      h.setAttribute('data-v', place.v);
+      h.style.setProperty('--luci-x', `${x}px`);
+      h.style.setProperty('--luci-y', `${y}px`);
+    }
+    if (!bar?.offsetHeight) return;
+    // The bar's real height (it takes two rows on a phone), and the result pill beside it: cards open just past them
+    host.style.setProperty('--luci-bar-h', `${bar.offsetHeight + pillRoom}px`);
+    host.style.setProperty('--luci-pill-room', `${pillRoom}px`);
+    onSpecUi?.host.style.setProperty('--luci-bar-h', `${bar.offsetHeight}px`);
+    onSpecUi?.host.style.setProperty('--luci-bar-w', `${bar.offsetWidth}px`);
   };
   /** Place the host again whenever its bar changes size (a tool appears, the window narrows). */
   let barWatch: ResizeObserver | null = null;
@@ -1108,6 +1121,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
       currentCapture = cap;
       current = cap;
     }
+    onSpecUi?.update({ toolbarClosed: false });
     // In the bar's place (by its button unless the person dragged it), and draggable
     applyPlace(current.host);
     watchBar(current.host);

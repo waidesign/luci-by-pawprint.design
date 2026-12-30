@@ -13,6 +13,7 @@ import { startBridge } from '../../cli/src/serve/bridge.js';
 import { serveApp, type AppServer } from '../../feedback/test/app.js';
 import { captureBundle, launch } from '../../capture/test/browser.js';
 import { waitForLuciServer } from './helpers.js';
+import { clickBlink, waitForResult } from './blinkPanel.js';
 import { GALLERY_BOXES, GALLERY_POPOVER, GALLERY_THEMES, badgeProblems, boxProblems, galleryRow, openGalleryPopover, openGalleryTab, openOnSpecGallery, readGallery, setGalleryTheme } from './onSpecGallery.js';
 import { CONTRAST_SCRIPT, setOnSpecTheme } from './themeContrast.js';
 
@@ -144,14 +145,14 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       await waitForLuciServer(bridge.url);
       const page = await ctx.newPage();
       await page.goto(`${app.origin}/`);
-      await page.locator('[data-part="on-spec-pill"]').waitFor();
+      await waitForResult(page);
 
-      // Pill must beat .luci-theme button specificity: fixed inside viewport with solid Charcoal fill
-      const pillStyle = await page.locator('[data-part="on-spec-pill"]').evaluate((el) => {
+      // The result pill: inside the viewport beside the toolbar, with solid Charcoal fill
+      const pillStyle = await page.locator('[data-part="result-pill"]').evaluate((el) => {
         const cs = getComputedStyle(el);
         const r = el.getBoundingClientRect();
         return {
-          position: cs.position,
+          position: getComputedStyle(el.parentElement!).position,
           backgroundColor: cs.backgroundColor,
           inViewport: r.top >= 0 && r.bottom <= window.innerHeight && r.width > 0 && r.height > 0
         };
@@ -174,8 +175,8 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       await page.locator('[data-action="close-popover"]').click();
       await page.locator('[data-part="on-spec-popover"]').waitFor({ state: 'detached' });
 
-      // Click the calm after-edit pill to open the On spec overview panel
-      await page.click('[data-part="on-spec-pill"]');
+      // The toolbar's Blink button opens the On spec overview panel
+      await clickBlink(page);
       await page.locator('[data-part="on-spec-panel"]').waitFor();
       expect(await page.locator('[data-part="on-spec-panel"]').innerText()).toContain('Drift');
 
@@ -199,7 +200,7 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       // Hide pins on page removes every pin cleanly (never leaves orphaned duplicate pins)
       await page.locator('[data-action="toggle-pins"]').click();
       expect(await page.locator('[data-part="on-spec-pin"]').count()).toBe(0);
-      expect(await page.locator('[data-part="on-spec-pill"]').count()).toBe(1);
+      expect(await page.locator('[data-part="on-spec-panel"]').count()).toBe(1);
       await page.locator('[data-action="toggle-pins"]').click();
       expect(await page.locator('[data-part="on-spec-pin"]').count()).toBe(1);
 
@@ -545,8 +546,8 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
     try {
       await waitForLuciServer(bridge.url);
       await page.goto(`${app.origin}/`, { waitUntil: 'load' });
-      await page.locator('[data-part="on-spec-pill"]').waitFor();
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await waitForResult(page);
+      await clickBlink(page);
 
       // 1. "Remove rule" uses red danger text trigger and nested confirm card with red "Remove" button
       const existingRow = page.locator('[data-part="on-spec-row"]', { hasText: 'Cta' }).first();
@@ -644,8 +645,8 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
     try {
       await waitForLuciServer(bridge.url);
       await page.goto(`${app.origin}/`, { waitUntil: 'load' });
-      await page.locator('[data-part="on-spec-pill"]').waitFor();
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await waitForResult(page);
+      await clickBlink(page);
 
       const measure = async (themes: string[], labelPrefix = '') => page.evaluate(([list, prefix]) => {
         const root = document.querySelector('luci-on-spec')?.shadowRoot;
@@ -949,9 +950,8 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
         document.querySelector('main')?.appendChild(el);
       });
 
-      const pill = page.locator('[data-part="on-spec-pill"]');
-      await pill.waitFor();
-      await pill.click();
+      await waitForResult(page);
+      await clickBlink(page);
 
       const row = page.locator('[data-part="on-spec-row"]', { hasText: 'dynamic-card' }).first();
       await row.waitFor();
@@ -1010,8 +1010,8 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
     try {
       await waitForLuciServer(bridge.url);
       await page.goto(`${app.origin}/`, { waitUntil: 'load' });
-      await page.locator('[data-part="on-spec-pill"]').waitFor();
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await waitForResult(page);
+      await clickBlink(page);
       if (await page.locator('[data-tab="on-spec"]').count() > 0) {
         await page.locator('[data-tab="on-spec"]').click();
       }
@@ -1094,8 +1094,8 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
     try {
       await waitForLuciServer(bridge.url);
       await page.goto(`${app.origin}/`, { waitUntil: 'load' });
-      await page.locator('[data-part="on-spec-pill"]').waitFor();
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await waitForResult(page);
+      await clickBlink(page);
 
       const ctaRow = page.locator('[data-part="on-spec-row"]', { hasText: 'Cta' }).first();
       const headingRow = page.locator('[data-part="on-spec-row"]').filter({ hasNotText: 'Cta' }).first();
@@ -1144,7 +1144,7 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
         await route.fulfill({ response: await route.fetch() });
       });
 
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await clickBlink(page);
       const reopenedHeadingRow = page.locator(`[data-part="on-spec-row"][data-component-id="${headingCompId}"]`);
       await reopenedHeadingRow.locator('[data-action="remove-rule-open"]').click();
       await reopenedHeadingRow.locator('[data-action="remove-rule-confirm"]').click();
@@ -1175,8 +1175,8 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
       await page.clock.install();
       await page.goto(`${app.origin}/`, { waitUntil: 'load' });
       await page.clock.runFor(500);
-      await page.locator('[data-part="on-spec-pill"]').waitFor();
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await waitForResult(page);
+      await clickBlink(page);
 
       const row = page.locator('[data-part="on-spec-row"]').first();
       await row.waitFor();
@@ -1227,8 +1227,8 @@ describe('On spec devtool UI (v0.7)', { timeout: 60_000 }, () => {
     try {
       await waitForLuciServer(bridge.url);
       await page.goto(`${app.origin}/`, { waitUntil: 'load' });
-      await page.locator('[data-part="on-spec-pill"]').waitFor();
-      await page.locator('[data-part="on-spec-pill"]').click();
+      await waitForResult(page);
+      await clickBlink(page);
 
       const onSpecTab = page.locator('[data-tab="on-spec"]');
       const figmaTab = page.locator('[data-tab="figma"]');
@@ -1309,8 +1309,8 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
     const page = await ctx.newPage();
     await waitForLuciServer(bridge.url);
     await page.goto(`${app.origin}/`, { waitUntil: 'load' });
-    await page.locator('[data-part="on-spec-pill"]').waitFor();
-    await page.locator('[data-part="on-spec-pill"]').click();
+    await waitForResult(page);
+    await clickBlink(page);
     await page.evaluate(CONTRAST_SCRIPT);
     const first = page.locator('[data-part="on-spec-row"]', { hasText: 'Cta' }).first();
     await first.waitFor();
@@ -1523,7 +1523,7 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
     const card = await readCard(page, '[data-part="on-spec-popover"]');
     await pop.locator('[data-action="close-popover"]').click();
     await pop.waitFor({ state: 'detached' });
-    await page.locator('[data-part="on-spec-pill"]').click();
+    await clickBlink(page);
     await page.locator('[data-part="on-spec-panel"]').waitFor();
     await setOnSpecTheme(page, theme);
     return card!;
@@ -1682,7 +1682,7 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
             parts = await readChallenge('[data-part="on-spec-popover"]');
             await pop.locator('[data-action="close-popover"]').click();
             await pop.waitFor({ state: 'detached' });
-            await p.page.locator('[data-part="on-spec-pill"]').click();
+            await clickBlink(p.page);
             await p.page.locator(`${rowSel} [data-part="challenge-banner"]`).waitFor();
           }
           expect(parts, `${theme} ${where}: the challenge box`).not.toBeNull();
@@ -1758,7 +1758,7 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
         failing.push(...popover!.problems.map(x => `${theme} pin popover: ${x}`));
         await pop.locator('[data-action="close-popover"]').click();
         await pop.waitFor({ state: 'detached' });
-        await p.page.locator('[data-part="on-spec-pill"]').click();
+        await clickBlink(p.page);
         await p.page.locator('[data-part="on-spec-panel"]').waitFor();
       }
       expect(failing).toEqual([]);
@@ -1802,7 +1802,7 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
         if (r.addRule !== 0) failing.push(`${where}: the card shows its own Add a rule? (${r.addRule})`);
         await pop.locator('[data-action="close-popover"]').click();
         await pop.waitFor({ state: 'detached' });
-        await p.page.locator('[data-part="on-spec-pill"]').click();
+        await clickBlink(p.page);
         await p.page.locator('[data-part="on-spec-panel"]').waitFor();
       }
       expect(failing).toEqual([]);
@@ -1917,7 +1917,7 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
       return { titles, tips };
     }, scope);
 
-    it('re-test S-8: the On spec panel, cards, pin popover, Rule removed bar and pill use the kit tooltip with the same words, never a native title, and no tooltip is cut off, light and dark', async () => {
+    it('re-test S-8: the On spec panel, cards, pin popover and Rule removed bar use the kit tooltip with the same words, never a native title, and no tooltip is cut off, light and dark', async () => {
       const p = await openCtaProject('luci-retest-s8-');
       try {
         const failing: string[] = [];
@@ -1933,8 +1933,7 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
           'send-back-open': 'Queue a Feedback fix note for your agent and reset its 2 automatic fix rounds',
           'add-new-rule': 'Capture this component right now as a saved rule in .luci/design/',
           'dismiss-removed-undo': 'Dismiss',
-          'add-rule': 'Capture this component right now as a saved rule in .luci/design/',
-          'on-spec-pill': 'On spec: click to view component verdicts, Figma imports, drift actions and Spec report'
+          'add-rule': 'Capture this component right now as a saved rule in .luci/design/'
         };
         const check = async (where: string, need: string[]) => {
           const r = await readTips(p.page);
@@ -1960,7 +1959,7 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
           await check(where, need);
           await pop.locator('[data-action="close-popover"]').click();
           await pop.waitFor({ state: 'detached' });
-          if (!(await p.page.locator('[data-part="on-spec-panel"]').isVisible())) await p.page.locator('[data-part="on-spec-pill"]').click();
+          if (!(await p.page.locator('[data-part="on-spec-panel"]').isVisible())) await clickBlink(p.page);
           await p.page.locator('[data-part="on-spec-panel"]').waitFor();
         };
         for (const theme of ['light', 'dark'] as const) {
@@ -1995,14 +1994,7 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
           await pop.locator('[data-action="close-popover"]').click();
           await pop.waitFor({ state: 'detached' });
 
-          // The pill, at the window's corner
-          await check(`${theme} pill`, ['on-spec-pill']);
-          const pill = await p.page.evaluate(() => {
-            const el = document.querySelector('luci-on-spec')!.shadowRoot!.querySelector('[data-part="on-spec-pill"]')!;
-            return { pos: el.getAttribute('data-tip-pos'), align: el.getAttribute('data-tip-align'), side: el.getAttribute('data-side') ?? 'left' };
-          });
-          if (pill.pos !== 'above' || pill.align !== pill.side) failing.push(`${theme} pill: data-tip-pos ${pill.pos}, data-tip-align ${pill.align} on side ${pill.side}`);
-          await p.page.locator('[data-part="on-spec-pill"]').click();
+          await clickBlink(p.page);
           await p.page.locator('[data-part="on-spec-panel"]').waitFor();
         }
 
@@ -2082,7 +2074,7 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 120_000 }, () => {
           await check(`${theme} pin popover`);
           await pop.locator('[data-action="close-popover"]').click();
           await pop.waitFor({ state: 'detached' });
-          await p.page.locator('[data-part="on-spec-pill"]').click();
+          await clickBlink(p.page);
           await challenged.waitFor();
         }
         expect(failing).toEqual([]);
@@ -2311,10 +2303,14 @@ describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
   let galleryBundle: string;
   beforeAll(async () => { galleryBundle = await captureBundle(); }, 60_000);
 
-  it('re-test Blink title: the panel heading reads Blink with no icon, its dialog label reads Blink, the tab, Close and pill keep On spec', async () => {
+  it('re-test Blink title: the panel heading reads Blink with no icon, its dialog label reads Blink, the tab and Close keep On spec, the result pill never says Blink', async () => {
     const page = await openOnSpecGallery(browser, galleryBundle);
     const failing: string[] = [];
     try {
+      const pill = await page.locator('[data-part="result-pill"]').evaluate(el => ({ text: el.textContent ?? '', svgCount: el.querySelectorAll('svg').length }));
+      if (pill.text.includes('Blink')) failing.push(`pill text "${pill.text}" contains "Blink"`);
+      // The paw (or the warning) and the ×
+      if (pill.svgCount !== 2) failing.push(`pill svg count: ${pill.svgCount}, expected 2`);
       await openGalleryTab(page, 'on-spec');
       await setGalleryTheme(page, 'light');
       const lightTitle = await page.evaluate(() => {
@@ -2332,7 +2328,6 @@ describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
           const tab = panel?.querySelector('[data-tab="on-spec"]') ?? null;
           const tablist = panel?.querySelector('[role="tablist"]') ?? null;
           const close = panel?.querySelector('[data-action="close-on-spec"]') ?? null;
-          const pill = root.querySelector('[data-part="on-spec-pill"]');
           let ink: string | null = null;
           if (panel) {
             const probe = document.createElement('span');
@@ -2353,10 +2348,7 @@ describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
             tabText: tab?.textContent?.trim() ?? null,
             tablistLabel: tablist?.getAttribute('aria-label') ?? null,
             closeLabel: close?.getAttribute('aria-label') ?? null,
-            closeTip: close?.getAttribute('data-tip') ?? null,
-            pill: pill
-              ? { text: pill.textContent?.trim() ?? '', ariaLabel: pill.getAttribute('aria-label') ?? '', tip: pill.getAttribute('data-tip') ?? '', svgCount: pill.querySelectorAll('svg').length }
-              : null
+            closeTip: close?.getAttribute('data-tip') ?? null
           };
         });
 
@@ -2367,14 +2359,6 @@ describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
         if (snap.tablistLabel !== 'On spec views') failing.push(`${theme} tablist aria-label: "${snap.tablistLabel}", expected "On spec views"`);
         if (snap.closeLabel !== 'Close On spec') failing.push(`${theme} close aria-label: "${snap.closeLabel}", expected "Close On spec"`);
         if (snap.closeTip !== 'Close On spec panel') failing.push(`${theme} close data-tip: "${snap.closeTip}", expected "Close On spec panel"`);
-        if (!snap.pill) {
-          failing.push(`${theme} pill: missing`);
-        } else {
-          if (snap.pill.text.includes('Blink')) failing.push(`${theme} pill text "${snap.pill.text}" contains "Blink"`);
-          if (snap.pill.ariaLabel.includes('Blink')) failing.push(`${theme} pill aria-label "${snap.pill.ariaLabel}" contains "Blink"`);
-          if (!snap.pill.tip.startsWith('On spec:')) failing.push(`${theme} pill data-tip "${snap.pill.tip}" does not start with "On spec:"`);
-          if (snap.pill.svgCount !== 1) failing.push(`${theme} pill svg count: ${snap.pill.svgCount}, expected 1`);
-        }
         if (!snap.titleStyle || !snap.ink) {
           failing.push(`${theme} .os-title style or panel ink missing`);
         } else {
