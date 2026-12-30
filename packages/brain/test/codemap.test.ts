@@ -308,6 +308,14 @@ describe('installing Graphify needs consent (B6)', () => {
     }
   });
 
+  it('security 5: the texts name the Python that the tested Graphify needs', async () => {
+    const logs: string[] = [];
+    const failing = fakeInstaller(fakeCodeMap(), { hasUv: false, fails: true });
+    await ensureGraphify({ codeMap: fakeCodeMap(), installer: failing.installer, ask: async () => true, log: l => logs.push(l) });
+    // The pitch, the uv message and the by-hand steps
+    expect(logs.join('\n').match(/Python \d[\d.]*\+/g)).toEqual(['Python 3.11.5+', 'Python 3.11.5+', 'Python 3.11.5+']);
+  });
+
   it('security 5: the exact command is shown before the question', async () => {
     const UV_SCRIPT = 'curl -LsSf https://astral.sh/uv/0.14.0/install.sh | sh';
     for (const hasUv of [true, false]) {

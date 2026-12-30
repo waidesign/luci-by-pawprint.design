@@ -1,6 +1,6 @@
 /**
  * Installing Graphify for the code map, only with consent. Graphify is installed with uv
- * (Astral's installer for Python tools, which also sets up Python 3.10+). Nothing here asks
+ * (Astral's installer for Python tools, which also sets up Python 3.11.5+). Nothing here asks
  * questions itself: callers pass `ask`, and without it (no one to answer) nothing is installed.
  * These are the only network calls in this package, and they run only from an explicit
  * command (`luci map --install`).
@@ -72,7 +72,7 @@ look things up in the map instead of reading whole files, which usually saves
 tokens on questions about your code.
 
   - Runs locally: no AI calls, no API keys, free
-  - Needs Python 3.10+, set up by uv
+  - Needs Python 3.11.5+, set up by uv
   - Skip it now and add it later with: ${PRODUCT.command} map --install
 `;
 
@@ -80,7 +80,7 @@ function manualSteps(installer: GraphifyInstaller): string {
   return [
     'To install Graphify yourself:',
     `  1. Install uv:       ${installer.uvInstallCommand()}`,
-    `  2. Install Graphify: uv tool install ${GRAPHIFY_SPEC}   (or with Python 3.10+: pip install ${GRAPHIFY_SPEC})`,
+    `  2. Install Graphify: uv tool install ${GRAPHIFY_SPEC}   (or with Python 3.11.5+: pip install ${GRAPHIFY_SPEC})`,
     `  3. Build the map:    ${PRODUCT.command} map --update`,
     ''
   ].join('\n');
@@ -129,7 +129,7 @@ export async function ensureGraphify(options: EnsureOptions = {}): Promise<Ensur
   }
 
   if (!uv) {
-    log(`\nGraphify is installed with uv, Astral's installer for Python tools (it also sets up Python 3.10+).`);
+    log(`\nGraphify is installed with uv, Astral's installer for Python tools (it also sets up Python 3.11.5+).`);
     log(`uv is not installed yet. ${PRODUCT.name} can install it with Astral's official script:\n  ${installer.uvInstallCommand()}\n`);
     if ((options.confirmUv ?? true) && !(await confirm('Install uv now? (y/N) '))) {
       log(`\nSkipped Graphify.\n${manualSteps(installer)}`);
