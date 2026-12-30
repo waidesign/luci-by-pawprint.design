@@ -138,7 +138,7 @@ Check which version you have with `luci --version`. The newest is on [npm](https
   - `luci upgrade` (checks npm / GitHub Releases and installs `@luci-dev/cli` when you confirm)
   - `luci skills add <github-link>` (fetches the skill from GitHub)
   - `luci skills licenses` (checks personal skill licences on GitHub)
-  - `luci map --install` (downloads `uv` and Graphify after asking for confirmation)
+  - `luci map --install` (downloads `uv` 0.14.0 and Graphify 0.9.132 after asking for confirmation)
   - `luci capture crawl <urls...>` (visits the URLs you pass)
 - **Sends notes only where you tell it to**: the Feedback webhook (off until you set a URL) posts your notes to that URL only when you press **Send**.
 - Found a security problem? Please report it privately: see [SECURITY.md](SECURITY.md).

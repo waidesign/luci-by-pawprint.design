@@ -80,6 +80,7 @@ export {
   type RunCommand,
   GRAPHIFY_OUT_DIR,
   GRAPHIFY_PACKAGE,
+  GRAPHIFY_VERSION,
   CODE_MAP_SETUP_HINT,
   CodeMap,
   graphPaths,

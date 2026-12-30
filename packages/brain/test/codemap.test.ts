@@ -1,8 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
+  CODE_MAP_SETUP_HINT,
   CodeMap,
   GRAPHIFY_OUT_DIR,
   GraphifyInstaller,
@@ -217,7 +219,7 @@ describe('installing Graphify needs consent (B6)', () => {
     const cm = fakeCodeMap();
     const a = fakeInstaller(cm);
     expect(await ensureGraphify({ codeMap: cm, installer: a.installer, ask: answers(true).ask })).toMatchObject({ available: true, installed: true });
-    expect(a.ran).toEqual(['"/home/u/.local/bin/uv" tool install graphifyy']);
+    expect(a.ran).toEqual(['"/home/u/.local/bin/uv" tool install graphifyy==0.9.132']);
 
     const cm2 = fakeCodeMap();
     const b = fakeInstaller(cm2, { hasUv: false });
@@ -242,7 +244,95 @@ describe('installing Graphify needs consent (B6)', () => {
     const cm = fakeCodeMap();
     const { installer } = fakeInstaller(cm, { fails: true });
     expect(await ensureGraphify({ codeMap: cm, installer, ask: async () => true })).toMatchObject({ available: false, error: 'network down' });
-    expect(uvInstallCommand('win32')).toContain('https://astral.sh/uv/install.ps1');
-    expect(uvInstallCommand('darwin')).toContain('https://astral.sh/uv/install.sh');
+    expect(uvInstallCommand('win32')).toContain('https://astral.sh/uv/0.14.0/install.ps1');
+    expect(uvInstallCommand('darwin')).toContain('https://astral.sh/uv/0.14.0/install.sh');
+  });
+
+  it('security 5: Graphify is installed at the tested version', async () => {
+    const PINNED = 'graphifyy==0.9.132';
+    const UV_SCRIPT = 'curl -LsSf https://astral.sh/uv/0.14.0/install.sh | sh';
+    /** Every mention of the package or the uv script names a version. */
+    const expectPinned = (text: string) => {
+      expect(text).toContain(PINNED);
+      expect(text.replaceAll(PINNED, '')).not.toContain('graphifyy');
+      expect(text).not.toContain('astral.sh/uv/install');
+      expect(text).not.toContain('tool upgrade');
+    };
+
+    // What runs, with and without uv
+    const withUv = fakeInstaller(fakeCodeMap());
+    withUv.installer.installGraphify('/home/u/.local/bin/uv');
+    expect(withUv.ran).toEqual([`"/home/u/.local/bin/uv" tool install ${PINNED}`]);
+    const cm = fakeCodeMap();
+    const noUv = fakeInstaller(cm, { hasUv: false });
+    expect(await ensureGraphify({ codeMap: cm, installer: noUv.installer, ask: async () => true })).toMatchObject({ available: true, installed: true });
+    expect(noUv.ran).toEqual([UV_SCRIPT, `"/home/u/.local/bin/uv" tool install ${PINNED}`]);
+    expect(uvInstallCommand('win32')).toBe('powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://astral.sh/uv/0.14.0/install.ps1 | iex"');
+
+    // The by-hand steps and the hints
+    const logs: string[] = [];
+    const failing = fakeInstaller(fakeCodeMap(), { fails: true });
+    await ensureGraphify({ codeMap: fakeCodeMap(), installer: failing.installer, ask: async () => true, log: l => logs.push(l) });
+    expect(logs.join('\n')).toContain('To install Graphify yourself');
+    expectPinned(logs.join('\n'));
+    expectPinned(CODE_MAP_SETUP_HINT);
+
+    // An outdated Graphify: the hint installs the tested version
+    const dir = makeProject();
+    const old = new CodeMap({
+      projectRoot: dir,
+      locate: () => ({ command: 'graphify', version: 'graphify 0.1.0' }),
+      run: () => { throw new Error('unknown option --code-only'); }
+    });
+    const error = await old.generate({ targetDir: dir }).then(() => '', (e: Error) => e.message);
+    expect(error).toContain('Graphify failed to build the code map');
+    expectPinned(error);
+    expect(error).toContain(`uv tool install ${PINNED}`);
+
+    // An installed Graphify is used as it is, older or newer
+    for (const version of ['graphify 0.1.0', 'graphify 99.0.0']) {
+      const present = fakeInstaller(fakeCodeMap());
+      expect(await ensureGraphify({ codeMap: { getCliVersion: () => version }, installer: present.installer, ask: async () => true })).toEqual({ available: true, version, installed: false });
+      expect(present.ran).toEqual([]);
+    }
+
+    // The docs name the same versions
+    const root = fileURLToPath(new URL('../../../', import.meta.url));
+    for (const [file, texts] of [
+      ['README.md', ['`uv` 0.14.0', 'Graphify 0.9.132']],
+      ['packages/cli/README.md', ['`uv` 0.14.0', 'Graphify 0.9.132']],
+      ['docs/COMMANDS.md', ['Graphify 0.9.132']]
+    ] as const) {
+      const line = fs.readFileSync(path.join(root, file), 'utf8').split('\n').find(l => l.includes('map') && l.includes('--install')) ?? '';
+      for (const text of texts) expect(line, file).toContain(text);
+    }
+  });
+
+  it('security 5: the exact command is shown before the question', async () => {
+    const UV_SCRIPT = 'curl -LsSf https://astral.sh/uv/0.14.0/install.sh | sh';
+    for (const hasUv of [true, false]) {
+      const cm = fakeCodeMap();
+      const { installer, ran } = fakeInstaller(cm, { hasUv });
+      const logs: string[] = [];
+      const shown: { question: string; before: string }[] = [];
+      const res = await ensureGraphify({
+        codeMap: cm,
+        installer,
+        ask: async question => { shown.push({ question, before: logs.join('\n') }); return true; },
+        log: l => logs.push(l)
+      });
+      expect(res).toMatchObject({ available: true, installed: true });
+      expect(shown[0]!.question).toContain('Install Graphify now?');
+      if (hasUv) {
+        // Exactly the command that runs after the yes
+        expect(ran).toHaveLength(1);
+        expect(shown[0]!.before).toContain(ran[0]);
+      } else {
+        expect(shown[0]!.before).toContain('"uv" tool install graphifyy==0.9.132');
+        expect(shown[0]!.before).toContain(UV_SCRIPT);
+        expect(shown[1]!.question).toContain('Install uv now?');
+        expect(shown[1]!.before).toContain(UV_SCRIPT);
+      }
+    }
   });
 });

@@ -13,7 +13,14 @@ import { TOOL_ENV, findTool, type FoundTool } from './toolLocator.js';
 
 export const GRAPHIFY_OUT_DIR = 'graphify-out';
 export const GRAPHIFY_PACKAGE = 'graphifyy';
-export const CODE_MAP_SETUP_HINT = `The code map is optional. Install Graphify with \`${PRODUCT.command} map --install\` (or yourself: uv tool install ${GRAPHIFY_PACKAGE}).`;
+/**
+ * The Graphify version Luci installs. Choose one that is at least 7 days old on PyPI and build a real map
+ * with it before changing this; README.md, docs/COMMANDS.md and packages/cli/README.md name it too.
+ */
+export const GRAPHIFY_VERSION = '0.9.132';
+/** What the install command, the by-hand steps and the hints install. */
+export const GRAPHIFY_SPEC = `${GRAPHIFY_PACKAGE}==${GRAPHIFY_VERSION}`;
+export const CODE_MAP_SETUP_HINT = `The code map is optional. Install Graphify with \`${PRODUCT.command} map --install\` (or yourself: uv tool install ${GRAPHIFY_SPEC}).`;
 
 const CLI_TIMEOUT_MS = 5 * 60 * 1000;
 // Files Graphify maps in code-only mode; a change to anything else does not make the map stale
@@ -191,7 +198,7 @@ export class CodeMap {
     } catch (err) {
       const e = err as { stderr?: unknown; message?: string };
       const detail = String(e.stderr || e.message || '').trim().split('\n').slice(-5).join('\n');
-      throw new Error(`Graphify failed to build the code map.\n${detail}\nIf your Graphify is outdated, update it with: uv tool upgrade ${GRAPHIFY_PACKAGE}`);
+      throw new Error(`Graphify failed to build the code map.\n${detail}\nIf your Graphify is outdated, update it with: uv tool install ${GRAPHIFY_SPEC}`);
     }
     try {
       run('cluster-only', '.', '--no-label');

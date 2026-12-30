@@ -7,16 +7,22 @@
  */
 import { execSync } from 'node:child_process';
 import { PRODUCT } from '@luci-dev/format';
-import { CodeMap, GRAPHIFY_PACKAGE } from './codeMap.js';
+import { CodeMap, GRAPHIFY_SPEC } from './codeMap.js';
 import { findTool, type FoundTool } from './toolLocator.js';
 
 const INSTALL_TIMEOUT_MS = 10 * 60 * 1000;
 
-/** Astral's official uv install command for a platform. */
+/** The uv version Luci installs: at least 7 days old when chosen. The READMEs name it too. */
+export const UV_VERSION = '0.14.0';
+
+/**
+ * Astral's official uv install command for a platform, with the version in the address
+ * (https://docs.astral.sh/uv/getting-started/installation/).
+ */
 export function uvInstallCommand(platform: NodeJS.Platform = process.platform): string {
   return platform === 'win32'
-    ? 'powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://astral.sh/uv/install.ps1 | iex"'
-    : 'curl -LsSf https://astral.sh/uv/install.sh | sh';
+    ? `powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://astral.sh/uv/${UV_VERSION}/install.ps1 | iex"`
+    : `curl -LsSf https://astral.sh/uv/${UV_VERSION}/install.sh | sh`;
 }
 
 const runVisible = (command: string) => {
@@ -50,7 +56,7 @@ export class GraphifyInstaller {
   }
 
   graphifyInstallCommand(uvCommand = 'uv'): string {
-    return `"${uvCommand}" tool install ${GRAPHIFY_PACKAGE}`;
+    return `"${uvCommand}" tool install ${GRAPHIFY_SPEC}`;
   }
 
   installGraphify(uvCommand: string): void {
@@ -74,7 +80,7 @@ function manualSteps(installer: GraphifyInstaller): string {
   return [
     'To install Graphify yourself:',
     `  1. Install uv:       ${installer.uvInstallCommand()}`,
-    `  2. Install Graphify: uv tool install ${GRAPHIFY_PACKAGE}   (or with Python 3.10+: pip install ${GRAPHIFY_PACKAGE})`,
+    `  2. Install Graphify: uv tool install ${GRAPHIFY_SPEC}   (or with Python 3.10+: pip install ${GRAPHIFY_SPEC})`,
     `  3. Build the map:    ${PRODUCT.command} map --update`,
     ''
   ].join('\n');
@@ -110,15 +116,18 @@ export async function ensureGraphify(options: EnsureOptions = {}): Promise<Ensur
   const existing = codeMap.getCliVersion();
   if (existing) return { available: true, version: existing, installed: false };
 
+  let uv = installer.findUv();
   if (options.confirmGraphify ?? true) {
     log(CODE_MAP_PITCH);
+    // The exact commands, before the question
+    if (!uv) log(`  Install uv:       ${installer.uvInstallCommand()}`);
+    log(`  Install Graphify: ${installer.graphifyInstallCommand(uv ?? undefined)}\n`);
     if (!(await confirm('Install Graphify now? (y/N) '))) {
       log(`Skipped Graphify. Add it later with: ${PRODUCT.command} map --install\n`);
       return { available: false, declined: true };
     }
   }
 
-  let uv = installer.findUv();
   if (!uv) {
     log(`\nGraphify is installed with uv, Astral's installer for Python tools (it also sets up Python 3.10+).`);
     log(`uv is not installed yet. ${PRODUCT.name} can install it with Astral's official script:\n  ${installer.uvInstallCommand()}\n`);

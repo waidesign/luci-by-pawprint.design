@@ -140,7 +140,7 @@ To add Luci's stop hook by hand (for example, if your settings file uses comment
 | `luci doctor` | Check the install and this project's setup, and say how to fix what is wrong (including old hook locations, hand-added vs. Luci-added hooks, and whether Git ignores `.luci/hooks/`). Offers to move old hooks with your consent; `--json` for scripts; `--remove-hooks` asks before removing only Luci's agent hooks and keeping everything else in the file (`--yes` skips the prompt). |
 | `luci update` | Refresh the files Luci wrote into this project: auto-detected sections, `brain.json`, agent files and the skill catalog. Your own rules, decisions and notes stay as they are. It does not update Luci itself. |
 | `luci upgrade` | Check for a newer Luci CLI release, show What's new highlights, and prompt to update (`--check`, `--notes`, `--yes`, `--auto on\|off`, `--check-updates on\|off`). Honors `LUCI_NO_UPDATE_CHECK=1`. |
-| `luci map` | The code map's status. `--update` builds or refreshes it; `--install` installs Graphify. |
+| `luci map` | The code map's status. `--update` builds or refreshes it; `--install` installs Graphify 0.9.132. |
 | `luci benchmark` | Show saved local evaluation reports from `eval/`. `--json` for scripts. `luci eval` works too. |
 | `luci version` | Show the installed version. Also `luci --version` or `luci -v`. |
 | `luci help` | Show every command. Also `luci --help` or `luci -h`. |
