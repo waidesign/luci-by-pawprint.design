@@ -20,7 +20,7 @@ Run these in your project folder. With Luci installed (`npm install -g @luci-dev
 | Command | What it does |
 | :--- | :--- |
 | `luci init` | Set up this project: `.luci/`, your Global Brain, starter skills and the Luci section of each agent's file. In a terminal it asks for the goal, matching skills, packs and rules, and offers to add agent hooks and the dev toolbar to your app. |
-| `luci init --hooks` | Also install On spec agent stop hooks without asking (in non-interactive mode). |
+| `luci init --hooks` | Also install the On spec stop hooks, and edit tracking for Claude Code, without asking (in non-interactive mode). |
 | `luci init --toolbar` | Also add the dev toolbar without asking. |
 | `luci init --yes` | Take the defaults without asking, and never edit your app's files (`--non-interactive` is the same). `-i` (`--interactive`) asks the questions even outside a terminal. |
 | `luci init --agents codex,gemini,copilot,generic` | Write agent files for these agents too (`all` for every one). Claude Code and Cursor are always set up, and any agent whose file the project already has. |
@@ -35,9 +35,9 @@ Run these in your project folder. With Luci installed (`npm install -g @luci-dev
 
 | Command | What it does |
 | :--- | :--- |
-| `luci serve` | Connect the dev toolbar to this project, so notes and captures go into `.luci/`. Leave it running while you work. `--port <n>` picks the port (default 4545). It answers only the app address you allowed and Luci's extension from the Chrome Web Store. `--allow-extension <id>` adds a copy of the extension you built and loaded yourself (its ID is under Luci in `chrome://extensions`). |
+| `luci serve` | Connect the dev toolbar to this project, so notes and captures go into `.luci/`. Leave it running while you work. The first time your app connects, it asks in this terminal whether the address is yours: type `y`. `--port <n>` picks the port (default 4545). In the browser, it answers only the app addresses you allowed and Luci's extension from the Chrome Web Store ([more in SECURITY.md](../SECURITY.md#luci-serve)). `--allow-extension <id>` adds a copy of the extension you built and loaded yourself (its ID is under Luci in `chrome://extensions`). |
 | `luci toolbar` | Add the dev toolbar to your app's root HTML or layout (or `.storybook/preview-body.html` in a Storybook repo). It only loads on this machine, while `luci serve` runs. |
-| `luci toolbar allow <address>` | Lets your app connect to this project. |
+| `luci toolbar allow <address>` | Lets your app connect to this project, for example `luci toolbar allow http://localhost:5173`. Use it when you can't answer `luci serve`'s question, or said no. Only addresses on this computer work, without a path. It is saved in `.luci/brain.json`, and `luci serve` doesn't need a restart. |
 | `luci toolbar --storybook` | Target `.storybook/preview-body.html` explicitly when your repo has both an app and Storybook. |
 | `luci toolbar remove` | Take it out again (`--storybook` removes it from Storybook). |
 | `luci toolbar --dry-run` | Show what it would add. `--port <n>` for a port other than 4545. |
@@ -119,11 +119,30 @@ Check whether changed components match your saved rules, print the Spec report, 
 | `luci spec gate --install\|--remove` | Install (`--install`) or remove (`--remove`) Luci's On spec stop hooks in `.claude/settings.json`, `.cursor/hooks.json`, and `.codex/hooks.json`. |
 | `luci spec role [role]` | Show or save your local role (`Designer`, `Developer`, `PM`, `Client`, or `Stakeholder`) in `~/.luci/profile.json`. Roles only, never personal names. |
 
-To add Luci's stop hook by hand (for example, if your settings file uses comments or trailing commas):
+To add the stop hooks by hand, see [Edit tracking and agent hooks](#edit-tracking-and-agent-hooks).
 
-- **Claude Code** (`.claude/settings.json`):
+### Edit tracking and agent hooks
+
+Edit tracking writes down which files your agent edits, so Luci can tell the changes you asked for from side effects. It works with Claude Code only.
+
+- **Turn it on:** `luci init` asks "Track which files your agent edits?". `luci init --hooks` adds it without asking, together with the On spec stop hooks.
+- **What it saves:** the file's path in your project, the time, the tool's name, and the session's and edit's IDs, in `.luci/local/edited-files.jsonl` on your computer. For shell commands it saves no command text.
+- **What uses it:** Blink's **Side effects** list (React apps on Vite), and the On spec stop hook: it waits up to about 8 seconds for a check that is newer than your agent's last edit. If none comes, your agent may stop, and Claude Code shows "On spec didn't check your agent's last edit. Open the page to check it."
+- **See it:** `luci doctor` has an **Edit tracking** line.
+- **Turn it off:** `luci doctor --remove-hooks` removes edit tracking and the stop hooks together. To remove only edit tracking, delete the entries that run `blink-hook.mjs` from `.claude/settings.json`.
+
+If Luci can't read your agent's settings file (for example, because it has comments or trailing commas), it doesn't change it. Add the hooks by hand:
+
+- **Claude Code** (`.claude/settings.json`). The entries with `blink-hook.mjs` are edit tracking, the one with `on-spec-gate.mjs` is the On spec stop hook:
   ```json
-  { "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PROJECT_DIR}/.luci/hooks/on-spec-gate.mjs\" --agent claude", "timeout": 15 }] }] } }
+  { "hooks": {
+    "PreToolUse": [{ "matcher": "Edit|Write|NotebookEdit|Bash|PowerShell", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PROJECT_DIR}/.luci/hooks/blink-hook.mjs\" --agent claude --phase pre", "timeout": 5 }] }],
+    "PostToolUse": [{ "matcher": "Edit|Write|NotebookEdit", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PROJECT_DIR}/.luci/hooks/blink-hook.mjs\" --agent claude", "timeout": 15 }] }],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PROJECT_DIR}/.luci/hooks/on-spec-gate.mjs\" --agent claude", "timeout": 15 }] },
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PROJECT_DIR}/.luci/hooks/blink-hook.mjs\" --agent claude --phase stop", "timeout": 15 }] }
+    ]
+  } }
   ```
 - **Codex** (`.codex/hooks.json`, approve new hooks in Codex with `/hooks`):
   ```json
@@ -141,7 +160,7 @@ To add Luci's stop hook by hand (for example, if your settings file uses comment
 | `luci doctor` | Check the install and this project's setup, and say how to fix what is wrong (including old hook locations, hand-added vs. Luci-added hooks, and whether Git ignores `.luci/hooks/`). Offers to move old hooks with your consent; `--json` for scripts; `--remove-hooks` asks before removing only Luci's agent hooks and keeping everything else in the file (`--yes` skips the prompt). |
 | `luci update` | Refresh the files Luci wrote into this project: auto-detected sections, `brain.json`, agent files and the skill catalog. Your own rules, decisions and notes stay as they are. It does not update Luci itself. |
 | `luci upgrade` | Check for a newer Luci CLI release, show What's new highlights, and prompt to update (`--check`, `--notes`, `--yes`, `--auto on\|off`, `--check-updates on\|off`). Honors `LUCI_NO_UPDATE_CHECK=1`. |
-| `luci map` | The code map's status. `--update` builds or refreshes it; `--install` installs third-party software after you say yes: Graphify 0.9.132, and `uv` 0.14.0 if you don't have it. |
+| `luci map` | The code map's status. `--update` builds or refreshes it; `--install` installs third-party software: Graphify 0.9.132, and `uv` 0.14.0 if you don't have it (it asks before it installs `uv`; `--yes` skips that question). |
 | `luci benchmark` | Show saved local evaluation reports from `eval/`. `--json` for scripts. `luci eval` works too. |
 | `luci version` | Show the installed version. Also `luci --version` or `luci -v`. |
 | `luci help` | Show every command. Also `luci --help` or `luci -h`. |
@@ -163,13 +182,15 @@ The bar has three modes, switched with **Feedback · Layout · Capture** next to
 | Copy prompt | | Copy your notes as one prompt for your agent, grouped by page, with an ID for each note (`P2-A3`). **▾** chooses: only new notes, or every note not done yet. |
 | Notes | `N` | Every note, page by page (**My notes**: **Not done · Done · All**), plus the **Builder** tab for Team Feedback (paste copied reviews from teammates, merge duplicates, filter by role, confirm placement, check against `.luci/design/` rules, and preview role-only text before adding notes for your agent). |
 | Pause | `P` | Freeze the page's animations, transitions and videos on the current frame. |
-| Project / This browser | | Where notes are saved. **This browser** means `luci serve` is not connected: start it, then click the badge. |
+| Project / This browser | | Where notes are saved. **This browser** means the page is not connected to your project: `luci serve` isn't running, or you haven't allowed this address yet. Start `luci serve` and answer its question (or run `luci toolbar allow <address>`), then click the badge. Notes left in the browser then move to the project. |
 
 More:
 
 - **Text:** select words on the page (outside Annotate) and press **Add feedback**.
 - **Markers:** click a numbered marker on the page to open its note.
 - **After-Edit Blink:** when code updates change a noted element (or an auto-checked component), Luci pulses it briefly with a status pill, offers **Blink before/after** to peek at the pre-edit styles, and shows **Jump** if it is off-screen (toggle in **Menu → Feedback → After-Edit Blink**).
+- **Side effects:** after your agent's turn, the **Changes** tab of the **Blink** panel lists **Side effects**, **Asked for** and **Moved along**. **Keep changes** accepts the page as it is now. Works with React apps on Vite for now, and needs [edit tracking](#edit-tracking-and-agent-hooks). What Luci can't trace shows as not checked, such as styles from CSS-in-JS (styled-components, Emotion).
+- **More:** tools that don't fit in the bar are in the **More** menu.
 - **On spec:** a calm result pill (`12/12 on spec` or `2 need you · 10/12 on spec`) sits beside the bar in every mode. Click **Open** on it, or the toolbar's **Blink** button, to open the **On spec** list (`On spec`, `Drift`, `No rule`, `Excused`), inspect **Why this rule?** origin and history, decide on drifting items (**Excuse**, **Update rule**, **Send back**), or **Copy Spec report**. Manage your local role (`~/.luci/profile.json`), the agent stop gate, and the optional hover badge (off by default) in **Menu → Settings**.
 - **In the note form:** `Ctrl+Enter` (`Cmd+Enter` on a Mac) saves.
 - **`Esc`** closes the menu or the note form, then leaves Annotate.

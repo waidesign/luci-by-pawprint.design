@@ -537,7 +537,7 @@ export const GATE_HOOK_FILES: Readonly<Record<GateAgent, string>> = {
   codex: '.codex/hooks.json'
 };
 
-export const HOOKS_DOCS_URL = 'https://github.com/waidesign/luci-by-pawprint.design/blob/main/docs/COMMANDS.md#on-spec';
+export const HOOKS_DOCS_URL = 'https://github.com/waidesign/luci-by-pawprint.design/blob/main/docs/COMMANDS.md#edit-tracking-and-agent-hooks';
 
 export function hookParseErrorMessage(file: string): string {
   return `Couldn't read ${file}, so Luci didn't change it. Fix the file, or add Luci's hook by hand: ${HOOKS_DOCS_URL}.`;

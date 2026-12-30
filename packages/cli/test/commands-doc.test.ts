@@ -4,8 +4,10 @@
  * reference fails here, so the page on GitHub never falls behind the code.
  */
 import fs from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { HOOKS_DOCS_URL, installAgentHooks } from '@luci-dev/brain';
 import { COMMANDS, run } from '../src/index.js';
 import { TOOLS } from '../../mcp/src/index.js';
 import { KEYS as CAPTURE_KEYS } from '../../capture/src/ui/toolbar.js';
@@ -77,5 +79,18 @@ describe('docs/COMMANDS.md', () => {
   it('lists every agent tool of luci-mcp', () => {
     const text = section('## Agent tools');
     for (const tool of TOOLS) expect(text, tool.name).toContain(`| \`${tool.name}\` |`);
+  });
+
+  it("the settings error's link opens the section with every hook to add by hand, as Luci writes them", () => {
+    const anchor = HOOKS_DOCS_URL.split('#')[1]!;
+    const heading = DOC.split('\n').find(l => /^#+ /.test(l) && l.replace(/^#+ /, '').toLowerCase().replace(/[^\w -]/g, '').replace(/ /g, '-') === anchor);
+    expect(heading, anchor).toBeDefined();
+    const blocks = [...section(heading!).matchAll(/```json\n([\s\S]*?)```/g)].map(m => JSON.parse(m[1]!) as unknown);
+    const dir = tempProject({ '.luci/brain.json': '{}' });
+    const { results } = installAgentHooks(dir, ['claude', 'codex', 'cursor'], { kinds: ['gate', 'blink'] });
+    for (const r of results) {
+      expect(blocks, r.file).toContainEqual(JSON.parse(fs.readFileSync(path.join(dir, r.file), 'utf8')));
+    }
+    expect(results).toHaveLength(3);
   });
 });

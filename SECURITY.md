@@ -75,7 +75,7 @@ run commands, install packages, change agent settings or touch secrets.
   nothing. `luci init` and `luci doctor` refresh it, and leave a script you wrote yourself alone.
 - **The edit tracking script** (`.luci/hooks/blink-hook.mjs`, Claude Code only) writes which project files
   your agent edited, and when, to `.luci/local/edited-files.jsonl`. For shell commands it writes the time,
-  the tool's name and the session ID, never the command.
+  the tool's name and the session's ID, never the command.
 
 `luci doctor --remove-hooks` takes Luci's hooks out of your agent's settings.
 
