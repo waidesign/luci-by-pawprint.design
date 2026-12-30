@@ -92,6 +92,46 @@ describe('The On spec stop with a real page', { timeout: 120_000 }, () => {
     await expect.poll(() => new SpecStore(app.dir).readState().components.length).toBe(0);
   });
 
+  it('wave 4 C7: the stop waits for late content after a page change without a reload, and lets a removed component go', async () => {
+    const { app } = await openShop();
+    const saved = () => new SpecStore(app.dir).readState().components.filter(c => c.id.endsWith('::/b')).map(c => c.state).join();
+    /** A router: the address changes at once, the screen's content comes later. */
+    const show = (to: string, ms: number, html: string) => app.page.evaluate(([to, ms, html]) => {
+      history.pushState(null, '', to);
+      document.querySelector('main')!.innerHTML = '';
+      setTimeout(() => { document.querySelector('main')!.innerHTML = html; }, ms);
+    }, [to, ms, html] as const);
+    /** An edit on another screen, then the stop while /b is still empty. */
+    const stopOnB = async (id: string, from: string, to: string, html: string) => {
+      await show('/c', 0, '<h1>Other</h1>');
+      await app.page.waitForTimeout(1500);
+      app.before('src/buy.css', id);
+      app.save('src/buy.css', from, to);
+      app.after('src/buy.css', id);
+      await app.page.waitForTimeout(100);
+      await show('/b', 900, html);
+      const startedAt = Date.now();
+      return { ...await stopAgent(app.dir), ms: Date.now() - startedAt };
+    };
+    // Past the wait that follows the page load
+    await app.page.waitForTimeout(4000);
+    await show('/b', 0, '<a class="buy">Buy</a>');
+    await expect.poll(saved, { timeout: 10_000 }).toBe('on-spec');
+
+    const wrong = await stopOnB('wrong', 'Arial; }', 'Arial; }\n/* 1 */', '<a class="buy" style="padding: 10px">Buy</a>');
+    expect(wrong.code, wrong.said).toBe(2);
+    expect(wrong.said).toContain('10px');
+    expect(wrong.ms).toBeLessThan(9000);
+
+    const right = await stopOnB('right', '/* 1 */', '/* 2 */', '<a class="buy">Buy</a>');
+    expect(right).toMatchObject({ code: 0, said: '' });
+
+    const gone = await stopOnB('gone', '/* 2 */', '/* 3 */', '<h1>No component</h1>');
+    expect(gone).toMatchObject({ code: 0, said: '' });
+    expect(gone.ms).toBeLessThan(9000);
+    await expect.poll(saved).toBe('');
+  });
+
   it('wave 3 A2: another tab of the same screen that reloads slowly keeps the saved drift', async () => {
     const { app, verdict } = await openShop();
     const second = await app.ctx.newPage();

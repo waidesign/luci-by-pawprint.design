@@ -863,6 +863,9 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
   let editsReadAt = 0;
   let countedThrough: number | null = null;
   const watchedFrom = Date.now();
+  /** The screen last seen, and when the page changed to it without a reload; 0 before the first such change. */
+  let screenPath = win.location.pathname;
+  let screenSince = 0;
   /** The last check missed a component that may still come. */
   let contentMissing = false;
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
@@ -914,16 +917,24 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
     return Math.min(startedAt, editsReadAt, ...edits.filter(e => e.at <= startedAt && !isOnPage(e, startedAt)).map(e => e.at - 1));
   };
 
+  const noteScreen = (): void => {
+    if (win.location.pathname === screenPath) return;
+    screenPath = win.location.pathname;
+    screenSince = Date.now();
+  };
+
   /**
    * After a page load its content may come late: until 2 seconds after it, a component that isn't there may
-   * still come. A page that takes long to load gets 2 seconds for that.
+   * still come. A page that takes long to load gets 2 seconds for that. A change of screen without a reload
+   * counts like a page load.
    */
   const contentMayCome = (time: number): boolean => {
     // It only matters for a recorded edit: with none, or without edit tracking, it is gone at once
     if (!options.getEditRecords || (editsReadAt > 0 && !edits.some(e => e.at <= time))) return false;
     const [navigation] = win.performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
     const loadedAt = navigation?.loadEventEnd ? timeOrigin + navigation.loadEventEnd : Infinity;
-    return time < Math.min(loadedAt, watchedFrom + hotReloadWaitMs) + hotReloadWaitMs;
+    noteScreen();
+    return time < Math.max(Math.min(loadedAt, watchedFrom + hotReloadWaitMs), screenSince) + hotReloadWaitMs;
   };
 
   /** Check again for an edit that no check counts for yet, also when the page itself didn't change. */
@@ -931,6 +942,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
     pollTimer = null;
     await refreshEdits();
     if (stopped) return;
+    noteScreen();
     if (!running && contentMissing) {
       if (!contentMayCome(Date.now())) void evaluateBatch();
     } else if (!running && countedThrough !== null) {
