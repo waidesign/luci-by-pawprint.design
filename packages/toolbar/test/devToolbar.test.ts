@@ -1263,6 +1263,31 @@ describe('Blink in the toolbar (Batch 11 U-7)', { timeout: 120_000 }, () => {
     await ctx.close();
   });
 
+  it('re-test 11 U-2: the welcome tip sits beside the bar and never covers it', async () => {
+    seed(2);
+    const { ctx, page } = await start();
+    await page.locator('[data-mode="capture"]').click();
+    for (const [width, height] of [[1280, 800], [640, 800], [640, 300], [375, 667], [320, 300]] as const) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate(() => localStorage.setItem('luci.ui', JSON.stringify({ ...JSON.parse(localStorage.getItem('luci.ui') ?? '{}'), greeted: false })));
+      await page.reload();
+      const bar = page.locator('luci-toolbar .bar'), tip = page.locator('luci-toolbar [data-part="greeting"]');
+      await bar.waitFor();
+      await tip.waitFor({ state: 'attached' });
+      await page.waitForTimeout(400);
+      const label = `${width}x${height}`, box = (await bar.boundingBox())!, card = await tip.boundingBox();
+      expect(box.y >= 0 && box.y + box.height <= height, `${label} bar`).toBe(true);
+      if (card && card.height > 0) expect(card.y + card.height <= box.y || card.y >= box.y + box.height, `${label} tip`).toBe(true);
+      // Nothing is on top of the bar's own buttons
+      expect(await bar.evaluate(b => [...b.querySelectorAll('button')].every(el => {
+        const r = el.getBoundingClientRect();
+        const top = (b.getRootNode() as ShadowRoot).elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return top !== null && b.contains(top);
+      })), `${label} buttons`).toBe(true);
+    }
+    await ctx.close();
+  });
+
   it('re-test 11 U-2: More works with the keyboard, its tools keep their shortcuts, and a choice closes it', async () => {
     seed(0);
     const { ctx, page } = await start({ width: 640 });
