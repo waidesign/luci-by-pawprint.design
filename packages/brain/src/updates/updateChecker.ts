@@ -85,6 +85,26 @@ export function compareSemver(a: string, b: string): number {
   return pa.pre > pb.pre ? 1 : -1;
 }
 
+/**
+ * A plain version: three numbers and an optional pre-release ("0.9.0", "0.9.0-beta.1"), or null. The version
+ * goes into the install command, and it comes from a file any program can write and from the network.
+ */
+function plainVersion(value: unknown): string | null {
+  const version = typeof value === 'string' ? value.trim() : '';
+  return /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version) ? version : null;
+}
+
+/** A release notes link, only when it is on Luci's own releases page, else null. */
+function luciReleaseUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  try {
+    const { href } = new URL(value.trim()); // resolves "..", so the check sees the real address
+    return href === GITHUB_RELEASES_PAGE || href.startsWith(`${GITHUB_RELEASES_PAGE}/`) ? href : null;
+  } catch {
+    return null;
+  }
+}
+
 export function updateCachePath(homeDir?: string): string {
   return path.join(homeDir ?? luciHome(), UPDATE_CACHE_FILE);
 }
@@ -93,11 +113,14 @@ export function readUpdateCache(homeDir?: string): UpdateCache | null {
   try {
     const raw = JSON.parse(fs.readFileSync(updateCachePath(homeDir), 'utf8')) as Partial<UpdateCache>;
     if (typeof raw?.checkedAt !== 'string') return null;
+    const latestVersion = plainVersion(raw.latestVersion);
+    // Not something Luci wrote: trust none of it, so the next check asks npm again
+    if (raw.latestVersion && !latestVersion) return null;
     return {
       checkedAt: raw.checkedAt,
-      latestVersion: typeof raw.latestVersion === 'string' && raw.latestVersion.trim() ? raw.latestVersion.trim() : null,
+      latestVersion,
       releaseNotes: typeof raw.releaseNotes === 'string' && raw.releaseNotes.trim() ? raw.releaseNotes.trim() : null,
-      releaseUrl: typeof raw.releaseUrl === 'string' && raw.releaseUrl.trim() ? raw.releaseUrl.trim() : GITHUB_RELEASES_PAGE
+      releaseUrl: luciReleaseUrl(raw.releaseUrl) ?? GITHUB_RELEASES_PAGE
     };
   } catch {
     return null;
@@ -263,7 +286,7 @@ export async function getUpdateStatus(options: CheckUpdateOptions): Promise<Upda
 
   if (shouldFetch && fetchImpl) {
     const npmData = await fetchJsonWithTimeout(fetchImpl, NPM_LATEST_URL, timeoutMs) as { version?: unknown } | null;
-    const latestVersion = typeof npmData?.version === 'string' && npmData.version.trim() ? npmData.version.trim() : null;
+    const latestVersion = plainVersion(npmData?.version);
     if (latestVersion) {
       let releaseNotes: string | null = cached?.latestVersion === latestVersion ? cached.releaseNotes : null;
       let releaseUrl = `${GITHUB_RELEASES_PAGE}/tag/v${encodeURIComponent(latestVersion)}`;
@@ -273,9 +296,7 @@ export async function getUpdateStatus(options: CheckUpdateOptions): Promise<Upda
         if (typeof ghData?.body === 'string' && ghData.body.trim()) {
           releaseNotes = formatReleaseNotesExcerpt(ghData.body);
         }
-        if (typeof ghData?.html_url === 'string' && ghData.html_url.startsWith('https://github.com/')) {
-          releaseUrl = ghData.html_url;
-        }
+        releaseUrl = luciReleaseUrl(ghData?.html_url) ?? releaseUrl;
       }
       active = {
         checkedAt: new Date(nowMs).toISOString(),
@@ -424,7 +445,8 @@ export function runCliUpgrade(options: RunUpgradeOptions = {}): UpgradeResult {
   }
 
   const runner = options.runner ?? defaultUpgradeRunner;
-  const spec = options.targetVersion ? `@luci-dev/cli@${options.targetVersion}` : '@luci-dev/cli@latest';
+  const targetVersion = plainVersion(options.targetVersion);
+  const spec = targetVersion ? `@luci-dev/cli@${targetVersion}` : '@luci-dev/cli@latest';
   const [cmd, args] = install.kind === 'pnpm'
     ? ['pnpm', ['add', '-g', spec]]
     : ['npm', ['install', '-g', spec]];
@@ -459,9 +481,9 @@ export function runCliUpgrade(options: RunUpgradeOptions = {}): UpgradeResult {
   return {
     ok: true,
     command: install.command,
-    updatedTo: options.targetVersion ?? null,
-    message: options.targetVersion
-      ? `Updated Luci CLI to ${options.targetVersion}. Restart \`luci serve\` if it is running.`
+    updatedTo: targetVersion,
+    message: targetVersion
+      ? `Updated Luci CLI to ${targetVersion}. Restart \`luci serve\` if it is running.`
       : 'Updated Luci CLI to the latest version. Restart `luci serve` if it is running.'
   };
 }
