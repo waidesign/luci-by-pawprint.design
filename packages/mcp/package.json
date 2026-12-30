@@ -23,7 +23,7 @@
     "@luci-dev/brain": "workspace:*",
     "@luci-dev/format": "workspace:*",
     "@luci-dev/skills": "workspace:*",
-    "@modelcontextprotocol/sdk": "1.32.2",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "zod": "4.6.7"
   },
   "publishConfig": {

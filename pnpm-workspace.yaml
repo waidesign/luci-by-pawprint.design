@@ -10,3 +10,8 @@ allowBuilds:
 peerDependencyRules:
   allowedVersions:
     '@types/node': '18'
+
+# A new package version waits 7 days (10080 minutes) before pnpm takes it, and a version published
+# with weaker proof of its origin than an earlier one is refused.
+minimumReleaseAge: 10080
+trustPolicy: no-downgrade
