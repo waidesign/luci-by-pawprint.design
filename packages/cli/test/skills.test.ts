@@ -301,7 +301,7 @@ describe('luci skills add from GitHub, at one commit', () => {
       [THIRD]: { 'SKILL.md': upstreamSkill('Two, longer.'), 'same.md': 'Same', 'scripts/run.sh': 'echo hi\n' }
     });
     const home = process.env['LUCI_HOME']!;
-    const CHANGES = 'team-steps is already added. Changed since then: SKILL.md, old.md (removed), scripts/run.sh (new).';
+    const CHANGES = 'team-steps is already added. Changed since then: SKILL.md, luci.json, old.md (removed), scripts/run.sh (new).';
     const QUESTION = `${CHANGES} Replace it? (y/N)`;
     const RUNS_COMMANDS = 'This skill can run commands on your computer';
     expect((await add([])).code).toBe(0);
@@ -358,6 +358,35 @@ describe('luci skills add from GitHub, at one commit', () => {
     expect(fs.existsSync(path.join(personal, '.keep'))).toBe(true);
   });
 
+  it('security 6: replacing a skill lists luci.json when the installed one says something else', async () => {
+    const { github, personal, add } = await setUp('tuned-notes', {
+      [FIRST]: { 'SKILL.md': upstreamSkill('One.') },
+      [SECOND]: { 'SKILL.md': upstreamSkill('Two.') }
+    });
+    expect((await add([])).code).toBe(0);
+    const file = path.join(personal, 'luci.json');
+    const added = fs.readFileSync(file, 'utf8');
+
+    // Only Luci's own record of the commit differs: not listed
+    github.branches['main'] = SECOND;
+    expect((await add(['n'])).asked[0]).toContain('Changed since then: SKILL.md. Replace it?');
+
+    // A person's own edit, with nothing new upstream: nothing is replaced, so there is nothing to say
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(added), keywords: ['mine'] }), 'utf8');
+    github.branches['main'] = FIRST;
+    expect((await add([])).out).toContain('Nothing changed.');
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).keywords).toEqual(['mine']);
+
+    // The same edit when the skill would be replaced: it would be lost, so it is listed
+    github.branches['main'] = SECOND;
+    const no = await add(['n']);
+    expect(no.asked[0]).toContain('tuned-notes is already added. Changed since then: SKILL.md, luci.json. Replace it? (y/N)');
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).keywords).toEqual(['mine']);
+    expect((await add(['y'])).code).toBe(0);
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).keywords).not.toEqual(['mine']);
+    expect(sourceOf(personal).commit).toBe(SECOND);
+  });
+
   it('security 6: older skills without a commit, project skills and other sources', async () => {
     const { github, dir, personal, add } = await setUp('older-notes', {
       [FIRST]: { 'SKILL.md': upstreamSkill('One.') },
@@ -394,7 +423,7 @@ describe('luci skills add from GitHub, at one commit', () => {
     // A new description that suggests another category: still the same skill in the same place, not a second copy
     github.branches['main'] = THIRD;
     const moved = await add(['y']);
-    expect(moved.asked[0]).toContain('older-notes is already added. Changed since then: SKILL.md, a?dm.b.md (new), extra.md (removed). Replace it? (y/N)');
+    expect(moved.asked[0]).toContain('older-notes is already added. Changed since then: SKILL.md, a?dm.b.md (new), extra.md (removed), luci.json. Replace it? (y/N)');
     expect(sourceOf(personal).commit).toBe(THIRD);
     expect(fs.existsSync(path.join(process.env['LUCI_HOME']!, 'skills', 'documents', 'older-notes'))).toBe(false);
 

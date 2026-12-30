@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { CONTRACT_FILE, META, SKILL_FILE, fmString, parseFrontmatter, parseSkillContract, type FrontmatterMap, type SkillContract } from '@luci-dev/format';
 import { parseGitHubUrl, type GitHubClient } from './github.js';
 import { licenseCategory, normalizeLicense, resolveSkillLicense } from './licenses.js';
@@ -348,8 +349,22 @@ function skillFiles(dir: string): string[] {
   return out;
 }
 
+/** What luci.json says about a skill, without the commit and the day Luci recorded with it. Null when it can't be read. */
+function ownContract(dir: string): Record<string, unknown> | null {
+  try {
+    const contract = JSON.parse(fs.readFileSync(path.join(dir, CONTRACT_FILE), 'utf8')) as Record<string, unknown>;
+    const { commit: _commit, licenseCheckedAt: _checked, ...source } = (contract['source'] ?? {}) as Record<string, unknown>;
+    return { ...contract, source };
+  } catch {
+    return null;
+  }
+}
+
 export interface SkillUpdate {
-  /** What differs from the installed copy, SKILL.md first. Empty: nothing changed. */
+  /**
+   * What differs from the installed copy, SKILL.md first. Empty: nothing changed. luci.json is listed when
+   * other files changed and it says something else too: replacing the skill replaces it as well.
+   */
   changes: { file: string; kind: 'new' | 'changed' | 'removed' }[];
   /** Replace the installed copy with the new files. */
   apply: () => { dir: string; copied: number };
@@ -375,13 +390,18 @@ export async function prepareSkillUpdate(prepared: PreparedSkill, preview: Skill
     const before = skillFiles(installed);
     const after = skillFiles(next);
     const same = (file: string) => fs.readFileSync(path.join(installed, file)).equals(fs.readFileSync(path.join(next, file)));
+    const order = (a: string, b: string) => Number(b === SKILL_FILE) - Number(a === SKILL_FILE) || a.localeCompare(b);
     const changes = [...new Set([...after, ...before])]
-      .sort((a, b) => Number(b === SKILL_FILE) - Number(a === SKILL_FILE) || a.localeCompare(b))
+      .sort(order)
       .flatMap((file): SkillUpdate['changes'] => {
         if (!before.includes(file)) return [{ file, kind: 'new' }];
         if (!after.includes(file)) return [{ file, kind: 'removed' }];
         return same(file) ? [] : [{ file, kind: 'changed' }];
       });
+    if (changes.length && !isDeepStrictEqual(ownContract(installed), ownContract(next))) {
+      changes.push({ file: CONTRACT_FILE, kind: 'changed' });
+      changes.sort((a, b) => order(a.file, b.file));
+    }
     const apply = () => {
       for (const { file } of changes.filter(c => c.kind === 'removed')) {
         fs.rmSync(path.join(installed, file), { force: true });
@@ -389,7 +409,7 @@ export async function prepareSkillUpdate(prepared: PreparedSkill, preview: Skill
           fs.rmdirSync(path.join(installed, dir));
         }
       }
-      for (const file of [...changes.filter(c => c.kind !== 'removed').map(c => c.file), CONTRACT_FILE]) {
+      for (const file of new Set([...changes.filter(c => c.kind !== 'removed').map(c => c.file), CONTRACT_FILE])) {
         fs.mkdirSync(path.dirname(path.join(installed, file)), { recursive: true });
         fs.copyFileSync(path.join(next, file), path.join(installed, file));
       }
