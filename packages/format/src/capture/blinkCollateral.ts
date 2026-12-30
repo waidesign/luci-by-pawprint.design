@@ -2619,6 +2619,8 @@ export const blinkSummarySchema = z.object({
   pageUrl: z.string().min(1).max(2000),
   status: z.enum(BLINK_SUMMARY_STATUSES),
   summaryLine: z.string().min(1).max(500).nullable(),
+  /** The agent was still working: not its turn's result yet. */
+  preview: z.boolean().optional(),
   counts: z.object({
     askedFor: z.number().int().nonnegative(),
     movedAlong: z.number().int().nonnegative(),

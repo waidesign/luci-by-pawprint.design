@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { MEMORY_FILES, PROPOSAL_TARGETS, PRODUCT, UI_DATA_LINE, formatProposal, hideHomePaths, oneLine } from '@luci-dev/format';
+import { BLINK_TEXT, blinkEditRecordSchema, blinkSummarySchema, isTextFileEdit } from '@luci-dev/format/capture';
 import { DETAIL_LEVELS, FEEDBACK_STATUSES, formatFeedbackPrompt, layoutChangeText, sourceText as feedbackSourceText, type FeedbackItem } from '@luci-dev/format/feedback';
 import {
   SPEC_STATE_LABELS,
@@ -619,7 +620,8 @@ export const TOOLS: readonly LuciTool[] = [
       const rulesMeta = specStore.listRulesMeta();
       const figmaStore = new FigmaStore(root);
       const figmaSection = formatFigmaStatusSection(figmaStore);
-      if (!runs.length && !specState.components.length && !figmaSection) {
+      const changesSection = formatPageChangesSection(root);
+      if (!runs.length && !specState.components.length && !figmaSection && !changesSection) {
         return text('No design checks yet. The person runs one with the dev toolbar (Capture, Check) or edits a ruled component, and the toolbar sends each run here.');
       }
       const figmaByRule = new Map(figmaStore.listMatchedRules().map(m => [normalizeRuleKey(m.ruleFile), m]));
@@ -665,6 +667,7 @@ export const TOOLS: readonly LuciTool[] = [
         lines.push('', `Suggested final line: ${formatAgentSummaryLine(specState)}`);
         sections.push(lines.join('\n'));
       }
+      if (changesSection) sections.push(changesSection);
       if (figmaSection) sections.push(figmaSection);
       return text(`${sections.join('\n\n')}\n`);
     }),
@@ -677,8 +680,8 @@ export const TOOLS: readonly LuciTool[] = [
       const store = new SpecStore(root);
       if (!store.available) return notInitialized(store.projectDir);
       const report = store.formatReport();
-      const figmaSection = formatFigmaStatusSection(new FigmaStore(root));
-      return text(figmaSection ? `${report.trimEnd()}\n\n${figmaSection}\n` : report);
+      const more = [formatPageChangesSection(root), formatFigmaStatusSection(new FigmaStore(root))].filter(s => s !== null);
+      return text(more.length ? `${report.trimEnd()}\n\n${more.join('\n\n')}\n` : report);
     }),
 
   tool('get_figma_import_script',
@@ -887,6 +890,32 @@ function feedbackBrief(i: FeedbackItem) {
     ...(i.thread.length ? { thread: i.thread.map(m => `${m.from}: ${m.text}`) } : {}),
     ...(i.resolution ? { resolution: i.resolution } : {})
   };
+}
+
+/**
+ * Blink's result for the agent's last turn, shared by get_design_checks and get_spec_report. A result from
+ * before the newest edit, or from the middle of a turn, is never given as if it covered that edit.
+ */
+function formatPageChangesSection(root: string): string | null {
+  const local = path.join(memoryDir(root), MEMORY_FILES.local);
+  const read = (file: string) => { try { return fs.readFileSync(path.join(local, file), 'utf8'); } catch { return ''; } };
+  const parse = (line: string): unknown => { try { return JSON.parse(line); } catch { return null; } };
+  let files: string[];
+  try { files = fs.readdirSync(local); } catch { return null; }
+  // `luci serve` moves older records into numbered files beside the current one
+  const lastEditAt = files.filter(f => /^edited-files(?:\.[\d-]+)?\.jsonl$/.test(f))
+    .flatMap(f => read(f).split('\n'))
+    .map(line => blinkEditRecordSchema.safeParse(parse(line)).data)
+    .reduce((last, r) => (r?.phase === 'post' && r.file && !isTextFileEdit(r) ? Math.max(last, r.serverAt) : last), 0);
+  const summary = blinkSummarySchema.safeParse(parse(read('blink.json'))).data;
+  if (!summary && !lastEditAt) return null;
+  const lines = !summary || summary.preview || Date.parse(summary.updatedAt) < lastEditAt
+    ? [`- Status: ${BLINK_TEXT.previewDetail}`]
+    : [
+        `- Side effects: ${summary.counts.sideEffects} waiting for you`,
+        ...(summary.summaryLine ? [`- Status: ${oneLine(summary.summaryLine)}`] : [])
+      ];
+  return ['## Recent page changes', ...lines].join('\n');
 }
 
 /** Concise Figma status summary shared by get_design_checks and get_spec_report. */

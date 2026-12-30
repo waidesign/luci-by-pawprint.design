@@ -1414,7 +1414,7 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     /** A page, a fake `luci serve`, and a way to start a watcher on it again, as a reload or a toolbar restart does. */
     const setup = () => {
       const env = installDomHarness({ viteSupported: true });
-      const serve = { failing: false, records: [] as BlinkEditRecord[], serverNow: 1_000, compares: [] as BlinkContextPostRequest[] };
+      const serve = { failing: false, records: [] as BlinkEditRecord[], serverNow: 1_000, compares: [] as BlinkContextPostRequest[], summaries: [] as BlinkSummary[] };
       const logs: string[] = [];
       const start = (extra: { lastResultMaxChars?: number } = {}) => startBlinkWatcher({
         doc: env.doc,
@@ -1454,7 +1454,7 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
               ...(req.mode === 'quiet' ? { serverNow: serve.serverNow, records: serve.records } : {})
             };
           },
-          postBlinkSummary: async () => ({ ok: true })
+          postBlinkSummary: async summary => { serve.summaries.push(summary); return { ok: true }; }
         },
         onUpdate: () => {}
       });
@@ -1488,6 +1488,9 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
       t.serve.serverNow = 150_000;
       expect((await watcher.run()).preview).toBe(true);
       expect(saved().preview).toBe(true);
+      // What agents read says so too
+      const previews = t.serve.summaries.length;
+      expect(t.serve.summaries.at(-1)?.preview).toBe(true);
 
       // The page is back as it was, `luci serve` restarted without its old records, and the second edit is
       // declined: the finished turn has nothing of its own to show, so it keeps the preview's result
@@ -1499,6 +1502,9 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
       t.serve.serverNow = 161_500;
       const finished = await watcher.run();
       expect(finished.classification?.status).toBe('clean');
+      expect(t.serve.summaries).toHaveLength(previews + 1);
+      expect(t.serve.summaries.at(-1)).toMatchObject({ status: 'clean' });
+      expect(t.serve.summaries.at(-1)).not.toHaveProperty('preview');
       expect(finished.preview).toBe(false);
       expect(saved().classification.status).toBe('clean');
       expect(saved().preview).toBeUndefined();

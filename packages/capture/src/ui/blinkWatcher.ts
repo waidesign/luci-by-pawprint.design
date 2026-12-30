@@ -4071,9 +4071,13 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     }
 
     const summary = keepEarlierResult ? earlier.summary : buildBlinkSummaryPayload(result, getPageUrl());
-    if (!keepEarlierResult && summary) {
+    // Agents read this too: a result from the middle of a turn says so, and is saved again once the turn is over
+    const notFinal = isPreview || waitingForLateUpdate;
+    if (summary && (!keepEarlierResult || (earlier.preview && !notFinal))) {
       try {
-        await options.bridge.postBlinkSummary(summary);
+        await options.bridge.postBlinkSummary({
+          ...summary, ...(keepEarlierResult ? { updatedAt: new Date().toISOString() } : {}), ...(notFinal ? { preview: true } : {})
+        });
       } catch {
         // best-effort summary write
       }
