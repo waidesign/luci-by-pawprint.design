@@ -67,8 +67,11 @@ export const EDITED_FILES_REL = `${PRODUCT.projectDir}/${MEMORY_FILES.local}/edi
 
 /** How long the gate waits for a check newer than the agent's last edit. Luci's Stop hook itself stops at 15 s. */
 export const GATE_CHECK_WAIT_MS = 8_000;
-/** Every open page has checked its drift again this long after an edit: 2 s without a hot reload, and the check. */
-const GATE_RECHECK_WAIT_MS = 2_500;
+/**
+ * Every open page has checked its drift again this long after an edit: 2 s without a hot reload, up to 1 s more
+ * in a hidden tab (its timers run once a second), and the check.
+ */
+const GATE_RECHECK_WAIT_MS = 3_500;
 export const GATE_CHECK_POLL_MS = 200;
 /** What Claude Code shows the person when no such check came in time. */
 export const GATE_NOT_CHECKED_MESSAGE = "On spec didn't check your agent's last edit. Open the page to check it.";

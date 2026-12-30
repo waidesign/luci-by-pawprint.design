@@ -854,15 +854,21 @@ describe('evaluateAgentGate with edit tracking', () => {
     });
     expect(seen.outcome).toMatchObject({ blocked: true, reason: 'drift-blocked' });
     expect(seen.waits.reduce((a, b) => a + b, 0)).toBeLessThan(2000);
+    // A hidden tab's timers run once a second: its check can be saved almost 3 seconds after the edit
+    store.saveVerdicts({ components: [drift(66)], lastCheckedAt: at(70.4) });
+    const hidden = stopAt(dir, 70.5, [edit(65), edit(70)], {
+      during: ms => { if (ms >= 2400) store.saveVerdicts({ components: [drift(72)], lastCheckedAt: at(72) }); }
+    });
+    expect(hidden.outcome).toMatchObject({ blocked: true, reason: 'drift-blocked' });
   });
 
-  it('wave 2 check 1a: a screen that is not open holds the agent 2.5 seconds after its last edit, not longer', () => {
+  it('wave 2 check 1a: a screen that is not open holds the agent 3.5 seconds after its last edit, not longer', () => {
     const { dir, store } = trackedProject();
     store.saveVerdicts({ components: [makeDrift({ id: 'card::/b', checkedAt: at(5) })], lastCheckedAt: at(60.4) });
     const soon = stopAt(dir, 60.5, [edit(60)]);
     expect(soon.outcome).toMatchObject({ blocked: false, reason: 'no-drift', stdout: '' });
-    expect(soon.waits.reduce((a, b) => a + b, 0)).toBe(2000);
-    const later = stopAt(dir, 63, [edit(60)]);
+    expect(soon.waits.reduce((a, b) => a + b, 0)).toBe(3000);
+    const later = stopAt(dir, 64, [edit(60)]);
     expect(later.outcome).toMatchObject({ blocked: false, stdout: '' });
     expect(later.waits).toEqual([]);
     // Drift whose rule file was removed is nobody's to wait for
