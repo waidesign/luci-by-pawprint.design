@@ -114,7 +114,7 @@ Check which version you have with `luci --version`. The newest is on [npm](https
   - **Whole page**: The page's type, colours, spacing, components and a `## Sections` blueprint of its bands (header, hero, sections, footer).
   - **Design Basket**: Collect multiple elements across pages and download as a single `DESIGN.md`.
 - **Files**: `DESIGN.md` (Google Stitch format) by default, or Luci tables, Tailwind and CSS Variables. **Smart units** by default: rem for text and spacing, fluid `%`/`vw`/`vh` kept as written, px for borders, radii and shadows.
-- **Design Check & On spec**: Compares changed components against your saved rules on save/hot reload across two widths (`On spec`, `Drift`, `No rule`, `Excused`), shows a calm after-edit pill (`12/12 on spec`) with one-click **Why this rule?** history, generates a markdown **Spec report**, and gates agent completion (2 automatic fix rounds before `"N need you"`). **Enforced in Claude Code, best effort elsewhere.**
+- **Design Check & On spec**: Compares changed components against your saved rules on save/hot reload across two widths (`On spec`, `Drift`, `No rule`, `Excused`), shows a calm result pill (`12/12 on spec`) with one-click **Why this rule?** history, generates a markdown **Spec report**, and gates agent completion (2 automatic fix rounds before `"N need you"`). **Enforced in Claude Code, best effort elsewhere.**
 - **Figma import (works with Figma's MCP server)**: Imports Figma frames and variables as local `.luci/design/` rules using Figma's `use_figma` tool (desktop frame widths only for now, mobile frames later; zero network calls from Luci; human-only questions and re-import diff review; not affiliated with Figma): see [Importing Designs from Figma](./docs/FIGMA.md).
 - **Crawl a site**: `luci capture crawl <urls...>` captures several pages into one design system; `--storybook` crawls every story of a Storybook.
 
@@ -138,7 +138,7 @@ Check which version you have with `luci --version`. The newest is on [npm](https
   - `luci upgrade` (checks npm / GitHub Releases and installs `@luci-dev/cli` when you confirm)
   - `luci skills add <github-link>` (fetches the skill from GitHub)
   - `luci skills licenses` (checks personal skill licences on GitHub)
-  - `luci map --install` (downloads `uv` 0.14.0 and Graphify 0.9.132 after asking for confirmation)
+  - `luci map --install` (installs third-party software after you say yes: Graphify 0.9.132, and `uv` 0.14.0 if you don't have it)
   - `luci capture crawl <urls...>` (visits the URLs you pass)
 - **Sends notes only where you tell it to**: the Feedback webhook (off until you set a URL) posts your notes to that URL only when you press **Send**.
 - Found a security problem? Please report it privately: see [SECURITY.md](SECURITY.md).

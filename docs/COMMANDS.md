@@ -52,7 +52,7 @@ Run these in your project folder. With Luci installed (`npm install -g @luci-dev
 | `luci skills select <name...>` | Use library skills in this project. `--reason <text>` records why. |
 | `luci skills deselect <name...>` | Stop using skills in this project. |
 | `luci skills selected` | The skills this project uses. |
-| `luci skills add <github-link\|folder\|file>` | Add a skill to your personal library (`--project`: to this project), converted to the Luci Skill Standard. `--category <c>`, `--name <n>`, `--yes` or `--trust` (allow skills with shell commands). A GitHub link is fetched from GitHub. |
+| `luci skills add <github-link\|folder\|file>` | Add a skill to your personal library (`--project`: to this project), converted to the Luci Skill Standard. `--category <c>`, `--name <n>`, `--yes` or `--trust` (allow skills with shell commands). A GitHub link is fetched from GitHub. Add the same link again to update the skill: Luci lists the files that changed and replaces them only after you say yes. |
 | `luci skills mine` | Your personal library. |
 | `luci skills share <name>` | Copy a personal skill into this project for teammates. |
 | `luci skills lint [folder]` | Check skills against the standard. `--levels` shows ranking levels. |
@@ -140,7 +140,7 @@ To add Luci's stop hook by hand (for example, if your settings file uses comment
 | `luci doctor` | Check the install and this project's setup, and say how to fix what is wrong (including old hook locations, hand-added vs. Luci-added hooks, and whether Git ignores `.luci/hooks/`). Offers to move old hooks with your consent; `--json` for scripts; `--remove-hooks` asks before removing only Luci's agent hooks and keeping everything else in the file (`--yes` skips the prompt). |
 | `luci update` | Refresh the files Luci wrote into this project: auto-detected sections, `brain.json`, agent files and the skill catalog. Your own rules, decisions and notes stay as they are. It does not update Luci itself. |
 | `luci upgrade` | Check for a newer Luci CLI release, show What's new highlights, and prompt to update (`--check`, `--notes`, `--yes`, `--auto on\|off`, `--check-updates on\|off`). Honors `LUCI_NO_UPDATE_CHECK=1`. |
-| `luci map` | The code map's status. `--update` builds or refreshes it; `--install` installs Graphify 0.9.132. |
+| `luci map` | The code map's status. `--update` builds or refreshes it; `--install` installs third-party software after you say yes: Graphify 0.9.132, and `uv` 0.14.0 if you don't have it. |
 | `luci benchmark` | Show saved local evaluation reports from `eval/`. `--json` for scripts. `luci eval` works too. |
 | `luci version` | Show the installed version. Also `luci --version` or `luci -v`. |
 | `luci help` | Show every command. Also `luci --help` or `luci -h`. |
@@ -169,7 +169,7 @@ More:
 - **Text:** select words on the page (outside Annotate) and press **Add feedback**.
 - **Markers:** click a numbered marker on the page to open its note.
 - **After-Edit Blink:** when code updates change a noted element (or an auto-checked component), Luci pulses it briefly with a status pill, offers **Blink before/after** to peek at the pre-edit styles, and shows **Jump** if it is off-screen (toggle in **Menu → Feedback → After-Edit Blink**).
-- **On spec:** a calm after-edit pill (`12/12 on spec` or `10/12 on spec · 2 need you`) sits beside the bar across every mode. Click it to open the **On spec** list (`On spec`, `Drift`, `No rule`, `Excused`), inspect **Why this rule?** origin and history, decide on drifting items (**Excuse**, **Update rule**, **Send back**), or **Copy Spec report**. Manage your local role (`~/.luci/profile.json`), the agent stop gate, and the optional hover badge (off by default) in **Menu → Settings**.
+- **On spec:** a calm result pill (`12/12 on spec` or `2 need you · 10/12 on spec`) sits beside the bar in every mode. Click **Open** on it, or the toolbar's **Blink** button, to open the **On spec** list (`On spec`, `Drift`, `No rule`, `Excused`), inspect **Why this rule?** origin and history, decide on drifting items (**Excuse**, **Update rule**, **Send back**), or **Copy Spec report**. Manage your local role (`~/.luci/profile.json`), the agent stop gate, and the optional hover badge (off by default) in **Menu → Settings**.
 - **In the note form:** `Ctrl+Enter` (`Cmd+Enter` on a Mac) saves.
 - **`Esc`** closes the menu or the note form, then leaves Annotate.
 

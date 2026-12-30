@@ -94,7 +94,7 @@ Luci never checks for updates on its own. A new version reaches you when you fet
 
 - Everything runs on your machine. `luci serve` listens on 127.0.0.1 only.
 - No telemetry, accounts or API keys.
-- Luci goes online only when you run a command that needs the network: `luci skills add <github-link>`, `luci skills licenses`, `luci map --install` (downloads `uv` 0.14.0 and Graphify 0.9.132 after asking), or `luci capture crawl <urls...>`.
+- Luci goes online only when you run a command that needs the network: `luci skills add <github-link>`, `luci skills licenses`, `luci map --install` (installs third-party software after you say yes: Graphify 0.9.132, and `uv` 0.14.0 if you don't have it), or `luci capture crawl <urls...>`.
 
 ## Links
 
