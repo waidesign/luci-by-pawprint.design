@@ -14,8 +14,9 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
 import type { Browser, BrowserContext, Page } from 'playwright';
-import { FeedbackStore, initProject } from '@luci-dev/brain';
+import { FeedbackStore, SpecStore, initProject } from '@luci-dev/brain';
 import { SkillRegistry } from '@luci-dev/skills';
+import type { SpecComponent } from '@luci-dev/format/capture';
 import { refsIn } from '@luci-dev/format/feedback';
 import { LUCI_VERSION } from '@luci-dev/ui';
 import { handleTool } from '../../mcp/src/index.js';
@@ -985,3 +986,148 @@ describe('dev toolbar with luci serve (M6 Done when, automated)', { timeout: 90_
   });
 });
 
+describe('Blink in the toolbar (Batch 11 U-7)', { timeout: 120_000 }, () => {
+  const BARS = [['feedback', 'luci-feedback'], ['layout', 'luci-layout'], ['capture', 'luci-toolbar']] as const;
+  const THEMES = ['light', 'dark', 'system'] as const;
+  let dir: string;
+  let bridge: Bridge;
+  beforeAll(async () => {
+    dir = tempProject({ 'package.json': JSON.stringify({ name: 'shop', dependencies: { react: '19.3.1' } }) });
+    await initProject(dir, { registry: new SkillRegistry({ user: false }) });
+    bridge = await startBridge({ projectDir: dir, port: 0 });
+    await waitForLuciServer(bridge.url);
+  }, 60_000);
+  afterAll(async () => { await bridge?.close(); });
+
+  /** Components of another page of the app, `needYou` of them waiting for the person. */
+  const seed = (needYou: number, total = 5) => new SpecStore(dir).saveVerdicts({
+    replace: true,
+    components: Array.from({ length: total }, (_, i): SpecComponent => ({
+      id: `#part-${i}::/other`, name: `part-${i}`, selector: `#part-${i}`, page: `${app.origin}/other`, ruleFile: null,
+      state: i < needYou ? 'drift' : 'on-spec', checkedAt: '2026-12-30T08:00:00.000Z', widthsChecked: [375, 1440], matches: 3,
+      differences: [], fixRounds: i < needYou ? 2 : 0, needsHuman: i < needYou
+    }))
+  });
+  const start = async (options: { width?: number; height?: number; theme?: (typeof THEMES)[number]; place?: { h: string; v: string; x: number; y: number } } = {}) => {
+    const ctx = await context(bridge.url);
+    await ctx.addInitScript(prefs => { if (!localStorage.getItem('luci.ui')) localStorage.setItem('luci.ui', prefs); }, JSON.stringify({
+      theme: options.theme ?? 'light', dock: options.place?.h ?? 'right', greeted: true, ...(options.place ? { devPlace: options.place } : {})
+    }));
+    const page = await ctx.newPage();
+    await page.setViewportSize({ width: options.width ?? 1280, height: options.height ?? 800 });
+    await page.emulateMedia({ colorScheme: options.theme === 'dark' || options.theme === 'system' ? 'dark' : 'light' });
+    await page.goto(`${app.origin}/`);
+    await page.locator('luci-feedback [data-action="blink"]').waitFor({ state: 'attached' });
+    return { ctx, page };
+  };
+
+  it('re-test 11 U-7: the Blink button is on all three bars just before Close, named Blink, with a ginger count of what needs you', async () => {
+    seed(2);
+    const failing: string[] = [];
+    for (const theme of THEMES) {
+      const { ctx, page } = await start({ theme });
+      for (const [mode, tag] of BARS) {
+        if (mode !== 'feedback') await page.locator(`[data-mode="${mode}"]`).click();
+        await page.locator(`${tag} .bar [data-action="blink"] .btn-badge`).waitFor();
+        const r = await page.locator(`${tag} .bar`).evaluate(bar => {
+          const button = bar.querySelector<HTMLElement>('[data-action="blink"]')!;
+          const badge = button.querySelector('.btn-badge')!;
+          const probe = document.createElement('i');
+          probe.style.cssText = 'background: var(--luci-color-primary); color: var(--luci-color-on-primary)';
+          bar.append(probe);
+          const want = getComputedStyle(probe), got = getComputedStyle(badge);
+          const look = { background: got.backgroundColor === want.backgroundColor, color: got.color === want.color };
+          probe.remove();
+          return {
+            name: button.getAttribute('aria-label'), tip: button.getAttribute('data-tip'), title: button.getAttribute('title'), count: badge.textContent, look,
+            next: (button.parentElement!.nextElementSibling as HTMLElement).dataset['action'],
+            before: button.parentElement!.previousElementSibling!.className,
+            size: [button.offsetWidth, button.offsetHeight]
+          };
+        });
+        const want = { name: 'Blink', tip: 'Blink', title: null, count: '2', look: { background: true, color: true }, next: 'close', before: 'bar-sep', size: [48, 48] };
+        if (JSON.stringify(r) !== JSON.stringify(want)) failing.push(`${theme} ${mode}: ${JSON.stringify(r)}`);
+      }
+      await ctx.close();
+    }
+    expect(failing).toEqual([]);
+
+    // Nothing needs the person: no count
+    seed(0);
+    const { ctx, page } = await start();
+    await expect.poll(() => page.locator('[data-part="pill-live"]').textContent()).toContain('on spec');
+    expect(await page.locator('luci-feedback [data-action="blink"] .btn-badge').count()).toBe(0);
+    await ctx.close();
+  });
+
+  it('re-test 11 U-7: the Blink button opens and closes the panel in every mode, and shows it is open', async () => {
+    seed(1);
+    const { ctx, page } = await start();
+    const panel = page.locator('[data-part="on-spec-panel"]');
+    for (const [mode, tag] of BARS) {
+      if (mode !== 'feedback') await page.locator(`[data-mode="${mode}"]`).click();
+      const button = page.locator(`${tag} [data-action="blink"]`);
+      await button.click();
+      await panel.waitFor();
+      expect(await panel.locator('[data-tab="on-spec"]').getAttribute('aria-selected'), mode).toBe('true');
+      await expect.poll(() => button.getAttribute('aria-pressed'), { message: mode }).toBe('true');
+      await button.click();
+      await panel.waitFor({ state: 'detached' });
+      await expect.poll(() => button.getAttribute('aria-pressed'), { message: mode }).toBe('false');
+    }
+    await ctx.close();
+  });
+
+  it('re-test 11 U-7: a small ginger dot shows on the Blink button while a check runs, and goes after it', async () => {
+    seed(1);
+    const { ctx, page } = await start();
+    const dot = page.locator('luci-feedback [data-part="blink-dot"]');
+    await expect.poll(() => dot.count()).toBe(0);
+    // The check waits for the project's design files
+    let release = () => {};
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/design', async route => { await held; await route.continue(); });
+    await page.evaluate(() => { document.querySelector('h1')!.style.paddingTop = '9px'; });
+    await dot.waitFor();
+    const r = await dot.evaluate(el => {
+      const probe = document.createElement('i');
+      probe.style.background = 'var(--luci-color-primary)';
+      el.after(probe);
+      const primary = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      const cs = getComputedStyle(el);
+      return { ginger: cs.backgroundColor === primary, size: [cs.width, cs.height] };
+    });
+    expect(r).toEqual({ ginger: true, size: ['8px', '8px'] });
+    // The count stays beside it
+    expect(await page.locator('luci-feedback [data-action="blink"] .btn-badge').textContent()).toBe('1');
+    release();
+    await dot.waitFor({ state: 'detached' });
+    await ctx.close();
+  });
+
+  it('re-test 11 U-7: no Blink button on the extension\'s bar, or while not connected', async () => {
+    const capture = await captureBundle();
+    const ctx = await context('http://127.0.0.1:9');
+    const page = await open(ctx, '/');
+    expect(await page.locator('[data-action="blink"]').count()).toBe(0);
+    await page.addScriptTag({ content: capture });
+    await page.evaluate(() => { (window as unknown as { LuciCapture: { mountToolbar(o: unknown): unknown } }).LuciCapture.mountToolbar({ movable: true, modes: { current: 'capture', modes: [{ id: 'capture', label: 'Capture', title: '' }], onSelect() {} } }); });
+    await page.locator('luci-toolbar [data-action="close"]').waitFor();
+    expect(await page.locator('[data-action="blink"]').count()).toBe(0);
+    await ctx.close();
+  });
+
+  it('re-test 11 U-7: phones keep their toolbar as it is: the Blink button does not fit there', async () => {
+    seed(1);
+    for (const width of [320, 360, 375, 390, 410]) {
+      const { ctx, page } = await start({ width, height: 740 });
+      const rows = () => page.locator('luci-feedback .bar').evaluate(bar => new Set([...bar.children].map(el => el.getBoundingClientRect())
+        .filter(b => b.height > 8).map(b => Math.round((b.top + b.height / 2) / 8))).size);
+      expect(await page.locator('luci-feedback [data-action="blink"]').isVisible(), `${width}`).toBe(false);
+      // Row 1 with Close and the tools' row from 375 up; Close already takes a row of its own at 320 and 360
+      expect(await rows(), `${width}`).toBe(width < 375 ? 3 : 2);
+      await ctx.close();
+    }
+  });
+});

@@ -8,7 +8,7 @@
 import {
   LUCI_UI_ATTRIBUTE, TOOLBAR_REPLACE_EVENT, UI_PREFS_EVENT,
   captureElementRuleMarkdown, detectPageReactViteMarkers, mountOnSpec, mountToolbar, mountUpdateBanner, readBlinkSettings, readUiPrefs, startBlinkWatcher, startSpecWatcher, writeUiPrefs,
-  type BarPlace, type BasketStore, type BlinkChangesViewData, type BlinkClientSettings, type BlinkWatcherHandle, type BlinkWatcherState, type CheckNote, type FigmaPanelData, type FigmaPickRequest, type OnSpecHandle, type OnSpecSettingsBridge,
+  type BarPlace, type BasketStore, type BlinkButtonState, type BlinkChangesViewData, type BlinkClientSettings, type BlinkWatcherHandle, type BlinkWatcherState, type CheckNote, type FigmaPanelData, type FigmaPickRequest, type OnSpecHandle, type OnSpecSettingsBridge,
   type SpecRuleFile, type SpecWatcherHandle, type ToolbarHandle, type UpdateBannerHandle, type UpdatesBridge
 } from '@luci-dev/capture';
 import {
@@ -258,6 +258,16 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
     for (const listener of blinkSupportedListeners) listener(next);
   };
   let onSpecUi: OnSpecHandle | null = null;
+  // The Blink button on every mode's bar: On spec works out what it shows
+  let blinkButton: BlinkButtonState = { count: 0, checking: false, open: false };
+  const blinkButtonListeners = new Set<() => void>();
+  const setBlinkButton = (next: BlinkButtonState) => {
+    blinkButton = next;
+    for (const listener of blinkButtonListeners) listener();
+  };
+  let specChecking = false;
+  let blinkChecking: 'turn' | 'preview' | null = null;
+  const syncChecking = () => onSpecUi?.update({ checking: blinkChecking === 'turn' ? 'turn' : specChecking || blinkChecking ? 'other' : undefined });
   let currentCapture: ToolbarHandle | null = null;
   let pendingFigmaPick: FigmaPickRequest | null = null;
   let figmaLayerSizes: FigmaPanelData['layerSizes'] = {};
@@ -327,7 +337,9 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
     blinkWatcher?.stop();
     blinkWatcher = null;
     blinkView = undefined;
+    blinkChecking = null;
     onSpecUi?.update({ blink: undefined });
+    syncChecking();
   };
 
   const startBlink = async () => {
@@ -376,7 +388,8 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         if (!readBlinkSettings(storage).sideEffectCheck) return;
         blinkView = toBlinkView(st);
         onSpecUi?.update({ blink: blinkView });
-      }
+      },
+      onChecking: (check) => { blinkChecking = check; syncChecking(); }
     });
     blinkWatcher = watcher;
     void watcher.run();
@@ -388,6 +401,8 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
     stopBlinkWatcher();
     onSpecUi?.destroy();
     onSpecUi = null;
+    specChecking = false;
+    setBlinkButton({ count: 0, checking: false, open: false });
   };
 
   const loadRuleFiles = async (): Promise<SpecRuleFile[]> => {
@@ -452,6 +467,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
     const watcher = startSpecWatcher({
       doc,
       loadRules: loadRuleFiles,
+      onChecking: (checking) => { specChecking = checking; syncChecking(); },
       existingVerdicts: () => onSpecState.components,
       onVerdicts: (components: SpecComponent[], widths: number[], meta?: { replace?: boolean }) => {
         void backend.saveSpecVerdicts?.({ components, widths, ...(meta?.replace ? { replace: true } : {}) }).then(snap => {
@@ -663,7 +679,8 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         onKeepChanges: async () => {
           if (blinkWatcher) await blinkWatcher.keepChanges();
         },
-        verdictForElement: (el) => watcher.verdictForElement(el)
+        verdictForElement: (el) => watcher.verdictForElement(el),
+        onBlinkButton: setBlinkButton
       }
     });
     onSpecUi = ui;
@@ -897,6 +914,14 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
 
   /** The same switch on every mode's bar. */
   const modeSwitch = () => ({ current: mode, modes: MODES, onSelect: (id: string) => show(id as Mode) });
+  /** And the same Blink button, while connected to the project. */
+  const blinkButtonProps = () => (connected ? {
+    blink: {
+      get: () => blinkButton,
+      subscribe: (fn: () => void) => { blinkButtonListeners.add(fn); return () => { blinkButtonListeners.delete(fn); }; },
+      onToggle: () => onSpecUi?.toggle()
+    }
+  } : {});
 
   /*
    * One Luci on the page at a time. Another Capture toolbar opening (the extension's) sends the
@@ -990,6 +1015,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         settings: readJson<FeedbackSettings>(storage, KEYS.feedback, DEFAULT_FEEDBACK_SETTINGS),
         onSettingsChange: s => storage.setItem(KEYS.feedback, JSON.stringify(s)),
         modes: modeSwitch(),
+        ...blinkButtonProps(),
         projectInfo,
         ...(onSpecSettingsBridge ? { onSpecSettings: onSpecSettingsBridge } : {}),
         blinkSettings,
@@ -1003,6 +1029,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         doc,
         backend,
         modes: modeSwitch(),
+        ...blinkButtonProps(),
         ...(connected ? {} : { connectNote }),
         projectInfo,
         ...(onSpecSettingsBridge ? { onSpecSettings: onSpecSettingsBridge } : {}),
@@ -1020,6 +1047,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         onSettingsChange: s => storage.setItem(KEYS.capture, JSON.stringify(s)),
         basket: storageBasket(storage),
         modes: modeSwitch(),
+        ...blinkButtonProps(),
         store: storage,
         ...(initFigmaPick ? { figmaPick: initFigmaPick } : {}),
         ...(onSpecSettingsBridge ? { onSpecSettings: onSpecSettingsBridge } : {}),

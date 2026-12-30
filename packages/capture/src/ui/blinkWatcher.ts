@@ -253,6 +253,8 @@ export interface BlinkWatcherOptions {
   /** Current open annotations on this route. */
   getAnnotations?: () => Promise<BlinkAnnotationContext | null> | BlinkAnnotationContext | null;
   onUpdate: (state: BlinkWatcherState) => void;
+  /** A check of the agent's changes started (after its turn, or as a preview while it still works) or ended. */
+  onChecking?: (check: 'turn' | 'preview' | null) => void;
   elementCap?: number;
   chunkMs?: number;
   debounceMs?: number;
@@ -4134,6 +4136,15 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     return next;
   };
 
+  const checkTurn = async (turn: BlinkTurn, isStaleRun: () => boolean): Promise<BlinkWatcherState> => {
+    options.onChecking?.(turn.status === 'preview' ? 'preview' : 'turn');
+    try {
+      return await compareAgainstBaseline(turn, isStaleRun);
+    } finally {
+      options.onChecking?.(null);
+    }
+  };
+
   /** Wait while the turn is open; once it has ended and the page has had time to show it, compare. */
   const followTurn = async (turn: BlinkTurn, isStaleRun: () => boolean): Promise<BlinkWatcherState> => {
     if (turn.status === 'open') {
@@ -4178,7 +4189,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       }
       previewedThrough = turn.through;
       freeze();
-      return compareAgainstBaseline(turn, isStaleRun);
+      return checkTurn(turn, isStaleRun);
     }
     if (turn.status === 'closed' && turn.edited) {
       let waitForUpdate = !changedSinceBaseline;
@@ -4200,7 +4211,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         }
       }
     }
-    return compareAgainstBaseline(turn, isStaleRun);
+    return checkTurn(turn, isStaleRun);
   };
   const evaluateCycle = async (opts: { force?: boolean } = {}): Promise<BlinkWatcherState> => {
     if (stopped) return state;

@@ -59,6 +59,8 @@ export interface SpecWatcherOptions {
   existingVerdicts?: () => SpecComponent[];
   /** Invoked whenever changed components are evaluated. */
   onVerdicts: (verdicts: SpecComponent[], widths: number[], meta?: { replace?: boolean }) => void;
+  /** A check started or ended. */
+  onChecking?: (checking: boolean) => void;
   /** Quiet window after last DOM/CSS mutation (default 250ms). */
   debounceMs?: number;
   /** Hard timeout for secondary width iframe (default 1500ms). */
@@ -905,6 +907,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
       return [...latestById.values()];
     }
     running = true;
+    options.onChecking?.(true);
     try {
       const rules = await options.loadRules();
       const baselineWidths = readBaselineSystemWidths(rules);
@@ -1367,6 +1370,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
       return [...latestById.values()];
     } finally {
       running = false;
+      options.onChecking?.(false);
       if (rerunRequested && !stopped) {
         rerunRequested = false;
         scheduleCheck();

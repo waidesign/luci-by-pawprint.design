@@ -8,6 +8,7 @@ import { Toolbar, type FigmaPickRequest, type ProposedRule } from './toolbar.js'
 import type { ForcedStatesReader, Output } from './tools.js';
 import { memoryBasketStore, type BasketStore } from './basket.js';
 import type { ModeSwitchProps } from './modeSwitch.js';
+import type { BlinkButtonProps } from './blinkButton.js';
 import type { AddCheckNotes, DesignSource } from './check.js';
 import type { ViewportWidth } from '../responsive.js';
 import type { MyTokensSource } from './remap.js';
@@ -37,6 +38,8 @@ export interface MountOptions {
   onHelp?: (section?: string) => void;
   /** The dev toolbar's mode switch (Feedback, Capture, ...), first after "Luci". */
   modes?: ModeSwitchProps;
+  /** The dev toolbar's Blink button, just before Close. */
+  blink?: BlinkButtonProps;
   /** Saves a file into the project (the dev toolbar, through luci serve); adds "Save to project". */
   saveToProject?: (fileName: string, markdown: string) => Promise<{ path: string; replaced: boolean }>;
   /** Removes a saved file from .luci/design/ (the dev toolbar, through luci serve); adds "Unsave". */
@@ -145,6 +148,7 @@ export function mountToolbar(options: MountOptions = {}): ToolbarHandle {
     ...(options.captureScreen ? { captureScreen: options.captureScreen } : {}),
     ...(options.onHelp ? { onHelp: options.onHelp } : {}),
     ...(options.modes ? { modes: options.modes } : {}),
+    ...(options.blink ? { blink: options.blink } : {}),
     ...(options.saveToProject ? { saveToProject: options.saveToProject } : {}),
     ...(options.unsaveFromProject ? { unsaveFromProject: options.unsaveFromProject } : {}),
     ...(options.projectInfo ? { projectInfo: options.projectInfo } : {}),

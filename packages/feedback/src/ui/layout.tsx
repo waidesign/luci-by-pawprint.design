@@ -11,7 +11,7 @@ import { Button, IconAdd, IconClose, IconCopy, IconNewPage, IconRedo, IconReset,
 
 /** Layout's single-key shortcuts (in each tooltip); Undo and Redo keep Ctrl+Z and Ctrl+Shift+Z. */
 export const LAYOUT_KEYS = { select: 'S', insert: 'I', newPage: 'N' } as const;
-import { AppearanceControls, ButtonSpinner, DevSettingsPanel, Loading, LuciLogo, ModeSwitch, elementAt, isLuciUi, parentOf, scrollableAncestor, selectorFor, touchScreen, useUiPrefs, type DevSettingsPanelProps, type ModeSwitchProps, type OnSpecSettingsBridge, type StorageLike, type UpdatesBridge } from '@luci-dev/capture';
+import { AppearanceControls, BlinkButton, ButtonSpinner, DevSettingsPanel, Loading, LuciLogo, ModeSwitch, elementAt, isLuciUi, parentOf, scrollableAncestor, selectorFor, touchScreen, useUiPrefs, type BlinkButtonProps, type DevSettingsPanelProps, type ModeSwitchProps, type OnSpecSettingsBridge, type StorageLike, type UpdatesBridge } from '@luci-dev/capture';
 import { normalizeFlowAlignment } from '@luci-dev/format/capture';
 import { formatLayoutPrompt, layoutChangeText, routeOf, type LayoutPromptElement, type Part } from '@luci-dev/format/feedback';
 import type { FeedbackBackend } from '../backend.js';
@@ -26,6 +26,7 @@ export interface LayoutProps {
   doc: Document;
   backend: FeedbackBackend;
   modes?: ModeSwitchProps;
+  blink?: BlinkButtonProps;
   connectNote?: string;
   onClose: () => void;
   /** Active project details (from luci serve /health). */
@@ -639,6 +640,7 @@ export function Layout(props: LayoutProps) {
         <span class={`conn ${backend.kind}`} data-part="connection" title={backend.kind === 'project' ? 'Notes are saved in the project' : props.connectNote ?? ''}>
           {backend.kind === 'project' ? 'Project' : 'This browser'}
         </span>
+        {props.blink && <BlinkButton {...props.blink} />}
         <Button iconOnly size="lg" class="tool" icon={IconClose} label="Close Luci" data-action="close" onClick={props.onClose} />
       </div>
 

@@ -44,6 +44,7 @@ import { elementAt, eligibilityOf, eventTarget, firstChildOf, hoverLabel, parent
 import { ButtonSpinner, Loading, nextPaint } from './loading.js';
 import { projectLabel } from './projectLabel.js';
 import { ModeSwitch, type ModeSwitchProps } from './modeSwitch.js';
+import { BlinkButton, type BlinkButtonProps } from './blinkButton.js';
 import {
   Button, COPY, EmptyState, Icon, IconBasket, IconCheck, IconClose, IconColour, IconComponent, IconCopy, IconDownload, IconInfo, IconOnSpec, IconPage,
   IconSpacing, IconSuccess, IconText, LUCI_REPO_URL, Mascot, RepoButton, Select, useShortcuts, type LucideIcon, type MascotPose
@@ -109,6 +110,7 @@ export interface ToolbarProps {
   onHelp?: (section?: string) => void;
   /** The dev toolbar's mode switch (Feedback, Capture, ...), first after "Luci". */
   modes?: ModeSwitchProps;
+  blink?: BlinkButtonProps;
   /** Saves a file into the project's .luci/design/ (the dev toolbar, through luci serve); adds "Save to project". */
   saveToProject?: (fileName: string, markdown: string) => Promise<{ path: string; replaced: boolean }>;
   /** Removes a saved capture from .luci/design/ (the dev toolbar, through luci serve); adds "Unsave". */
@@ -1901,6 +1903,7 @@ export function Toolbar(props: ToolbarProps) {
             aria-keyshortcuts={KEYS.basket} data-tip={`Basket  ${KEYS.basket} · Collect, compare, merge or send captures`} onClick={toggleBasket}>
             <Icon icon={IconBasket} /><span class="basket-full">{COPY.capture.basket(basket.length)}</span><span class="basket-n">{basket.length}</span>
           </button>
+          {props.blink && <BlinkButton {...props.blink} />}
           <Button iconOnly size="lg" class="tool" icon={IconClose} label={COPY.common.close} data-action="close" onClick={props.onClose} />
         </div>
 

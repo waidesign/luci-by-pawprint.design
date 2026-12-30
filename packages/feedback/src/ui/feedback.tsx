@@ -6,7 +6,7 @@
  * Notes live in a FeedbackBackend.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { AppearanceControls, ButtonSpinner, DevSettingsPanel, LuciLogo, ModeSwitch, elementAt, isLuciUi, parentOf, scrollableAncestor, touchScreen, useUiPrefs, type DevSettingsPanelProps, type ModeSwitchProps, type OnSpecSettingsBridge, type StorageLike, type UiPrefs, type UpdatesBridge } from '@luci-dev/capture';
+import { AppearanceControls, BlinkButton, ButtonSpinner, DevSettingsPanel, LuciLogo, ModeSwitch, elementAt, isLuciUi, parentOf, scrollableAncestor, touchScreen, useUiPrefs, type BlinkButtonProps, type DevSettingsPanelProps, type ModeSwitchProps, type OnSpecSettingsBridge, type StorageLike, type UiPrefs, type UpdatesBridge } from '@luci-dev/capture';
 import {
   DETAIL_LEVELS,
   FEEDBACK_INTENTS,
@@ -78,6 +78,7 @@ export interface FeedbackProps {
   onSettingsChange?: (settings: FeedbackSettings) => void;
   /** The dev toolbar's mode switch (Feedback, Capture, ...). */
   modes?: ModeSwitchProps;
+  blink?: BlinkButtonProps;
   /** Look for `luci serve` again (the badge becomes a button); resolves null when connected, else why not. */
   onConnect?: () => Promise<string | null>;
   onClose: () => void;
@@ -849,6 +850,7 @@ export function Feedback(props: FeedbackProps) {
             {checking ? <><ButtonSpinner />Checking…</> : 'This browser'}
           </button>
         )}
+        {props.blink && <BlinkButton {...props.blink} />}
         <Button iconOnly size="lg" class="tool" icon={IconClose} label="Close Luci" data-action="close" onClick={props.onClose} />
       </div>
 

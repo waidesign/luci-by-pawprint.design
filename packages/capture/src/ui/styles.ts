@@ -118,6 +118,10 @@ ${COMPACT_CSS}
 .luci-theme .bar .seg button[aria-pressed="true"],
 .luci-theme .bar .seg button[aria-pressed="true"]:hover:not(:disabled) { color: var(--luci-color-on-tool-active); }
 .modes { margin-right: var(--luci-space-4); }
+/* The Blink button: what needs the person as a ginger count, and a small ginger dot while Luci checks */
+.blink-tool { position: relative; display: inline-flex; }
+.blink-tool .btn-badge { background: var(--luci-color-primary); color: var(--luci-color-on-primary); }
+.blink-dot { position: absolute; right: 0; bottom: 0; width: var(--luci-space-8); height: var(--luci-space-8); border-radius: var(--luci-radius-full); background: var(--luci-color-primary); pointer-events: none; }
 
 /*
  * The dev toolbar is placed by its host: data-h and data-v name the corner it is nearest, --luci-x and
@@ -180,6 +184,8 @@ ${COMPACT_CSS}
   :host([data-v]) .bar > [data-action="close"] { order: 1; }
   :host([data-v]) .bar > .modes + .bar-sep { order: 2; flex-basis: 100%; width: 0; height: 0; margin: 0; background: none; }
   :host([data-v]) .bar > .bar-sep:not(.modes + .bar-sep) { display: none; }
+  /* The Blink button does not fit row 1: phones keep the corner pill */
+  :host([data-v]) .bar > .blink-tool { display: none; }
   :host([data-v]) .bar .modes { flex: 1 1 auto; margin: 0 var(--luci-space-4); }
   :host([data-v]) .bar .modes button { flex: 1 1 0; padding-inline: var(--luci-space-8); }
   :host([data-v]) .luci-theme .bar :is(.tool, .split .caret) { --luci-btn-h: var(--luci-size-touch-target); }

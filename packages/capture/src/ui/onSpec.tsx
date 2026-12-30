@@ -24,6 +24,7 @@ import {
   formatUrgentPill,
   formatWidthNotCheckedNote,
   getRuleChallengeStatus,
+  summarizeSpecCounts,
   type BlinkClassificationResult,
   type OnSpecConfig,
   type RuleMeta,
@@ -58,6 +59,7 @@ import {
 import { LUCI_UI_ATTRIBUTE } from '../dom.js';
 import { applyBeforePeek, restorePeek, type PeekRestore, type StyleChange } from './blinkPeek.js';
 import { FigmaPanel, PointingBanner, type FigmaMatchedRuleView, type FigmaPanelCallbacks, type FigmaPanelData } from './figmaPanel.js';
+import type { BlinkButtonState } from './blinkButton.js';
 import { ButtonSpinner } from './loading.js';
 import { COMPACT_CSS, ON_SPEC_CSS } from './styles.js';
 import { readUiPrefs, UI_PREFS_EVENT } from './theme.js';
@@ -92,6 +94,8 @@ export interface OnSpecCallbacks {
   onSaveRole: (role: ReviewerRole) => Promise<void>;
   onKeepChanges?: () => Promise<void>;
   verdictForElement?: (el: Element) => SpecComponent | null;
+  /** What the toolbar's Blink button shows. */
+  onBlinkButton?: (state: BlinkButtonState) => void;
 }
 
 export interface BlinkChangesViewData {
@@ -113,6 +117,8 @@ export interface OnSpecStateView {
   profile: { role: ReviewerRole; saved: boolean };
   figma?: FigmaPanelData;
   blink?: BlinkChangesViewData;
+  /** A check is running: of the agent's changes after its turn, or any other. */
+  checking?: 'turn' | 'other' | undefined;
 }
 
 export interface OnSpecMountOptions {
@@ -128,6 +134,8 @@ export interface OnSpecHandle {
   revealPins(options?: { selector?: string; openPopover?: boolean }): void;
   open(): void;
   close(): void;
+  /** Open or close the panel, as the toolbar's Blink button does. */
+  toggle(): void;
   destroy(): void;
 }
 
@@ -209,6 +217,8 @@ interface OnSpecStore {
   get(): ExternalSnapshot;
   setOpen(v: boolean): void;
   subscribe(fn: () => void): () => void;
+  /** The view's own open and close (it knows which tab is most urgent). */
+  toggle(): void;
 }
 
 interface OnSpecViewProps {
@@ -1780,6 +1790,11 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
     figmaChanges: pendingFigmaDiffCount
   });
   const pillLabel = urgentPill.text;
+  const needsPersonCount = summarizeSpecCounts(components).needsHuman + sideEffectCount + figmaReviewCount;
+  const anyCheckRunning = Boolean(data.checking) || checkState === 'checking';
+  useEffect(() => {
+    callbacks.onBlinkButton?.({ count: needsPersonCount, checking: anyCheckRunning, open });
+  }, [needsPersonCount, anyCheckRunning, open]);
   const showPill = components.length > 0
     || open
     || figmaReviewCount > 0
@@ -1791,6 +1806,40 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
       setPanelTab('on-spec');
     }
   }, [blinkEnabled, panelTab]);
+  /** Open or close the panel, on the tab that has what is most urgent. */
+  const togglePanel = () => {
+    const nextOpen = !open;
+    setSelectedPinId(null);
+    if (nextOpen) {
+      const pillShowsSideEffects = blinkEnabled && (
+        sideEffectCount > 0 || urgentPill.parts.some(p => /side effects?$/.test(p))
+      );
+      const pillShowsBlinkPart = blinkEnabled && urgentPill.parts.some(
+        p => /side effects?$/.test(p) || p === 'Changes not checked' || p === 'Partly checked'
+      );
+      if (pillShowsSideEffects) {
+        setPanelTab('changes');
+      } else if (pendingFigmaQuestionsCount > 0) {
+        setPanelTab('figma');
+      } else if (pillShowsBlinkPart) {
+        setPanelTab('changes');
+      } else if (components.length === 0) {
+        if (hasFigmaContent) {
+          setPanelTab('figma');
+        } else if (blinkEnabled && Boolean(blinkResult || blink?.disconnected)) {
+          setPanelTab('changes');
+        } else {
+          setPanelTab('on-spec');
+        }
+      } else {
+        setPanelTab('on-spec');
+      }
+    }
+    setOpen(nextOpen);
+    if (nextOpen) setPinsVisible(true);
+  };
+  store.toggle = togglePanel;
+
   const vw = win.innerWidth || 1280;
   const vh = win.innerHeight || 800;
 
@@ -1905,37 +1954,7 @@ function OnSpecView({ doc, store, callbacks }: OnSpecViewProps) {
           data-tip="On spec: click to view component verdicts, Figma imports, drift actions and Spec report"
           data-tip-pos="above"
           data-tip-align={side}
-          onClick={() => {
-            const nextOpen = !open;
-            setSelectedPinId(null);
-            if (nextOpen) {
-              const pillShowsSideEffects = blinkEnabled && (
-                sideEffectCount > 0 || urgentPill.parts.some(p => /side effects?$/.test(p))
-              );
-              const pillShowsBlinkPart = blinkEnabled && urgentPill.parts.some(
-                p => /side effects?$/.test(p) || p === 'Changes not checked' || p === 'Partly checked'
-              );
-              if (pillShowsSideEffects) {
-                setPanelTab('changes');
-              } else if (pendingFigmaQuestionsCount > 0) {
-                setPanelTab('figma');
-              } else if (pillShowsBlinkPart) {
-                setPanelTab('changes');
-              } else if (components.length === 0) {
-                if (hasFigmaContent) {
-                  setPanelTab('figma');
-                } else if (blinkEnabled && Boolean(blinkResult || blink?.disconnected)) {
-                  setPanelTab('changes');
-                } else {
-                  setPanelTab('on-spec');
-                }
-              } else {
-                setPanelTab('on-spec');
-              }
-            }
-            setOpen(nextOpen);
-            if (nextOpen) setPinsVisible(true);
-          }}
+          onClick={togglePanel}
         >
           <span class={pillEarned ? 'os-paw-earned' : undefined}>
             <Icon icon={urgentPill.icon === 'warning' ? IconWarning : IconOnSpec} size="compact" />
@@ -2607,7 +2626,8 @@ export function mountOnSpec(options: OnSpecMountOptions): OnSpecHandle {
     subscribe(fn: () => void) {
       listeners.add(fn);
       return () => { listeners.delete(fn); };
-    }
+    },
+    toggle() {}
   };
 
   // Mount Preact root ONCE; all subsequent updates flow through React/Preact state via `store`
@@ -2629,6 +2649,9 @@ export function mountOnSpec(options: OnSpecMountOptions): OnSpecHandle {
     },
     close() {
       store.setOpen(false);
+    },
+    toggle() {
+      store.toggle();
     },
     destroy() {
       listeners.clear();

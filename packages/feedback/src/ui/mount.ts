@@ -1,6 +1,6 @@
 /** Put the Feedback layer on a page, in its own shadow root, apart from the page and its styles. */
 import { h, render } from 'preact';
-import { LUCI_UI_ATTRIBUTE, type DevSettingsPanelProps, type ModeSwitchProps, type OnSpecSettingsBridge, type StorageLike, type UpdatesBridge } from '@luci-dev/capture';
+import { LUCI_UI_ATTRIBUTE, type BlinkButtonProps, type DevSettingsPanelProps, type ModeSwitchProps, type OnSpecSettingsBridge, type StorageLike, type UpdatesBridge } from '@luci-dev/capture';
 import { loadFonts } from '@luci-dev/ui';
 import type { FeedbackBackend } from '../backend.js';
 import { FEEDBACK_CSS } from './styles.js';
@@ -15,6 +15,7 @@ export interface FeedbackMountOptions {
   settings?: FeedbackSettings;
   onSettingsChange?: (settings: FeedbackSettings) => void;
   modes?: ModeSwitchProps;
+  blink?: BlinkButtonProps;
   onConnect?: () => Promise<string | null>;
   onClose?: () => void;
   projectInfo?: {
@@ -67,6 +68,7 @@ export function mountFeedback(options: FeedbackMountOptions): FeedbackHandle {
     ...(options.connectNote ? { connectNote: options.connectNote } : {}),
     ...(options.onSettingsChange ? { onSettingsChange: options.onSettingsChange } : {}),
     ...(options.modes ? { modes: options.modes } : {}),
+    ...(options.blink ? { blink: options.blink } : {}),
     ...(options.onConnect ? { onConnect: options.onConnect } : {}),
     ...(options.projectInfo ? { projectInfo: options.projectInfo } : {}),
     ...(options.projectLastModifiedAt ? { projectLastModifiedAt: options.projectLastModifiedAt } : {}),

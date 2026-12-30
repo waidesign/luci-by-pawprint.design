@@ -1,6 +1,6 @@
 /** Put Layout mode on a page, in its own shadow root (the page's preview stylesheet is the only thing it adds outside). */
 import { h, render } from 'preact';
-import { LUCI_UI_ATTRIBUTE, type DevSettingsPanelProps, type ModeSwitchProps, type OnSpecSettingsBridge, type StorageLike, type UpdatesBridge } from '@luci-dev/capture';
+import { LUCI_UI_ATTRIBUTE, type BlinkButtonProps, type DevSettingsPanelProps, type ModeSwitchProps, type OnSpecSettingsBridge, type StorageLike, type UpdatesBridge } from '@luci-dev/capture';
 import { loadFonts } from '@luci-dev/ui';
 import type { FeedbackBackend } from '../backend.js';
 import { FEEDBACK_CSS } from './styles.js';
@@ -12,6 +12,7 @@ export interface LayoutMountOptions {
   backend: FeedbackBackend;
   doc?: Document;
   modes?: ModeSwitchProps;
+  blink?: BlinkButtonProps;
   connectNote?: string;
   onClose?: () => void;
   /** Active project details (from luci serve /health). */
@@ -56,6 +57,7 @@ export function mountLayout(options: LayoutMountOptions): { host: HTMLElement; d
     doc,
     backend: options.backend,
     ...(options.modes ? { modes: options.modes } : {}),
+    ...(options.blink ? { blink: options.blink } : {}),
     ...(options.connectNote ? { connectNote: options.connectNote } : {}),
     ...(options.projectInfo ? { projectInfo: options.projectInfo } : {}),
     ...(options.store ? { store: options.store } : {}),
