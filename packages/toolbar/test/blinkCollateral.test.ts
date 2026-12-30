@@ -2057,9 +2057,10 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       const amber = ' style={{ backgroundColor: "rgb(180, 83, 9)" }}', blue = ' style={{ backgroundColor: "rgb(29, 78, 216)" }}';
       await edit('', amber);
       expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.cleanSummary);
-      const clean = /^\d+\/\d+ on spec · Only the changes you asked for\.$/;
-      await expect.poll(async () => (await said()).at(-1)).toMatch(clean);
-      expect(await said()).toEqual(['Checking…', expect.stringMatching(clean)]);
+      // The button now breaks its rule, so the pill shows only the count
+      const result = '0/1 on spec';
+      await expect.poll(async () => (await said()).at(-1)).toBe(result);
+      expect(await said()).toEqual(['Checking…', result]);
 
       await app.page.click('[data-action="dismiss-result"]');
       await app.page.waitForTimeout(1_000);
@@ -2067,7 +2068,21 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       // The same words, another change: a new result
       await edit(amber, blue);
       await pill.locator('[data-action="open-result"]').waitFor();
-      expect(await said()).toEqual(['Checking…', expect.stringMatching(clean), 'Checking…', expect.stringMatching(clean)]);
+      expect(await said()).toEqual(['Checking…', result, 'Checking…', result]);
+    });
+
+    it('the result pill says "Only the changes you asked for." when there is no component to check', async () => {
+      const app = await openFixtureApp({ browser, bundle, cleanups });
+      await runAgentTurn(app, [{
+        file: 'src/components/BadgeFlex.jsx',
+        apply: async () => {
+          app.save('src/components/BadgeFlex.jsx', '<button id="badge-btn" type="button" className="primary-btn">', '<button id="badge-btn" type="button" className="primary-btn" style={{ backgroundColor: "rgb(180, 83, 9)" }}>');
+          await expect.poll(() => styleOf(app.page, '#badge-btn', 'background-color')).toBe('rgb(180, 83, 9)');
+        }
+      }]);
+      expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+      await app.page.locator('[data-action="open-result"]').waitFor();
+      expect(await app.page.locator('[data-part="result-text"]').textContent()).toBe(BLINK_TEXT.cleanSummary);
     });
   });
 
