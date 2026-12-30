@@ -323,12 +323,14 @@ describe('luci skills add from GitHub, at one commit', () => {
       expect(no.asked[0]).toContain(QUESTION);
       expect(no.out).toContain(RUNS_COMMANDS);
       expect(no.out).toContain('Nothing changed.');
+      expect(no.out).not.toContain('run again with --yes');
       expect([snapshot(home), snapshot(dir)]).toEqual(before);
     }
     const piped = await luci(dir, 'skills', 'add', link);
     expect(piped.code).toBe(1);
     expect(piped.out).toContain(CHANGES);
     expect(piped.out).not.toContain('Replace it?');
+    expect(piped.out).toContain('Nothing changed. To replace it, run again with --yes.');
     expect([snapshot(home), snapshot(dir)]).toEqual(before);
     // Yes to the change, no to the commands it can now run
     const noCommands = await add(['y', 'n']);

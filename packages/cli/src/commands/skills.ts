@@ -289,7 +289,7 @@ async function addPrepared(
       const changed = `${preview.name} is already added. Changed since then: ${files}.`;
       if (yes || !ctx.isTTY) ctx.out(`\n${changed}`);
       if (!yes && !(await confirm(`\n${changed} Replace it? (y/N) `))) {
-        ctx.out('Nothing changed.');
+        ctx.out(ctx.isTTY ? 'Nothing changed.' : 'Nothing changed. To replace it, run again with --yes.');
         return ctx.isTTY ? 0 : 1;
       }
     }
