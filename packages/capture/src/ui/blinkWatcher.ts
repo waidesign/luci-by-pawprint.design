@@ -3811,10 +3811,23 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
    * an inline style property that changes again with no hot reload is the page's own animation. Only looked
    * at for elements about to be a Side effect because their markup changed like the noted one's.
    */
-  const markupOf = (el: Element): string => JSON.stringify([
-    readOwnText(el),
-    ...Array.from(el.attributes, a => (a.name === 'style' || a.name.startsWith('data-luci-') ? '' : `${a.name}=${a.value}`))
-  ]);
+  type Markup = Pick<BlinkElementState, 'ownText' | 'classes' | 'attributes'>;
+  const markupOf = (el: Element): Markup => ({
+    ownText: readOwnText(el),
+    classes: Array.from(el.classList),
+    attributes: Object.fromEntries(Array.from(el.attributes, a => [a.name, a.value] as const)
+      .filter(([name]) => name !== 'class' && name !== 'style' && !name.startsWith('data-luci-')))
+  });
+  /** What two states of an element don't share: its text, single classes, single attributes. */
+  const changedMarkupParts = (a: Markup | undefined, b: Markup | undefined): string[] => {
+    const partsOf = (m: Markup | undefined) => new Map([
+      ['text', m?.ownText ?? ''],
+      ...(m?.classes ?? []).map((name): [string, string] => [`class ${name}`, '']),
+      ...Object.entries(m?.attributes ?? {}).map(([name, value]): [string, string] => [`attribute ${name}`, value])
+    ]);
+    const from = partsOf(a), to = partsOf(b);
+    return [...new Set([...from.keys(), ...to.keys()])].filter(part => from.get(part) !== to.get(part));
+  };
   const findAnimatedInlineProps = async (
     result: BlinkClassificationResult,
     before: readonly BlinkElementState[],
@@ -3825,11 +3838,12 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     if (options.skipSettleWait || typeof MutationObserver === 'undefined') return null;
     const watched = result.sideEffects.flatMap(se => {
       const el = se.kind === 'markup' ? elByKey.get(se.structuralKey) : undefined;
-      const styleIn = (list: readonly BlinkElementState[]) => list.find(s => s.structuralKey === se.structuralKey)?.inlineStyle ?? '';
-      const last = styleIn(after);
-      const waiting = new Map(changedInlineStyleProps(styleIn(before), last).map(prop => [prop, BLINK_STYLE_REPEATS]));
+      const stateIn = (list: readonly BlinkElementState[]) => list.find(s => s.structuralKey === se.structuralKey);
+      const was = stateIn(before), is = stateIn(after);
+      const last = is?.inlineStyle ?? '';
+      const waiting = new Map(changedInlineStyleProps(was?.inlineStyle ?? '', last).map(prop => [prop, BLINK_STYLE_REPEATS]));
       return el && waiting.size > 0
-        ? [{ el, key: se.structuralKey, last, waiting, animated: [] as string[], markup: markupOf(el), movesMore: false }]
+        ? [{ el, key: se.structuralKey, last, waiting, animated: [] as string[], markup: markupOf(el), changed: changedMarkupParts(was, is), moving: new Set<string>() }]
         : [];
     });
     if (watched.length === 0) return null;
@@ -3844,7 +3858,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         for (const w of watched) {
           const now = w.el.getAttribute('style') ?? '';
           if (now === w.last || w.el.hasAttribute(BLINK_PEEK_ATTR)) continue;
-          w.movesMore ||= markupOf(w.el) !== w.markup;
+          for (const part of changedMarkupParts(w.markup, markupOf(w.el))) w.moving.add(part);
           for (const prop of changedInlineStyleProps(w.last, now)) {
             const left = w.waiting.get(prop);
             if (left === undefined) continue;
@@ -3871,7 +3885,10 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     return animated.length > 0
       ? {
           animatedInlineProps: Object.fromEntries(animated.map(w => [w.key, w.animated])),
-          animatedMarkupKeys: animated.filter(w => w.movesMore).map(w => w.key)
+          // Left out as a whole only when all that changed on it moves by itself: an edit can change it too
+          animatedMarkupKeys: animated
+            .filter(w => w.moving.size > 0 && w.waiting.size === 0 && w.changed.every(part => w.moving.has(part)))
+            .map(w => w.key)
         }
       : null;
   };

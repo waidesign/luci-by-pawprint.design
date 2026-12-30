@@ -6583,30 +6583,33 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
     const CARD_TAG = '<section id={id} className="card-box">';
 
     /** Every Card moves on a timer, the way a slider in the component would. */
-    const startCardTimer = (page: Page, ms: number, prop: 'transform' | 'backgroundPositionX' = 'transform') => page.evaluate(([everyMs, prop]) => {
+    const startCardTimer = (page: Page, ms: number, prop: 'transform' | 'backgroundPositionX' = 'transform', carousel = false) => page.evaluate(([everyMs, prop, carousel]) => {
       const w = window as unknown as { __cardTicks: number };
       w.__cardTicks = 0;
       const cards = [...document.querySelectorAll<HTMLElement>('.card-box')];
       setInterval(() => {
         w.__cardTicks += 1;
         const px = `${w.__cardTicks % 40}px`;
-        for (const card of cards) card.style[prop] = prop === 'transform' ? `translateX(${px})` : px;
+        for (const card of cards) {
+          card.style[prop] = prop === 'transform' ? `translateX(${px})` : px;
+          if (carousel) card.classList.toggle('is-on', w.__cardTicks % 2 === 0);
+        }
       }, everyMs);
-    }, [ms, prop] as const);
+    }, [ms, prop, carousel] as const);
     const cardTicks = (page: Page) => page.evaluate(() => (window as unknown as { __cardTicks: number }).__cardTicks);
 
     /** One turn on Card.jsx with a note on Card 1, while every Card moves on a timer. */
-    async function turnWithCardTimer(ms: number, start: 'before' | 'during', edit: { from: string; to: string }, prop?: 'backgroundPositionX') {
+    async function turnWithCardTimer(ms: number, start: 'before' | 'during', edit: { from: string; to: string }, prop?: 'backgroundPositionX', carousel = false) {
       const app = await openFixtureApp({ browser, bundle, cleanups });
       await app.annotate('#card-1', 'Change this');
       if (start === 'before') {
-        await startCardTimer(app.page, ms, prop);
+        await startCardTimer(app.page, ms, prop, carousel);
         await expect.poll(() => cardTicks(app.page), { timeout: 10_000 }).toBeGreaterThanOrEqual(Math.ceil(2400 / ms));
       }
       await runAgentTurn(app, [{
         file: CARD,
         apply: async () => {
-          if (start === 'during') await startCardTimer(app.page, ms, prop);
+          if (start === 'during') await startCardTimer(app.page, ms, prop, carousel);
           app.save(CARD, edit.from, edit.to);
           // The timer has moved every Card at least once before the turn ends
           const ticks = await cardTicks(app.page);
@@ -6662,6 +6665,24 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
         }, 'backgroundPositionX');
         expect(summary.counts.sideEffects).toBe(1);
         expect(findingsText(summary)).toContain('card-2');
+      });
+    }
+
+    // A carousel also toggles a class of every Card: only that class is its own, not one the edit adds
+    for (const [ms, start] of [[300, 'before'], [500, 'before'], [300, 'during']] as const) {
+      it(`recheck: a carousel that toggles a class every ${ms} ms, started ${start} the turn, hides no other change`, async () => {
+        const turn = (from: string, to: string) => turnWithCardTimer(ms, start, { from, to }, undefined, true);
+        const [title, otherClass, background] = await Promise.all([
+          turn('{title}</h3>', "{id === 'card-1' ? 'New Bench' : title}</h3>"),
+          turn(CARD_TAG, "<section id={id} className={id === 'card-2' ? 'card-box card-fixed-btn' : 'card-box'} title={id === 'card-1' ? 'New' : undefined}>"),
+          turn(CARD_TAG, '<section id={id} className="card-box" style={{ backgroundColor: \'rgb(254, 226, 226)\' }}>')
+        ]);
+        expect(title.counts.sideEffects).toBe(0);
+        expect(title.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+        for (const summary of [otherClass, background]) {
+          expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
+          expect(findingsText(summary)).toContain('card-2');
+        }
       });
     }
 

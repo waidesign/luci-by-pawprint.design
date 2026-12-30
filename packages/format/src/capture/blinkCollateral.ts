@@ -754,7 +754,7 @@ export interface BlinkClassifyBaseInput {
   sharedComponentCounts?: Readonly<Record<string, number>>;
   /** Per after `structuralKey`: inline style properties that kept changing after the agent's turn ended (a timer animation). */
   animatedInlineProps?: Readonly<Record<string, readonly string[]>>;
-  /** Of those elements, the ones whose class, attributes or text the page changes on its own too: all of them is left out. */
+  /** Of those elements, the ones whose class, attributes or text changed too, and only as the page changes them on its own: all of them is left out. */
   animatedMarkupKeys?: readonly string[];
 }
 
