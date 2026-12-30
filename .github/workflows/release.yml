@@ -52,6 +52,8 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Audit what Luci ships (fails on high and critical)
+        run: pnpm audit --prod --audit-level high
       - name: Set the version everywhere
         run: node scripts/bump-version.mjs "$VERSION"
       - name: Install Chromium for the browser tests
