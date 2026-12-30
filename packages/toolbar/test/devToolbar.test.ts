@@ -1001,14 +1001,19 @@ describe('Blink in the toolbar (Batch 11 U-7)', { timeout: 120_000 }, () => {
   afterAll(async () => { await bridge?.close(); });
 
   /** Components of another page of the app, `needYou` of them waiting for the person. */
-  const seed = (needYou: number, total = 5) => new SpecStore(dir).saveVerdicts({
-    replace: true,
-    components: Array.from({ length: total }, (_, i): SpecComponent => ({
-      id: `#part-${i}::/other`, name: `part-${i}`, selector: `#part-${i}`, page: `${app.origin}/other`, ruleFile: null,
-      state: i < needYou ? 'drift' : 'on-spec', checkedAt: '2026-12-30T08:00:00.000Z', widthsChecked: [375, 1440], matches: 3,
-      differences: [], fixRounds: i < needYou ? 2 : 0, needsHuman: i < needYou
-    }))
-  });
+  const seed = (needYou: number, total = 5) => {
+    const store = new SpecStore(dir);
+    // From an empty state: a save never changes who "needs you" on a component it already has
+    fs.rmSync(store.stateFile, { force: true });
+    store.saveVerdicts({
+      replace: true,
+      components: Array.from({ length: total }, (_, i): SpecComponent => ({
+        id: `#part-${i}::/other`, name: `part-${i}`, selector: `#part-${i}`, page: `${app.origin}/other`, ruleFile: null,
+        state: i < needYou ? 'drift' : 'on-spec', checkedAt: '2026-12-30T08:00:00.000Z', widthsChecked: [375, 1440], matches: 3,
+        differences: [], fixRounds: i < needYou ? 2 : 0, needsHuman: i < needYou
+      }))
+    });
+  };
   const start = async (options: { width?: number; height?: number; theme?: (typeof THEMES)[number]; place?: { h: string; v: string; x: number; y: number } } = {}) => {
     const ctx = await context(bridge.url);
     await ctx.addInitScript(prefs => { if (!localStorage.getItem('luci.ui')) localStorage.setItem('luci.ui', prefs); }, JSON.stringify({
