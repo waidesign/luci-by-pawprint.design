@@ -6766,4 +6766,44 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       });
     }
   });
+
+  it('wave 4 C3: buttons beside a wider one are Moved along, Keep changes takes its button away, also after a reload, and the console has no error', async () => {
+    const app = await openFixtureApp({
+      browser, bundle, cleanups,
+      files: {
+        'package.json': JSON.stringify({ name: 'row-app', type: 'module', dependencies: { react: '19.3.1', 'react-dom': '19.3.1' }, devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' } }),
+        'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+        'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Row</title><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+        'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport { Bar } from './Bar.jsx';\ncreateRoot(document.getElementById('root')).render(<Bar />);\n",
+        'src/Button.jsx': "import './Button.css';\nexport function Button({ id, wide, children }) { return <button id={id} type=\"button\" className={wide ? 'btn wide' : 'btn'}>{children}</button>; }\n",
+        'src/Button.css': '.btn { padding: 8px 12px; }\n.wide { padding: 8px 60px; }\n',
+        'src/Bar.jsx': "import { Button } from './Button.jsx';\nexport function Bar() { return <div style={{ display: 'flex', gap: 8 }}><Button id=\"one\">One</Button><Button id=\"two\">Two</Button><Button id=\"three\">Three</Button></div>; }\n"
+      }
+    });
+    const errors: string[] = [];
+    app.page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+    app.page.on('pageerror', error => errors.push(String(error)));
+    await runAgentTurn(app, [{
+      file: 'src/Bar.jsx',
+      apply: async () => {
+        app.save('src/Bar.jsx', '<Button id="one">', '<Button id="one" wide>');
+        await expect.poll(() => styleOf(app.page, '#one', 'padding-left')).toBe('60px');
+      }
+    }]);
+    const rows = (bucket: string) => app.summary()!.findings.filter(f => f.bucket === bucket).map(f => f.selector);
+    expect(rows('asked-for')).toEqual(['#one']);
+    expect(rows('moved-along')).toEqual(['#two', '#three']);
+
+    await app.openChangesTab(app.page);
+    const keep = app.page.locator('[data-action="keep-changes"]');
+    expect(await keep.count()).toBe(1);
+    await keep.click();
+    await expect.poll(() => keep.count()).toBe(0);
+    await app.page.reload();
+    await app.settled();
+    await app.openChangesTab(app.page);
+    expect(await app.page.locator('[data-part="changes-summary"]').innerText()).toBe(BLINK_TEXT.noVisibleChange);
+    expect(await keep.count()).toBe(0);
+    expect(errors).toEqual([]);
+  });
 });

@@ -1745,6 +1745,7 @@ function createClassifyRuntime(
   const sideEffects: BlinkSideEffectItem[] = [];
   const sideEffectByKey = new Map<string, BlinkSideEffectItem>();
   const askedForPairs: AnalyzedPair[] = [];
+  const movedAlong: BlinkMovedAlongItem[] = [];
   const unattributedNotChecked: BlinkNotCheckedItem[] = [];
   /** Not-checked rows of component roots: inner elements of the same component fold into them (R-6). */
   const notCheckedRootByKey = new Map<string, { item: BlinkNotCheckedItem; el: BlinkElementState }>();
@@ -2009,6 +2010,23 @@ function createClassifyRuntime(
       && ![item.before, ...beforeAncestors(item.before)].some(el => el.matchedRules?.some(r => fromOther(r, isRuleRemovedOrChanged)));
   };
 
+  const isOnlyMoved = (item: AnalyzedPair): boolean => {
+    const { addedClasses, removedClasses, attrChanges, inlineStyleChange, ownTextChange } = item.markup;
+    return item.moved && !item.resized
+      && [item.declaredChangedProps, item.unreadableProps, item.untracedDiffs, item.visualDiffProps, addedClasses, removedClasses, attrChanges].every(l => l.length === 0)
+      && !inlineStyleChange && !ownTextChange;
+  };
+
+  /** An edited file often has several of one component: one that only moved, moved because its changed sibling did. */
+  const findSiblingThatMovedIt = (item: AnalyzedPair): AnalyzedPair | undefined => {
+    if (item.insideAnnotated || !isComponentRoot(item.after) || !isOnlyMoved(item)) return undefined;
+    return analyzed.find(c =>
+      c.askedFor && c.after.component === item.after.component && isComponentRoot(c.after)
+      && c.after.parentKey === item.after.parentKey && !isOnlyMoved(c) && c.hasAnyChange
+      && (c.after.domOrder < item.after.domOrder || Boolean(item.after.inFlexOrGrid && c.after.containerId && c.after.containerId === item.after.containerId))
+    );
+  };
+
   const bucketAnalyzedItem = (item: AnalyzedPair) => {
     if (!item.hasAnyChange) return;
     if (item.askedFor) {
@@ -2022,6 +2040,19 @@ function createClassifyRuntime(
           untracedFile: untracedEditedFile,
           reason: BLINK_TEXT.untracedStyleChangeReason(untracedEditedFile)
         }, item.after);
+        return;
+      }
+      const movedBy = findSiblingThatMovedIt(item);
+      if (movedBy) {
+        const causeName = movedBy.after.name;
+        movedAlong.push({
+          name: item.after.name,
+          selector: item.after.selector,
+          reason: BLINK_TEXT.movedReason(causeName, formatMovedDirection(item.dx, item.dy)),
+          causeName,
+          structuralKey: item.after.structuralKey
+        });
+        askedForPairs.push(item);
         return;
       }
       const recorded = recordAskedForElement(item.after, false);
@@ -2126,7 +2157,6 @@ function createClassifyRuntime(
     remaining.push(item);
   };
 
-  const movedAlong: BlinkMovedAlongItem[] = [];
   const causePairByKey = new Map<string, AnalyzedPair>();
   const causeByAncestorKey = new Map<string, AnalyzedPair>();
   const flexCauseByContainer = new Map<string, AnalyzedPair[]>();

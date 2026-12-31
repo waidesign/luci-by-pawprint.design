@@ -426,6 +426,31 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     expect(res.canShowCleanLine).toBe(false);
   });
 
+  it('wave 4 C3: a sibling of the same component that only moved is Moved along, and one that changed too stays Asked for', () => {
+    const bar = el({ name: 'Bar', selector: '#bar', structuralKey: 'root|Bar||src/Bar.tsx|0', component: 'Bar', sourceFile: 'src/Bar.tsx', ownerFiles: ['src/Bar.tsx'], domOrder: 0, declared: {}, rect: { left: 0, top: 0, width: 400, height: 40 } });
+    const item = (n: number, left: number, component = 'Button') => el({
+      name: component, selector: `#b${n}`, structuralKey: `root|Bar||src/Bar.tsx|0|${component}||src/Button.tsx|${n}`, parentKey: 'root|Bar||src/Bar.tsx|0', component,
+      sourceFile: 'src/Button.tsx', ownerFiles: ['src/Button.tsx', 'src/Bar.tsx'], domOrder: n, declared: {}, containerId: 'bar', inFlexOrGrid: true, rect: { left, top: 0, width: 50, height: 40 }
+    });
+    const run = (second: Partial<BlinkElementState> = {}, opts: { component?: string; first?: Partial<BlinkElementState> } = {}) => {
+      const [one, two] = [item(1, 0), item(2, 60, opts.component)];
+      const res = classifyBlinkCollateral({
+        supportedDevServer: true, hooksInstalled: true, editedFiles: ['src/Bar.tsx'], before: [bar, one, two],
+        after: [bar, { ...one, ...(opts.first ?? { classes: ['wide'], rect: { left: 0, top: 0, width: 90, height: 40 } }) }, { ...two, rect: { left: 100, top: 0, width: 50, height: 40 }, ...second }]
+      });
+      expect(res.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+      return [res.askedFor.map(a => a.selector).join(), res.movedAlong.map(m => `${m.selector} ${m.reason}`).join()];
+    };
+    expect(run()).toEqual(['#b1', '#b2 Moved because Button changed (40px right).']);
+    // It changed too, or it is another component
+    for (const change of [{ classes: ['wide'] }, { ownText: 'New' }, { inlineStyle: 'margin-left: 40px' }, { rect: { left: 100, top: 0, width: 70, height: 40 } }]) {
+      expect(run(change)).toEqual(['#b1,#b2', '']);
+    }
+    expect(run({}, { component: 'Link' })).toEqual(['#b1,#b2', '']);
+    // Both only moved: the edit moved them
+    expect(run({}, { first: { rect: { left: 40, top: 0, width: 50, height: 40 } } })).toEqual(['#b1,#b2', '']);
+  });
+
   it('wave 4 C2: an edit that shows nothing on the page says what does not show here, and a page without an edit does not', () => {
     const line = (files: { editedFiles?: string[]; externalEditedFiles?: string[]; sharedFileEdited?: string }) => classifyBlinkCollateral({
       supportedDevServer: true, hooksInstalled: true, editedFiles: [], before: [plainDivBefore], after: [plainDivBefore], ...files
