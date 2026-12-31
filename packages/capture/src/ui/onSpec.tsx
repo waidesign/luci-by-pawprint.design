@@ -56,7 +56,7 @@ import {
   UI_CSS,
   loadFonts
 } from '@luci-dev/ui';
-import { pushBackChangeId, routeOf, splitPushBackChanges, type PushBackChange } from '@luci-dev/format/feedback';
+import { pushBackChangeId, routeOf, splitPushBackChanges, type PushBackChange, type PushBackInside } from '@luci-dev/format/feedback';
 import { LUCI_UI_ATTRIBUTE } from '../dom.js';
 import { applyBeforePeek, restorePeek, type PeekRestore, type StyleChange } from './blinkPeek.js';
 import { FigmaPanel, PointingBanner, type FigmaMatchedRuleView, type FigmaPanelCallbacks, type FigmaPanelData } from './figmaPanel.js';
@@ -101,7 +101,7 @@ export interface PushBackRequest {
   file?: string;
   /** What changed on every element, and on each `items` entry what changed only there. */
   changes: PushBackChange[];
-  items: { key: string; selector: string; component?: string; changedInside: boolean; changes: PushBackChange[] }[];
+  items: { key: string; selector: string; component?: string; changedInside: boolean; changes: PushBackChange[]; inside?: PushBackInside[]; insideUnsure?: boolean }[];
   keep: string[];
 }
 export type PushBackOutcome = { state: 'sent' | 'copied' } | { state: 'failed'; text: string };
@@ -380,6 +380,9 @@ interface ChangesGroupEntry {
   component?: string;
   /** What Push back sends (Side effects only). */
   changes: PushBackChange[];
+  fileUnsure?: boolean;
+  inside?: PushBackInside[];
+  insideUnsure?: boolean;
 }
 
 interface ChangesGroup {
@@ -2291,6 +2294,9 @@ function OnSpecView({ doc, store, callbacks, seenStore }: OnSpecViewProps) {
                         descendantMessage?: string;
                         editedFile?: string | null;
                         changes?: PushBackChange[];
+                        fileUnsure?: boolean;
+                        inside?: PushBackInside[];
+                        insideUnsure?: boolean;
                       }>
                     ): ChangesGroup[] => {
                       const groups: ChangesGroup[] = [];
@@ -2332,6 +2338,9 @@ function OnSpecView({ doc, store, callbacks, seenStore }: OnSpecViewProps) {
                           section: readChangesSectionName(doc, liveEl),
                           descendantCount: item.descendantCount ?? 0,
                           changes: item.changes ?? [],
+                          ...(item.fileUnsure ? { fileUnsure: true } : {}),
+                          ...(item.inside ? { inside: item.inside } : {}),
+                          ...(item.insideUnsure ? { insideUnsure: true } : {}),
                           ...(item.component ? { component: item.component } : {}),
                           ...(item.descendantMessage ? { descendantMessage: item.descendantMessage } : {})
                         });
@@ -2424,7 +2433,7 @@ function OnSpecView({ doc, store, callbacks, seenStore }: OnSpecViewProps) {
                       const pushBackName = singleItem ? singleItem.name : group.component;
                       // A preview can still change before the agent's turn ends
                       const changeId = group.bucket === 'side-effect' && callbacks.onPushBack && !isBlinkPreview
-                        ? pushBackChangeId(routeOf(win.location.href), group.items.map((i, n) => ({ key: i.structuralKey, changes: own[n]! })), shared)
+                        ? pushBackChangeId(routeOf(win.location.href), group.items.map((i, n) => ({ key: i.structuralKey, changes: own[n]!, inside: i.inside })), shared)
                         : null;
                       const tried = changeId ? pushBacks[changeId] : undefined;
                       const pushState = changeId && blink?.pushedBack?.includes(changeId) ? 'sent' : tried?.state === 'sent' ? undefined : tried?.state;
@@ -2432,9 +2441,9 @@ function OnSpecView({ doc, store, callbacks, seenStore }: OnSpecViewProps) {
                         changeId: changeId!,
                         name: pushBackName,
                         reason: group.reasonLine,
-                        ...(group.editedFile ? { file: group.editedFile } : {}),
+                        ...(group.editedFile && !group.items.some(i => i.fileUnsure) ? { file: group.editedFile } : {}),
                         changes: shared,
-                        items: group.items.map((i, n) => ({ key: i.structuralKey, selector: i.selector, changes: own[n]!, ...(i.component ? { component: i.component } : {}), changedInside: i.descendantCount > 0 })),
+                        items: group.items.map((i, n) => ({ key: i.structuralKey, selector: i.selector, changes: own[n]!, ...(i.inside ? { inside: i.inside } : {}), ...(i.insideUnsure ? { insideUnsure: true } : {}), ...(i.component ? { component: i.component } : {}), changedInside: i.descendantCount > 0 })),
                         keep: askedForGroups.map(g => (g.changeLine ? `${g.component}: ${g.changeLine}` : g.component)).slice(0, 20)
                       });
 

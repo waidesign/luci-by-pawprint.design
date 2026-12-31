@@ -185,6 +185,85 @@ describe('Push back', { timeout: 120_000 }, () => {
     expect(pushBacks(app).map(i => i.status)).toEqual(['pending']);
   });
 
+  // Luci follows a heading by itself, and a <b> only as text of the card
+  for (const tag of ['h3', 'b']) it(`round5 check: stays open while a <${tag}> inside is still changed`, async () => {
+    const card = files()['src/Card.jsx']!.replace('{title}<', `<${tag}>{title}</${tag}><i>{id}</i><`);
+    const app = await open({ files: { ...files(), 'src/Card.jsx': card } });
+    await app.annotate('#c1', 'More room here');
+    const inside = () => app.page.locator(`#c3 ${tag}`).innerText();
+    await runAgentTurn(app, [
+      { file: 'src/Card.jsx', apply: async () => { app.write('src/Card.jsx', card.replace('{title}', "{title + ' new'}")); await expect.poll(inside).toBe('Three new'); } },
+      { file: 'src/Card.css', apply: async () => { app.write('src/Card.css', CSS.replace('8px;', '20px;')); await expect.poll(() => padding(app.page, '#c2')).toBe('20px'); } }
+    ]);
+    await app.openChangesTab();
+    await button(app.page).click();
+    await sent(app.page);
+    const { elements } = pushBacks(app)[0]!.pushBack!;
+    if (tag === 'h3') expect(elements.map(e => e.inside?.map(i => i.changes))).toEqual(['Two', 'Three'].map(t => [[{ kind: 'text', property: 'text', from: t, to: `${t} new` }]]));
+    else expect(elements.map(e => e.insideUnsure)).toEqual([true, true]);
+
+    await cssTurn(app, `${CSS}#c1 { padding: 20px; }\n`, '8px');
+    await app.page.waitForTimeout(1500);
+    expect(pushBacks(app).map(i => i.status)).toEqual(['pending']);
+    if (tag === 'b') return;
+    await runAgentTurn(app, [{ file: 'src/Card.jsx', apply: async () => { app.write('src/Card.jsx', card.replace('{title}', "{id === 'c1' ? title + ' new' : title}")); await expect.poll(inside).toBe('Three'); } }]);
+    await expect.poll(() => pushBacks(app).map(i => i.status), { timeout: 15_000 }).toEqual(['resolved']);
+  });
+
+  it('round5 check: an added class that shows no style is in the note next to a text, and both must be back', async () => {
+    const card = files()['src/Card.jsx']!;
+    const app = await open();
+    await app.annotate('#c1', 'Another title');
+    const text = () => app.page.locator('#c3').innerText();
+    const turn = (code: string, shows: string) => runAgentTurn(app, [{ file: 'src/Card.jsx', apply: async () => { app.write('src/Card.jsx', code); await expect.poll(text).toBe(shows); } }]);
+    const changed = card.replace('{title}<', "{title + ' new'}<").replace('"card"', '"card extra"');
+    await turn(changed, 'Three new');
+    await app.openChangesTab();
+    await button(app.page).first().click();
+    await expect.poll(() => pushBacks(app).length).toBe(1);
+    const { changes, elements } = pushBacks(app)[0]!.pushBack!;
+    expect([...changes, ...(elements[0]!.changes ?? [])]).toContainEqual({ kind: 'class', property: 'class', from: 'card', to: 'card extra' });
+    await turn(changed.replace("title + ' new'", 'title'), 'Three');
+    await app.page.waitForTimeout(1500);
+    expect(pushBacks(app).map(i => i.status)).toEqual(['pending']);
+  });
+
+  it('round5 check: names no file when another edited one can have caused a part of it', async () => {
+    const theme = (name: string) => `import { useEffect } from 'react';\nexport function Toggle() { useEffect(() => { document.documentElement.dataset.theme = '${name}'; }); return <button>Theme</button>; }\n`;
+    const app = await open({ files: {
+      ...files(),
+      'src/theme.css': '[data-theme="dark"] .card { color: rgb(200, 0, 0); }\n',
+      'src/Toggle.jsx': theme('light'),
+      'src/App.jsx': files()['src/App.jsx']!.replace('<main>', '<main><Toggle />').replace("import { Card }", "import './theme.css';\nimport { Toggle } from './Toggle.jsx';\nimport { Card }")
+    } });
+    await app.annotate('#c1', 'More room here');
+    await runAgentTurn(app, [
+      { file: 'src/Toggle.jsx', apply: async () => { app.write('src/Toggle.jsx', theme('dark')); await expect.poll(() => styleOf(app.page, '#c2', 'color')).toBe('rgb(200, 0, 0)'); } },
+      { file: 'src/Card.css', apply: async () => { app.write('src/Card.css', CSS.replace('8px;', '20px;')); await expect.poll(() => padding(app.page, '#c2')).toBe('20px'); } }
+    ]);
+    await app.openChangesTab();
+    await button(app.page).first().click();
+    await expect.poll(() => pushBacks(app).length).toBe(1);
+    const { changes, file } = pushBacks(app)[0]!.pushBack!;
+    expect(changes.map(c => c.property)).toEqual(expect.arrayContaining(['padding-top', 'color']));
+    expect(file).toBeUndefined();
+  });
+
+  it('round5 check: the app showing the old value itself, without an edit, is no undo', async () => {
+    const css = '.card { padding: 8px; }\n.list .card { padding: 9px; }\n';
+    const app = await open({ files: { ...files(), 'src/Card.css': css } });
+    await app.annotate('#c1', 'More room here');
+    await cssTurn(app, css.replace('8px', '20px'), '20px');
+    await app.openChangesTab();
+    await button(app.page).click();
+    await sent(app.page);
+    // The same value as before, from a view that the person opens
+    await app.page.evaluate(() => { document.querySelector('main')!.insertAdjacentHTML('beforebegin', '<style>.list .card { padding: 8px !important; }</style>'); document.querySelector('main')!.className = 'list'; });
+    await expect.poll(() => padding(app.page, '#c2')).toBe('8px');
+    await app.page.waitForTimeout(3000);
+    expect(pushBacks(app).map(i => i.status)).toEqual(['pending']);
+  });
+
   it('an undo that changes something else too leaves that a side effect', async () => {
     const app = await withSideEffect();
     await button(app.page).click();

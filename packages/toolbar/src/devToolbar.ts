@@ -387,7 +387,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
   const isDark = () => Boolean(win.matchMedia?.('(prefers-color-scheme: dark)').matches);
   const elementText = (selector: string): string | null =>
     querySelectorDeep(doc, selector)?.textContent?.replace(/\s+/g, ' ').trim().slice(0, 200) ?? null;
-  const closeUndonePushBacks = async (page: { route: string; width: number; elements: readonly PushBackElementNow[] }, turnOver: () => Promise<boolean>): Promise<void> => {
+  const closeUndonePushBacks = async (page: { route: string; width: number; elements: readonly PushBackElementNow[] }, lastEditOfClosedTurn: () => Promise<number | null>): Promise<void> => {
     // Layout shows planned values on the page, not what the code has
     if (!openPushBacks.length || mode === 'layout') return;
     const byKey = new Map(page.elements.map(e => [e.structuralKey, e]));
@@ -395,10 +395,13 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
       && isPushBackUndone(i.pushBack!, byKey, elementText);
     const undone = openPushBacks.filter(isUndone).map(i => i.id);
     for (const i of openPushBacks) if (undone.includes(i.id)) undonePushBacks.set(i.id, i); else undonePushBacks.delete(i.id);
+    if (!undone.length) return;
     // While the agent works it can still change it again: the read at the end of its turn decides
-    if (!undone.length || !(await turnOver())) return;
-    // Another tab, the person or an earlier read may have closed it since
-    const still = (await readPushBacks().catch(() => [])).filter(i => undone.includes(i.id));
+    const editedAt = await lastEditOfClosedTurn();
+    if (editedAt === null) return;
+    // Another tab, the person or an earlier read may have closed it since. Without an edit after the note, the app
+    // itself shows the old value now: a view the person opened, for example
+    const still = (await readPushBacks().catch(() => [])).filter(i => undone.includes(i.id) && Date.parse(i.createdAt) < editedAt);
     for (const i of still) await backend.change(i.ref, { action: 'done' }).catch(() => undefined);
     if (!still.length) await syncPushBacks();
     for (const reload of noteReloads) reload();
@@ -418,7 +421,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         changes: request.changes,
         elements: request.items.map(i => {
           const text = i.changedInside ? null : elementText(i.selector);
-          return { key: i.key, selector: i.selector, ...(i.component ? { component: i.component } : {}), ...(text === null ? {} : { text }), ...(i.changes.length ? { changes: i.changes } : {}) };
+          return { key: i.key, selector: i.selector, ...(i.component ? { component: i.component } : {}), ...(text === null ? {} : { text }), ...(i.changes.length ? { changes: i.changes } : {}), ...(i.inside ? { inside: i.inside } : {}), ...(i.insideUnsure ? { insideUnsure: true } : {}) };
         }),
         keep: request.keep,
         view: { width: win.innerWidth, dark: isDark() }
@@ -498,8 +501,8 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         blinkView = toBlinkView(st);
         onSpecUi?.update({ blink: blinkView });
       },
-      onRead: (read, turnOver) => { void closeUndonePushBacks(read, turnOver); },
-      getUndoneChanges: () => [...undonePushBacks.values()].flatMap(i => i.pushBack!.elements.map(e => ({ key: e.key, changes: [...i.pushBack!.changes, ...(e.changes ?? [])] }))),
+      onRead: (read, lastEditOfClosedTurn) => { void closeUndonePushBacks(read, lastEditOfClosedTurn); },
+      getUndoneChanges: () => [...undonePushBacks.values()].flatMap(i => i.pushBack!.elements.flatMap(e => [{ key: e.key, changes: [...i.pushBack!.changes, ...(e.changes ?? [])] }, ...(e.inside ?? [])])),
       onChecking: (check) => { blinkChecking = check; syncChecking(); }
     });
     blinkWatcher = watcher;

@@ -32,7 +32,11 @@ export const pushBackSchema = z.object({
     component: z.string().max(400).optional(),
     text: z.string().max(400).optional(),
     /** What changed on this element only, besides `changes`: each card has its own text, for example. */
-    changes: z.array(pushBackChangeSchema).max(200).optional()
+    changes: z.array(pushBackChangeSchema).max(200).optional(),
+    /** What changed on elements inside this one: the row only counts them. */
+    inside: z.array(z.object({ key: z.string().min(1).max(4000), selector: z.string().min(1).max(4000), changes: z.array(pushBackChangeSchema).min(1).max(200) })).max(200).optional(),
+    /** Something inside was added or removed, or there is more than `inside` lists: Luci can't tell when all of it is back. */
+    insideUnsure: z.boolean().optional()
   })).min(1).max(5000),
   /** The changes the person asked for, as their rows say them. */
   keep: z.array(z.string().min(1).max(1000)).max(20),
@@ -40,6 +44,10 @@ export const pushBackSchema = z.object({
   view: z.object({ width: z.number().nonnegative(), dark: z.boolean() })
 });
 export type PushBack = z.infer<typeof pushBackSchema>;
+export type PushBackInside = NonNullable<PushBack['elements'][number]['inside']>[number];
+
+/** Luci keeps this much of a text: two longer ones that start the same can't be told apart. */
+export const PUSH_BACK_TEXT_MAX = 200;
 
 const changeText = (c: PushBackChange) => JSON.stringify([c.kind, c.property, c.from, c.to]);
 
@@ -51,8 +59,11 @@ export function splitPushBackChanges(elements: readonly (readonly PushBackChange
 }
 
 /** The id of a side effect: its route, its elements and what changed on them, in any order. */
-export function pushBackChangeId(route: string, elements: readonly (string | { key: string; changes: readonly PushBackChange[] })[], changes: readonly PushBackChange[]): string {
-  const keys = elements.map(e => (typeof e === 'string' ? e : e.changes.length ? JSON.stringify([e.key, e.changes.map(changeText).sort()]) : e.key));
+export function pushBackChangeId(route: string, elements: readonly (string | { key: string; changes: readonly PushBackChange[]; inside?: readonly PushBackInside[] | undefined })[], changes: readonly PushBackChange[]): string {
+  const keyOf = (key: string, changes: readonly PushBackChange[], inside: readonly PushBackInside[] = []): string => (changes.length + inside.length
+    ? JSON.stringify([key, changes.map(changeText).sort(), ...(inside.length ? [inside.map(i => keyOf(i.key, i.changes)).sort()] : [])])
+    : key);
+  const keys = elements.map(e => (typeof e === 'string' ? e : keyOf(e.key, e.changes, e.inside)));
   const text = JSON.stringify([route, keys.sort(), changes.map(changeText).sort()]);
   // cyrb53 twice with two seeds: only equal input has to give an equal id, nothing secret depends on it
   const hash = (seed: number) => {
@@ -115,6 +126,11 @@ export function isPushBackUndone(p: PushBack, elements: ReadonlyMap<string, Push
     const now = elements.get(e.key);
     if (!now || now.selector !== e.selector || (now.component ?? '') !== (e.component ?? '')) return false;
     if (e.text !== undefined && !textChanged && textOf(e.selector) !== e.text) return false;
-    return changes.every(c => valueNow(now, c) === c.from);
+    if (e.insideUnsure) return false;
+    const isBack = (el: PushBackElementNow, c: PushBackChange) => !(c.kind === 'text' && c.from.length >= PUSH_BACK_TEXT_MAX) && valueNow(el, c) === c.from;
+    return changes.every(c => isBack(now, c)) && (e.inside ?? []).every(i => {
+      const el = elements.get(i.key);
+      return el?.selector === i.selector && i.changes.every(c => isBack(el, c));
+    });
   });
 }

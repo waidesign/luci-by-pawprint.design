@@ -53,12 +53,14 @@ const data = (text: string, max = 200) => quote(short(oneLine(text), max));
 function pushBackLines(p: PushBack): string[] {
   // Luci keeps the first 200 characters of a text: the 199 here end in "…", so a cut value never reads as a whole one
   const changed = (c: PushBackChange, on = '') => `    - ${c.kind} ${data(c.property)}${on}: was ${data(c.from || 'none', 199)}, is now ${data(c.to || 'none', 199)}`;
+  const own = p.elements.flatMap(e => [e, ...(e.inside ?? [])]).flatMap(e => (e.changes ?? []).map(c => changed(c, ` on ${data(e.selector)}`)));
   const more = p.elements.length - 1;
   const others = p.elements.slice(1, 21).map(e => data(e.selector)).join(', ');
   return [
     `  Undo only this side effect${more ? ` on all ${p.elements.length} elements` : ''}: set each property back from its new value to the old one.`,
     ...p.changes.map(c => changed(c)),
-    ...p.elements.slice(0, 21).flatMap(e => (e.changes ?? []).map(c => changed(c, ` on ${data(e.selector)}`))),
+    ...own.slice(0, 200),
+    ...(own.length > 200 ? [`    - and ${own.length - 200} more like these on the other elements`] : []),
     ...(more ? [`  other elements: ${others}${more > 20 ? ` and ${more - 20} more` : ''}`] : []),
     ...(p.file ? [`  changed by an edit in: ${data(p.file)}`] : []),
     `  why it is a side effect: ${data(p.reason)}`,

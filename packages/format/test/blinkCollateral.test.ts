@@ -465,7 +465,7 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
   it('wave 4 C1: a leaked rule names the edited file only when no other changed file can explain it', () => {
     const LEAK = '.layout { --accent: red; }';
     const reason = (editedFiles: string[], opts: {
-      other?: string; ancestor?: boolean; addClass?: boolean; inCard?: boolean; apart?: boolean; unmatched?: boolean; external?: string[];
+      other?: string; ancestor?: boolean; addClass?: boolean; inCard?: boolean; apart?: boolean; themed?: boolean; unmatched?: boolean; external?: string[];
     } = {}) => {
       const other = { sheetFile: 'src/Other.css', ruleText: opts.other ?? '' };
       const wrapper = el({ name: 'Shell', selector: '#shell', structuralKey: 'root|Shell||src/Shell.tsx|0', sourceFile: 'src/Shell.tsx', ownerFiles: ['src/Shell.tsx'], domOrder: 0, declared: {} });
@@ -488,7 +488,8 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
           {
             ...layout,
             ...(opts.addClass ? { classes: ['wide'] } : {}),
-            declared: { '--accent': { value: 'red', rule: { sheetFile: 'src/Sidebar.css', ruleText: LEAK } } },
+            ...(opts.themed ? { styles: { ...layout.styles, color: 'rgb(255, 0, 0)' } } : {}),
+            declared: { '--accent': { value: 'red', rule: { sheetFile: 'src/Sidebar.css', ruleText: LEAK } }, ...(opts.themed ? { color: { value: 'red', rule: { sheetFile: 'src/theme.css', ruleText: '[data-theme="dark"] .layout { color: red; }' } } } : {}) },
             matchedRules: [{ sheetFile: 'src/Sidebar.css', ruleText: LEAK }, ...(opts.other && !opts.ancestor && !opts.unmatched ? [other] : [])]
           }
         ]
@@ -511,6 +512,8 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     // wave4 check: so was the script of an element it inherits from
     expect(reason(['src/Sidebar.css', 'src/Shell.tsx'], { apart: true })).toBe(TODAY);
     expect(reason(['src/Sidebar.css', 'src/Card.tsx'], { addClass: true })).toBe(TODAY);
+    // round5 check: a script elsewhere can turn on a rule that nobody edited, with a theme it sets on the page
+    expect(reason(['src/Sidebar.css', 'src/Card.tsx'], { themed: true })).toBe(TODAY);
   });
 
   it('Kind (a) leaked-rule reason never names a file the agent edited', () => {

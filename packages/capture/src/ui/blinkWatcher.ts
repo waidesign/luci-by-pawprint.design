@@ -262,10 +262,10 @@ export interface BlinkWatcherOptions {
   /** The pushed back side effects that the last read showed undone. */
   getUndoneChanges?: () => NonNullable<BlinkClassifyInput['undoneChanges']>;
   /**
-   * Every time the page was read: its elements as they are now. `turnOver` says whether no agent turn was open
-   * then: during one, what the page shows can still change back.
+   * Every time the page was read: its elements as they are now. `lastEditOfClosedTurn` gives the time of the agent's
+   * last edit or command (0 without one), or null while a turn is open: then what the page shows can still change back.
    */
-  onRead?: (page: { route: string; width: number; elements: readonly BlinkElementState[] }, turnOver: () => Promise<boolean>) => void;
+  onRead?: (page: { route: string; width: number; elements: readonly BlinkElementState[] }, lastEditOfClosedTurn: () => Promise<number | null>) => void;
   /** A check of the agent's changes started (after its turn, or as a preview while it still works) or ended. */
   onChecking?: (check: 'turn' | 'preview' | null) => void;
   elementCap?: number;
@@ -2311,11 +2311,11 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       // ignore sandboxed storage
     }
   };
-  /** When someone last kept the changes of this page, in any tab: what a tab found before that is not news for agents. */
-  const keptKey = (page: string) => `${BLINK_TAB_CHANNEL_NAME}.kept:${page}`;
+  /** When someone last kept the changes of this address (`?p=2` can show other ones than `?p=1`), in any tab: what a tab found before that is not news for agents. */
+  const keptKey = () => `${BLINK_TAB_CHANNEL_NAME}.kept:${win.location.href}`;
   const wasKept = (summary: BlinkSummary): boolean => {
     try {
-      return Date.parse(win.localStorage?.getItem(keptKey(summary.pageUrl)) ?? '') >= Date.parse(summary.updatedAt);
+      return Date.parse(win.localStorage?.getItem(keptKey()) ?? '') >= Date.parse(summary.updatedAt);
     } catch {
       return false;
     }
@@ -2327,20 +2327,28 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   /** This page saved a result: "No visible change" is also what a page shows that saved none. */
   let summarySaved = false;
   const postSummary = async (summary: BlinkSummary): Promise<void> => {
-    let toSave = summary;
     const askedInSeq = resetSeq;
-    if (urgencyOf(summary) < 2) {
+    /** What another tab found for the same edits, when it is more urgent than this. */
+    const findUrgent = async (): Promise<BlinkSummary | undefined> => {
+      if (urgencyOf(summary) === 2) return undefined;
       const urgent = (await summaryTabs.ask(summary.pageUrl)).filter(s => urgencyOf(s) > urgencyOf(summary));
-      if (urgent.length > 0) {
-        const { records } = await options.bridge.getBlinkRecords();
-        const lastEditAt = records.reduce((max, r) => (r.phase === 'post' && r.file && !isTextFileEdit(r) ? Math.max(max, r.serverAt) : max), 0);
-        const current = urgent.filter(s => lastEditAt > 0 && Date.parse(s.updatedAt) >= lastEditAt);
-        toSave = current.sort((a, b) => urgencyOf(b) - urgencyOf(a) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0] ?? summary;
-      }
-    }
+      if (urgent.length === 0) return undefined;
+      const { records } = await options.bridge.getBlinkRecords();
+      const lastEditAt = records.reduce((max, r) => (r.phase === 'post' && r.file && !isTextFileEdit(r) ? Math.max(max, r.serverAt) : max), 0);
+      const current = urgent.filter(s => lastEditAt > 0 && Date.parse(s.updatedAt) >= lastEditAt);
+      return current.sort((a, b) => urgencyOf(b) - urgencyOf(a) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
+    };
+    const urgent = await findUrgent();
     // Someone kept the changes meanwhile: that is what was saved last
-    if (stopped || askedInSeq !== resetSeq) return;
-    await options.bridge.postBlinkSummary(toSave);
+    if (stopped || askedInSeq !== resetSeq || (!urgent && wasKept(summary))) return;
+    await options.bridge.postBlinkSummary(urgent ?? summary);
+    if (!urgent && urgencyOf(summary) < 2) {
+      // A tab that finished at the same moment had no result yet when this one asked, and this one saved over it
+      void delayMs(500).then(async () => {
+        const late = stopped || askedInSeq !== resetSeq || state.summary?.updatedAt !== summary.updatedAt ? undefined : await findUrgent();
+        if (late && !stopped && askedInSeq === resetSeq) await options.bridge.postBlinkSummary(late);
+      }).catch(() => undefined);
+    }
     summarySaved = true;
   };
   const broadcastTab = (kind: 'heartbeat' | 'bye') => {
@@ -3198,7 +3206,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       const measured = measurePerf('luci:blink:check', 'luci:blink:start', 'luci:blink:end');
       const totalMs = Math.round((measured ?? (nowPerf() - startTotal)) * 10) / 10;
 
-      options.onRead?.({ route: currentRoute, width: vw, elements }, isTurnOver);
+      options.onRead?.({ route: currentRoute, width: vw, elements }, lastEditOfClosedTurn);
       return {
         baseline: {
           version: 1,
@@ -3589,11 +3597,12 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     && detectPageReactViteMarkers(doc).supported;
 
   /** Asked after a read: an edit the page showed then has its record by now. */
-  const isTurnOver = async (): Promise<boolean> => {
+  const lastEditOfClosedTurn = async (): Promise<number | null> => {
     const now = await options.bridge.getBlinkRecords().catch(() => null);
-    if (!now) return false;
+    if (!now) return null;
     const { status } = readBlinkTurn({ records: now.records, serverNow: now.serverNow, baselineAt: 0, turnEnd, gateStop });
-    return status === 'none' || status === 'closed';
+    if (status !== 'none' && status !== 'closed') return null;
+    return now.records.reduce((max, r) => ((r.phase === 'post' && r.file) || isBlinkShellRecord(r) ? Math.max(max, r.serverAt) : max), 0);
   };
 
   const readTurn = (): BlinkTurn => currentBaseline
@@ -5272,7 +5281,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       resetSeq += 1;
       const myResetSeq = resetSeq;
       try {
-        win.localStorage?.setItem(keptKey(getPageUrl()), new Date().toISOString());
+        win.localStorage?.setItem(keptKey(), new Date().toISOString());
       } catch {
         // No storage: the other tabs keep their result
       }

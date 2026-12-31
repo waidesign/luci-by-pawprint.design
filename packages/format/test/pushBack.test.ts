@@ -71,6 +71,31 @@ describe('Push back', () => {
     expect(pushBackChangeId('/', [{ key: 'a', changes: [] }, 'b'], changes)).toBe(pushBackChangeId('/', ['a', 'b'], changes));
   });
 
+  it('round5 check: a long text, a change inside and one that is not listed are never taken for undone too early', () => {
+    const long = 'a'.repeat(200);
+    const undone = (e: Partial<PushBack['elements'][number]>, a: Partial<PushBackElementNow> = {}, more: PushBackElementNow[] = []) => {
+      const p: PushBack = { ...pushBack, elements: [{ ...pushBack.elements[0]!, ...e }] };
+      return isPushBackUndone(p, page(now('a', a), ...more), texts);
+    };
+    expect(undone({})).toBe(true);
+    // Only the first 200 characters are known
+    expect(undone({ changes: [{ kind: 'text', property: 'text', from: long, to: 'short' }] }, { ownText: long })).toBe(false);
+    const inside = [{ key: 'in', selector: '#in', changes: [{ kind: 'text' as const, property: 'text', from: 'Old', to: 'New' }] }];
+    const inner = (ownText: string) => [{ ...now('in', { ownText }), selector: '#in' }];
+    expect([undone({ inside }, {}, inner('Old')), undone({ inside }, {}, inner('New')), undone({ inside })]).toEqual([true, false, false]);
+    expect(undone({ insideUnsure: true })).toBe(false);
+  });
+
+  it('round5 check: the prompt has the old values of every element, and what is inside', () => {
+    const own = (n: number): PushBackChange[] => [{ kind: 'text', property: 'text', from: `Old ${n}`, to: `New ${n}` }];
+    const elements = Array.from({ length: 25 }, (_, n) => ({ key: `k${n}`, selector: `#e${n}`, changes: own(n) }));
+    const prompt = formatFeedbackPrompt([item({ elements: [...elements, { key: 'x', selector: '#x', inside: [{ key: 'y', selector: '#y', changes: own(99) }] }] })]);
+    for (const n of [0, 21, 24]) expect(prompt).toContain(`on "#e${n}": was "Old ${n}", is now "New ${n}"`);
+    expect(prompt).toContain('on "#y": was "Old 99", is now "New 99"');
+    const many = Array.from({ length: 205 }, (_, n) => ({ key: `k${n}`, selector: `#e${n}`, changes: own(n) }));
+    expect(formatFeedbackPrompt([item({ elements: many })])).toContain('    - and 5 more like these on the other elements');
+  });
+
   it('wave4 check: a text Luci cut at 200 characters is shown as cut, never as the whole text', () => {
     const cut = 'a'.repeat(200);
     const prompt = formatFeedbackPrompt([item({ changes: [{ kind: 'text', property: 'text', from: cut, to: 'short' }] })]);

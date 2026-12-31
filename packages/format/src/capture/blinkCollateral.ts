@@ -5,7 +5,7 @@
  */
 import { z } from 'zod';
 import { compareStyleMaps, type CheckOptions } from './check.js';
-import { isPushBackReversed, type PushBackChange } from '../feedback/pushBack.js';
+import { isPushBackReversed, type PushBackChange, type PushBackInside } from '../feedback/pushBack.js';
 
 export const BLINK_DECLARED_PROPS = [
   'width',
@@ -799,6 +799,12 @@ export interface BlinkSideEffectItem {
   structuralKey: string;
   /** Each property that changed, for Push back. */
   changes?: PushBackChange[];
+  /** What changed on the elements inside that this row only counts, for Push back. */
+  inside?: PushBackInside[];
+  /** Another edited file can have caused some of it too: Push back names no file. */
+  fileUnsure?: boolean;
+  /** Something inside was added or removed, or `inside` is full. */
+  insideUnsure?: boolean;
 }
 
 export interface BlinkAskedForItem {
@@ -1834,8 +1840,8 @@ function createClassifyRuntime(
       .map(([property, { before, after }]) => ({ kind: 'style', property, from: value(item.before, property, before), to: value(item.after, property, after) }));
     if (text) out.push({ kind: 'text', property: 'text', from: text.from, to: text.to });
     for (const a of item.markup.attrChanges) out.push({ kind: 'attribute', property: a.name, from: a.from ?? '', to: a.to ?? '' });
-    // A class counts itself only when nothing it does shows: the style can come back in another way
-    if (!out.length && item.markup.addedClasses.length + item.markup.removedClasses.length > 0) {
+    // A class counts itself only when no style shows what it does: the style can come back in another way
+    if (!out.some(c => c.kind === 'style') && item.markup.addedClasses.length + item.markup.removedClasses.length > 0) {
       out.push({ kind: 'class', property: 'class', from: [...item.before.classes].sort().join(' '), to: [...item.after.classes].sort().join(' ') });
     }
     return out;
@@ -2030,6 +2036,10 @@ function createClassifyRuntime(
   const isOnlyExplainedBy = (sheet: string, item: AnalyzedPair): boolean => {
     const others = new Set([...editedSet, ...externalSet].filter(f => f !== sheet && !isTextFileEdit({ file: f })));
     if (others.size === 0) return true;
+    // A script can change this element from anywhere, with a theme it sets on the page for example: then `sheet` has to set every property that changed
+    const isSetIn = (el: BlinkElementState, prop: string) => { const f = el.declared[prop]?.rule?.sheetFile; return f !== undefined && normalizeProjectPath(f) === sheet; };
+    if ([...others].some(f => /\.[cm]?[jt]sx?$/i.test(f))
+      && !Object.keys(readPairStyleChanges(item).changes).every(p => isSetIn(item.after, p) || isSetIn(item.before, p))) return false;
     const paths = [getNormalizedPaths(item.before), getNormalizedPaths(item.after)];
     if (paths.some(p => [p.sourceFile, ...p.ownerFiles].some(f => f && others.has(f)))) return false;
     const { addedClasses, removedClasses, attrChanges, inlineStyleChange, ownTextChange } = item.markup;
@@ -2140,6 +2150,7 @@ function createClassifyRuntime(
         selector: item.after.selector,
         sourceFile: paths.sourceFile,
         editedFile: kindARule.sheetFile,
+        ...(isOnlyExplainedBy(kindARule.sheetFile, item) ? {} : { fileUnsure: true }),
         reason,
         descendantCount: 0,
         structuralKey: item.after.structuralKey,
@@ -2298,6 +2309,9 @@ function createClassifyRuntime(
       const parentSe = sideEffectByKey.get(seAncestor.structuralKey)!;
       parentSe.descendantCount += 1;
       parentSe.descendantMessage = BLINK_TEXT.descendantsChanged(parentSe.descendantCount);
+      const changes = pushBackChangesOf(item);
+      if (changes.length && (parentSe.inside?.length ?? 0) < 200) (parentSe.inside ??= []).push({ key: item.after.structuralKey, selector: item.after.selector, changes });
+      else if (changes.length) parentSe.insideUnsure = true;
       return;
     }
 
@@ -2375,6 +2389,7 @@ function createClassifyRuntime(
       const parentSe = sideEffectByKey.get(seAnc.structuralKey)!;
       parentSe.descendantCount += 1;
       parentSe.descendantMessage = BLINK_TEXT.descendantsChanged(parentSe.descendantCount);
+      parentSe.insideUnsure = true;
       return;
     }
     const extFile = hasExternalTouch(el);
@@ -2469,6 +2484,12 @@ function createClassifyRuntime(
       summaryLine = BLINK_TEXT.cleanSummary;
     }
 
+    // Text changed inside, in an element Luci doesn't follow by itself (a <b>, for example)
+    for (const se of sideEffects) {
+      const pair = analyzed.find(a => a.after.structuralKey === se.structuralKey);
+      if (pair && !pair.markup.ownTextChange && (pair.before.textFingerprint ?? '') !== (pair.after.textFingerprint ?? '')
+        && !se.inside?.some(e => e.changes.some(c => c.kind === 'text'))) se.insideUnsure = true;
+    }
     return {
       status,
       summaryLine,
