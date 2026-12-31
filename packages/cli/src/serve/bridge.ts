@@ -210,6 +210,7 @@ const specVerdictsSchema = z.object({
   components: z.array(specComponentSchema).max(500),
   widths: z.array(z.number().int().positive()).min(1).max(4).optional(),
   replace: z.boolean().optional(),
+  keep: z.array(z.string().max(10_000)).max(1000).optional(),
   /** The checked screen (a pathname): `replace` removes only its components. */
   page: z.string().min(1).max(2000).optional(),
   /** When the finished check started. A check that changed nothing sends this with no components. */
@@ -639,6 +640,7 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
           components: body.components,
           ...(body.widths ? { widths: body.widths } : {}),
           ...(body.replace !== undefined ? { replace: body.replace } : {}),
+          ...(body.keep ? { keep: body.keep } : {}),
           ...(body.page ? { page: body.page } : {}),
           ...(body.lastCheckedAt ? { lastCheckedAt: body.lastCheckedAt } : {})
         });

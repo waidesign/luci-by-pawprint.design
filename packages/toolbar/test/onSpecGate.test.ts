@@ -152,4 +152,55 @@ describe('The On spec stop with a real page', { timeout: 120_000 }, () => {
     expect(new Set(seen)).toEqual(new Set(['drift']));
     expect((await stopAgent(app.dir)).code).toBe(2);
   });
+
+  it('wave 4 C5: a second tab that never shows the component leaves its drift alone, until it is fixed or the tab that shows it is closed', async () => {
+    const { app, verdict } = await openShop();
+    const second = await app.ctx.newPage();
+    await second.route(/\/src\/page\.jsx/, route => route.abort());
+    await second.goto(app.page.url());
+    await second.waitForTimeout(3000);
+    const css = async (id: string, from: string, to: string) => {
+      app.before('src/buy.css', id);
+      app.save('src/buy.css', from, to);
+      app.after('src/buy.css', id);
+      await app.page.waitForTimeout(100);
+    };
+
+    await css('drift', 'padding: 24px', 'padding: 10px');
+    await expect.poll(verdict, { timeout: 10_000 }).toBe('drift');
+    await second.reload({ waitUntil: 'commit' });
+    // The second tab has checked, and has stopped waiting for its content
+    await second.waitForTimeout(5000);
+    expect(verdict()).toBe('drift');
+    expect((await stopAgent(app.dir)).code).toBe(2);
+
+    await css('fixed', 'padding: 10px', 'padding: 24px');
+    expect(await stopAgent(app.dir)).toEqual({ code: 0, said: '' });
+    expect(verdict()).toBe('on-spec');
+
+    // An edit that reloads both tabs at once
+    app.before(PAGE, 'reload');
+    app.save(PAGE, 'className="buy"', 'className="buy" style={{ padding: 9 }}');
+    app.after(PAGE, 'reload');
+    expect((await stopAgent(app.dir)).code).toBe(2);
+    await app.page.waitForTimeout(5000);
+    expect(verdict()).toBe('drift');
+    app.before(PAGE, 'reload back');
+    app.save(PAGE, ' style={{ padding: 9 }}', '');
+    app.after(PAGE, 'reload back');
+    expect(await stopAgent(app.dir)).toEqual({ code: 0, said: '' });
+
+    // The second tab is done first: its check doesn't count for what only the first tab can see
+    await app.page.route(/buy\.css/, async route => {
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      await route.continue().catch(() => {});
+    });
+    await css('again', 'padding: 24px', 'padding: 10px');
+    const late = await stopAgent(app.dir);
+    expect(late.code, late.said).toBe(2);
+    await second.waitForTimeout(5000);
+    expect(verdict()).toBe('drift');
+    await app.page.close();
+    await expect.poll(verdict, { timeout: 15_000 }).toBeUndefined();
+  });
 });

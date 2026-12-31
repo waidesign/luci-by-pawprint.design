@@ -126,12 +126,14 @@ export class SpecStore {
    * clears fixRounds/needsHuman/excuse automatically once a component returns to on-spec.
    * `lastCheckedAt` is when the finished check started; with no components it is all that is saved.
    * Several tabs save here: a component's older result never replaces a newer one, and with `page`
-   * (a pathname) `replace` removes only that screen's components, none of them newer than the check.
+   * (a pathname) `replace` removes only that screen's components, none of them newer than the check
+   * and none in `keep`, which another open tab still shows.
    */
   saveVerdicts(input: {
     components: SpecComponent[];
     widths?: number[];
     replace?: boolean;
+    keep?: string[];
     page?: string;
     lastCheckedAt?: string;
     at?: string;
@@ -195,7 +197,7 @@ export class SpecStore {
       const { page, lastCheckedAt: checkedAt } = input;
       const kept = page === undefined ? [] : current.components.filter(c =>
         !sent.has(c.id)
-        && (!c.id.endsWith(`::${page}`) || (checkedAt !== undefined && Date.parse(checkedAt) > 0 && isNewer(c.checkedAt, checkedAt)))
+        && (!c.id.endsWith(`::${page}`) || input.keep?.includes(c.id) || (checkedAt !== undefined && Date.parse(checkedAt) > 0 && isNewer(c.checkedAt, checkedAt)))
       );
       nextComponents = [...kept, ...input.components.map(mergeOne)];
     } else {

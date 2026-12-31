@@ -33,6 +33,7 @@ import type { ElementSnapshot } from '../model.js';
 import { pageComponents } from '../page.js';
 import { LUCI_FRAME_NAME, mediaQueriesFor } from '../responsive.js';
 import { HMR_TIMESTAMP_QUERY_RE, normalizeBlinkSheetFile } from './blinkWatcher.js';
+import { openOtherTabs } from './otherTabs.js';
 import {
   captureComponent,
   checkAgainst,
@@ -66,8 +67,11 @@ export interface SpecWatcherOptions {
   /** Current known verdicts / bindings from `.luci/local/on-spec.json`. */
   existingVerdicts?: () => SpecComponent[];
   /** Invoked whenever changed components are evaluated. */
-  /** The results of the checked screen (`page`, a pathname) only: another tab may know newer ones of its own. */
-  onVerdicts: (verdicts: SpecComponent[], widths: number[], meta: { replace?: boolean; page: string; lastCheckedAt: string }) => void;
+  /**
+   * The results of the checked screen (`page`, a pathname) only: another tab may know newer ones of its own.
+   * `keep` names saved components this tab doesn't show and another open tab still does.
+   */
+  onVerdicts: (verdicts: SpecComponent[], widths: number[], meta: { replace?: boolean; keep?: string[]; page: string; lastCheckedAt: string }) => void;
   /** A check started or ended. */
   onChecking?: (checking: boolean) => void;
   /** Invoked when a check finished and changed no verdict, with the time it started. */
@@ -868,6 +872,41 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
   let screenSince = 0;
   /** The last check missed a component that may still come. */
   let contentMissing = false;
+  /** The components that check left alone for that. */
+  let notYetThere = new Set<string>();
+
+  // ---- Other open tabs of the same screen -----------------------------------------------------
+  /** `rows` are the components a tab shows or still waits for; null before its first check. */
+  interface TabAnswer { rows: { id: string; ruleFile: string }[] | null; countedThrough: number }
+  const otherTabs = openOtherTabs<TabAnswer>(win, `${storageKey}.tabs`, page => {
+    if (stopped || page !== win.location.pathname) return null;
+    if (countedThrough === null) return { rows: null, countedThrough: 0 };
+    const rows = [...latestById.values()].flatMap(v =>
+      v.ruleFile && v.id.endsWith(`::${page}`) && (notYetThere.has(v.id) || findBySelector(doc, v.selector)) ? [{ id: v.id, ruleFile: v.ruleFile }] : []
+    );
+    return { rows, countedThrough };
+  });
+  /** Saved components only another tab shows, as of the last check. */
+  let shownElsewhere = new Set<string>();
+  /** The last check counted less because another tab that shows a component had not checked yet. */
+  let waitsForTab = false;
+  let askedTabsAt = 0;
+  let tabMisses = 0;
+
+  /** Look again once the other tab is closed or no longer shows its component, or has caught up. */
+  const otherTabsChanged = async (): Promise<boolean> => {
+    if ((shownElsewhere.size === 0 && !waitsForTab) || Date.now() - askedTabsAt < hotReloadWaitMs) return false;
+    askedTabsAt = Date.now();
+    const answers = await otherTabs.ask(win.location.pathname);
+    if (answers.some(a => a.rows === null)) return false;
+    const shown = new Set(answers.flatMap(a => a.rows ?? []).map(r => r.id));
+    if ([...shownElsewhere].every(id => shown.has(id))) {
+      tabMisses = 0;
+      return waitsForTab && answers.every(a => a.countedThrough >= (countedThrough ?? 0));
+    }
+    // A tab that reloads can't answer for a moment
+    return answers.length > 0 || ++tabMisses > 1;
+  };
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
 
   const noteReloads = (entries: readonly PerformanceEntry[]) => {
@@ -943,6 +982,8 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
     await refreshEdits();
     if (stopped) return;
     noteScreen();
+    if (!running && await otherTabsChanged() && !running && !stopped) void evaluateBatch();
+    if (stopped) return;
     if (!running && contentMissing) {
       if (!contentMayCome(Date.now())) void evaluateBatch();
     } else if (!running && countedThrough !== null) {
@@ -1179,14 +1220,17 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
       // or transition removed/orphaned/unbound rules into visible "No rule" rows (kept while on the page).
       let pruned = false;
       const mayCome = contentMayCome(startedAt);
-      const notYetThere = new Set<string>();
+      notYetThere = new Set<string>();
       const ruleFiles = new Set(rules.map(r => r.file));
       const turnedNoRule = new Set<string>();
       const unboundFigmaFiles = new Set(
         rules.filter(r => isUnboundFigmaRule(r)).map(r => r.file)
       );
+      /** The rule of each saved component of this screen, also of those removed below. */
+      const savedRule = new Map<string, string>();
       for (const [id, prev] of Array.from(latestById.entries())) {
         if (!id.endsWith(`::${pagePath}`)) continue;
+        if (prev.ruleFile) savedRule.set(id, prev.ruleFile);
         const staleEl = findBySelector(doc, prev.selector);
         const stillOnPage = Boolean(staleEl);
         const prevCleanRule = prev.ruleFile ? prev.ruleFile.replace(/^\.luci\/design\//, '') : null;
@@ -1263,7 +1307,20 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
         const seenAt = countsFrom(startedAt);
         // What is on the page was checked, but this check counts for no edit while a component may still come
         countedThrough = contentMissing ? Math.min(seenAt, ...edits.filter(e => e.at <= startedAt).map(e => e.at - 1)) : seenAt;
-        const lastCheckedAt = new Date(countedThrough).toISOString();
+        // Another tab of this screen may show what this one doesn't: that stays, and it counts once that tab checked it
+        const answers = pruned ? await otherTabs.ask(pagePath) : [];
+        const mine = new Set(latestById.keys());
+        const isLive = (file: string) => { const f = file.replace(/^\.luci\/design\//, ''); return ruleFiles.has(f) && !unboundFigmaFiles.has(f); };
+        const keep = new Set(answers
+          .flatMap(a => a.rows ?? [...savedRule].map(([id, ruleFile]) => ({ id, ruleFile })))
+          .filter(r => !mine.has(r.id) && isLive(r.ruleFile))
+          .map(r => r.id));
+        const tabsCount = keep.size > 0 ? Math.min(...answers.filter(a => !a.rows || a.rows.some(r => keep.has(r.id))).map(a => a.countedThrough)) : Infinity;
+        shownElsewhere = keep;
+        waitsForTab = tabsCount < countedThrough;
+        askedTabsAt = Date.now();
+        tabMisses = 0;
+        const lastCheckedAt = new Date(Math.min(countedThrough, tabsCount)).toISOString();
         // `replace` removes what isn't sent; otherwise a result this page couldn't look at isn't its to send
         const own = [...latestById.values()].filter(v => v.id.endsWith(`::${pagePath}`) && (pruned || !notYetThere.has(v.id)));
         if (seenAt > 0) {
@@ -1271,7 +1328,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
           for (const verdict of [...updated, ...own.filter(v => turnedNoRule.has(v.id))]) verdict.checkedAt = checkedAt;
         }
         if (updated.length > 0 || pruned) {
-          options.onVerdicts(own, widths, { ...(pruned ? { replace: true } : {}), page: pagePath, lastCheckedAt });
+          options.onVerdicts(own, widths, { ...(pruned ? { replace: true } : {}), ...(keep.size > 0 ? { keep: [...keep] } : {}), page: pagePath, lastCheckedAt });
         } else {
           options.onChecked?.(lastCheckedAt);
         }
@@ -1645,6 +1702,7 @@ export function startSpecWatcher(options: SpecWatcherOptions): SpecWatcherHandle
       if (timer) clearTimeout(timer);
       if (pollTimer) clearTimeout(pollTimer);
       reloadObserver?.disconnect();
+      otherTabs.close();
       observer?.disconnect();
       doc.removeEventListener('load', onSheetLoad, true);
       destroyWarmFrame();

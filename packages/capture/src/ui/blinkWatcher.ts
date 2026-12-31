@@ -32,6 +32,7 @@ import {
   compareStyleMaps,
   isFlowAlignmentProperty,
   isNothingStyleValue,
+  isTextFileEdit,
   matchBaselineElements,
   matchBaselineElementsChunked,
   normalizeFlowAlignment,
@@ -74,6 +75,7 @@ import { LUCI_UI_ATTRIBUTE, querySelectorDeep } from '../dom.js';
 import { LUCI_FRAME_NAME } from '../responsive.js';
 import { findOpenTurnBaselineAt, readBlinkTurn, type BlinkTurn } from './blinkEditGroup.js';
 import { BLINK_PEEK_ATTR, type StyleChange } from './blinkPeek.js';
+import { openOtherTabs } from './otherTabs.js';
 
 export const BLINK_ELEMENT_CAP = 5000;
 export const BLINK_ROLLING_BASELINE_KEY = 'luci.blink.rollingBaseline';
@@ -2296,6 +2298,26 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       // ignore sandboxed storage
     }
   };
+  // Another open tab of this page can show more: its result for the same edits is the one agents get to read
+  const summaryTabs = openOtherTabs<BlinkSummary>(win, `${BLINK_TAB_CHANNEL_NAME}.summary`, page =>
+    !stopped && state.summary && !state.preview && state.summary.pageUrl === page ? state.summary : null);
+  const urgencyOf = (s: BlinkSummary) => (s.counts.sideEffects > 0 ? 2 : s.counts.notChecked > 0 ? 1 : 0);
+  const postSummary = async (summary: BlinkSummary): Promise<void> => {
+    let toSave = summary;
+    const askedInSeq = resetSeq;
+    if (urgencyOf(summary) < 2) {
+      const urgent = (await summaryTabs.ask(summary.pageUrl)).filter(s => urgencyOf(s) > urgencyOf(summary));
+      if (urgent.length > 0) {
+        const { records } = await options.bridge.getBlinkRecords();
+        const lastEditAt = records.reduce((max, r) => (r.phase === 'post' && r.file && !isTextFileEdit(r) ? Math.max(max, r.serverAt) : max), 0);
+        const current = urgent.filter(s => lastEditAt > 0 && Date.parse(s.updatedAt) >= lastEditAt);
+        toSave = current.sort((a, b) => urgencyOf(b) - urgencyOf(a) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0] ?? summary;
+      }
+    }
+    // Someone kept the changes meanwhile: that is what was saved last
+    if (stopped || askedInSeq !== resetSeq) return;
+    await options.bridge.postBlinkSummary(toSave);
+  };
   const broadcastTab = (kind: 'heartbeat' | 'bye') => {
     if (!channel || serverBaselineAt === null) return;
     try {
@@ -3735,7 +3757,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     if (isStaleRun()) return state;
     const summary = buildBlinkSummaryPayload(result, getPageUrl());
     try {
-      await options.bridge.postBlinkSummary(summary);
+      await postSummary(summary);
     } catch {
       // best-effort summary write
     }
@@ -4094,7 +4116,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     const notFinal = isPreview || waitingForLateUpdate;
     if (summary && (!keepEarlierResult || (earlier.preview && !notFinal))) {
       try {
-        await options.bridge.postBlinkSummary({
+        await postSummary({
           ...summary, ...(keepEarlierResult ? { updatedAt: readAt } : {}), ...(notFinal ? { preview: true } : {})
         });
       } catch {
@@ -4481,7 +4503,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           }, { chunkMs });
           if (isStaleRun()) return state;
           const summary = buildBlinkSummaryPayload(result, getPageUrl());
-          try { await options.bridge.postBlinkSummary(summary); } catch { /* best-effort */ }
+          try { await postSummary(summary); } catch { /* best-effort */ }
           if (isStaleRun()) return state;
           const next: BlinkWatcherState = {
             classification: result,
@@ -5272,6 +5294,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       writeStorageTab(true);
       broadcastTab('bye');
       try { channel?.close(); } catch { /* ignore */ }
+      summaryTabs.close();
     }
   };
 }
