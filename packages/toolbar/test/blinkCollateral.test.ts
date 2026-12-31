@@ -6623,7 +6623,8 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
           card.style[prop] = prop === 'transform' ? `translateX(${px})` : px;
           if (carousel === 'title') card.title = `Slide ${w.__cardTicks}`;
           else if (carousel === 'slides') {
-            for (let n = 1; n <= 6; n++) card.classList.toggle(`slide-${n}`, n === (w.__cardTicks + i) % 6 + 1);
+            // Enough slides that the number from before the turn doesn't come round again while Luci looks
+            for (let n = 1; n <= 30; n++) card.classList.toggle(`slide-${n}`, n === (w.__cardTicks + i) % 30 + 1);
           } else if (carousel) card.classList.toggle('is-on', w.__cardTicks % 2 === 0);
         }
       }, everyMs);
@@ -6874,6 +6875,90 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(rows('asked-for')).toEqual(['#one']);
     });
   }
+
+  /** Two components in their own files. React's hot update draws 16 ms after it loaded, or `drawMs`. */
+  const openTwoFileApp = (o: { drawMs?: number; loadMs?: number } = {}) => openFixtureApp({
+    browser, bundle, cleanups,
+    beforeGoto: async page => {
+      if (o.loadMs) await page.route(/Tag\.jsx\?t=/, async route => { await new Promise(r => setTimeout(r, o.loadMs)); await route.continue(); });
+      await page.addInitScript(late => {
+        const start = window.setTimeout.bind(window) as (...args: unknown[]) => number;
+        Object.assign(window, { setTimeout: (run: unknown, ms?: number, ...args: unknown[]) => start(run, ms === 16 ? late : ms, ...args) });
+      }, o.drawMs ?? 16);
+    },
+    files: {
+      'package.json': JSON.stringify({ name: 'two-app', type: 'module', dependencies: { react: '19.3.1', 'react-dom': '19.3.1' }, devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' } }),
+      'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+      'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Two</title><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+      'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport { Page } from './Page.jsx';\ncreateRoot(document.getElementById('root')).render(<Page />);\n",
+      'src/Tag.jsx': 'export function Tag({ id, children }) { return <p id={id} style={{ padding: 8 }}>{children}</p>; }\n',
+      'src/Chip.jsx': 'export function Chip({ id, children }) { return <p id={id} style={{ margin: 4 }}>{children}</p>; }\n',
+      'src/Page.jsx': 'import { Tag } from \'./Tag.jsx\';\nimport { Chip } from \'./Chip.jsx\';\nexport function Page() { return <main><Chip id="three">Three</Chip><Tag id="one">One</Tag><Tag id="two">Two</Tag></main>; }\n'
+    }
+  });
+
+  // The next prompt can come within the second Luci waits for a late redraw: its edit belongs to its own result
+  for (const gapMs of [350, 450]) {
+    it(`round5 check: a next turn that starts ${gapMs} ms after the last one ended gets a result of its own`, async () => {
+      const app = await openTwoFileApp();
+      await app.annotate('#one', 'Less padding');
+      app.before('src/Tag.jsx', 'toolu_first');
+      app.save('src/Tag.jsx', 'padding: 8', 'padding: 2');
+      await app.page.waitForTimeout(60);
+      app.after('src/Tag.jsx', 'toolu_first');
+      app.stop();
+      await app.page.waitForTimeout(gapMs);
+      app.before('src/Chip.jsx', 'toolu_second');
+      // The record is there before the agent's tool writes the file
+      await app.page.waitForTimeout(150);
+      app.save('src/Chip.jsx', 'margin: 4', 'margin: 30');
+      await app.page.waitForTimeout(60);
+      app.after('src/Chip.jsx', 'toolu_second');
+      await expect.poll(() => app.summaries.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
+      const first = findingsText(app.summaries[0]!);
+      expect(first).toContain('#two');
+      expect(first).not.toContain('#three');
+      app.stop();
+      await expect.poll(() => app.summaries.slice(1).some(s => findingsText(s).includes('#three')), { timeout: 10_000 }).toBe(true);
+      expect(app.summary()!.counts).toMatchObject({ notChecked: 0, sideEffects: 0 });
+      expect(app.summary()!.findings.filter(f => f.editedFile).map(f => f.selector)).toEqual(['#three']);
+    });
+  }
+
+  it('round5 check: a code file that loads slowly and is drawn late is still a Side effect', async () => {
+    const app = await openTwoFileApp({ loadMs: 700, drawMs: 600 });
+    await app.annotate('#one', 'Less padding');
+    await runAgentTurn(app, [{ file: 'src/Tag.jsx', apply: async () => { app.save('src/Tag.jsx', 'padding: 8', 'padding: 2'); await app.page.waitForTimeout(150); } }]);
+    expect(app.summary()!.findings.filter(f => f.bucket === 'side-effect').map(f => f.selector)).toEqual(['#two']);
+  });
+
+  it('round5 check: a neighbour that moved and got another icon, or another word after a long text, stays Asked for', async () => {
+    const LONG = 'A long text that goes on for more than eighty characters before it comes to the word that matters: ';
+    const icon = (d: string) => `<svg width="16" height="16" viewBox="0 0 16 16"><path d="${d}" /></svg>`;
+    const app = await openFixtureApp({
+      browser, bundle, cleanups,
+      files: {
+        'package.json': JSON.stringify({ name: 'row-app', type: 'module', dependencies: { react: '19.3.1', 'react-dom': '19.3.1' }, devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' } }),
+        'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+        'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Row</title><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+        'src/main.jsx': "import { createRoot } from 'react-dom/client';\nimport { Bar } from './Bar.jsx';\ncreateRoot(document.getElementById('root')).render(<Bar />);\n",
+        'src/Button.jsx': "import './Button.css';\nexport function Button({ id, wide, children }) { return <button id={id} type=\"button\" className={wide ? 'btn wide' : 'btn'}>{children}</button>; }\n",
+        'src/Button.css': '.btn { padding: 8px 12px; }\n.wide { padding: 8px 60px; }\n.text { display: block; width: 200px; }\n',
+        'src/Bar.jsx': `import { Button } from './Button.jsx';\nexport function Bar() { return <div style={{ display: 'flex', gap: 8 }}><Button id="one">One</Button><Button id="icon">${icon('M0 0h16v16z')}</Button><Button id="text"><span className="text">${LONG}<b>aaa</b></span></Button><Button id="same">${icon('M0 0h16v16z')}</Button><Button id="long"><span className="text">${LONG}<b>aaa</b></span></Button></div>; }\n`
+      }
+    });
+    await runAgentTurn(app, [{
+      file: 'src/Bar.jsx',
+      apply: async () => {
+        const text = fs.readFileSync(path.join(app.dir, 'src/Bar.jsx'), 'utf8');
+        app.write('src/Bar.jsx', text.replace('<Button id="one">', '<Button id="one" wide>').replace('M0 0h16v16z', 'M0 0v16h16z').replace('aaa', 'bbb'));
+        await expect.poll(() => styleOf(app.page, '#one', 'padding-left')).toBe('60px');
+      }
+    }]);
+    const rows = (bucket: string) => app.summary()!.findings.filter(f => f.bucket === bucket).map(f => f.selector);
+    expect(rows('asked-for')).toEqual(['#one', '#icon', '#text']);
+    expect(rows('moved-along')).toEqual(['#same', '#long']);
+  });
 
   it('wave 4 C3: buttons beside a wider one are Moved along, Keep changes takes its button away, also after a reload, and the console has no error', async () => {
     const app = await openFixtureApp({

@@ -443,7 +443,7 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     };
     expect(run()).toEqual(['#b1', '#b2 Moved because Button changed (40px right).']);
     // It changed too, or it is another component
-    for (const change of [{ classes: ['wide'] }, { ownText: 'New' }, { textFingerprint: 'New inside' }, { inlineStyle: 'margin-left: 40px' }, { rect: { left: 100, top: 0, width: 70, height: 40 } }]) {
+    for (const change of [{ classes: ['wide'] }, { ownText: 'New' }, { textFingerprint: 'New inside' }, { contentHash: 'b' }, { attributes: { 'aria-pressed': 'true' } }, { inlineStyle: 'margin-left: 40px' }, { rect: { left: 100, top: 0, width: 70, height: 40 } }]) {
       expect(run(change)).toEqual(['#b1,#b2', '']);
     }
     expect(run({}, { component: 'Link' })).toEqual(['#b1,#b2', '']);
@@ -1132,6 +1132,23 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     });
     expect(roExplained.sideEffects).toHaveLength(0);
     expect(roExplained.movedAlong[0]).toMatchObject({ selector: '#flex-card', reason: 'Resized because Sidebar changed.' });
+  });
+
+  it('round5 check: a neighbour that moved and got a class or a title from the edited file is not only Moved along', () => {
+    const files = { sourceFile: 'src/Card.tsx', ownerFiles: ['src/Card.tsx', 'src/Bar.tsx'], declared: {} };
+    const noted = { ...flexSidebar, ...files };
+    const card = { ...flexContainerCard, ...files, liveId: 'card' };
+    const run = (change: Partial<BlinkElementState>) => {
+      const res = classifyBlinkCollateral({
+        supportedDevServer: true, hooksInstalled: true, annotatedSelectors: ['#sidebar'], annotatedName: 'Sidebar', editedFiles: ['src/Bar.tsx'],
+        before: [noted, card],
+        after: [{ ...noted, rect: { left: 0, top: 200, width: 320, height: 300 } }, { ...card, ...change, rect: { left: 200, top: 200, width: 480, height: 300 } }]
+      });
+      return [res.movedAlong.map(m => m.selector).join(), res.unattributedNotChecked.map(u => u.selector).join()];
+    };
+    expect(run({})).toEqual(['#flex-card', '']);
+    expect(run({ classes: ['red'] })).toEqual(['', '#flex-card']);
+    expect(run({ attributes: { title: 'New' } })).toEqual(['', '#flex-card']);
   });
 
   it('unexplained ResizeObserver script class switch lands in not checked', () => {

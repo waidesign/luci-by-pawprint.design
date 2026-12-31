@@ -32,6 +32,7 @@ import {
   classifyBlinkCollateralChunked,
   compactBlinkStyleValue,
   compareStyleMaps,
+  hashElementContent,
   isFlowAlignmentProperty,
   isNothingStyleValue,
   isBlinkShellRecord,
@@ -552,6 +553,7 @@ export function normalizeBlinkSheetFile(
 const VITE_INTERNAL_URL_RE = /\/(?:@vite|@react-refresh|node_modules\/\.vite\/deps)\//;
 /** Vite HMR timestamp query appended when a module or stylesheet is re-fetched after an edit. */
 export const HMR_TIMESTAMP_QUERY_RE = /[?&]t=\d+(?=&|#|$)/;
+const STYLESHEET_URL_RE = /\.(?:css|scss|sass|less|styl|stylus|pcss|postcss)(?:\?|$)/i;
 /** Dev-server update requests only (webpack and Parcel); a query on an ordinary file is not one. */
 const UNSUPPORTED_HOT_RELOAD_URL_RE = /(?:\.hot-update\.(?:json|js|mjs)(?:[?#]|$)|\/__(?:webpack_hmr|parcel_hmr)\b)/i;
 const SOURCE_MODULE_PATH_RE = /\.(?:[cm]?[jt]sx?|css|scss|sass|less|json|vue|svelte|astro|mdx?)$/i;
@@ -997,7 +999,9 @@ function createPackerContext(baseline: BlinkStoredBaseline) {
     const peekMap = baseline.peekExtra?.[el.structuralKey];
     const peekId = peekMap ? internStyleObj(peekPool, peekPoolMap, peekMap) : -1;
     const packedInteraction = el.interactionProps?.length ? el.interactionProps.map(sIdx) : undefined;
-    const trailingSlots: unknown[] = untracedDeclId >= 0
+    const trailingSlots: unknown[] = el.contentHash
+      ? [packedInteraction ?? [], untracedDeclId, el.contentHash]
+      : untracedDeclId >= 0
       ? [packedInteraction ?? [], untracedDeclId]
       : (packedInteraction ? [packedInteraction] : []);
 
@@ -1176,7 +1180,7 @@ export function unpackRollingBaseline(
         [number, number, number, number], string, number, number,
         number,
         number, number[], Record<string, number>, string, number, string, string,
-        [number, number][], number, number, number[]?, number?
+        [number, number][], number, number, number[]?, number?, string?
       ];
       const declIdx = t[13];
       const declared = declIdx >= 0 && declIdx < unpackedDeclPool.length
@@ -1226,6 +1230,7 @@ export function unpackRollingBaseline(
         ...(t[18] === 1 ? { hasRuntimeStyleMutation: true } : {}),
         ownText: t[19],
         ...(t[20] ? { textFingerprint: t[20] } : {}),
+        ...(t[26] ? { contentHash: t[26] } : {}),
         ...(matchedRules.length ? { matchedRules } : {}),
         ...(t[22] === 1 ? { animatedQuiet: true } : {}),
         ...(interactionProps.length ? { interactionProps } : {})
@@ -2214,6 +2219,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   let changedSinceShadow = false;
   let baselinePerf = nowPerf();
   const updatedFilesSinceBaseline = new Map<string, number>();
+  /** When the last hot update of a code file had loaded: its request may have started long before. */
+  let lastCodeLoadedPerf = 0;
   /** The CSS text of each `style[data-vite-dev-id]` file when last counted (or at the baseline). */
   const styleTextByFile = new Map<string, string>();
   let pendingUnupdatedFiles: string[] = [];
@@ -3042,6 +3049,14 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           textFingerprint = (el.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
         }
 
+        // Only for what can have a sibling of the same component: that comparison needs it
+        const twin = (other: Element | null) => other?.tagName === el.tagName;
+        let contentHash: string | undefined;
+        if (isComponentRoot && (twin(el.previousElementSibling) || twin(el.nextElementSibling))) {
+          const drawings = Array.from(el.querySelectorAll('svg'), svg => svg.innerHTML);
+          if (textFingerprint.length >= 80 || drawings.length > 0) contentHash = hashElementContent(el.textContent ?? '', drawings);
+        }
+
         keyByElement.set(el, structuralKey);
 
         if (lockedKeys && lockedKeys.size > 0 && !lockedKeys.has(structuralKey)) {
@@ -3191,6 +3206,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           ...(hasRuntimeStyle ? { hasRuntimeStyleMutation: true } : {}),
           ownText: readOwnText(el),
           textFingerprint,
+          ...(contentHash ? { contentHash } : {}),
           matchedRules,
           ...(isAnimatedQuiet ? { animatedQuiet: true } : {}),
           ...(interactionProps ? { interactionProps } : {})
@@ -3484,7 +3500,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     }
   };
 
-  const consumeResourceEntries = (entries: readonly { name?: string; startTime?: number; initiatorType?: string }[]) => {
+  const consumeResourceEntries = (entries: readonly { name?: string; startTime?: number; responseEnd?: number; initiatorType?: string }[]) => {
     if (stopped) return;
     let sawUnsupportedHotReload = false;
     for (const entry of entries) {
@@ -3503,6 +3519,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         && HMR_TIMESTAMP_QUERY_RE.test(name)
       ) {
         markUpdatedFile(name, typeof entry.startTime === 'number' ? entry.startTime : nowPerf());
+        if (!STYLESHEET_URL_RE.test(name)) lastCodeLoadedPerf = Math.max(lastCodeLoadedPerf, entry.responseEnd ?? 0);
       }
       if (
         !serverSupported
@@ -3523,7 +3540,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   if (PO) {
     try {
       resourceObserver = new PO(list => {
-        consumeResourceEntries(list.getEntries() as { name?: string; startTime?: number; initiatorType?: string }[]);
+        consumeResourceEntries(list.getEntries() as { name?: string; startTime?: number; responseEnd?: number; initiatorType?: string }[]);
       });
       resourceObserver.observe({ type: 'resource', buffered: true });
     } catch {
@@ -3533,7 +3550,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
 
   const flushResourceObserver = () => {
     if (!resourceObserver || typeof resourceObserver.takeRecords !== 'function') return;
-    consumeResourceEntries(resourceObserver.takeRecords() as { name?: string; startTime?: number; initiatorType?: string }[]);
+    consumeResourceEntries(resourceObserver.takeRecords() as { name?: string; startTime?: number; responseEnd?: number; initiatorType?: string }[]);
   };
 
   /** Class names each element got or lost in a quiet refresh: the page changes these by itself. */
@@ -3742,8 +3759,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   /** Until when React may still draw the last hot update. A stylesheet shows as soon as it loaded. */
   const redrawUntil = (): number => {
     flushResourceObserver();
-    const code = [...updatedFilesSinceBaseline].filter(([file]) => !/\.(?:css|scss|sass|less|styl|stylus|pcss|postcss)$/i.test(file));
-    return Math.max(0, ...code.map(([, at]) => at + BLINK_REDRAW_WAIT_MS));
+    const code = [...updatedFilesSinceBaseline].filter(([file]) => !STYLESHEET_URL_RE.test(file));
+    return code.length === 0 ? 0 : Math.max(lastCodeLoadedPerf, ...code.map(([, at]) => at)) + BLINK_REDRAW_WAIT_MS;
   };
 
   /** While frozen: notice page activity without moving the baseline. */
@@ -4004,9 +4021,12 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       if (isStaleRun()) return state;
     }
     // A picture taken before React drew the edit would lose it for good
-    const redrawWaitMs = redrawUntil() - nowPerf();
-    if (!options.skipSettleWait && redrawWaitMs > 0) {
-      await delayMs(redrawWaitMs);
+    // ... but once the next turn starts, its edit must not get into this one's picture
+    const nextTurnStarted = () => turn.status === 'closed' && records.some(r => (r.phase === 'pre' || r.phase === 'post') && r.serverAt > turn.through);
+    while (!options.skipSettleWait && redrawUntil() > nowPerf() && !nextTurnStarted()) {
+      await delayMs(Math.min(100, redrawUntil() - nowPerf()));
+      if (isStaleRun()) return state;
+      await refreshRecords();
       if (isStaleRun()) return state;
     }
     // The result's time: an edit made while this compare still runs is newer than it

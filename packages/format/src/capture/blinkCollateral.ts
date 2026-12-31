@@ -334,6 +334,11 @@ export interface ElementIdentityKey {
   sourceLine: number | null;
 }
 
+/** A short hash of an element's whole text and the drawings of its icons. */
+export function hashElementContent(text: string, drawings: readonly string[]): string {
+  return hash64Hex([text, ...drawings].join('\0')).slice(0, 8);
+}
+
 function hash64Hex(input: string): string {
   let h1 = 0x811c9dc5;
   let h2 = 0x9e3779b9;
@@ -420,6 +425,8 @@ export interface BlinkElementState {
   hasRuntimeStyleMutation?: boolean;
   ownText: string;
   textFingerprint?: string;
+  /** Set on a component root with a long text or an icon: what `textFingerprint` doesn't hold. */
+  contentHash?: string;
   matchedRules?: readonly BlinkRuleMatch[];
   animatedQuiet?: boolean;
   interactionProps?: readonly string[];
@@ -2065,6 +2072,8 @@ function createClassifyRuntime(
     if (item.insideAnnotated || !isComponentRoot(item.after) || !isOnlyMoved(item)) return undefined;
     // The text inside it changed too, also in an element Luci keeps no row for
     if ((item.before.textFingerprint ?? '') !== (item.after.textFingerprint ?? '')) return undefined;
+    // So did a long text after its start, an icon, or a state such as aria-pressed
+    if ((item.before.contentHash ?? '') !== (item.after.contentHash ?? '') || item.markup.hasIgnoredStateChange) return undefined;
     return analyzed.find(c =>
       c.askedFor && c.after.component === item.after.component && isComponentRoot(c.after)
       && c.after.parentKey === item.after.parentKey && !isOnlyMoved(c) && c.hasAnyChange
@@ -2315,7 +2324,7 @@ function createClassifyRuntime(
       return;
     }
 
-    const srcNorm = getNormalizedPaths(item.after).sourceFile;
+    const { sourceFile: srcNorm, ownerFiles } = getNormalizedPaths(item.after);
     const isScriptClassSwitch =
       item.markup.addedClasses.length > 0
       || item.markup.removedClasses.length > 0
@@ -2324,7 +2333,7 @@ function createClassifyRuntime(
       item.markup.inlineStyleChange !== null
       || item.markup.ownTextChange !== null
       || item.markup.hasIgnoredStateChange
-      || (isScriptClassSwitch && (item.remounted || (srcNorm !== null && editedSet.has(srcNorm))));
+      || (isScriptClassSwitch && (item.remounted || (srcNorm !== null && editedSet.has(srcNorm)) || ownerFiles.some(f => editedSet.has(f))));
 
     const hasUnreadableChange = item.unreadableProps.length > 0 && item.hasVisibleChange;
     const touchedByEditedRule =
