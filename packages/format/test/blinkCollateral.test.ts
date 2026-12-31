@@ -418,12 +418,61 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     expect(res.sideEffects[0]).toMatchObject({
       kind: 'rule',
       selector: '#layout',
-      reason: "This is in src/Layout.tsx, which your agent didn't edit.",
+      reason: 'This changed because of an edit in src/Sidebar.css.',
       descendantCount: 2,
       descendantMessage: '2 elements inside changed too.'
     });
     expect(res.unattributedNotChecked.map(u => u.selector).sort()).toEqual(['#cta', '#plain-div']);
     expect(res.canShowCleanLine).toBe(false);
+  });
+
+  it('wave 4 C1: a leaked rule names the edited file only when no other changed file can explain it', () => {
+    const LEAK = '.layout { --accent: red; }';
+    const reason = (editedFiles: string[], opts: {
+      other?: string; ancestor?: boolean; addClass?: boolean; inCard?: boolean; unmatched?: boolean; external?: string[];
+    } = {}) => {
+      const other = { sheetFile: 'src/Other.css', ruleText: opts.other ?? '' };
+      const wrapper = el({ name: 'Shell', selector: '#shell', structuralKey: 'root|Shell||src/Shell.tsx|0', sourceFile: 'src/Shell.tsx', ownerFiles: ['src/Shell.tsx'], domOrder: 0, declared: {} });
+      const layout = el({
+        name: 'Layout', selector: '#layout', structuralKey: 'root|Shell||src/Shell.tsx|0|Layout||src/Layout.tsx|0', parentKey: 'root|Shell||src/Shell.tsx|0',
+        sourceFile: 'src/Layout.tsx', ownerFiles: ['src/Layout.tsx', opts.inCard ? 'src/Card.tsx' : 'src/Shell.tsx'], domOrder: 1, declared: {}
+      });
+      const card = el({ name: 'Card', selector: '#card', structuralKey: 'root|Card||src/Card.tsx|0', sourceFile: 'src/Card.tsx', ownerFiles: ['src/Card.tsx'], domOrder: 2, declared: {} });
+      const res = classifyBlinkCollateral({
+        supportedDevServer: true, hooksInstalled: true, editedFiles, annotatedSelectors: ['#card'], annotatedName: 'Card', ...(opts.external ? { externalEditedFiles: opts.external } : {}),
+        singleComponentStylesheets: ['src/Sidebar.css', 'src/Other.css'],
+        stylesheetRules: {
+          before: { 'src/Sidebar.css': [], 'src/Other.css': [] },
+          after: { 'src/Sidebar.css': [LEAK], 'src/Other.css': opts.other ? [opts.other] : [] }
+        },
+        before: [wrapper, layout, card],
+        after: [
+          card,
+          { ...wrapper, ...(opts.ancestor ? { matchedRules: [other] } : {}) },
+          {
+            ...layout,
+            ...(opts.addClass ? { classes: ['wide'] } : {}),
+            declared: { '--accent': { value: 'red', rule: { sheetFile: 'src/Sidebar.css', ruleText: LEAK } } },
+            matchedRules: [{ sheetFile: 'src/Sidebar.css', ruleText: LEAK }, ...(opts.other && !opts.ancestor && !opts.unmatched ? [other] : [])]
+          }
+        ]
+      });
+      return res.sideEffects.find(s => s.selector === '#layout')?.reason;
+    };
+    const NAMED = 'This changed because of an edit in src/Sidebar.css.';
+    const TODAY = "This is in src/Layout.tsx, which your agent didn't edit.";
+    expect(reason(['src/Sidebar.css'])).toBe(NAMED);
+    // Other edited files that don't reach this element
+    expect(reason(['src/Sidebar.css', 'src/Card.tsx', 'src/Other.css'])).toBe(NAMED);
+    // Two edited stylesheets reach it, or what it inherits from
+    const both = ['src/Sidebar.css', 'src/Other.css'];
+    expect(reason(both, { other: '.layout { color: blue; }' })).toBe(TODAY);
+    expect(reason(both, { other: '#shell { color: blue; }', ancestor: true })).toBe(TODAY);
+    expect(reason(both, { other: ':root { --gap: 9px; }', unmatched: true })).toBe(TODAY);
+    expect(reason(['src/Sidebar.css'], { other: '.layout { color: blue; }', external: ['src/Other.css'] })).not.toBe(NAMED);
+    // A script that puts this element on the page was edited too, or its class changed as well
+    expect(reason(['src/Sidebar.css', 'src/Card.tsx'], { inCard: true })).toBe(TODAY);
+    expect(reason(['src/Sidebar.css', 'src/Card.tsx'], { addClass: true })).toBe(TODAY);
   });
 
   it('Kind (a) leaked-rule reason never names a file the agent edited', () => {
@@ -1563,7 +1612,7 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     expect(res.summaryLine).not.toBe('Only the changes you asked for.');
     expect(res.askedFor.map(a => a.selector)).toEqual(['#hero']);
     expect(res.sideEffects.map(s => s.selector)).toEqual(['#spinner']);
-    expect(res.sideEffects[0]?.reason).toBe("This is in src/Spinner.tsx, which your agent didn't edit.");
+    expect(res.sideEffects[0]?.reason).toBe('This changed because of an edit in src/Hero.css.');
     expect(res.unattributedNotChecked).toEqual([]);
     expect(res.movedAlong).toEqual([]);
   });
@@ -1813,7 +1862,7 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
       ]
     });
     expect(annotationParentSheetRes.sideEffects).toHaveLength(1);
-    expect(annotationParentSheetRes.sideEffects[0]?.reason).toBe("This is in src/Card.tsx, which your agent didn't edit.");
+    expect(annotationParentSheetRes.sideEffects[0]?.reason).toBe('This changed because of an edit in src/HomePage.css.');
     expect(annotationParentSheetRes.canShowCleanLine).toBe(false);
 
     // Annotating an element inside Card keeps parent Card as Side effect when Card.css changes
@@ -1873,7 +1922,7 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     });
     expect(otherLeakRes.status).toBe('side-effects');
     expect(otherLeakRes.sideEffects).toHaveLength(1);
-    expect(otherLeakRes.sideEffects[0]?.reason).toBe("This is in src/Card.tsx, which your agent didn't edit.");
+    expect(otherLeakRes.sideEffects[0]?.reason).toBe('This changed because of an edit in src/Other.css.');
   });
 
   it('traces visual properties in findKindARule and blocks Moved along when a changed edited rule matches with a changed style', () => {

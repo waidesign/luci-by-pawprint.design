@@ -702,7 +702,7 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
 
       const summary = app.summary()!;
       expect(summary.counts.sideEffects).toBeGreaterThan(0);
-      expect(findingsText(summary)).toContain("This is in src/components/Card.jsx, which your agent didn't edit.");
+      expect(findingsText(summary)).toContain('This changed because of an edit in src/components/Leaker.css.');
     });
 
     it('9c. keeps Card Asked for when Card.css changes or deletes a rule in a chat edit', async () => {
@@ -773,7 +773,7 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       const summary = app.summary()!;
       expect(summary.counts.sideEffects).toBeGreaterThan(0);
       expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
-      expect(findingsText(summary)).toContain("This is in src/components/Card.jsx, which your agent didn't edit.");
+      expect(findingsText(summary)).toContain('This changed because of an edit in src/components/Leaker.css.');
     });
 
     it('9e. keeps Card as a Side effect when Leaker.css leaks a color AND a heading edit moves the page', async () => {
@@ -806,7 +806,7 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       const summary = app.summary()!;
       expect(summary.counts.sideEffects).toBeGreaterThan(0);
       expect(summary.summaryLine).not.toBe(BLINK_TEXT.cleanSummary);
-      expect(findingsText(summary)).toContain("This is in src/components/Card.jsx, which your agent didn't edit.");
+      expect(findingsText(summary)).toContain('This changed because of an edit in src/components/Leaker.css.');
     });
 
     it('9b. stays at 0 side effects when an edited stylesheet adds an overridden rule that does not win', async () => {

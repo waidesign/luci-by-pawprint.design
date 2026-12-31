@@ -196,6 +196,8 @@ export const BLINK_TEXT = {
   sharedComponentM2: (component: string, places: number): string =>
     `This changed because ${component} is used in ${places} places.`,
   leakedRuleReason: (file: string): string => `This is in ${file}, which your agent didn't edit.`,
+  /** Instead of `leakedRuleReason`, when no other edited file can explain it. */
+  editedFileReason: (file: string): string => `This changed because of an edit in ${file}.`,
   descendantsChanged: (n: number): string =>
     n === 1 ? '1 element inside changed too.' : `${n} elements inside changed too.`,
   movedReason: (name: string, direction: string): string => `Moved because ${name} changed (${direction}).`,
@@ -1984,6 +1986,24 @@ function createClassifyRuntime(
     return null;
   };
 
+  /**
+   * True when no other changed file can explain what an edited rule in `sheet` did to this element: none of its own
+   * files, no markup change (a script can cause that), and no changed rule on it or above it, where it inherits from.
+   */
+  const isOnlyExplainedBy = (sheet: string, item: AnalyzedPair): boolean => {
+    const others = new Set([...editedSet, ...externalSet].filter(f => f !== sheet && !isTextFileEdit({ file: f })));
+    if (others.size === 0) return true;
+    const paths = [getNormalizedPaths(item.before), getNormalizedPaths(item.after)];
+    if (paths.some(p => [p.sourceFile, ...p.ownerFiles].some(f => f && others.has(f)))) return false;
+    const { addedClasses, removedClasses, attrChanges, inlineStyleChange, ownTextChange } = item.markup;
+    if (addedClasses.length || removedClasses.length || attrChanges.length || inlineStyleChange || ownTextChange) return false;
+    if (hasEditedRootOrBodyRuleChange(others, beforeSheetRules, afterSheetRules)) return false;
+    const fromOther = (r: BlinkRuleMatch, isChanged: typeof isRuleAddedOrChanged): boolean =>
+      others.has(normalizeProjectPath(r.sheetFile)) && isChanged(r, beforeSheetRules, afterSheetRules) !== 'unchanged';
+    return ![item.after, ...afterAncestors(item.after)].some(el => el.matchedRules?.some(r => fromOther(r, isRuleAddedOrChanged)))
+      && ![item.before, ...beforeAncestors(item.before)].some(el => el.matchedRules?.some(r => fromOther(r, isRuleRemovedOrChanged)));
+  };
+
   const bucketAnalyzedItem = (item: AnalyzedPair) => {
     if (!item.hasAnyChange) return;
     if (item.askedFor) {
@@ -2023,7 +2043,9 @@ function createClassifyRuntime(
           (f): f is string => typeof f === 'string' && f.length > 0 && !editedSet.has(f)
         );
         if (uneditedFile) {
-          reason = BLINK_TEXT.leakedRuleReason(uneditedFile);
+          reason = isOnlyExplainedBy(kindARule.sheetFile, item)
+            ? BLINK_TEXT.editedFileReason(kindARule.sheetFile)
+            : BLINK_TEXT.leakedRuleReason(uneditedFile);
         }
       }
 
