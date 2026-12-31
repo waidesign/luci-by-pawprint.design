@@ -258,7 +258,12 @@ describe('Push back', { timeout: 120_000 }, () => {
     await expect.poll(() => padding(app.page, '#c2')).toBe('20px');
 
     await app.page.click('[data-mode="layout"]');
-    await app.page.click('#c2', { force: true });
+    // A click before Layout listens selects nothing, so click until its fields are there
+    await expect.poll(async () => {
+      if (await app.page.locator('#input-padding-top').count()) return true;
+      await app.page.click('#c2', { force: true });
+      return app.page.locator('#input-padding-top').waitFor({ timeout: 1000 }).then(() => true, () => false);
+    }, { timeout: 20_000 }).toBe(true);
     for (const side of ['top', 'right', 'bottom', 'left']) {
       await app.page.fill(`#input-padding-${side}`, '8px');
       await app.page.keyboard.press('Enter');
