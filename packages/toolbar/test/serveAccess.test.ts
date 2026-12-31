@@ -294,6 +294,8 @@ describe('luci serve and real pages', { timeout: 90_000 }, () => {
     expect(notes(dir)).toEqual([]);
 
     allowOrigin(dir, app.origin);
+    // Slow enough that both tabs would move the notes at the same time
+    await ctx.route('**/feedback', async r => { if (r.request().method() === 'POST') await new Promise(done => setTimeout(done, 300)); await r.continue(); });
     await Promise.all(tabs.map(t => t.reload()));
     await Promise.all(tabs.map(t => t.locator('[data-part="connection"]:text-is("Project")').waitFor()));
     expect(notes(dir).sort()).toEqual(['In the other tab', 'Written before the yes']);
@@ -307,13 +309,13 @@ describe('luci serve and real pages', { timeout: 90_000 }, () => {
     const ctx = await context();
     const page = await openApp(ctx, bridge.url);
     const store = new FeedbackStore(dir);
-    const old = store.add({ page: { url: `${app.origin}/` }, target: { kind: 'element', selector: '#pay', element: 'button' }, comment: 'Too small', intent: 'fix', priority: 'low' });
+    const old = store.add({ page: { url: `${app.origin}/` }, target: { kind: 'element', selector: '#pay', element: 'button' }, comment: 'Too small', intent: 'fix', priority: 'medium' });
     store.markDone(old.id);
-    store.add({ page: { url: `${app.origin}/other` }, target: { kind: 'element', selector: '#part1', element: 'p' }, comment: 'Wrong color', intent: 'fix', priority: 'low' });
     // Small again after the first one was done; the same words on another page; and one that is done already
     await annotate(page, 'Too small');
     await annotate(page, 'Wrong color', '#part1');
     await annotate(page, 'Done in the browser', '#part2');
+    store.add({ page: { url: `${app.origin}/other` }, target: { kind: 'element', selector: '#part1', element: 'p' }, comment: 'Wrong color', intent: 'fix', priority: 'medium' });
     await page.evaluate(() => {
       const kept = JSON.parse(localStorage.getItem('luci.feedback')!) as { comment: string; status: string }[];
       kept.find(i => i.comment === 'Done in the browser')!.status = 'resolved';
