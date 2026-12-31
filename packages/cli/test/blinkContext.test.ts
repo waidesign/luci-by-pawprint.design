@@ -254,6 +254,20 @@ describe('edit-record reader, piece lifecycle, and Windows rename retries (v0.9 
     expect(await trim()).toBe(true);
   });
 
+  it('wave 4 C6: when the record of a command goes, a result from before it stays marked too', async () => {
+    const dir = await makeViteProject();
+    const now = Date.now(), commandAt = now - PIECE_MAX_AGE_MS - 60_000;
+    const piece = path.join(dir, '.luci', 'local', `edited-files.${commandAt}-100.jsonl`);
+    for (const [savedAt, marked] of [[commandAt + 1_000, undefined], [commandAt - 1_000, true]] as const) {
+      saveResult(dir, '/', savedAt);
+      writeJsonl(piece, [{ phase: 'pre', serverAt: commandAt, agent: 'claude', tool: 'Bash' }]);
+      setMtime(piece, commandAt);
+      await readBlinkEditRecords(dir, now, { now: () => now });
+      expect(fs.existsSync(piece)).toBe(false);
+      expect(savedResult(dir).preview).toBe(marked);
+    }
+  });
+
   it('deletes pieces only when newest record AND mtimeMs > 11 minutes AND older than oldestTabBaselineAt, and never drops newer records in last-50 trim', async () => {
     const dir = await makeViteProject();
     const localDir = path.join(dir, '.luci', 'local');

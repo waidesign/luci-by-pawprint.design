@@ -18,6 +18,7 @@ import { createServer, type ViteDevServer } from 'vite';
 import { BLINK_SHIM_REL, SpecStore, initProject, installAgentHooks } from '@luci-dev/brain';
 import { SkillRegistry } from '@luci-dev/skills';
 import { BLINK_TEXT, type BlinkSummary } from '@luci-dev/format/capture';
+import { handleTool } from '../../mcp/src/tools.js';
 import { startBridge, type Bridge } from '../../cli/test/bridge.js';
 import { captureBundle, launch } from '../../capture/test/browser.js';
 import { waitForLuciServer } from './helpers.js';
@@ -677,6 +678,55 @@ describe('Blink compares at the end of the agent turn (real Vite and React)', { 
     await expect.poll(() => appLost.compares.length, { timeout: 15_000 }).toBe(1);
     await expect.poll(() => appLost.summary()?.summaryLine ?? null, { timeout: 10_000 }).toBe(BLINK_TEXT.pageReloadedDuringTurn);
     await expect.poll(() => openChangesSummary(appLost.page), { timeout: 10_000 }).toBe(BLINK_TEXT.pageReloadedDuringTurn);
+  });
+
+  it('wave 4 C6: an agent reads no result from before a command that ran without a page, and still reads one an open page confirmed', async () => {
+    const app = await openApp();
+    const recent = async () => {
+      const result = await handleTool('get_design_checks', {}, { registry: new SkillRegistry(), cwd: app.dir });
+      return /## Recent page changes\n([^#]*)/.exec(result.content.map(c => c.text).join('\n'))?.[1]?.trim();
+    };
+    const config = 'tailwind.config.js';
+    fs.writeFileSync(path.join(app.dir, config), 'export default {};\n');
+    fs.utimesSync(path.join(app.dir, config), new Date(0), new Date(0));
+    app.before('src/Badge.jsx');
+    app.save('src/Badge.jsx', 'New', 'Newest');
+    await expect.poll(() => text(app.page, '#badge')).toBe('Newest');
+    app.after('src/Badge.jsx');
+    app.stop();
+    await expect.poll(() => app.summaries.length, { timeout: 15_000 }).toBe(1);
+    const result = `- Side effects: 0 waiting for you\n- Status: ${BLINK_TEXT.cleanSummary}`;
+    expect(await recent()).toBe(result);
+
+    // The command changes nothing: the open page says the result still holds
+    await app.page.waitForTimeout(1_500);
+    app.shellBefore('Bash');
+    expect(await recent()).toBe(`- Status: ${BLINK_TEXT.previewDetail}`);
+    app.stop();
+    await expect.poll(recent, { timeout: 5_000 }).toBe(result);
+    expect(app.compares).toHaveLength(1);
+    expect({ ...app.summary()!, updatedAt: '' }).toEqual({ ...app.summaries[0]!, updatedAt: '' });
+
+    // The command changes a shared file and the open page shows nothing of it: the older result is not confirmed
+    app.shellBefore('Bash');
+    app.save(config, 'export', '/* changed */ export');
+    app.stop();
+    await app.page.waitForTimeout(3_000);
+    expect(await recent()).toBe(`- Status: ${BLINK_TEXT.guardError}`);
+
+    // The command changes a file while no page is open
+    await app.page.goto('about:blank');
+    app.shellBefore('Bash');
+    app.save('src/Card.css', 'padding: 12px', 'padding: 28px');
+    app.stop();
+    await new Promise(resolve => setTimeout(resolve, 1_500));
+    expect(await recent()).toBe(`- Status: ${BLINK_TEXT.guardError}`);
+
+    // The page is back: it says what it could not check
+    await app.page.goBack();
+    await expect.poll(recent, { timeout: 20_000 }).toContain('Changes not checked');
+    await app.page.waitForTimeout(3_000);
+    expect(await recent()).not.toContain('Only the changes you asked for');
   });
 
   it('B7: shell-only turn with a menu opened stays quiet, and hand save after Stop is not blamed on a command', async () => {

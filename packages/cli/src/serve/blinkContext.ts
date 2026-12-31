@@ -352,9 +352,9 @@ export async function readBlinkEditRecords(
       const olderThanOldestTab = newestRecordAt < cutoffMs;
       if (recordAgeOk && mtimeAgeOk && olderThanOldestTab) {
         try {
-          // Without this record an older result would look like it covers the edit
+          // Without this record an older result would look like it covers the edit or the command
           const saved = readBlinkSummary(localDir);
-          if (saved && !saved.preview && Date.parse(saved.updatedAt) < newestEditAt(recs)) {
+          if (saved && !saved.preview && Date.parse(saved.updatedAt) < Math.max(newestEditAt(recs), newestCommandAt(recs))) {
             writeAtomic(path.join(localDir, BLINK_SUMMARY_FILE), `${JSON.stringify({ ...saved, preview: true }, null, 2)}\n`);
           }
           fs.rmSync(pieceFull, { force: true });
@@ -755,6 +755,9 @@ function readBlinkSummary(localDir: string): BlinkSummary | null {
     return null;
   }
 }
+
+const newestCommandAt = (records: readonly BlinkEditRecord[]): number =>
+  records.reduce((max, r) => (isBlinkShellRecord(r) ? Math.max(max, r.serverAt) : max), 0);
 
 const newestEditAt = (records: readonly BlinkEditRecord[]): number =>
   records.reduce((max, r) => (r.phase === 'post' && r.file && !isTextFileEdit(r) ? Math.max(max, r.serverAt) : max), 0);

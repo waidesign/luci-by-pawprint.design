@@ -21,6 +21,7 @@ import {
   BLINK_HOT_RELOAD_WAIT_MS,
   BLINK_RECORDS_POLL_MS,
   BLINK_TEXT,
+  BLINK_TURN_GAP_FALLBACK_MS,
   BLINK_TRACED_PROPS,
   BLINK_VISUAL_PROPS,
   blinkContextToClassifyFields,
@@ -32,6 +33,8 @@ import {
   compareStyleMaps,
   isFlowAlignmentProperty,
   isNothingStyleValue,
+  isBlinkShellRecord,
+  isSameBlinkSession,
   isTextFileEdit,
   matchBaselineElements,
   matchBaselineElementsChunked,
@@ -2302,6 +2305,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   const summaryTabs = openOtherTabs<BlinkSummary>(win, `${BLINK_TAB_CHANNEL_NAME}.summary`, page =>
     !stopped && state.summary && !state.preview && state.summary.pageUrl === page ? state.summary : null);
   const urgencyOf = (s: BlinkSummary) => (s.counts.sideEffects > 0 ? 2 : s.counts.notChecked > 0 ? 1 : 0);
+  /** This page saved a result: "No visible change" is also what a page shows that saved none. */
+  let summarySaved = false;
   const postSummary = async (summary: BlinkSummary): Promise<void> => {
     let toSave = summary;
     const askedInSeq = resetSeq;
@@ -2317,6 +2322,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     // Someone kept the changes meanwhile: that is what was saved last
     if (stopped || askedInSeq !== resetSeq) return;
     await options.bridge.postBlinkSummary(toSave);
+    summarySaved = true;
   };
   const broadcastTab = (kind: 'heartbeat' | 'bye') => {
     if (!channel || serverBaselineAt === null) return;
@@ -4876,6 +4882,32 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     }
   };
 
+  /** The newest command after which this page was found unchanged, or that changed files. */
+  let commandCheckedAt = 0;
+  /**
+   * Agents don't get a result from before a command: it may have changed files. When its turn is over and it
+   * changed none, the result still holds, so it is saved again with the time of this check.
+   */
+  const confirmAfterCommand = async (): Promise<void> => {
+    const { summary } = state;
+    if (!summary || state.preview || !currentBaseline || (!summarySaved && summary.status === 'no-change')) return;
+    const command = records.filter(isBlinkShellRecord).reduce<BlinkEditRecord | null>((a, b) => (a && a.serverAt >= b.serverAt ? a : b), null);
+    if (!command || command.serverAt <= Math.max(commandCheckedAt, Date.parse(summary.updatedAt))) return;
+    const over = turnEnd
+      ? records.some(r => r.phase === 'stop' && r.serverAt >= command.serverAt && isSameBlinkSession(command, r))
+      : serverNow - command.serverAt >= BLINK_TURN_GAP_FALLBACK_MS;
+    if (!over) return;
+    const seq = resetSeq;
+    const readAt = new Date().toISOString();
+    const check = await checkQuiet(currentBaseline.elements);
+    if (!check || stopped || running || seq !== resetSeq || state.summary !== summary) return;
+    commandCheckedAt = command.serverAt;
+    if (check.guardError || check.externalEditedFiles.length > 0 || check.editedFiles.length > 0) return;
+    state = { ...state, summary: { ...summary, updatedAt: readAt } };
+    rememberResult(state);
+    try { await postSummary({ ...summary, updatedAt: readAt }); } catch { /* best-effort */ }
+  };
+
   /** Records came from the poll: freeze for an open turn, evaluate when one has ended. */
   const onRecords = () => {
     if (previewedThrough !== null && records.some(r => r.serverAt > previewedThrough!)) {
@@ -4905,6 +4937,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       return;
     }
     if (!debounceTimer && (turn.status === 'closed' || turn.status === 'preview' || turn.status === 'stalled' || frozen)) scheduleEvaluation();
+    else if (!debounceTimer && turn.status === 'none') void confirmAfterCommand();
   };
 
   const schedulePoll = (waitMs: number = recordPollMs) => {
@@ -5233,6 +5266,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       const emptySummary = buildBlinkSummaryPayload(emptyResult, getPageUrl());
       try {
         await options.bridge.postBlinkSummary(emptySummary);
+        summarySaved = true;
       } catch {
         // best-effort
       }

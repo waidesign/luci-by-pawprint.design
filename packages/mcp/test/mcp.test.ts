@@ -99,6 +99,15 @@ describe('v0.4 design tools', () => {
     // A text file changes no page
     edits('edited-files.1-2.jsonl', { phase: 'post', file: 'README.md', serverAt: at(20) });
     expect(await both()).toBe('## Recent page changes\n- Side effects: 2 waiting for you');
+    // A command after it can have changed files: while its turn runs, and once that is over
+    const COMMAND = { phase: 'pre', tool: 'Bash', session: 's' };
+    edits('edited-files.1-2.jsonl', { ...COMMAND, serverAt: at(20) });
+    expect(await both()).toBe(WORKING);
+    edits('edited-files.1-2.jsonl', { ...COMMAND, serverAt: at(20) }, { phase: 'stop', session: 's', serverAt: at(21) });
+    expect(await both()).toBe('## Recent page changes\n- Status: Changes not checked: Luci couldn\'t check your project\'s files.');
+    summary(22);
+    expect(await both()).toBe('## Recent page changes\n- Side effects: 2 waiting for you');
+    edits('edited-files.1-2.jsonl');
     // Changes Luci couldn't check have no headline: the agent gets the panel's own lines for them, each once
     const unchecked = (reason: string) => ({ bucket: 'not-checked', name: 'Card', selector: '#a', sourceFile: null, reason, insideCount: 0 });
     const byCommand = '1 change not checked. src/a.css was changed by a command, so Luci couldn\'t check it.';

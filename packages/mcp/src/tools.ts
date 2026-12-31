@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { MEMORY_FILES, PROPOSAL_TARGETS, PRODUCT, UI_DATA_LINE, formatProposal, hideHomePaths, oneLine } from '@luci-dev/format';
-import { BLINK_TEXT, blinkEditRecordSchema, blinkSummarySchema, isTextFileEdit } from '@luci-dev/format/capture';
+import { BLINK_TEXT, blinkEditRecordSchema, blinkSummarySchema, isBlinkShellRecord, isTextFileEdit } from '@luci-dev/format/capture';
 import { DETAIL_LEVELS, FEEDBACK_STATUSES, formatFeedbackPrompt, layoutChangeText, sourceText as feedbackSourceText, type FeedbackItem } from '@luci-dev/format/feedback';
 import {
   SPEC_STATE_LABELS,
@@ -894,7 +894,8 @@ function feedbackBrief(i: FeedbackItem) {
 
 /**
  * Blink's result for the agent's last turn, shared by get_design_checks and get_spec_report. A result from
- * before the newest edit, or from the middle of a turn, is never given as if it covered that edit.
+ * before the newest edit, or from the middle of a turn, is never given as if it covered that edit. Neither is
+ * one from before a command: it can change files too, and Luci doesn't know which.
  */
 function formatPageChangesSection(root: string): string | null {
   const local = path.join(memoryDir(root), MEMORY_FILES.local);
@@ -903,10 +904,12 @@ function formatPageChangesSection(root: string): string | null {
   let files: string[];
   try { files = fs.readdirSync(local); } catch { return null; }
   // `luci serve` moves older records into numbered files beside the current one
-  const lastEditAt = files.filter(f => /^edited-files(?:\.[\d-]+)?\.jsonl$/.test(f))
+  const records = files.filter(f => /^edited-files(?:\.[\d-]+)?\.jsonl$/.test(f))
     .flatMap(f => read(f).split('\n'))
-    .map(line => blinkEditRecordSchema.safeParse(parse(line)).data)
-    .reduce((last, r) => (r?.phase === 'post' && r.file && !isTextFileEdit(r) ? Math.max(last, r.serverAt) : last), 0);
+    .flatMap(line => blinkEditRecordSchema.safeParse(parse(line)).data ?? []);
+  const lastAt = (kind: (r: (typeof records)[number]) => boolean) => records.reduce((last, r) => (kind(r) ? Math.max(last, r.serverAt) : last), 0);
+  const lastEditAt = lastAt(r => r.phase === 'post' && Boolean(r.file) && !isTextFileEdit(r));
+  const lastCommandAt = lastAt(isBlinkShellRecord);
   const summary = blinkSummarySchema.safeParse(parse(read('blink.json'))).data;
   if (!summary && !lastEditAt) return null;
   const readAt = summary ? Date.parse(summary.updatedAt) : Number.NaN;
@@ -915,6 +918,8 @@ function formatPageChangesSection(root: string): string | null {
   // A time in the future (the clock was set back) proves nothing
   const lines = !summary || summary.preview || !(readAt >= lastEditAt && readAt <= Date.now())
     ? [`- Status: ${BLINK_TEXT.previewDetail}`]
+    : readAt < lastCommandAt
+    ? [`- Status: ${lastAt(r => r.phase === 'stop') < lastCommandAt ? BLINK_TEXT.previewDetail : BLINK_TEXT.guardError}`]
     : [`- Side effects: ${summary.counts.sideEffects} waiting for you`, ...status.map(s => `- Status: ${oneLine(s)}`)];
   return ['## Recent page changes', ...lines].join('\n');
 }
