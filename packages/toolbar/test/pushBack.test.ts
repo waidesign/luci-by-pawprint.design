@@ -143,6 +143,35 @@ describe('Push back', { timeout: 120_000 }, () => {
     expect(new FeedbackStore(app.dir).list().filter(i => !i.pushBack).map(i => i.status)).toEqual(['pending']);
   });
 
+  it('wave4 check: says what each element had, and closes once an outline and every text are back', async () => {
+    const app = await open();
+    await app.annotate('#c1', 'More room here');
+    const card = files()['src/Card.jsx']!;
+    const text = (id: string) => app.page.locator(id).innerText();
+    await runAgentTurn(app, [
+      { file: 'src/Card.jsx', apply: async () => { app.write('src/Card.jsx', card.replace('{title}<', "{title + ' new'}<")); await expect.poll(() => text('#c3')).toBe('Three new'); } },
+      { file: 'src/Card.css', apply: async () => { app.write('src/Card.css', CSS.replace('8px;', '20px; outline: 2px solid red;')); await expect.poll(() => padding(app.page, '#c2')).toBe('20px'); } }
+    ]);
+    await app.openChangesTab();
+    expect(await button(app.page).count()).toBe(1);
+    await button(app.page).click();
+    await sent(app.page);
+    const { changes, elements } = pushBacks(app)[0]!.pushBack!;
+    expect(changes.map(c => c.kind)).not.toContain('text');
+    expect(changes).toContainEqual({ kind: 'style', property: 'outline-style', from: '', to: 'solid' });
+    expect(elements.map(e => [e.selector, e.changes])).toEqual([
+      ['#c2', [{ kind: 'text', property: 'text', from: 'Two', to: 'Two new' }]],
+      ['#c3', [{ kind: 'text', property: 'text', from: 'Three', to: 'Three new' }]]
+    ]);
+
+    await runAgentTurn(app, [
+      { file: 'src/Card.css', apply: async () => { app.write('src/Card.css', `${CSS}#c1 { padding: 20px; outline: 2px solid red; }\n`); await expect.poll(() => padding(app.page, '#c2')).toBe('8px'); } },
+      { file: 'src/Card.jsx', apply: async () => { app.write('src/Card.jsx', card.replace('{title}<', "{id === 'c1' ? title + ' new' : title}<")); await expect.poll(() => text('#c3')).toBe('Three'); } }
+    ]);
+    await expect.poll(() => pushBacks(app).map(i => i.status), { timeout: 15_000 }).toEqual(['resolved']);
+    expect(app.summary()!.counts.sideEffects).toBe(0);
+  });
+
   it('an undo that changes something else too leaves that a side effect', async () => {
     const app = await withSideEffect();
     await button(app.page).click();

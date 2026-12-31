@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { feedbackItemSchema, formatFeedbackPrompt, formatPushBackPrompt, isPushBackUndone, pushBackChangeId, pushBackNote, type FeedbackItem, type PushBack, type PushBackChange, type PushBackElementNow } from '@luci-dev/format/feedback';
+import { feedbackItemSchema, formatFeedbackPrompt, formatPushBackPrompt, isPushBackUndone, pushBackChangeId, pushBackNote, splitPushBackChanges, type FeedbackItem, type PushBack, type PushBackChange, type PushBackElementNow } from '@luci-dev/format/feedback';
 
 const changes: PushBackChange[] = [
   { kind: 'style', property: 'padding-top', from: '8px', to: '20px' },
@@ -51,6 +51,30 @@ describe('Push back', () => {
       'nothing known to have changed': isPushBackUndone({ ...pushBack, changes: [] }, page(now('a'), now('b')), texts)
     };
     expect(Object.entries(cases).filter(([, v]) => v)).toEqual([]);
+  });
+
+  it('wave4 check: names what changed on one element only there, and asks for all of it back', () => {
+    const text = (from: string): PushBackChange => ({ kind: 'text', property: 'text', from, to: `${from} new` });
+    const { shared, own } = splitPushBackChanges([[...changes, text('One')], [text('Two'), ...changes]]);
+    expect([shared, own]).toEqual([changes, [[text('One')], [text('Two')]]]);
+    const elements = pushBack.elements.map((e, i) => ({ ...e, changes: own[i]! }));
+    const lines = formatFeedbackPrompt([item({ elements })]).split('\n');
+    expect(lines).toContain('    - text "text" on "#a": was "One", is now "One new"');
+    expect(lines).toContain('    - text "text" on "#b": was "Two", is now "Two new"');
+    expect(lines.filter(l => l.includes('padding-top'))).toEqual(['    - style "padding-top": was "8px", is now "20px"']);
+
+    const undone = (b: string) => isPushBackUndone({ ...pushBack, elements }, page(now('a', { ownText: 'One' }), now('b', { ownText: b })), texts);
+    expect([undone('Two'), undone('One'), undone('Two new')]).toEqual([true, false, false]);
+    const id = (second: string) => pushBackChangeId('/', [{ key: 'a', changes: own[0]! }, { key: 'b', changes: [text(second)] }], shared);
+    expect(id('Two')).toBe(id('Two'));
+    expect(id('Two')).not.toBe(id('Three'));
+    expect(pushBackChangeId('/', [{ key: 'a', changes: [] }, 'b'], changes)).toBe(pushBackChangeId('/', ['a', 'b'], changes));
+  });
+
+  it('wave4 check: a text Luci cut at 200 characters is shown as cut, never as the whole text', () => {
+    const cut = 'a'.repeat(200);
+    const prompt = formatFeedbackPrompt([item({ changes: [{ kind: 'text', property: 'text', from: cut, to: 'short' }] })]);
+    expect(prompt).toContain(`was "${'a'.repeat(198)}…", is now "short"`);
   });
 
   it('asks to undo only that, with each property, the file, the reason and what to keep', () => {

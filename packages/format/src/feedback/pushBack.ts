@@ -23,13 +23,16 @@ export const pushBackSchema = z.object({
   reason: z.string().trim().min(1).max(1000),
   /** The edited file the change came from. */
   file: z.string().min(1).max(1000).optional(),
+  /** What changed on every element of the row. */
   changes: z.array(pushBackChangeSchema).max(200),
   /** Every element of the row, with what tells it apart from another one that takes its place. */
   elements: z.array(z.object({
     key: z.string().min(1).max(4000),
     selector: z.string().min(1).max(4000),
     component: z.string().max(400).optional(),
-    text: z.string().max(400).optional()
+    text: z.string().max(400).optional(),
+    /** What changed on this element only, besides `changes`: each card has its own text, for example. */
+    changes: z.array(pushBackChangeSchema).max(200).optional()
   })).min(1).max(5000),
   /** The changes the person asked for, as their rows say them. */
   keep: z.array(z.string().min(1).max(1000)).max(20),
@@ -38,9 +41,19 @@ export const pushBackSchema = z.object({
 });
 export type PushBack = z.infer<typeof pushBackSchema>;
 
+const changeText = (c: PushBackChange) => JSON.stringify([c.kind, c.property, c.from, c.to]);
+
+/** The changes of a row's elements: what all of them share, and what each has on its own. */
+export function splitPushBackChanges(elements: readonly (readonly PushBackChange[])[]): { shared: PushBackChange[]; own: PushBackChange[][] } {
+  const sets = elements.map(changes => new Set(changes.map(changeText)));
+  const isShared = (c: PushBackChange) => sets.every(s => s.has(changeText(c)));
+  return { shared: (elements[0] ?? []).filter(isShared), own: elements.map(changes => changes.filter(c => !isShared(c))) };
+}
+
 /** The id of a side effect: its route, its elements and what changed on them, in any order. */
-export function pushBackChangeId(route: string, keys: readonly string[], changes: readonly PushBackChange[]): string {
-  const text = JSON.stringify([route, [...keys].sort(), changes.map(c => JSON.stringify([c.kind, c.property, c.from, c.to])).sort()]);
+export function pushBackChangeId(route: string, elements: readonly (string | { key: string; changes: readonly PushBackChange[] })[], changes: readonly PushBackChange[]): string {
+  const keys = elements.map(e => (typeof e === 'string' ? e : e.changes.length ? JSON.stringify([e.key, e.changes.map(changeText).sort()]) : e.key));
+  const text = JSON.stringify([route, keys.sort(), changes.map(changeText).sort()]);
   // cyrb53 twice with two seeds: only equal input has to give an equal id, nothing secret depends on it
   const hash = (seed: number) => {
     let a = 0xdeadbeef ^ seed;
@@ -95,12 +108,13 @@ function valueNow(el: PushBackElementNow, c: PushBackChange): string | null {
  * can't be read) is a no. `textOf` gives an element's text on the page now.
  */
 export function isPushBackUndone(p: PushBack, elements: ReadonlyMap<string, PushBackElementNow>, textOf: (selector: string) => string | null): boolean {
-  if (!p.changes.length) return false;
-  const textChanged = p.changes.some(c => c.kind === 'text');
   return p.elements.every(e => {
+    const changes = [...p.changes, ...(e.changes ?? [])];
+    if (!changes.length) return false;
+    const textChanged = changes.some(c => c.kind === 'text');
     const now = elements.get(e.key);
     if (!now || now.selector !== e.selector || (now.component ?? '') !== (e.component ?? '')) return false;
     if (e.text !== undefined && !textChanged && textOf(e.selector) !== e.text) return false;
-    return p.changes.every(c => valueNow(now, c) === c.from);
+    return changes.every(c => valueNow(now, c) === c.from);
   });
 }

@@ -417,7 +417,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         changes: request.changes,
         elements: request.items.map(i => {
           const text = i.changedInside ? null : elementText(i.selector);
-          return { key: i.key, selector: i.selector, ...(i.component ? { component: i.component } : {}), ...(text === null ? {} : { text }) };
+          return { key: i.key, selector: i.selector, ...(i.component ? { component: i.component } : {}), ...(text === null ? {} : { text }), ...(i.changes.length ? { changes: i.changes } : {}) };
         }),
         keep: request.keep,
         view: { width: win.innerWidth, dark: isDark() }
@@ -498,7 +498,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         onSpecUi?.update({ blink: blinkView });
       },
       onRead: (read) => { void closeUndonePushBacks(read); },
-      getUndoneChanges: () => [...undonePushBacks.values()].flatMap(i => i.pushBack!.elements.map(e => ({ key: e.key, changes: i.pushBack!.changes }))),
+      getUndoneChanges: () => [...undonePushBacks.values()].flatMap(i => i.pushBack!.elements.map(e => ({ key: e.key, changes: [...i.pushBack!.changes, ...(e.changes ?? [])] }))),
       onChecking: (check) => { blinkChecking = check; syncChecking(); }
     });
     blinkWatcher = watcher;

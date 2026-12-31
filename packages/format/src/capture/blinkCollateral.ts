@@ -1827,8 +1827,11 @@ function createClassifyRuntime(
 
   const pushBackChangesOf = (item: AnalyzedPair): PushBackChange[] => {
     const text = item.markup.ownTextChange;
+    const untraced = new Set(item.untracedDiffs.map(u => u.prop));
+    // The row says "none" for an untraced property nothing sets; the note keeps it empty, as it reads on the page
+    const value = (el: BlinkElementState, property: string, shown: string) => (untraced.has(property) ? el.untracedDeclared?.[property]?.value ?? '' : shown);
     const out: PushBackChange[] = Object.entries(readPairStyleChanges(item).changes)
-      .map(([property, { before, after }]) => ({ kind: 'style', property, from: before, to: after }));
+      .map(([property, { before, after }]) => ({ kind: 'style', property, from: value(item.before, property, before), to: value(item.after, property, after) }));
     if (text) out.push({ kind: 'text', property: 'text', from: text.from, to: text.to });
     for (const a of item.markup.attrChanges) out.push({ kind: 'attribute', property: a.name, from: a.from ?? '', to: a.to ?? '' });
     // A class counts itself only when nothing it does shows: the style can come back in another way
