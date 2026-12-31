@@ -143,6 +143,7 @@ async function vendorSvelte(): Promise<Record<string, string>> {
     entryPoints: {
       svelte: 'svelte',
       svelte_internal_client: 'svelte/internal/client',
+      'svelte_internal_init-operations': 'svelte/internal/init-operations',
       'svelte_internal_disclose-version': 'svelte/internal/disclose-version',
       svelte_internal_flags_legacy: 'svelte/internal/flags/legacy'
     },
