@@ -20,7 +20,7 @@
   },
   "devDependencies": {
     "@types/node": "18.19.130",
-    "@vitejs/plugin-react": "6.3.1",
+    "@vitejs/plugin-react": "6.4.0",
     "@vue/compiler-sfc": "3.5.48",
     "esbuild": "0.28.2",
     "playwright": "1.66.1",
@@ -28,7 +28,7 @@
     "react-dom": "19.3.1",
     "svelte": "5.63.0",
     "typescript": "7.1.2",
-    "vite": "8.4.5",
+    "vite": "8.4.6",
     "vitest": "5.1.2",
     "vue": "3.5.48"
   },
