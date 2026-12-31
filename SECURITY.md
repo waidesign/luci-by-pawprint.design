@@ -33,11 +33,13 @@ whose Host is not `127.0.0.1` or `localhost` with its port (against DNS rebindin
   delete a line there to take an address out, then restart `luci serve`. If you commit that file, the
   list goes with it to everyone who uses the project.
 - **Luci's own extension,** by its Chrome Web Store ID. Another extension, or a copy you built yourself,
-  only when you start `luci serve --allow-extension <id>`.
+  can connect and write only when you start `luci serve --allow-extension <id>`. An extension that has
+  access to `127.0.0.1` can read without that.
 - **Programs on this computer.** A request without an Origin (a terminal command, for example) can read,
-  but not write. Browsers name the page's address when a page reads across addresses, so other pages
-  can't use this.
-- `/toolbar.js`, the toolbar's script, goes to any page on this computer. It holds no key and no project data.
+  but not write.
+- **Other web pages** can't write, and the browser doesn't let them read your project's data. Such a page
+  can find out that `luci serve` runs, and whether a file name it guesses exists.
+- `/toolbar.js`, the toolbar's script, goes to any web page that asks. It holds no key and no project data.
 
 **The key.** Every write needs a JSON body (except a delete, which has none), the `x-luci` header and a key.
 `luci serve` makes a new key each time it starts, keeps it in memory only, and gives it only to your allowed
@@ -59,7 +61,9 @@ your agent edited and the project's folder path, not the text of your source fil
   gate script, only when you turn the On spec gate on in Dev Settings.
 - Your app's root HTML or layout, only when you say yes to adding the toolbar in the terminal.
 
-A page can't start an update: updates start in your terminal.
+A page can't start an update: updates start in your terminal. Your app's page and Luci's extension can turn
+on automatic updates (Settings in the toolbar). Luci then updates itself the next time you run `luci serve`
+or `luci init`, without asking again.
 
 ### Notes and page text
 
@@ -109,8 +113,8 @@ run commands, install packages, change agent settings or touch secrets.
 - **Another project later on the same port.** An allowed address is only a host and a port. If you run
   another app at `http://localhost:5173`, it can connect to this project while its `luci serve` runs. Notes
   that are only in the browser belong to the address too, so they can move into the second project.
-- **Another extension that can reach localhost.** An extension with access to your app's pages can act as
-  your app.
+- **Another extension that can reach localhost.** An extension with access to `127.0.0.1` can read your
+  notes, captures and check results. One with access to your app's pages can act as your app.
 - **Text your agent reads.** Labeling notes and page text as feedback lowers the risk that an agent follows
   an instruction hidden in them. It doesn't remove it. Read what you send, and keep your agent's own
   permission prompts on.

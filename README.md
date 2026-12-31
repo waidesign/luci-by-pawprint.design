@@ -138,7 +138,7 @@ Check which version you have with `luci --version`. The newest is on [npm](https
 
 ## Privacy & Local-First
 
-- **100% Local**: Everything runs on `localhost` (`127.0.0.1`). In the browser, `luci serve` answers only the app addresses you allowed and Luci's extension. [SECURITY.md](SECURITY.md) says what it reads and writes, and what Luci can't protect you from.
+- **100% Local**: Everything runs on `localhost` (`127.0.0.1`). In the browser, only the app addresses you allowed and Luci's extension can connect to `luci serve` and write. [SECURITY.md](SECURITY.md) says who can read, what it reads and writes, and what Luci can't protect you from.
 - **Zero Telemetry**: No tracking, analytics, or personal/device identifiers.
 - **No Cloud Dependency**: No API keys, accounts, or logins required.
 - **Read-only CLI update check (opt-out)**: Checks npm and GitHub Releases at most once every 24 hours with static headers only (no IDs, version, or project data); disable with `LUCI_NO_UPDATE_CHECK=1` or `luci upgrade --check-updates off`. The Chrome extension makes zero external network requests.

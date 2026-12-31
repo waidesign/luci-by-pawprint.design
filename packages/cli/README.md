@@ -94,7 +94,7 @@ Luci checks npm and GitHub Releases for a new version at most once a day, and se
 
 ## Privacy
 
-- Everything runs on your machine. `luci serve` listens on 127.0.0.1 only and, in the browser, answers only the app addresses you allowed and Luci's extension.
+- Everything runs on your machine. `luci serve` listens on 127.0.0.1 only. In the browser, only the app addresses you allowed and Luci's extension can connect to it and write.
 - No telemetry, accounts or API keys.
 - Luci goes online for the daily update check (see Updating), and when you run a command that needs the network: `luci upgrade`, `luci skills add <github-link>`, `luci skills licenses`, `luci map --install` (installs third-party software: Graphify 0.9.132, and `uv` 0.14.0 if you don't have it; it asks before it installs `uv`), or `luci capture crawl <urls...>`.
 

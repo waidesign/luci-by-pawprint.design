@@ -22,7 +22,7 @@ What it adds: a few lines between `luci:toolbar` comments, before `</body>` of t
 
 **Updating:** the toolbar comes from the Luci you have installed. After updating Luci (`npm install -g @luci-dev/cli@latest`, or nothing with `npx @luci-dev/cli@latest`), run `luci toolbar` if the loader changed, stop `luci serve`, start it again and reload your app.
 
-`luci serve` listens on 127.0.0.1 only and, in the browser, answers only the app addresses you allowed and Luci's extension. Until you allow your app, its notes stay in the browser; to allow it later, run `luci toolbar allow <address>`. When `luci serve` is not running, the loader shows a small **"Luci isn't running"** badge with **Copy fix for my agent** and **Retry** (which loads the toolbar without reloading the page once `luci serve` starts).
+`luci serve` listens on 127.0.0.1 only. In the browser, only the app addresses you allowed and Luci's extension can connect to it and write. Until you allow your app, its notes stay in the browser; to allow it later, run `luci toolbar allow <address>`. When `luci serve` is not running, the loader shows a small **"Luci isn't running"** badge with **Copy fix for my agent** and **Retry** (which loads the toolbar without reloading the page once `luci serve` starts).
 
 ## Feedback
 

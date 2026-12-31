@@ -4,8 +4,9 @@
  * .luci/design/, the same files luci-mcp serves to the agent. It also serves the toolbar script.
  *
  * Safety: it listens on 127.0.0.1 only; the Host header must name it (no DNS rebinding); browsers
- * may call it only from an app address the person allowed (`serve.allowedOrigins`, on this machine) or
- * from Luci's own extension (other extension IDs only with --allow-extension); every
+ * may connect and write only from an app address the person allowed (`serve.allowedOrigins`, on this machine)
+ * or from Luci's own extension (other extension IDs only with --allow-extension). A GET without an Origin is
+ * answered: programs send none, and neither does an extension with access to 127.0.0.1; every
  * write needs a JSON body, the X-Luci header, which a page can only send after the CORS check, and the
  * key of this run, which only `POST /connect` hands out.
  * What it reads and writes, in .luci/, in ~/.luci/ and in the project, is listed in SECURITY.md.
