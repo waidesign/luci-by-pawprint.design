@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
 import type { Browser } from 'playwright';
-import { BLINK_TEXT, type BlinkClassificationResult, type RuleMeta, type SpecComponent } from '@luci-dev/format/capture';
+import { BLINK_TEXT, normalizeFlowAlignment, type BlinkClassificationResult, type RuleMeta, type SpecComponent } from '@luci-dev/format/capture';
 import { DesignStore, FigmaStore, SpecStore, initProject, installedAgentHooks, readOnSpecConfig, readUpdatePreferences, readUserRole } from '@luci-dev/brain';
 import { SkillRegistry } from '@luci-dev/skills';
 import { startBridge } from '../../cli/test/bridge.js';
@@ -3238,7 +3238,8 @@ describe('Hand re-test fixes (Batch 10)', { timeout: 120_000 }, () => {
         } else if (res.badgesInfo.top < res.metaBottom - 0.5) {
           failing.push(`${where}: badges row top ${res.badgesInfo.top} is above .os-comp-meta bottom ${res.metaBottom}`);
         }
-        if (res.badgesInfo.justifyContent !== 'flex-start' && res.badgesInfo.justifyContent !== 'normal') {
+        // Chrome 161 calls flex-start "flow-start", for the same place
+        if (!['flex-start', 'normal'].includes(normalizeFlowAlignment('justify-content', res.badgesInfo.justifyContent))) {
           failing.push(`${where}: badges row justify-content is ${res.badgesInfo.justifyContent}, expected flex-start or normal`);
         }
         for (const item of res.badgesInfo.items) {
