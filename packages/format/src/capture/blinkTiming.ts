@@ -8,6 +8,9 @@ export const BLINK_RECORDS_POLL_MS = 400;
 export const BLINK_SCAN_CACHE_MS = 10_000;
 /** How long a disk change may wait for its edit record before Blink compares anyway. */
 export const BLINK_DISK_HOLD_MS = 3_000;
+
+/** How long after a hot update loaded a compare still waits: React draws it a moment later, later still on a busy page. */
+export const BLINK_REDRAW_WAIT_MS = 1_000;
 /** Agents without a Stop hook only: a turn ends after this long with no new record. */
 export const BLINK_TURN_GAP_FALLBACK_MS = 10_000;
 /** How long to wait for the end of an edit that started (a permission prompt may be open). */

@@ -6748,6 +6748,36 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
     });
 
+    // A busy page: React draws the hot update a moment after it loaded, and the turn is over by then
+    for (const carousel of [false, 'slides'] as const) {
+      it(`wave 5: an edit React draws 0.8 seconds late is still a Side effect${carousel ? ', also in a carousel' : ''}`, async () => {
+        const app = await openFixtureApp({
+          browser, bundle, cleanups,
+          // 16 ms is the wait of React's hot update before it draws
+          beforeGoto: async page => {
+            await page.addInitScript(() => {
+              const start = window.setTimeout.bind(window) as (...args: unknown[]) => number;
+              Object.assign(window, { setTimeout: (run: unknown, ms?: number, ...args: unknown[]) => start(run, ms === 16 ? 800 : ms, ...args) });
+            });
+          }
+        });
+        await app.annotate('#card-1', 'Change this');
+        if (carousel) {
+          await startCardTimer(app.page, 300, 'transform', carousel);
+          await expect.poll(() => cardTicks(app.page), { timeout: 10_000 }).toBeGreaterThanOrEqual(8);
+        }
+        await runAgentTurn(app, [{
+          file: CARD,
+          apply: async () => {
+            app.save(CARD, '"card-box"', '"card-box slide-99"');
+            await app.page.waitForTimeout(150);
+          }
+        }]);
+        expect(app.summary()!.counts.sideEffects).toBe(1);
+        expect(findingsText(app.summary()!)).toContain('card-2');
+      });
+    }
+
     // Each Card gets the next number, so the one it had before the turn doesn't come back while Luci looks
     for (const ms of [300, 500]) {
       it(`wave 4 C4: a carousel that numbers its slides every ${ms} ms is not a Side effect, and hides no other change`, async () => {

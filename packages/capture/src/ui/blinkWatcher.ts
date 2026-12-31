@@ -16,6 +16,7 @@
 import {
   BLINK_DECLARED_PROPS,
   BLINK_DISK_HOLD_MS,
+  BLINK_REDRAW_WAIT_MS,
   BLINK_EXCLUDED_PROPS,
   BLINK_GUARD_MARGIN_MS,
   BLINK_HOT_RELOAD_WAIT_MS,
@@ -3982,6 +3983,13 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     if (!currentBaseline) return state;
     if (reloadedSinceBaseline || reloadedDuringTurn) {
       await waitForPostReloadSkeletons(2_000);
+      if (isStaleRun()) return state;
+    }
+    // A picture taken before React drew the edit would lose it for good
+    flushResourceObserver();
+    const redrawWaitMs = Math.max(0, ...updatedFilesSinceBaseline.values()) + BLINK_REDRAW_WAIT_MS - nowPerf();
+    if (!options.skipSettleWait && updatedFilesSinceBaseline.size > 0 && redrawWaitMs > 0) {
+      await delayMs(redrawWaitMs);
       if (isStaleRun()) return state;
     }
     // The result's time: an edit made while this compare still runs is newer than it
