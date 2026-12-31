@@ -17,6 +17,8 @@ export interface FeedbackMountOptions {
   modes?: ModeSwitchProps;
   blink?: BlinkButtonProps;
   onConnect?: () => Promise<string | null>;
+  /** Tells when notes changed outside Feedback (a side effect pushed back, or seen undone). */
+  onNotesChanged?: (reload: () => void) => () => void;
   onClose?: () => void;
   projectInfo?: {
     get: () => Promise<{ project?: string; name?: string; url?: string } | null>;
@@ -70,6 +72,7 @@ export function mountFeedback(options: FeedbackMountOptions): FeedbackHandle {
     ...(options.modes ? { modes: options.modes } : {}),
     ...(options.blink ? { blink: options.blink } : {}),
     ...(options.onConnect ? { onConnect: options.onConnect } : {}),
+    ...(options.onNotesChanged ? { onNotesChanged: options.onNotesChanged } : {}),
     ...(options.projectInfo ? { projectInfo: options.projectInfo } : {}),
     ...(options.projectLastModifiedAt ? { projectLastModifiedAt: options.projectLastModifiedAt } : {}),
     ...(options.store ? { store: options.store } : {}),

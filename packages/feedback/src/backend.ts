@@ -9,6 +9,7 @@ import {
   feedbackItemSchema,
   formatFeedbackPrompt,
   nextRef,
+  type pushBackNote,
   routeOf,
   type DesignCheck,
   type DetailLevel,
@@ -159,6 +160,8 @@ export interface UpgradeApplyResult {
   error?: string;
 }
 
+export type PushBackInput = Parameters<typeof pushBackNote>[0];
+
 export interface FeedbackBackend {
   /** "project": saved in .luci/ through luci serve, where the agent sees it; "browser": this browser only. */
   readonly kind: 'project' | 'browser';
@@ -233,6 +236,8 @@ export interface FeedbackBackend {
   getBlinkRecords?(): Promise<BlinkRecordsResponse>;
   postBlinkContext?(input: BlinkContextPostRequest): Promise<BlinkContextPostResponse>;
   postBlinkSummary?(summary: BlinkSummary): Promise<{ ok: boolean }>;
+  /** Push one side effect back as a note; the same change again returns the note that is open. */
+  pushBack?(input: PushBackInput): Promise<FeedbackItem>;
 }
 
 export class BridgeError extends Error {
@@ -318,7 +323,8 @@ export function bridgeBackend(
     getBlinkContext: () => call('GET', '/blink/context'),
     getBlinkRecords: () => call('GET', '/blink/records'),
     postBlinkContext: (input) => call('POST', '/blink/context', input),
-    postBlinkSummary: (summary) => call('POST', '/blink/summary', summary)
+    postBlinkSummary: (summary) => call('POST', '/blink/summary', summary),
+    pushBack: async (input) => (await call<{ item: FeedbackItem }>('POST', '/blink/pushback', input)).item
   };
 }
 

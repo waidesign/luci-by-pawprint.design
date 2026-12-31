@@ -258,6 +258,10 @@ export interface BlinkWatcherOptions {
   /** Current open annotations on this route. */
   getAnnotations?: () => Promise<BlinkAnnotationContext | null> | BlinkAnnotationContext | null;
   onUpdate: (state: BlinkWatcherState) => void;
+  /** The pushed back side effects that the last read showed undone. */
+  getUndoneChanges?: () => NonNullable<BlinkClassifyInput['undoneChanges']>;
+  /** Every time the page was read: its elements as they are now. */
+  onRead?: (page: { route: string; width: number; elements: readonly BlinkElementState[] }) => void;
   /** A check of the agent's changes started (after its turn, or as a preview while it still works) or ended. */
   onChecking?: (check: 'turn' | 'preview' | null) => void;
   elementCap?: number;
@@ -3179,6 +3183,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       const measured = measurePerf('luci:blink:check', 'luci:blink:start', 'luci:blink:end');
       const totalMs = Math.round((measured ?? (nowPerf() - startTotal)) * 10) / 10;
 
+      options.onRead?.({ route: currentRoute, width: vw, elements });
       return {
         baseline: {
           version: 1,
@@ -4076,6 +4081,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         ...(unupdatedEditedFile ? { unupdatedEditedFile } : {}),
         missingAgentEditList: Boolean(classifyFields.missingAgentEditList && hasPageDiff),
         ...annInput,
+        ...(options.getUndoneChanges ? { undoneChanges: options.getUndoneChanges() } : {}),
         before: beforeWithSheets,
         after: maskedAfterEls,
         stylesheetRules: {

@@ -15,7 +15,7 @@ export {
   type FigmaPanelData,
   type FigmaStatusView
 } from './figmaPanel.js';
-export { ON_SPEC_TAG, mountOnSpec, type BlinkChangesViewData, type OnSpecCallbacks, type OnSpecHandle, type OnSpecMountOptions, type OnSpecStateView } from './onSpec.js';
+export { ON_SPEC_TAG, mountOnSpec, type BlinkChangesViewData, type OnSpecCallbacks, type PushBackOutcome, type PushBackRequest, type OnSpecHandle, type OnSpecMountOptions, type OnSpecStateView } from './onSpec.js';
 export { UPDATE_BANNER_TAG, mountUpdateBanner, type UpdateBannerHandle } from './updateBanner.js';
 export { ButtonSpinner, Loading, nextPaint } from './loading.js';
 export { ModeSwitch, type Mode, type ModeSwitchProps } from './modeSwitch.js';

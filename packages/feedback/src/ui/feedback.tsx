@@ -82,6 +82,8 @@ export interface FeedbackProps {
   blink?: BlinkButtonProps;
   /** Look for `luci serve` again (the badge becomes a button); resolves null when connected, else why not. */
   onConnect?: () => Promise<string | null>;
+  /** Tells when notes changed outside Feedback (a side effect pushed back, or seen undone). */
+  onNotesChanged?: (reload: () => void) => () => void;
   onClose: () => void;
   /** Active project details (from luci serve /health). */
   projectInfo?: {
@@ -263,7 +265,8 @@ export function Feedback(props: FeedbackProps) {
     const onVisible = () => { if (doc.visibilityState === 'visible') void reload(); };
     doc.addEventListener('visibilitychange', onVisible);
     win.addEventListener('focus', onVisible);
-    return () => { doc.removeEventListener('visibilitychange', onVisible); win.removeEventListener('focus', onVisible); };
+    const stop = props.onNotesChanged?.(() => void reload());
+    return () => { stop?.(); doc.removeEventListener('visibilitychange', onVisible); win.removeEventListener('focus', onVisible); };
   }, [backend]);
 
   // Single-page apps change routes without a page load: follow the address, and keep markers on their elements

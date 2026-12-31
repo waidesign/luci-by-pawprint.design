@@ -11,6 +11,7 @@ export { selectorFor, querySelectorDeep } from '@luci-dev/capture';
 export { Builder, TEAM_REVIEWS_KEY, stalenessNotice, type BuilderProps, type BuilderSelectedItem, type RuleAssessment } from './ui/builder.js';
 export { DEFAULT_FEEDBACK_SETTINGS, Feedback, MARKER_COLORS, PAUSE_CSS, type FeedbackProps, type FeedbackSettings } from './ui/feedback.js';
 export * from './ui/blink.js';
+export { copyToClipboard } from './ui/clipboard.js';
 export { FEEDBACK_TAG, mountFeedback, type FeedbackHandle, type FeedbackMountOptions } from './ui/mount.js';
 export { FEEDBACK_CSS } from './ui/styles.js';
 export * from './layout/preview.js';

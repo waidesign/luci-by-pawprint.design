@@ -39,6 +39,8 @@ export interface NewFeedback {
   wireframe?: Wireframe;
   /** A difference found by a design check. */
   check?: DesignCheck;
+  /** A side effect the person pushed back. */
+  pushBack?: FeedbackItem['pushBack'];
   /** Roles of team reviewers (roles only, never personal names). */
   reviewerRoles?: ReviewerRole[];
 }
@@ -145,6 +147,7 @@ export class FeedbackStore {
       ...(input.layout ? { layout: input.layout } : {}),
       ...(input.wireframe ? { wireframe: input.wireframe } : {}),
       ...(input.check ? { check: input.check } : {}),
+      ...(input.pushBack ? { pushBack: input.pushBack } : {}),
       ...(input.reviewerRoles?.length ? { reviewerRoles: input.reviewerRoles } : {}),
       intent: input.intent,
       priority: input.priority,

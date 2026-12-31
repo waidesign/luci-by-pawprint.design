@@ -971,6 +971,7 @@ ${SPINNER_CSS}
   gap: var(--luci-space-8);
   flex-wrap: wrap;
 }
+.os-push-back-text { width: 100%; resize: vertical; font-family: var(--luci-font-code); font-size: var(--luci-type-micro-size); line-height: var(--luci-type-micro-line); }
 `;
 
 export const FULL_TOOLBAR_CSS = `${TOOLBAR_CSS}\n${ON_SPEC_CSS}`;

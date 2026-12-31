@@ -69,7 +69,7 @@ import { serverResolver } from './resolve.js';
 export { isLoopbackOrigin };
 import { cliVersion } from '../version.js';
 import { PRODUCT } from '@luci-dev/format';
-import { DETAIL_LEVELS, FEEDBACK_INTENTS, FEEDBACK_PRIORITIES, REVIEWER_ROLES, designCheckSchema, feedbackItemSchema, formatFeedbackPrompt, layoutSchema, wireframeSchema } from '@luci-dev/format/feedback';
+import { DETAIL_LEVELS, FEEDBACK_INTENTS, FEEDBACK_PRIORITIES, REVIEWER_ROLES, pushBackNote, pushBackSchema, designCheckSchema, feedbackItemSchema, formatFeedbackPrompt, layoutSchema, wireframeSchema } from '@luci-dev/format/feedback';
 
 export const DEFAULT_PORT = 4545;
 /** The header every write must carry (a page cannot send it without passing the CORS check). */
@@ -188,6 +188,8 @@ const newItemSchema = z.object({
   intent: z.enum(FEEDBACK_INTENTS),
   priority: z.enum(FEEDBACK_PRIORITIES)
 });
+/** A side effect to push back: Luci writes the comment itself, so a page can't put words in it as the person's. */
+const pushBackRequestSchema = z.object({ page: newItemSchema.shape.page, target: feedbackItemSchema.shape.target, name: z.string().trim().min(1).max(400), pushBack: pushBackSchema });
 const patchSchema = z.union([
   z.object({ action: z.literal('edit'), comment: z.string().trim().min(1).optional(), intent: z.enum(FEEDBACK_INTENTS).optional(), priority: z.enum(FEEDBACK_PRIORITIES).optional() }),
   z.object({ action: z.literal('done') }),
@@ -791,6 +793,21 @@ export function startBridge(options: BridgeOptions): Promise<Bridge> {
         const body = parse(blinkSummarySchema, await readBody(req, res));
         writeBlinkSummary(options.projectDir, body);
         send(200, { saved: true });
+        return;
+      }
+      // Push back: one Feedback item per side effect, however often and from however many tabs it is asked for
+      if (route === '/blink/pushback' && req.method === 'POST') {
+        const body = parse(pushBackRequestSchema, await readBody(req, res));
+        const known = feedback.open().find(i => i.pushBack?.changeId === body.pushBack.changeId);
+        if (known) { send(200, { item: known }); return; }
+        const rel = (file: string) => relativeSource(options.projectDir, file);
+        const item = feedback.add(pushBackNote({
+          name: body.name,
+          page: { ...body.page, ...(body.page.source ? { source: rel(body.page.source) } : {}) },
+          target: { ...body.target, ...(body.target.source ? { source: { ...body.target.source, file: rel(body.target.source.file) } } : {}) },
+          pushBack: { ...body.pushBack, ...(body.pushBack.file ? { file: rel(body.pushBack.file) } : {}) }
+        }));
+        send(201, { item });
         return;
       }
       // Figma import review (v0.8): status, questions, human answers, pending diff decisions & local overrides

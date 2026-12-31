@@ -6,6 +6,7 @@
  * See docs/format/feedback.md. Browser-safe: no Node imports.
  */
 import { z } from 'zod';
+import { pushBackSchema } from './pushBack.js';
 
 /** What the person wants: fix a bug, change a design, ask something, or confirm it is right. */
 export const FEEDBACK_INTENTS = ['fix', 'change', 'question', 'approve'] as const;
@@ -215,6 +216,8 @@ export const feedbackItemSchema = z.object({
   wireframe: wireframeSchema.optional(),
   /** A difference from a design check: what the design says and what was built. */
   check: designCheckSchema.optional(),
+  /** A side effect the person pushed back (Changes tab). It asks to undo something, so it is never a change they asked for. */
+  pushBack: pushBackSchema.optional(),
   /** Roles of team reviewers who raised this note (roles only, never personal names). */
   reviewerRoles: z.array(z.enum(REVIEWER_ROLES)).min(1).optional(),
   intent: z.enum(FEEDBACK_INTENTS),

@@ -56,6 +56,7 @@ import {
   UI_CSS,
   loadFonts
 } from '@luci-dev/ui';
+import { pushBackChangeId, routeOf, type PushBackChange } from '@luci-dev/format/feedback';
 import { LUCI_UI_ATTRIBUTE } from '../dom.js';
 import { applyBeforePeek, restorePeek, type PeekRestore, type StyleChange } from './blinkPeek.js';
 import { FigmaPanel, PointingBanner, type FigmaMatchedRuleView, type FigmaPanelCallbacks, type FigmaPanelData } from './figmaPanel.js';
@@ -92,6 +93,18 @@ export interface OnSpecRemovedRuleUndo {
   componentId?: string;
 }
 
+/** A Side effect row, whole: every element in it, and what changed on them. */
+export interface PushBackRequest {
+  changeId: string;
+  name: string;
+  reason: string;
+  file?: string;
+  changes: PushBackChange[];
+  items: { key: string; selector: string; component?: string; changedInside: boolean }[];
+  keep: string[];
+}
+export type PushBackOutcome = { state: 'sent' | 'copied' } | { state: 'failed'; text: string };
+
 export interface OnSpecCallbacks {
   onExcuse: (input: { componentId: string; reason: string; role: ReviewerRole }) => Promise<void>;
   onUpdateRule: (input: { componentId: string; ruleFile: string; selector: string; role: ReviewerRole }) => Promise<void>;
@@ -109,6 +122,8 @@ export interface OnSpecCallbacks {
   onCheckNow: () => Promise<void>;
   onSaveRole: (role: ReviewerRole) => Promise<void>;
   onKeepChanges?: () => Promise<void>;
+  /** Push a Side effect row back: a note for the agent, else the text on the clipboard, else the text to select. */
+  onPushBack?: (request: PushBackRequest) => Promise<PushBackOutcome>;
   verdictForElement?: (el: Element) => SpecComponent | null;
   /** What the toolbar's Blink button shows. */
   onBlinkButton?: (state: BlinkButtonState) => void;
@@ -127,6 +142,8 @@ export interface BlinkChangesViewData {
   peekStylesByKey?: Readonly<Record<string, Record<string, StyleChange>>>;
   /** The agent's turn hasn't ended yet, so this result is a preview (Changes tab only). */
   preview?: boolean;
+  /** The side effects with an open push back note, by change id. */
+  pushedBack?: readonly string[];
 }
 
 export interface OnSpecStateView {
@@ -359,6 +376,7 @@ interface ChangesGroupEntry {
   section: string;
   descendantCount: number;
   descendantMessage?: string;
+  component?: string;
 }
 
 interface ChangesGroup {
@@ -370,6 +388,9 @@ interface ChangesGroup {
   reasonLine: string;
   changeKey: string;
   allowPeek: boolean;
+  /** What Push back sends (Side effects only). */
+  changes: PushBackChange[];
+  editedFile?: string;
   items: ChangesGroupEntry[];
   differentFromOtherCount: number;
 }
@@ -395,6 +416,9 @@ function OnSpecView({ doc, store, callbacks, seenStore }: OnSpecViewProps) {
   );
   const [panelTab, setPanelTab] = useState<'on-spec' | 'changes' | 'figma'>('on-spec');
   const [keepBusy, setKeepBusy] = useState(false);
+  const [pushBacks, setPushBacks] = useState<Record<string, { state: 'sending' } | PushBackOutcome>>({});
+  // Also while the first click hasn't rendered yet
+  const pushingBack = useRef(new Set<string>());
   const [activePeekRowId, setActivePeekRowId] = useState<string | null>(null);
   const peekRestoreRef = useRef<PeekRestore[]>([]);
   const [changesHighlightSelectors, setChangesHighlightSelectors] = useState<string[]>([]);
@@ -799,6 +823,17 @@ function OnSpecView({ doc, store, callbacks, seenStore }: OnSpecViewProps) {
     } finally {
       setKeepBusy(false);
     }
+  };
+
+  const handlePushBack = async (request: PushBackRequest) => {
+    if (!callbacks.onPushBack || pushingBack.current.has(request.changeId)) return;
+    pushingBack.current.add(request.changeId);
+    // The page shows how it is now, not the peek's "before", while its elements are described
+    clearPeek();
+    setPushBacks(prev => ({ ...prev, [request.changeId]: { state: 'sending' } }));
+    const outcome = await callbacks.onPushBack(request);
+    pushingBack.current.delete(request.changeId);
+    setPushBacks(prev => ({ ...prev, [request.changeId]: outcome }));
   };
 
   const withRoleCheck = async (label: string, run: (role: ReviewerRole) => Promise<void>) => {
@@ -2253,6 +2288,8 @@ function OnSpecView({ doc, store, callbacks, seenStore }: OnSpecViewProps) {
                         reason?: string;
                         descendantCount?: number;
                         descendantMessage?: string;
+                        editedFile?: string | null;
+                        changes?: PushBackChange[];
                       }>
                     ): ChangesGroup[] => {
                       const groups: ChangesGroup[] = [];
@@ -2279,6 +2316,8 @@ function OnSpecView({ doc, store, callbacks, seenStore }: OnSpecViewProps) {
                             reasonLine,
                             changeKey,
                             allowPeek,
+                            changes: item.changes ?? [],
+                            ...(item.editedFile ? { editedFile: item.editedFile } : {}),
                             items: [],
                             differentFromOtherCount: 0
                           };
@@ -2292,6 +2331,7 @@ function OnSpecView({ doc, store, callbacks, seenStore }: OnSpecViewProps) {
                           text: readChangesElementText(liveEl, item.name),
                           section: readChangesSectionName(doc, liveEl),
                           descendantCount: item.descendantCount ?? 0,
+                          ...(item.component ? { component: item.component } : {}),
                           ...(item.descendantMessage ? { descendantMessage: item.descendantMessage } : {})
                         });
                       }
@@ -2378,6 +2418,22 @@ function OnSpecView({ doc, store, callbacks, seenStore }: OnSpecViewProps) {
                       const peekAriaLabel = singleItem
                         ? `Peek before and after for ${singleItem.name}`
                         : `Peek before and after for ${group.component}`;
+                      const pushBackName = singleItem ? singleItem.name : group.component;
+                      // A preview can still change before the agent's turn ends
+                      const changeId = group.bucket === 'side-effect' && callbacks.onPushBack && !isBlinkPreview
+                        ? pushBackChangeId(routeOf(win.location.href), group.items.map(i => i.structuralKey), group.changes)
+                        : null;
+                      const tried = changeId ? pushBacks[changeId] : undefined;
+                      const pushState = changeId && blink?.pushedBack?.includes(changeId) ? 'sent' : tried?.state === 'sent' ? undefined : tried?.state;
+                      const pushBack = () => void handlePushBack({
+                        changeId: changeId!,
+                        name: pushBackName,
+                        reason: group.reasonLine,
+                        ...(group.editedFile ? { file: group.editedFile } : {}),
+                        changes: group.changes,
+                        items: group.items.map(i => ({ key: i.structuralKey, selector: i.selector, ...(i.component ? { component: i.component } : {}), changedInside: i.descendantCount > 0 })),
+                        keep: askedForGroups.map(g => (g.changeLine ? `${g.component}: ${g.changeLine}` : g.component)).slice(0, 20)
+                      });
 
                       return (
                         <li
@@ -2482,7 +2538,31 @@ function OnSpecView({ doc, store, callbacks, seenStore }: OnSpecViewProps) {
                                 {isPeeking ? 'Showing before · After' : 'Blink before/after'}
                               </button>
                             )}
+                            {changeId && (
+                              <button
+                                type="button"
+                                class="btn-secondary btn-sm"
+                                data-action="blink-push-back"
+                                {...(pushState === 'sending' || pushState === 'sent' ? {} : { 'aria-label': `Push back side effect on ${pushBackName}` })}
+                                disabled={pushState === 'sending' || pushState === 'sent'}
+                                onClick={pushBack}
+                              >
+                                {pushState === 'sending' ? BLINK_TEXT.pushBackSending : pushState === 'sent' ? BLINK_TEXT.pushBackSent : BLINK_TEXT.pushBack}
+                              </button>
+                            )}
                           </div>
+                          {changeId && (
+                            <p class={pushState === 'copied' || pushState === 'failed' ? 'os-sub' : 'os-sr-only'} role="status" data-part="push-back-status">
+                              {pushState === 'sending' ? BLINK_TEXT.pushBackSending
+                                : pushState === 'sent' ? BLINK_TEXT.pushBackSent
+                                  : pushState === 'copied' ? BLINK_TEXT.pushBackCopied
+                                    : pushState === 'failed' ? BLINK_TEXT.pushBackFailed : ''}
+                            </p>
+                          )}
+                          {tried?.state === 'failed' && pushState === 'failed' && (
+                            <textarea class="os-push-back-text" data-part="push-back-text" readOnly rows={6} aria-label={BLINK_TEXT.pushBack} value={tried.text}
+                              onFocus={e => (e.currentTarget as HTMLTextAreaElement).select()} />
+                          )}
                         </li>
                       );
                     };

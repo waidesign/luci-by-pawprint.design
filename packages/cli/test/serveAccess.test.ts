@@ -70,7 +70,7 @@ const WRITES: [method: string, route: string][] = [
   ['POST', '/resolve'], ['POST', '/feedback'], ['POST', '/feedback/prompt'], ['POST', '/feedback/clear'], ['PATCH', '/feedback/P1-A1'], ['DELETE', '/feedback/P1-A1'],
   ['POST', '/checks'], ['POST', '/design'], ['DELETE', '/design/x.design.md'], ['POST', '/design/restore'], ['POST', '/rule'],
   ['POST', '/spec/verdicts'], ['POST', '/spec/excuse'], ['POST', '/spec/update-rule'], ['POST', '/spec/reviewed'], ['POST', '/spec/send-back'], ['PATCH', '/spec/settings'],
-  ['PUT', '/profile'], ['POST', '/blink/context'], ['POST', '/blink/summary'],
+  ['PUT', '/profile'], ['POST', '/blink/context'], ['POST', '/blink/summary'], ['POST', '/blink/pushback'],
   ['POST', '/figma/answer'], ['POST', '/figma/decide'], ['POST', '/figma/override'], ['POST', '/figma/change-match'],
   ['POST', '/updates/check'], ['PATCH', '/updates/settings']
 ];

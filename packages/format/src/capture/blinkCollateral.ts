@@ -5,6 +5,7 @@
  */
 import { z } from 'zod';
 import { compareStyleMaps, type CheckOptions } from './check.js';
+import { isPushBackReversed, type PushBackChange } from '../feedback/pushBack.js';
 
 export const BLINK_DECLARED_PROPS = [
   'width',
@@ -205,6 +206,11 @@ export const BLINK_TEXT = {
   movedReason: (name: string, direction: string): string => `Moved because ${name} changed (${direction}).`,
   resizedReason: (name: string): string => `Resized because ${name} changed.`,
   changedReason: (name: string): string => `Changed because ${name} changed.`,
+  pushBack: 'Push back',
+  pushBackSending: 'Sending…',
+  pushBackSent: 'Sent to your agent',
+  pushBackCopied: 'Copied. Paste it to your agent.',
+  pushBackFailed: "Couldn't send or copy. Select the text below and copy it.",
   seeMore: (count: number): string => `See more (${count})`,
   seeLess: 'See less',
   changedDifferentlyFromOthers: (count: number, component: string): string =>
@@ -760,6 +766,8 @@ export interface BlinkClassifyBaseInput {
   animatedInlineProps?: Readonly<Record<string, readonly string[]>>;
   /** Of those elements, the ones whose class, attributes or text changed too, and only as the page changes them on its own: all of them is left out. */
   animatedMarkupKeys?: readonly string[];
+  /** Side effects the person pushed back and that are undone now: their way back is what they asked for. */
+  undoneChanges?: readonly { key: string; changes: readonly PushBackChange[] }[];
 }
 
 export type BlinkAnnotationInput =
@@ -789,6 +797,8 @@ export interface BlinkSideEffectItem {
   descendantCount: number;
   descendantMessage?: string;
   structuralKey: string;
+  /** Each property that changed, for Push back. */
+  changes?: PushBackChange[];
 }
 
 export interface BlinkAskedForItem {
@@ -1782,7 +1792,7 @@ function createClassifyRuntime(
     return true;
   };
 
-  const buildPairChangeSummary = (item: AnalyzedPair): string | undefined => {
+  const readPairStyleChanges = (item: AnalyzedPair) => {
     const changes: Record<string, { before: string; after: string }> = {};
     const beforeVals: Record<string, string> = {};
     const afterVals: Record<string, string> = {};
@@ -1812,6 +1822,24 @@ function createClassifyRuntime(
       const av = item.after.untracedDeclared?.[u.prop]?.value ?? '';
       if (bv !== av) changes[u.prop] = { before: bv || 'none', after: av || 'none' };
     }
+    return { changes, beforeVals, afterVals };
+  };
+
+  const pushBackChangesOf = (item: AnalyzedPair): PushBackChange[] => {
+    const text = item.markup.ownTextChange;
+    const out: PushBackChange[] = Object.entries(readPairStyleChanges(item).changes)
+      .map(([property, { before, after }]) => ({ kind: 'style', property, from: before, to: after }));
+    if (text) out.push({ kind: 'text', property: 'text', from: text.from, to: text.to });
+    for (const a of item.markup.attrChanges) out.push({ kind: 'attribute', property: a.name, from: a.from ?? '', to: a.to ?? '' });
+    // A class counts itself only when nothing it does shows: the style can come back in another way
+    if (!out.length && item.markup.addedClasses.length + item.markup.removedClasses.length > 0) {
+      out.push({ kind: 'class', property: 'class', from: [...item.before.classes].sort().join(' '), to: [...item.after.classes].sort().join(' ') });
+    }
+    return out;
+  };
+
+  const buildPairChangeSummary = (item: AnalyzedPair): string | undefined => {
+    const { changes, beforeVals, afterVals } = readPairStyleChanges(item);
     const formatted = formatBlinkStyleChanges(changes, beforeVals, afterVals);
     if (formatted) return formatted;
     if (item.markup.ownTextChange) {
@@ -2107,7 +2135,8 @@ function createClassifyRuntime(
         editedFile: kindARule.sheetFile,
         reason,
         descendantCount: 0,
-        structuralKey: item.after.structuralKey
+        structuralKey: item.after.structuralKey,
+        changes: pushBackChangesOf(item)
       };
       sideEffects.push(se);
       sideEffectByKey.set(item.after.structuralKey, se);
@@ -2144,7 +2173,8 @@ function createClassifyRuntime(
             editedFile: srcFile,
             reason: sharedReasonFor(compName),
             descendantCount: 0,
-            structuralKey: item.after.structuralKey
+            structuralKey: item.after.structuralKey,
+            changes: pushBackChangesOf(item)
           };
           sideEffects.push(se);
           sideEffectByKey.set(item.after.structuralKey, se);
@@ -2377,6 +2407,13 @@ function createClassifyRuntime(
       for (const x of kept) listedKeys.add(x.structuralKey);
       list.splice(0, list.length, ...kept);
     };
+    // Only the exact way back counts: any other change on the element stays a side effect
+    for (const u of input.undoneChanges ?? []) {
+      const at = sideEffects.findIndex(s => s.structuralKey === u.key && isPushBackReversed(u.changes, s.changes ?? []));
+      if (at === -1) continue;
+      const { kind: _kind, reason: _reason, component: _component, changes: _changes, ...undone } = sideEffects.splice(at, 1)[0]!;
+      askedFor.push(undone);
+    }
     keepUnlisted(sideEffects);
     keepUnlisted(askedFor);
     keepUnlisted(movedAlong);

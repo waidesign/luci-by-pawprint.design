@@ -8,7 +8,7 @@
 import {
   LUCI_UI_ATTRIBUTE, TOOLBAR_REPLACE_EVENT, UI_PREFS_EVENT,
   captureElementRuleMarkdown, detectPageReactViteMarkers, mountOnSpec, mountToolbar, mountUpdateBanner, readBlinkSettings, readUiPrefs, startBlinkWatcher, startSpecWatcher, writeUiPrefs,
-  type BarPlace, type BasketStore, type BlinkButtonState, type BlinkChangesViewData, type BlinkClientSettings, type BlinkWatcherHandle, type BlinkWatcherState, type CheckNote, type FigmaPanelData, type FigmaPickRequest, type OnSpecHandle, type OnSpecSettingsBridge,
+  type BarPlace, type BasketStore, type BlinkButtonState, type BlinkChangesViewData, type BlinkClientSettings, type BlinkWatcherHandle, type BlinkWatcherState, type CheckNote, type FigmaPanelData, type FigmaPickRequest, type OnSpecHandle, type PushBackOutcome, type PushBackRequest, type OnSpecSettingsBridge,
   type SpecRuleFile, type SpecWatcherHandle, type ToolbarHandle, type UpdateBannerHandle, type UpdatesBridge
 } from '@luci-dev/capture';
 import {
@@ -23,7 +23,7 @@ import {
   type SpecComponent,
   type SpecTaskState
 } from '@luci-dev/format/capture';
-import { OPEN_STATUSES, routeOf, type ReviewerRole } from '@luci-dev/format/feedback';
+import { OPEN_STATUSES, formatPushBackPrompt, isPushBackUndone, pushBackNote, routeOf, type FeedbackItem, type PushBackElementNow, type ReviewerRole } from '@luci-dev/format/feedback';
 import { ANIMATIONS_CSS, COPY, TOKENS_CSS, mascotSvg } from '@luci-dev/ui';
 import {
   DEFAULT_FEEDBACK_SETTINGS,
@@ -34,8 +34,11 @@ import {
   frameworkDetails,
   mountFeedback,
   mountLayout,
+  querySelectorDeep,
+  copyToClipboard,
   resolverFor,
   type BridgeHealth,
+  type PushBackInput,
   type FeedbackBackend,
   type FeedbackSettings,
   type KeyValue
@@ -174,26 +177,33 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
     connecting.remove();
   }
   let blinkWatcher: BlinkWatcherHandle | null = null;
+  // Set further down, once there is a panel to show it in (kept notes move to the project before that)
+  let syncPushBacks = async (): Promise<void> => undefined;
+  /** Notes were added, changed or removed here: Blink asks again which ones are open. */
+  const notesChanged = async (): Promise<void> => {
+    await blinkWatcher?.syncAnnotations();
+    await syncPushBacks();
+  };
   const wrapBackendWithBlinkSync = (b: FeedbackBackend): FeedbackBackend => ({
     ...b,
     add: async (...args) => {
       const res = await b.add(...args);
-      await blinkWatcher?.syncAnnotations();
+      await notesChanged();
       return res;
     },
     change: async (...args) => {
       const res = await b.change(...args);
-      await blinkWatcher?.syncAnnotations();
+      await notesChanged();
       return res;
     },
     remove: async (...args) => {
       const res = await b.remove(...args);
-      await blinkWatcher?.syncAnnotations();
+      await notesChanged();
       return res;
     },
     clear: async (...args) => {
       const res = await b.clear(...args);
-      await blinkWatcher?.syncAnnotations();
+      await notesChanged();
       return res;
     }
   });
@@ -346,8 +356,81 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
     editTrackingActive: st.editTrackingActive,
     classification: st.classification,
     peekStylesByKey: st.peekStylesByKey,
-    preview: Boolean(st.preview)
+    preview: Boolean(st.preview),
+    pushedBack
   });
+
+  // Push back: the open notes of side effects the person sent back (shown on their rows), closed once undone
+  let pushedBack: string[] = [];
+  let openPushBacks: FeedbackItem[] = [];
+  const noteReloads = new Set<() => void>();
+  // Seen undone, until the result of that turn is there: the way back is what the person asked for then
+  const undonePushBacks = new Map<string, FeedbackItem>();
+  let lastBlinkResult: BlinkWatcherState['classification'] = null;
+  const readPushBacks = async (): Promise<FeedbackItem[]> =>
+    (await backend.list()).filter(i => i.pushBack && OPEN_STATUSES.includes(i.status));
+  syncPushBacks = async () => {
+    if (!connected) return;
+    const open = await readPushBacks().catch(() => null);
+    if (!open) return;
+    openPushBacks = open;
+    pushedBack = open.map(i => i.pushBack!.changeId);
+    if (blinkView && blinkView.pushedBack?.join() !== pushedBack.join()) {
+      blinkView = { ...blinkView, pushedBack };
+      onSpecUi?.update({ blink: blinkView });
+    }
+  };
+  const isDark = () => Boolean(win.matchMedia?.('(prefers-color-scheme: dark)').matches);
+  const elementText = (selector: string): string | null =>
+    querySelectorDeep(doc, selector)?.textContent?.replace(/\s+/g, ' ').trim().slice(0, 200) ?? null;
+  const closeUndonePushBacks = async (page: { route: string; width: number; elements: readonly PushBackElementNow[] }): Promise<void> => {
+    // Layout shows planned values on the page, not what the code has
+    if (!openPushBacks.length || mode === 'layout') return;
+    const byKey = new Map(page.elements.map(e => [e.structuralKey, e]));
+    const isUndone = (i: FeedbackItem) => i.page.route === page.route && Math.abs(i.pushBack!.view.width - page.width) < 2 && i.pushBack!.view.dark === isDark()
+      && isPushBackUndone(i.pushBack!, byKey, elementText);
+    const undone = openPushBacks.filter(isUndone).map(i => i.id);
+    if (!undone.length) return;
+    for (const i of openPushBacks) if (undone.includes(i.id)) undonePushBacks.set(i.id, i);
+    // Another tab, the person or an earlier read may have closed it since
+    const still = (await readPushBacks().catch(() => [])).filter(i => undone.includes(i.id));
+    for (const i of still) await backend.change(i.ref, { action: 'done' }).catch(() => undefined);
+    if (!still.length) await syncPushBacks();
+    for (const reload of noteReloads) reload();
+  };
+  const pushBack = async (request: PushBackRequest): Promise<PushBackOutcome> => {
+    const first = request.items[0]!;
+    const el = querySelectorDeep(doc, first.selector);
+    const described = el ? await describeTarget(el, backend.resolveFrames ? { serverResolve: backend.resolveFrames } : {}).catch(() => null) : null;
+    const input: PushBackInput = {
+      page: { url: win.location.href, title: doc.title, ...(described?.pageSource ? { source: described.pageSource } : {}) },
+      target: { ...(described?.target ?? { kind: 'element', element: request.name }), selector: first.selector },
+      name: request.name,
+      pushBack: {
+        changeId: request.changeId,
+        reason: request.reason,
+        ...(request.file ? { file: request.file } : {}),
+        changes: request.changes,
+        elements: request.items.map(i => {
+          const text = i.changedInside ? null : elementText(i.selector);
+          return { key: i.key, selector: i.selector, ...(i.component ? { component: i.component } : {}), ...(text === null ? {} : { text }) };
+        }),
+        keep: request.keep,
+        view: { width: win.innerWidth, dark: isDark() }
+      }
+    };
+    try {
+      if (!backend.pushBack) throw new Error('not connected');
+      const note = await backend.pushBack(input);
+      pushedBack = [...pushedBack, note.pushBack!.changeId];
+      await notesChanged();
+      for (const reload of noteReloads) reload();
+      return { state: 'sent' };
+    } catch {
+      const text = formatPushBackPrompt(pushBackNote(input));
+      return (await copyToClipboard(doc, text).catch(() => false)) ? { state: 'copied' } : { state: 'failed', text };
+    }
+  };
 
   const stopBlinkWatcher = () => {
     blinkWatcher?.stop();
@@ -382,7 +465,8 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
       getAnnotations: async () => {
         const items = await backend.list().catch(() => []);
         const currentRoute = routeOf(win.location.href);
-        const openOnRoute = items.filter(i => OPEN_STATUSES.includes(i.status) && i.page.route === currentRoute);
+        // A pushed back side effect is a note too, but it asks to undo something: nobody asked for that change
+        const openOnRoute = items.filter(i => OPEN_STATUSES.includes(i.status) && i.page.route === currentRoute && !i.pushBack);
         if (openOnRoute.length === 0) return null;
         const annotatedSelectors = openOnRoute.map(i => i.target.selector).filter(Boolean);
         if (annotatedSelectors.length === 0) return null;
@@ -399,15 +483,22 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
       // Why the Changes tab reset or came back, in the browser console
       log: (message) => console.info(message),
       onUpdate: (st) => {
+        if (!st.preview && st.classification && st.classification !== lastBlinkResult) {
+          lastBlinkResult = st.classification;
+          undonePushBacks.clear();
+        }
         setBlinkEditTrackingActive(st.editTrackingActive);
         setBlinkSupported(st.supported);
         if (!readBlinkSettings(storage).sideEffectCheck) return;
         blinkView = toBlinkView(st);
         onSpecUi?.update({ blink: blinkView });
       },
+      onRead: (read) => { void closeUndonePushBacks(read); },
+      getUndoneChanges: () => [...undonePushBacks.values()].flatMap(i => i.pushBack!.elements.map(e => ({ key: e.key, changes: i.pushBack!.changes }))),
       onChecking: (check) => { blinkChecking = check; syncChecking(); }
     });
     blinkWatcher = watcher;
+    await syncPushBacks();
     await watcher.run();
   };
 
@@ -704,6 +795,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         onKeepChanges: async () => {
           if (blinkWatcher) await blinkWatcher.keepChanges();
         },
+        onPushBack: pushBack,
         verdictForElement: (el) => watcher.verdictForElement(el),
         onBlinkButton: setBlinkButton,
         onPillRoom: (px) => { pillRoom = px; if (current) applyPlace(current.host); },
@@ -1048,6 +1140,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         doc,
         backend,
         ...(connected ? {} : { connectNote, onConnect: () => connect() }),
+        onNotesChanged: (reload) => { noteReloads.add(reload); return () => { noteReloads.delete(reload); }; },
         settings: readJson<FeedbackSettings>(storage, KEYS.feedback, DEFAULT_FEEDBACK_SETTINGS),
         onSettingsChange: s => storage.setItem(KEYS.feedback, JSON.stringify(s)),
         modes: modeSwitch(),
