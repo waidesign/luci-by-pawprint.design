@@ -152,6 +152,8 @@ export const BLINK_TEXT = {
   tabLabel: 'Changes',
   cleanSummary: 'Only the changes you asked for.',
   noVisibleChange: 'No visible change on this page.',
+  /** The same when a file was edited. */
+  noVisibleEdit: "No visible change on this page. Hover styles and code without a visual effect don't show here.",
   missingAnnotated: (name: string): string => `Can't find ${name.trim()} on this page.`,
   coverageLine: (checked: number, total: number, reason: BlinkCoverageReason): string =>
     `Checked ${checked} of ${total} elements (${reason}).`,
@@ -1258,6 +1260,9 @@ function isRootOrBodyRuleText(ruleText: string): boolean {
   return splitTopLevelSelectors(header).some(part => isRootOrBodyCompound(subjectCompoundSelector(part)));
 }
 
+const noVisibleChangeLine = (input: Pick<BlinkClassifyInput, 'editedFiles' | 'externalEditedFiles'>): string =>
+  input.editedFiles.length > 0 || input.externalEditedFiles?.length ? BLINK_TEXT.noVisibleEdit : BLINK_TEXT.noVisibleChange;
+
 function hasEditedRootOrBodyRuleChange(
   editedSet: ReadonlySet<string>,
   beforeSheetRules: ReadonlyMap<string, readonly string[]>,
@@ -1326,7 +1331,7 @@ function finalizeSharedFileClassification(
     if (!hasEditedRootOrBodyRuleChange(allSheets, beforeSheetRules, afterSheetRules)) {
       return {
         status: 'no-change',
-        summaryLine: BLINK_TEXT.noVisibleChange,
+        summaryLine: noVisibleChangeLine(input),
         ...(coverageLine ? { coverageLine } : {}),
         changesNotChecked: false,
         partlyChecked,
@@ -2381,7 +2386,7 @@ function createClassifyRuntime(
       summaryLine = BLINK_TEXT.missingAnnotated(input.annotatedName ?? '');
     } else if (askedFor.length === 0 && movedAlong.length === 0) {
       status = 'no-change';
-      summaryLine = BLINK_TEXT.noVisibleChange;
+      summaryLine = noVisibleChangeLine(input);
     } else if (!canShowCleanLine) {
       status = 'not-checked';
       summaryLine = null;

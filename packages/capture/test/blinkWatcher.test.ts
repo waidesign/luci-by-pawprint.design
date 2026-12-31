@@ -2586,7 +2586,7 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
     serverNow = 22_500;
     const afterStopNoDiff = await second.run();
     expect(afterStopNoDiff.classification?.status).toBe('no-change');
-    expect(afterStopNoDiff.classification?.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+    expect(afterStopNoDiff.classification?.summaryLine).toBe(BLINK_TEXT.noVisibleEdit);
     second.stop();
 
     // Repeat with an actual DOM diff surviving across reload -> compares normally and shows Asked for
@@ -3017,7 +3017,7 @@ describe('startBlinkWatcher request/response flow with mocked bridge', () => {
       ];
       const noSignalRes = await noSignalWatcher.run();
       expect(noSignalRes.classification?.status).toBe('no-change');
-      expect(noSignalRes.classification?.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+      expect(noSignalRes.classification?.summaryLine).toBe(BLINK_TEXT.noVisibleEdit);
       noSignalWatcher.stop();
     } finally {
       (globalThis as { MutationObserver?: unknown }).MutationObserver = prevMO;

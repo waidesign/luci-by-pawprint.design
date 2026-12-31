@@ -426,6 +426,17 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     expect(res.canShowCleanLine).toBe(false);
   });
 
+  it('wave 4 C2: an edit that shows nothing on the page says what does not show here, and a page without an edit does not', () => {
+    const line = (files: { editedFiles?: string[]; externalEditedFiles?: string[]; sharedFileEdited?: string }) => classifyBlinkCollateral({
+      supportedDevServer: true, hooksInstalled: true, editedFiles: [], before: [plainDivBefore], after: [plainDivBefore], ...files
+    }).summaryLine;
+    const EDIT = "No visible change on this page. Hover styles and code without a visual effect don't show here.";
+    expect(line({ editedFiles: ['src/Card.css'] })).toBe(EDIT);
+    expect(line({ externalEditedFiles: ['src/Card.css'] })).toBe(EDIT);
+    expect(line({ editedFiles: ['src/tokens.css'], sharedFileEdited: 'src/tokens.css' })).toBe(EDIT);
+    expect(line({})).toBe('No visible change on this page.');
+  });
+
   it('wave 4 C1: a leaked rule names the edited file only when no other changed file can explain it', () => {
     const LEAK = '.layout { --accent: red; }';
     const reason = (editedFiles: string[], opts: {
@@ -1419,7 +1430,7 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
       after: [extItem]
     });
     expect(zeroExternalGroup.status).toBe('no-change');
-    expect(zeroExternalGroup.summaryLine).toBe('No visible change on this page.');
+    expect(zeroExternalGroup.summaryLine).toBe(BLINK_TEXT.noVisibleEdit);
     expect(zeroExternalGroup.externalNotChecked).toEqual([]);
     expect(zeroExternalGroup.canShowCleanLine).toBe(false);
   });
@@ -1486,7 +1497,7 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
       after: [extItem]
     });
     expect(res.status).toBe('no-change');
-    expect(res.summaryLine).toBe('No visible change on this page.');
+    expect(res.summaryLine).toBe(BLINK_TEXT.noVisibleEdit);
 
     const blocked = classifyBlinkCollateral({
       supportedDevServer: true,
@@ -1533,7 +1544,7 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
       before: [extItem],
       after: [extItem]
     });
-    expect(noChange.summaryLine).toBe('No visible change on this page.');
+    expect(noChange.summaryLine).toBe(BLINK_TEXT.noVisibleEdit);
   });
 
   it('animatedQuiet hides untraced changes but still catches a Kind (a) Side effect from an edited stylesheet', () => {
@@ -3059,7 +3070,7 @@ describe('not-checked, coverage, and approved wording rules (v0.9 §3.2, §5.1)'
     const chunkedRes = await classifyBlinkCollateralChunked(unchangedInput);
     for (const res of [syncRes, chunkedRes]) {
       expect(res.status).toBe('no-change');
-      expect(res.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+      expect(res.summaryLine).toBe(BLINK_TEXT.noVisibleEdit);
       expect(res.changesNotChecked).toBe(false);
       expect(res.canShowCleanLine).toBe(false);
       expect(res.sharedPageChanges).toEqual([]);

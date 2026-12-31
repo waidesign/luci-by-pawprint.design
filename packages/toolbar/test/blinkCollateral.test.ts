@@ -3886,7 +3886,7 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
         }
       }]);
       expect(app.summary()!.status).toBe('no-change');
-      expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+      expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.noVisibleEdit);
 
       // 2. Comment-only edit in CSS
       await runAgentTurn(app, [{
@@ -3901,7 +3901,7 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
         }
       }]);
       expect(app.summary()!.status).toBe('no-change');
-      expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+      expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.noVisibleEdit);
 
       // 3. :hover-only rule edit in CSS
       await runAgentTurn(app, [{
@@ -3916,7 +3916,7 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
         }
       }]);
       expect(app.summary()!.status).toBe('no-change');
-      expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+      expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.noVisibleEdit);
 
       // 4. cursor: pointer edit in CSS
       await runAgentTurn(app, [{
@@ -3931,7 +3931,7 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
         }
       }]);
       expect(app.summary()!.status).toBe('no-change');
-      expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+      expect(app.summary()!.summaryLine).toBe(BLINK_TEXT.noVisibleEdit);
     });
 
     it('missed Vite update with a click opening a menu still shows the line, skips poll compares, and compares once on late update', async () => {
@@ -4096,7 +4096,7 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       noSignalApp.after('src/components/Button.css');
       noSignalApp.stop();
       await expect.poll(() => noSignalApp.compares.length, { timeout: 15_000 }).toBe(1);
-      await expect.poll(() => noSignalApp.summary()?.summaryLine ?? null, { timeout: 10_000 }).toBe(BLINK_TEXT.noVisibleChange);
+      await expect.poll(() => noSignalApp.summary()?.summaryLine ?? null, { timeout: 10_000 }).toBe(BLINK_TEXT.noVisibleEdit);
     });
 
     it('back-to-back turns where next edit hits the page before previous compare finishes do not give a false didn\'t update line', async () => {
@@ -4832,7 +4832,7 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       }]);
       const readmeSummary = app.summary()!;
       expect(readmeSummary.status).toBe('no-change');
-      expect(readmeSummary.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+      expect(readmeSummary.summaryLine).toBe(BLINK_TEXT.noVisibleEdit);
       expect(readmeSummary.counts.notChecked).toBe(0);
 
       // 2. Other-route component statically imported by App.tsx (not rendered on /)
@@ -4844,7 +4844,7 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       }]);
       const routeSummary = app.summary()!;
       expect(routeSummary.status).toBe('no-change');
-      expect(routeSummary.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+      expect(routeSummary.summaryLine).toBe(BLINK_TEXT.noVisibleEdit);
       expect(routeSummary.counts.notChecked).toBe(0);
 
       // 3. No-op shared stylesheet rebuild (adds utility/rule matching nothing on /)
@@ -4862,7 +4862,7 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       }]);
       const cssSummary = app.summary()!;
       expect(cssSummary.status).toBe('no-change');
-      expect(cssSummary.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+      expect(cssSummary.summaryLine).toBe(BLINK_TEXT.noVisibleEdit);
       expect(cssSummary.counts.notChecked).toBe(0);
     });
 
@@ -4973,7 +4973,7 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
 
       const summary2 = app.summary()!;
       expect(summary2.status).toBe('no-change');
-      expect(summary2.summaryLine).toBe(BLINK_TEXT.noVisibleChange);
+      expect(summary2.summaryLine).toBe(BLINK_TEXT.noVisibleEdit);
       expect(summary2.counts.notChecked).toBe(0);
       expect(summary2.counts.sideEffects).toBe(0);
     });
