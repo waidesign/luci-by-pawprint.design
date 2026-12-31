@@ -6612,25 +6612,36 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
 
     /** Every Card moves on a timer, the way a slider in the component would. */
     type MovedProp = 'transform' | 'backgroundPositionX' | 'width' | 'height' | 'marginLeft';
-    const startCardTimer = (page: Page, ms: number, prop: MovedProp = 'transform', carousel: boolean | 'title' = false) => page.evaluate(([everyMs, prop, carousel]) => {
+    const startCardTimer = (page: Page, ms: number, prop: MovedProp = 'transform', carousel: boolean | 'title' | 'slides' = false) => page.evaluate(([everyMs, prop, carousel]) => {
       const w = window as unknown as { __cardTicks: number };
       w.__cardTicks = 0;
       const cards = [...document.querySelectorAll<HTMLElement>('.card-box')];
       setInterval(() => {
         w.__cardTicks += 1;
         const px = `${(prop === 'width' || prop === 'height' ? 200 : 0) + w.__cardTicks % 40}px`;
-        for (const card of cards) {
+        for (const [i, card] of cards.entries()) {
           card.style[prop] = prop === 'transform' ? `translateX(${px})` : px;
           if (carousel === 'title') card.title = `Slide ${w.__cardTicks}`;
-          else if (carousel) card.classList.toggle('is-on', w.__cardTicks % 2 === 0);
+          else if (carousel === 'slides') {
+            for (let n = 1; n <= 6; n++) card.classList.toggle(`slide-${n}`, n === (w.__cardTicks + i) % 6 + 1);
+          } else if (carousel) card.classList.toggle('is-on', w.__cardTicks % 2 === 0);
         }
       }, everyMs);
     }, [ms, prop, carousel] as const);
     const cardTicks = (page: Page) => page.evaluate(() => (window as unknown as { __cardTicks: number }).__cardTicks);
 
     /** One turn on Card.jsx with a note on Card 1, while every Card moves on a timer. */
-    async function turnWithCardTimer(ms: number, start: 'before' | 'during', edit: { from: string; to: string; commandCss?: string }, prop?: MovedProp, carousel: boolean | 'title' = false) {
+    async function turnWithCardTimer(ms: number, start: 'before' | 'during', edit: { from: string; to: string; commandCss?: string }, prop?: MovedProp, carousel: boolean | 'title' | 'slides' = false, startClass = 'card-box') {
       const app = await openFixtureApp({ browser, bundle, cleanups });
+      if (startClass !== 'card-box') {
+        app.save(CARD, '"card-box"', `"${startClass}"`);
+        await expect.poll(() => app.page.locator('#card-2').getAttribute('class')).toBe(startClass);
+        await app.page.waitForTimeout(400);
+        await app.page.reload();
+        await app.settled();
+        // The state from before the turn has the class too
+        await app.page.waitForTimeout(500);
+      }
       await app.annotate('#card-1', 'Change this');
       if (start === 'before') {
         await startCardTimer(app.page, ms, prop, carousel);
@@ -6742,6 +6753,25 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       expect(summary.counts.sideEffects).toBe(0);
       expect(summary.summaryLine).toBe(BLINK_TEXT.cleanSummary);
     });
+
+    // Each Card gets the next number, so the one it had before the turn doesn't come back while Luci looks
+    for (const ms of [300, 500]) {
+      it(`wave 4 C4: a carousel that numbers its slides every ${ms} ms is not a Side effect, and hides no other change`, async () => {
+        const slides = (before: string, from: string, to: string) => turnWithCardTimer(ms, 'before', { from, to }, undefined, 'slides', before);
+        const [title, added, swapped, taken] = await Promise.all([
+          slides('card-box', '{title}</h3>', "{id === 'card-1' ? 'New Bench' : title}</h3>"),
+          slides('card-box', '"card-box"', '"card-box slide-99"'),
+          slides('card-box slide-98', '"card-box slide-98"', '"card-box slide-99"'),
+          slides('card-box slide-98', '"card-box slide-98"', '"card-box"')
+        ]);
+        expect(title.counts).toMatchObject({ askedFor: 1, sideEffects: 0, notChecked: 0 });
+        expect(title.summaryLine).toBe(BLINK_TEXT.cleanSummary);
+        for (const summary of [added, swapped, taken]) {
+          expect(summary.counts.sideEffects).toBe(1);
+          expect(findingsText(summary)).toContain('card-2');
+        }
+      });
+    }
 
     // An edit's own few steps end; an animation goes on
     for (const steps of [[300], [300, 600], [300, 600, 900]]) {

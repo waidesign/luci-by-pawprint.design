@@ -3508,6 +3508,9 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     consumeResourceEntries(resourceObserver.takeRecords() as { name?: string; startTime?: number; initiatorType?: string }[]);
   };
 
+  /** Class names each element got or lost in a quiet refresh: the page changes these by itself. */
+  const quietClasses = new Map<string, Set<string>>();
+
   /** Count which elements changed in this quiet refresh; one that didn't starts again at zero. */
   const countQuietChangesChunked = async (before: BlinkElementState[], after: BlinkElementState[]) => {
     const maybeYield = createBlinkChunkYielder({ chunkMs });
@@ -3516,6 +3519,9 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     for (const { before: b, after: a } of match.matched) {
       await maybeYield();
       if (hasQuietElementChange(b, a)) next.set(a.structuralKey, (quietStreaks.get(a.structuralKey) ?? 0) + 1);
+      const had = b.classes ?? [], has = a.classes ?? [];
+      const changed = [...had.filter(c => !has.includes(c)), ...has.filter(c => !had.includes(c))];
+      if (changed.length > 0) quietClasses.set(a.structuralKey, new Set([...(quietClasses.get(a.structuralKey) ?? []), ...changed]));
     }
     quietStreaks = next;
   };
@@ -3856,6 +3862,21 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     const from = partsOf(a), to = partsOf(b);
     return [...new Set([...from.keys(), ...to.keys()])].filter(part => from.get(part) !== to.get(part));
   };
+  /**
+   * A carousel that numbers its slides (slide-1, slide-2) gives a card another number each time, so the one it
+   * had before the turn may not come back while Luci looks. That one counts as moving when the page was seen to
+   * change it before the turn, and another class of the same name is seen moving now.
+   */
+  const movesByItself = (key: string, part: string, moving: ReadonlySet<string>, is: Markup | undefined): boolean => {
+    if (moving.has(part)) return true;
+    const name = /^class (.*\d.*)$/.exec(part)?.[1];
+    if (!name || is?.classes?.includes(name) || !quietClasses.get(key)?.has(name)) return false;
+    const family = (text: string) => text.replace(/\d+/g, '#');
+    return [...moving].some(m => family(m) === family(part));
+  };
+  /** The classes it lost since the compare looked at it: the turn is over, so they move by themselves. */
+  const goneSince = (is: Markup | undefined, el: Element): Set<string> =>
+    new Set((is?.classes ?? []).filter(name => !el.classList.contains(name)).map(name => `class ${name}`));
   const findAnimatedInlineProps = async (
     result: BlinkClassificationResult,
     before: readonly BlinkElementState[],
@@ -3871,7 +3892,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       const last = is?.inlineStyle ?? '';
       const waiting = new Map(changedInlineStyleProps(was?.inlineStyle ?? '', last).map(prop => [prop, BLINK_STYLE_REPEATS]));
       return el && waiting.size > 0
-        ? [{ el, key: se.structuralKey, last, waiting, animated: [] as string[], markup: markupOf(el), changed: changedMarkupParts(was, is), moving: new Set<string>() }]
+        ? [{ el, key: se.structuralKey, last, waiting, animated: [] as string[], markup: markupOf(el), changed: changedMarkupParts(was, is), is, moving: goneSince(is, el) }]
         : [];
     });
     if (watched.length === 0) return null;
@@ -3915,7 +3936,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
           animatedInlineProps: Object.fromEntries(animated.map(w => [w.key, w.animated])),
           // Left out as a whole only when all that changed on it moves by itself: an edit can change it too
           animatedMarkupKeys: animated
-            .filter(w => w.moving.size > 0 && w.waiting.size === 0 && w.changed.every(part => w.moving.has(part)))
+            .filter(w => w.moving.size > 0 && w.waiting.size === 0 && w.changed.every(part => movesByItself(w.key, part, w.moving, w.is)))
             .map(w => w.key)
         }
       : null;
