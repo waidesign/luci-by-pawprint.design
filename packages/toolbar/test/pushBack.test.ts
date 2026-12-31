@@ -150,9 +150,31 @@ describe('Push back', { timeout: 120_000 }, () => {
     await cssTurn(app, `${CSS.replace('margin', 'color: rgb(200, 0, 0); margin')}#c1 { padding: 20px; }\n`, '8px', '#c3');
     await expect.poll(() => pushBacks(app).map(i => i.status), { timeout: 15_000 }).toEqual(['resolved']);
     expect(app.summary()!.counts.sideEffects).toBe(2);
-    // The next turn is judged as always: the closed note explains nothing any more
-    await cssTurn(app, CSS.replace('8px;', '32px;'), '32px');
+    // Later turns are judged as always: the closed note explains nothing any more, not even the same way back
+    const red = `${CSS.replace('margin', 'color: rgb(200, 0, 0); margin')}#c1 { padding: 20px; }\n`;
+    await cssTurn(app, red.replace('8px;', '20px;'), '20px');
+    await cssTurn(app, red, '8px');
     expect(app.summary()!.counts.sideEffects).toBe(2);
+  });
+
+  it('pushes back an attribute too, and closes once it is gone', async () => {
+    const app = await open();
+    await app.annotate('#c1', 'Mark this one');
+    const mark = (code: string, on: string | null) => runAgentTurn(app, [{
+      file: 'src/Card.jsx',
+      apply: async () => {
+        app.write('src/Card.jsx', files()['src/Card.jsx']!.replace('className="card"', `className="card" data-mark={${code}}`));
+        await expect.poll(() => app.page.locator('#c2').getAttribute('data-mark')).toBe(on);
+      }
+    }]);
+    await mark('"yes"', 'yes');
+    await app.openChangesTab();
+    await button(app.page).click();
+    await sent(app.page);
+    expect(pushBacks(app)[0]!.pushBack!.changes).toEqual([{ kind: 'attribute', property: 'data-mark', from: '', to: 'yes' }]);
+    await mark('id === "c1" ? "yes" : undefined', null);
+    await expect.poll(() => pushBacks(app).map(i => i.status), { timeout: 15_000 }).toEqual(['resolved']);
+    expect(app.summary()!.counts.sideEffects).toBe(0);
   });
 
   it('stays open when an element is gone or another one took its place, also with the old value on the page', async () => {
