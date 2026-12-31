@@ -889,6 +889,9 @@ ${SPINNER_CSS}
 .fg-opt-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fg-score { flex: none; font-family: var(--luci-font-code); font-size: var(--luci-type-micro-size); color: var(--luci-color-ink-secondary); }
 .fg-opt-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--luci-type-micro-size); color: var(--luci-color-ink-secondary); }
+/* On the lighter hover fill of dark, muzzle-300 is just under 4.5 to 1 */
+.luci-theme[data-theme="dark"] .fg-option-btn:hover:not(:disabled) :is(.fg-score, .fg-opt-detail) { color: var(--luci-color-muzzle-200); }
+@media (prefers-color-scheme: dark) { .luci-theme:not([data-theme="light"]) .fg-option-btn:hover:not(:disabled) :is(.fg-score, .fg-opt-detail) { color: var(--luci-color-muzzle-200); } }
 .fg-custom-row { display: flex; gap: var(--luci-space-4); align-items: center; }
 /* 16 between the answer buttons and the custom field (Lucas, 12 Dec): the card's own gap gives the first 8 */
 .fg-options + .fg-custom-row { margin-top: calc(var(--luci-space-16) - var(--luci-space-8)); }

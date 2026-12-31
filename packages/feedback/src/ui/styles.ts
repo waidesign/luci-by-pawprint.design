@@ -29,8 +29,9 @@ export const FEEDBACK_CSS = `${TOOLBAR_CSS}
 /* Copied: Muzzle White with a ring in the marker's own colour, so it stays recognisable */
 .luci-theme .marker.copied { background: var(--luci-color-muzzle-50); color: var(--luci-color-muzzle-900); box-shadow: inset 0 0 0 2px var(--marker), var(--luci-shadow-float); }
 .luci-theme .marker.copied:hover:not(:disabled) { background: var(--luci-color-muzzle-50); }
-/* Markers sit on the app's page: solid light done fill in both themes (Lucas, 11 Dec) */
-.luci-theme .marker.done { background: var(--luci-color-success-100); color: var(--luci-color-success-700); }
+/* Markers sit on the app's page: solid light done fill in both themes (Lucas, 11 Dec).
+   Its text is iris-gold-700, the nearest kit colour that keeps 4.5 to 1 with the hover brightening too */
+.luci-theme .marker.done { background: var(--luci-color-success-100); color: var(--luci-color-iris-gold-700); }
 .luci-theme .marker.done:hover:not(:disabled) { background: var(--luci-color-success-100); }
 .marker.lost { opacity: 0.6; }
 
@@ -195,9 +196,13 @@ export const FEEDBACK_CSS = `${TOOLBAR_CSS}
   border-radius: var(--luci-radius-lg); background: var(--luci-color-surface-raised); color: var(--luci-color-ink); text-align: left; white-space: normal; }
 .luci-theme .tf-choice-btn:hover:not(:disabled) { background: var(--luci-color-secondary-hover); }
 .luci-theme .tf-choice-btn.primary { background: var(--luci-color-primary); color: var(--luci-color-on-primary); }
-.luci-theme .tf-choice-btn.primary:hover { background: var(--luci-color-primary-hover); }
+/* Light's hover step (ginger-600) is too dark for the text: ginger-400, a lighter step, as dark has one */
+.luci-theme .tf-choice-btn.primary:hover:not(:disabled) { background: var(--luci-color-ginger-400); }
+.luci-theme[data-theme="dark"] .tf-choice-btn.primary:hover:not(:disabled) { background: var(--luci-color-primary-hover); }
+@media (prefers-color-scheme: dark) { .luci-theme:not([data-theme="light"]) .tf-choice-btn.primary:hover:not(:disabled) { background: var(--luci-color-primary-hover); } }
 .tf-choice-title { font-weight: 600; font-size: var(--luci-type-body-size, 14px); }
 .tf-choice-sub { font-size: var(--luci-type-small-size); opacity: 0.85; font-weight: 400; }
+.tf-choice-btn.primary .tf-choice-sub { opacity: 1; }
 .tf-banner { padding: var(--luci-space-8) var(--luci-space-12); border-radius: var(--luci-radius-md); background: var(--luci-color-surface-sunken);
   color: var(--luci-color-ink); font-size: var(--luci-type-small-size); }
 .tf-filter-row { display: flex; flex-wrap: wrap; gap: var(--luci-space-8); align-items: center; }

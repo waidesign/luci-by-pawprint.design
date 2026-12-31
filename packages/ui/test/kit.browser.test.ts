@@ -360,7 +360,8 @@ describe('Hand re-test fixes (9 Dec)', { timeout: 60_000 }, () => {
             + '<span hidden data-probe="raised" style="background: var(--luci-color-surface-raised)"></span>'
             + '<span hidden data-probe="secondary-hover" style="background: var(--luci-color-secondary-hover)"></span>'
             + '<span hidden data-probe="primary" style="background: var(--luci-color-primary)"></span>'
-            + '<span hidden data-probe="primary-hover" style="background: var(--luci-color-primary-hover)"></span>';
+            // Light's own hover step is too dark for the text (4.13 to 1)
+            + `<span hidden data-probe="primary-hover" style="background: var(--luci-color-${t === 'light' ? 'ginger-400' : 'primary-hover'})"></span>`;
           root.append(style, themed);
           document.body.appendChild(host);
           const probe = (name: string) => getComputedStyle(themed.querySelector(`[data-probe="${name}"]`)!).backgroundColor;
@@ -1845,5 +1846,59 @@ describe('Hand re-test fixes (Batch 10c)', { timeout: 60_000 }, () => {
       }
     }
     expect(failing).toEqual([]);
+  });
+
+  it('done pins, "Review a site" and the Figma answers read at 4.5 to 1, at rest and hovered, light and dark', async () => {
+    const cases = [
+      { css: FEEDBACK_CSS, hover: '#t', texts: { 'done pin': '#t' },
+        html: '<button type="button" class="marker done" id="t" style="left: 60px; top: 60px">3</button>' },
+      { css: FEEDBACK_CSS, hover: '#t', texts: { 'review title': '.tf-choice-title', 'review text': '.tf-choice-sub' },
+        html: '<div class="panel"><div class="tf-choices"><button type="button" class="tf-choice-btn primary" id="t"><span class="tf-choice-title">Review a site</span><span class="tf-choice-sub">Click elements</span></button></div></div>' },
+      { css: `${UI_CSS}\n${ON_SPEC_CSS}`, hover: '#t', texts: { 'Figma label': '.fg-opt-label', 'Figma score': '.fg-score', 'Figma path': '.fg-opt-detail' },
+        html: '<div class="os-panel"><button type="button" class="btn-secondary btn-sm fg-option-btn" id="t"><span class="fg-opt-label">Button</span><span class="fg-score">92%</span><span class="fg-opt-detail">src/Button.tsx</span></button></div>' }
+    ];
+    const seen: Record<string, number> = {};
+    for (const [theme, os] of [['light', 'light'], ['dark', 'dark'], ['system', 'dark'], ['light', 'dark']] as const) {
+      for (const c of cases) {
+        const page = await browser.newPage({ viewport: { width: 800, height: 600 }, colorScheme: os });
+        try {
+          await page.setContent('<!doctype html><html><body style="background: #ffffff"></body></html>');
+          await page.evaluate(CONTRAST_HELPERS);
+          await page.evaluate(({ t, css, html }) => {
+            const root = document.body.appendChild(document.createElement('div')).attachShadow({ mode: 'open' });
+            const style = document.createElement('style');
+            style.textContent = css;
+            const themed = document.createElement('div');
+            themed.className = 'luci-theme';
+            themed.setAttribute('data-theme', t);
+            themed.innerHTML = html;
+            root.append(style, themed);
+          }, { t: theme, css: c.css, html: c.html });
+          for (const state of ['rest', 'hover'] as const) {
+            if (state === 'hover') await page.hover(c.hover);
+            await page.waitForTimeout(250);
+            for (const [what, selector] of Object.entries(c.texts)) {
+              seen[`${what}, ${theme} on ${os}, ${state}`] = await page.locator(selector).evaluate(el => {
+                // With opacity and the brightness filter, which the colours alone don't show
+                const w = window as any;
+                const bg = w.__bgOf(el);
+                const cs = getComputedStyle(el);
+                const text = w.__parse(cs.color);
+                text[3] *= Number(cs.opacity);
+                const bright = Number(/brightness\(([\d.]+)\)/.exec(cs.filter)?.[1] ?? 1);
+                const shown = (c: number[]) => c.slice(0, 3).map(v => Math.min(255, Math.round(v * bright)));
+                const lum = (c: number[]) => { const [r, g, b] = c.map(v => { const n = v / 255; return n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!; };
+                const [x, y] = [lum(shown(w.__over(text, bg))), lum(shown(bg))];
+                return Math.round((Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) * 1000) / 1000;
+              });
+            }
+          }
+        } finally {
+          await page.close();
+        }
+      }
+    }
+    if (process.env['LUCI_SHOW_CONTRAST']) console.log(JSON.stringify(seen, null, 1));
+    expect(Object.entries(seen).filter(([, ratio]) => ratio < 4.5)).toEqual([]);
   });
 });
