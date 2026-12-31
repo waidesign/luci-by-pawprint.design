@@ -1,6 +1,6 @@
 # Feedback format
 
-Feedback is what a person pins on elements of their running app for an agent to apply (PRD FR23 to FR31). It has two forms: **items**, stored one JSON file each in `.luci/feedback/`, and the **prompt**, the Markdown text an agent receives. Schemas and the formatter are in `packages/format/src/feedback` (`@luci/format/feedback`, browser-safe). The golden files in `packages/format/fixtures/feedback/` are the reference for the prompt; their inputs are in `prompt-inputs.json`, and `node scripts/capture-goldens.mjs` rewrites them after a build. Review any change by eye before committing it.
+Feedback is what a person pins on elements of their running app for an agent to apply (PRD FR23 to FR31). It has two forms: **items**, stored one JSON file each in `.luci/feedback/`, and the **prompt**, the Markdown text an agent receives. Schemas and the formatter are in `packages/format/src/feedback` (`@luci-dev/format/feedback`, browser-safe). The golden files in `packages/format/fixtures/feedback/` are the reference for the prompt; their inputs are in `prompt-inputs.json`, and `node scripts/capture-goldens.mjs` rewrites them after a build. Review any change by eye before committing it.
 
 ## Items
 
@@ -16,7 +16,7 @@ One file per item, `.luci/feedback/<id>.json`. `luci serve` writes them for the 
 | `comment` | What the person wrote |
 | `intent` | `fix`, `change`, `question` or `approve` |
 | `priority` | `high`, `medium` or `low` |
-| `status` | Set by the person: `pending` (new), `sent` (copied in a prompt, FR29) or `resolved` (marked done). `acknowledged`, `question` and `dismissed` are from the earlier agent sync (removed 13 Nov 2026) and are still read, as copied, copied and done |
+| `status` | Set by the person: `pending` (new), `sent` (copied in a prompt, FR29) or `resolved` (marked done). Luci itself sets `resolved` when it sees that a design check note or a Push back note is fixed. `acknowledged`, `question` and `dismissed` are from the earlier agent sync (removed 13 Nov 2026) and are still read, as copied, copied and done |
 | `createdAt`, `updatedAt`, `sentAt` | ISO times in UTC |
 | `thread` | From the earlier agent sync, on older notes only: questions and answers (`from`, `text`, `at`) |
 | `resolution` | From the earlier agent sync, on older notes only: what the agent said it did |

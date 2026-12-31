@@ -49,13 +49,14 @@ a capture, propose a rule, check for updates and change the update settings.
 
 **What it reads.** Luci's own files in `.luci/`; your stylesheets, source files, `package.json` and source
 maps, to find tokens, components and source lines; the time of your last Git commit; your role and update
-settings in `~/.luci/`. It gives the browser your notes, captures, rules, check results, the names of files
+settings in `~/.luci/`. It gives the browser your notes, captures, rules, design tokens, check results, the names of files
 your agent edited and the project's folder path, not the text of your source files.
 
 **What it writes.**
 
 - In `.luci/`: notes (`feedback/`), captures and rules (`design/`), Figma matches (`figma/`), check results
-  (`local/`), proposed rules (`memory/proposed/`) and settings (`brain.json`).
+  (`local/`), proposed rules (`memory/proposed/`), settings (`brain.json`) and an `.ignore` file for your
+  search and dev tools.
 - In `~/.luci/`: your role, your update settings and the last update check.
 - Your agent's settings file (`.claude/settings.json`, `.cursor/hooks.json` or `.codex/hooks.json`) and the
   gate script, only when you turn the On spec gate on in Dev Settings.
@@ -122,7 +123,7 @@ run commands, install packages, change agent settings or touch secrets.
 ### When Luci goes online
 
 Luci checks npm and GitHub Releases for a new version at most once a day, without sending an ID or project data
-(`luci upgrade --check-updates off` turns it off). Everything else that uses the network runs only when you
+(`luci upgrade --check-updates off` turns it off). If npm doesn't answer, it tries again at the next check. Everything else that uses the network runs only when you
 start it: see the README's Privacy section.
 
 Reports about any of these boundaries are especially welcome.

@@ -77,7 +77,7 @@ Node.js 18 or later.
 
 ## Updating
 
-Luci checks npm and GitHub Releases for a new version at most once a day, and sends no ID or project data. Turn that off with `luci upgrade --check-updates off`. It installs nothing on its own unless you turn on automatic upgrades (`luci upgrade --auto on`).
+Luci checks npm and GitHub Releases for a new version at most once a day, and sends no ID or project data. If npm doesn't answer, it tries again at the next check. Turn that off with `luci upgrade --check-updates off`. It installs nothing on its own unless you turn on automatic upgrades (`luci upgrade --auto on`).
 
 | How you run Luci | How to update |
 | :--- | :--- |

@@ -12,7 +12,7 @@ easiest to review and merge.
 
 ## Set up
 
-You need Node 18 or later (CI uses Node 24) and pnpm (the version is pinned in `package.json`;
+You need Node 22.12 or later (CI uses Node 24; the published packages also run on Node 18) and pnpm (the version is pinned in `package.json`;
 `corepack enable` picks it up).
 
 ```bash

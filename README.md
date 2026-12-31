@@ -32,7 +32,7 @@ AI coding agents often struggle with four fundamental things:
 * **Capture**: An on-page toolbar and Chrome extension that inspects real DOM elements and exports structured `DESIGN.md` tokens, typography, colors, spacing, and hover/focus/active states.
 * **Feedback**: An interactive on-page canvas to annotate elements, test layouts, and generate consolidated prompts that an agent can implement in one turn.
 
-**On spec**: Checks changed components against your saved rules, and tells your agent what drifted before it can say done. Enforced in Claude Code, best effort elsewhere.
+**On spec**: Checks changed components against your saved rules. With the gate on and your app open, it tells your agent what drifted before it finishes. Enforced in Claude Code, best effort elsewhere.
 
 ---
 
@@ -78,7 +78,7 @@ The ones you will use most:
 
 ## Updating Luci
 
-By default, the Luci CLI runs a read-only update check against npm (`registry.npmjs.org`) and GitHub Releases (`api.github.com`) at most once every 24 hours (cached in `~/.luci/update-check.json`), sending no user, device, or project identifiers. Turn it off anytime with `luci upgrade --check-updates off`, in Dev Settings, or with `LUCI_NO_UPDATE_CHECK=1`. Automatic upgrades stay off unless you opt in.
+By default, the Luci CLI runs a read-only update check against npm (`registry.npmjs.org`) and GitHub Releases (`api.github.com`) at most once every 24 hours (cached in `~/.luci/update-check.json`), sending no user, device, or project identifiers. If npm doesn't answer, it tries again at the next check. Turn it off anytime with `luci upgrade --check-updates off`, in Dev Settings, or with `LUCI_NO_UPDATE_CHECK=1`. Automatic upgrades stay off unless you opt in.
 
 | How you run Luci | How to update |
 | :--- | :--- |
@@ -141,7 +141,7 @@ Check which version you have with `luci --version`. The newest is on [npm](https
 - **100% Local**: Everything runs on `localhost` (`127.0.0.1`). In the browser, only the app addresses you allowed and Luci's extension can connect to `luci serve` and write. [SECURITY.md](SECURITY.md) says who can read, what it reads and writes, and what Luci can't protect you from.
 - **Zero Telemetry**: No tracking, analytics, or personal/device identifiers.
 - **No Cloud Dependency**: No API keys, accounts, or logins required.
-- **Read-only CLI update check (opt-out)**: Checks npm and GitHub Releases at most once every 24 hours with static headers only (no IDs, version, or project data); disable with `LUCI_NO_UPDATE_CHECK=1` or `luci upgrade --check-updates off`. The Chrome extension makes zero external network requests.
+- **Read-only CLI update check (opt-out)**: Checks npm and GitHub Releases at most once every 24 hours with static headers only (no IDs, version, or project data), and again at the next check if npm didn't answer; disable with `LUCI_NO_UPDATE_CHECK=1` or `luci upgrade --check-updates off`. The Chrome extension makes zero external network requests.
 - **Commands that use the network (only when you run them)**:
   - `luci upgrade` (checks npm / GitHub Releases and installs `@luci-dev/cli` when you confirm)
   - `luci skills add <github-link>` (fetches the skill from GitHub)
