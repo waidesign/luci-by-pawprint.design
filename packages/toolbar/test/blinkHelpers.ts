@@ -122,6 +122,8 @@ export interface OpenFixtureOptions {
   cleanups: (() => Promise<void> | void)[];
   fixture?: 'react-vite' | 'unsupported-nextjs' | 'unsupported-remix' | 'unsupported-vitest';
   files?: Record<string, string>;
+  /** Change a fixture file before the app opens, so it is no edit from outside the agent, which Luci reports 3 seconds later. */
+  startWith?: { file: string; from: string; to: string };
   query?: string;
   hash?: string;
   viewport?: { width: number; height: number };
@@ -171,6 +173,13 @@ export async function openFixtureApp(opts: OpenFixtureOptions) {
   } else {
     const srcFixture = path.join(TOOLBAR_FIXTURES, opts.fixture ?? 'react-vite');
     copyDirWithMtime(srcFixture, dir, past);
+  }
+  if (opts.startWith) {
+    const file = path.join(dir, opts.startWith.file);
+    const text = fs.readFileSync(file, 'utf8');
+    expect(text).toContain(opts.startWith.from);
+    fs.writeFileSync(file, text.replace(opts.startWith.from, opts.startWith.to), 'utf8');
+    fs.utimesSync(file, past, past);
   }
 
   if (opts.extraFiles && opts.extraFiles > 0) {

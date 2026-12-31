@@ -6632,16 +6632,10 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
 
     /** One turn on Card.jsx with a note on Card 1, while every Card moves on a timer. */
     async function turnWithCardTimer(ms: number, start: 'before' | 'during', edit: { from: string; to: string; commandCss?: string }, prop?: MovedProp, carousel: boolean | 'title' | 'slides' = false, startClass = 'card-box') {
-      const app = await openFixtureApp({ browser, bundle, cleanups });
-      if (startClass !== 'card-box') {
-        app.save(CARD, '"card-box"', `"${startClass}"`);
-        await expect.poll(() => app.page.locator('#card-2').getAttribute('class')).toBe(startClass);
-        await app.page.waitForTimeout(400);
-        await app.page.reload();
-        await app.settled();
-        // The state from before the turn has the class too
-        await app.page.waitForTimeout(500);
-      }
+      // The class is in the file from the start. Saved here instead, Luci rightly says 3 seconds later that the
+      // file was changed outside the agent, and a busy computer counted that result as the turn's
+      const app = await openFixtureApp({ browser, bundle, cleanups, startWith: { file: CARD, from: '"card-box"', to: `"${startClass}"` } });
+      expect(await app.page.locator('#card-2').getAttribute('class')).toBe(startClass);
       await app.annotate('#card-1', 'Change this');
       if (start === 'before') {
         await startCardTimer(app.page, ms, prop, carousel);
