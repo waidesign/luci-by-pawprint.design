@@ -2308,9 +2308,18 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       // ignore sandboxed storage
     }
   };
+  /** When someone last kept the changes of this page, in any tab: what a tab found before that is not news for agents. */
+  const keptKey = (page: string) => `${BLINK_TAB_CHANNEL_NAME}.kept:${page}`;
+  const wasKept = (summary: BlinkSummary): boolean => {
+    try {
+      return Date.parse(win.localStorage?.getItem(keptKey(summary.pageUrl)) ?? '') >= Date.parse(summary.updatedAt);
+    } catch {
+      return false;
+    }
+  };
   // Another open tab of this page can show more: its result for the same edits is the one agents get to read
   const summaryTabs = openOtherTabs<BlinkSummary>(win, `${BLINK_TAB_CHANNEL_NAME}.summary`, page =>
-    !stopped && state.summary && !state.preview && state.summary.pageUrl === page ? state.summary : null);
+    !stopped && state.summary && !state.preview && state.summary.pageUrl === page && !wasKept(state.summary) ? state.summary : null);
   const urgencyOf = (s: BlinkSummary) => (s.counts.sideEffects > 0 ? 2 : s.counts.notChecked > 0 ? 1 : 0);
   /** This page saved a result: "No visible change" is also what a page shows that saved none. */
   let summarySaved = false;
@@ -4928,7 +4937,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
    */
   const confirmAfterCommand = async (): Promise<void> => {
     const { summary } = state;
-    if (!summary || state.preview || !currentBaseline || (!summarySaved && summary.status === 'no-change')) return;
+    if (!summary || state.preview || !currentBaseline || (!summarySaved && summary.status === 'no-change') || wasKept(summary)) return;
     const command = records.filter(isBlinkShellRecord).reduce<BlinkEditRecord | null>((a, b) => (a && a.serverAt >= b.serverAt ? a : b), null);
     if (!command || command.serverAt <= Math.max(commandCheckedAt, Date.parse(summary.updatedAt))) return;
     const over = turnEnd
@@ -5230,6 +5239,11 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       const minKeepAt = unupdatedTurnThrough !== null ? unupdatedTurnThrough + BLINK_GUARD_MARGIN_MS + 1 : 0;
       resetSeq += 1;
       const myResetSeq = resetSeq;
+      try {
+        win.localStorage?.setItem(keptKey(getPageUrl()), new Date().toISOString());
+      } catch {
+        // No storage: the other tabs keep their result
+      }
       clearSavedResult();
       restoredPending = false;
       restoredSaved = null;
