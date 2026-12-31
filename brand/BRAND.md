@@ -77,7 +77,8 @@ Use these exact terms across the toolbar, CLI, MCP output, desktop app and docs.
 | `Rule added` / `Undo` | Rule added bar in a component card (section 8). |
 | `Add a new rule` | Action in the Rule removed bar (section 8). |
 | `Re-check` / `Checking` / `Checked` | On spec panel: the Re-check button's name, while checking and just after. Tooltips: `Re-run On spec checks right now`, `Checking…`, `Checked just now`. |
-| `Blink` | The toolbar's Blink button: its name and tooltip. |
+| `More` | Toolbar menu for the tools that don't fit in the bar. |
+| `Blink` | The toolbar's Blink button: its name and tooltip. Screen readers also hear the count, as in `Blink (3)`. |
 | `Checking…` | Result pill, while Luci checks after your agent's turn or `Re-check`. |
 | `Open` | Result pill button that opens the Blink panel. |
 | `Dismiss` | Result pill close button: its name and tooltip. |
