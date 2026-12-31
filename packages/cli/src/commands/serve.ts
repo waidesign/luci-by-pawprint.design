@@ -13,7 +13,8 @@ import { maybePromptForUpdate } from './upgrade.js';
 
 export const SERVE_HELP = `serve [--port <n>] [--allow-extension <id>]
                         Connect the dev toolbar to this project (feedback and captures in ${PRODUCT.projectDir}/).
-                        It answers only the app address you allowed and Luci's extension from the Chrome Web Store.
+                        The app address you allowed and Luci's extension from the Chrome Web Store can connect.
+                        Other web pages can't read or change your project.
                         --allow-extension adds a build you loaded yourself (its ID is in chrome://extensions)`;
 
 /** The dev toolbar's browser script, from the @luci-dev/toolbar package; null until it is built. */
@@ -101,7 +102,7 @@ export const serveCommand: Command = async (args, ctx) => {
   }
   ctx.out(`Feedback goes to ${PRODUCT.projectDir}/feedback/, captures you save to ${PRODUCT.projectDir}/design/. Your agent reads them with ${PRODUCT.mcpServer}.`);
   if (!readAllowedOrigins(root).length) ctx.out(`No app address allowed yet. Open your app and answer here, or run \`${PRODUCT.command} toolbar allow <address>\`.`);
-  ctx.out(`Only your app and Luci's extension can reach it${extensionIds.length ? ` (also the extension${extensionIds.length === 1 ? '' : 's'} you allowed: ${extensionIds.join(', ')})` : ''}. Press Ctrl+C to stop.`);
+  ctx.out(`Your app and Luci's extension can connect${extensionIds.length ? ` (also the extension${extensionIds.length === 1 ? '' : 's'} you allowed: ${extensionIds.join(', ')})` : ''}. Other web pages can't read or change your project. Press Ctrl+C to stop.`);
 
   questions?.start();
   await new Promise<void>(resolve => {

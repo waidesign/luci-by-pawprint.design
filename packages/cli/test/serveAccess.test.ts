@@ -242,7 +242,7 @@ describe('luci serve: who may talk to it', () => {
     const { dir } = await project([]);
     const s = await serving(dir, { isTTY: true, answers: ['y'] });
     expect(s.text()).toContain('No app address allowed yet. Open your app and answer here, or run `luci toolbar allow <address>`.');
-    expect(s.out.at(-1)).toBe("Only your app and Luci's extension can reach it. Press Ctrl+C to stop.");
+    expect(s.out.at(-1)).toBe("Your app and Luci's extension can connect. Other web pages can't read or change your project. Press Ctrl+C to stop.");
     // Reading is refused but asks nothing; only /connect asks, as Luci sends it
     await request(s, 'GET', '/health', { origin: APP });
     await connect(s, APP, { 'x-luci': '' });
@@ -379,8 +379,17 @@ describe('luci serve: who may talk to it', () => {
   it('security 1: the help names both ways in', async () => {
     const f = fakeContext(tempProject());
     await run(['help'], f.ctx);
-    expect(f.text()).toContain("It answers only the app address you allowed and Luci's extension from the Chrome Web Store.");
+    expect(f.text().replace(/\s+/g, ' ')).toContain("The app address you allowed and Luci's extension from the Chrome Web Store can connect. Other web pages can't read or change your project.");
+    expect(f.text()).not.toMatch(/answers only|can reach it/);
     expect(f.text()).toContain('allow <address> lets your app connect to this project.');
+  });
+
+  it('security 1: the last line also names an extension you allowed', async () => {
+    const { dir } = await project([APP]);
+    const id = 'abcdefghijklmnopabcdefghijklmnop';
+    const s = await serving(dir, {}, ['--allow-extension', id]);
+    expect(s.out.at(-1)).toBe(`Your app and Luci's extension can connect (also the extension you allowed: ${id}). Other web pages can't read or change your project. Press Ctrl+C to stop.`);
+    expect(await s.stop()).toBe(0);
   });
 
   it('security 1: no command, environment variable or setting turns the test-only option on', async () => {
