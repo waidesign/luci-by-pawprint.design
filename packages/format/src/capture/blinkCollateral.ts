@@ -2035,6 +2035,8 @@ function createClassifyRuntime(
     const { addedClasses, removedClasses, attrChanges, inlineStyleChange, ownTextChange } = item.markup;
     if (addedClasses.length || removedClasses.length || attrChanges.length || inlineStyleChange || ownTextChange) return false;
     if (hasEditedRootOrBodyRuleChange(others, beforeSheetRules, afterSheetRules)) return false;
+    // A script can style what this element inherits, from an element above it
+    if ([...afterAncestors(item.after), ...beforeAncestors(item.before)].some(el => { const f = getNormalizedPaths(el).sourceFile; return f !== null && others.has(f); })) return false;
     const fromOther = (r: BlinkRuleMatch, isChanged: typeof isRuleAddedOrChanged): boolean =>
       others.has(normalizeProjectPath(r.sheetFile)) && isChanged(r, beforeSheetRules, afterSheetRules) !== 'unchanged';
     return ![item.after, ...afterAncestors(item.after)].some(el => el.matchedRules?.some(r => fromOther(r, isRuleAddedOrChanged)))
@@ -2051,6 +2053,8 @@ function createClassifyRuntime(
   /** An edited file often has several of one component: one that only moved, moved because its changed sibling did. */
   const findSiblingThatMovedIt = (item: AnalyzedPair): AnalyzedPair | undefined => {
     if (item.insideAnnotated || !isComponentRoot(item.after) || !isOnlyMoved(item)) return undefined;
+    // The text inside it changed too, also in an element Luci keeps no row for
+    if ((item.before.textFingerprint ?? '') !== (item.after.textFingerprint ?? '')) return undefined;
     return analyzed.find(c =>
       c.askedFor && c.after.component === item.after.component && isComponentRoot(c.after)
       && c.after.parentKey === item.after.parentKey && !isOnlyMoved(c) && c.hasAnyChange

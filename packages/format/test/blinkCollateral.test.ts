@@ -443,7 +443,7 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     };
     expect(run()).toEqual(['#b1', '#b2 Moved because Button changed (40px right).']);
     // It changed too, or it is another component
-    for (const change of [{ classes: ['wide'] }, { ownText: 'New' }, { inlineStyle: 'margin-left: 40px' }, { rect: { left: 100, top: 0, width: 70, height: 40 } }]) {
+    for (const change of [{ classes: ['wide'] }, { ownText: 'New' }, { textFingerprint: 'New inside' }, { inlineStyle: 'margin-left: 40px' }, { rect: { left: 100, top: 0, width: 70, height: 40 } }]) {
       expect(run(change)).toEqual(['#b1,#b2', '']);
     }
     expect(run({}, { component: 'Link' })).toEqual(['#b1,#b2', '']);
@@ -465,13 +465,13 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
   it('wave 4 C1: a leaked rule names the edited file only when no other changed file can explain it', () => {
     const LEAK = '.layout { --accent: red; }';
     const reason = (editedFiles: string[], opts: {
-      other?: string; ancestor?: boolean; addClass?: boolean; inCard?: boolean; unmatched?: boolean; external?: string[];
+      other?: string; ancestor?: boolean; addClass?: boolean; inCard?: boolean; apart?: boolean; unmatched?: boolean; external?: string[];
     } = {}) => {
       const other = { sheetFile: 'src/Other.css', ruleText: opts.other ?? '' };
       const wrapper = el({ name: 'Shell', selector: '#shell', structuralKey: 'root|Shell||src/Shell.tsx|0', sourceFile: 'src/Shell.tsx', ownerFiles: ['src/Shell.tsx'], domOrder: 0, declared: {} });
       const layout = el({
         name: 'Layout', selector: '#layout', structuralKey: 'root|Shell||src/Shell.tsx|0|Layout||src/Layout.tsx|0', parentKey: 'root|Shell||src/Shell.tsx|0',
-        sourceFile: 'src/Layout.tsx', ownerFiles: ['src/Layout.tsx', opts.inCard ? 'src/Card.tsx' : 'src/Shell.tsx'], domOrder: 1, declared: {}
+        sourceFile: 'src/Layout.tsx', ownerFiles: ['src/Layout.tsx', ...(opts.apart ? [] : [opts.inCard ? 'src/Card.tsx' : 'src/Shell.tsx'])], domOrder: 1, declared: {}
       });
       const card = el({ name: 'Card', selector: '#card', structuralKey: 'root|Card||src/Card.tsx|0', sourceFile: 'src/Card.tsx', ownerFiles: ['src/Card.tsx'], domOrder: 2, declared: {} });
       const res = classifyBlinkCollateral({
@@ -508,6 +508,8 @@ describe('Asked for scoping, Side effect trace rule, Moved along, and bucket com
     expect(reason(['src/Sidebar.css'], { other: '.layout { color: blue; }', external: ['src/Other.css'] })).not.toBe(NAMED);
     // A script that puts this element on the page was edited too, or its class changed as well
     expect(reason(['src/Sidebar.css', 'src/Card.tsx'], { inCard: true })).toBe(TODAY);
+    // wave4 check: so was the script of an element it inherits from
+    expect(reason(['src/Sidebar.css', 'src/Shell.tsx'], { apart: true })).toBe(TODAY);
     expect(reason(['src/Sidebar.css', 'src/Card.tsx'], { addClass: true })).toBe(TODAY);
   });
 
