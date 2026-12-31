@@ -202,6 +202,11 @@ describe('luci serve and real pages', { timeout: 90_000 }, () => {
     expect(await chip.getAttribute('title')).toBe(unknown);
     await page.click('luci-layout [data-action="connect"]');
     expect(await page.locator('luci-layout [data-part="error"] .error').innerText()).toBe(unknown);
+    // The tooltip follows the last try, as in Feedback
+    await page.route('**/health', r => r.abort());
+    await page.click('luci-layout [data-action="connect"]');
+    await expect.poll(() => chip.getAttribute('title')).toContain('Run `luci serve`');
+    await page.unroute('**/health');
 
     await page.click('#pay', { force: true });
     await page.fill('#input-width', '300px');
