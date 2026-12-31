@@ -223,7 +223,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
     if (!(await kept.list()).length) return;
     const move = async () => {
       const inProject = await project.list();
-      const words = (i: FeedbackItem) => JSON.stringify([i.page.route, i.target.selector, i.comment, i.intent, i.priority, i.layout, i.wireframe]);
+      const words = (i: FeedbackItem) => JSON.stringify([i.page.route, i.target.selector, i.target.selectedText, i.comment, i.intent, i.priority, i.layout, i.wireframe]);
       for (const item of await kept.list()) {
         // Moved before, but the answer got lost: that copy is newer than the note here. An older one is another note
         const at = inProject.findIndex(i => words(i) === words(item) && i.createdAt >= item.createdAt);
