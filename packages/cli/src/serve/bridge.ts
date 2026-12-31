@@ -8,7 +8,7 @@
  * from Luci's own extension (other extension IDs only with --allow-extension); every
  * write needs a JSON body, the X-Luci header, which a page can only send after the CORS check, and the
  * key of this run, which only `POST /connect` hands out.
- * It reads and writes nothing outside .luci/feedback/ and .luci/design/.
+ * What it reads and writes, in .luci/, in ~/.luci/ and in the project, is listed in SECURITY.md.
  */
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
