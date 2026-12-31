@@ -6778,6 +6778,32 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
       });
     }
 
+    // The page's own looks during the turn see the redraw too: the class it takes away isn't the carousel's
+    for (const recordAfterMs of [50, 1_500]) it(`wave 5: a numbered class an edit takes away is a Side effect, also when React draws it late in an open turn (record after ${recordAfterMs} ms)`, async () => {
+      const app = await openFixtureApp({
+        browser, bundle, cleanups,
+        startWith: { file: CARD, from: '"card-box"', to: '"card-box slide-98"' },
+        beforeGoto: async page => {
+          await page.addInitScript(() => {
+            const start = window.setTimeout.bind(window) as (...args: unknown[]) => number;
+            Object.assign(window, { setTimeout: (run: unknown, ms?: number, ...args: unknown[]) => start(run, ms === 16 ? 600 : ms, ...args) });
+          });
+        }
+      });
+      await app.annotate('#card-1', 'Change this');
+      await startCardTimer(app.page, 300, 'transform', 'slides');
+      await expect.poll(() => cardTicks(app.page), { timeout: 10_000 }).toBeGreaterThanOrEqual(8);
+      await runAgentTurn(app, [{
+        file: CARD,
+        apply: async () => {
+          app.save(CARD, '"card-box slide-98"', '"card-box"');
+          await app.page.waitForTimeout(recordAfterMs);
+        }
+      }], { beforeStop: () => app.page.waitForTimeout(1_500) });
+      expect(app.summary()!.counts.sideEffects).toBe(1);
+      expect(findingsText(app.summary()!)).toContain('card-2');
+    });
+
     // Each Card gets the next number, so the one it had before the turn doesn't come back while Luci looks
     for (const ms of [300, 500]) {
       it(`wave 4 C4: a carousel that numbers its slides every ${ms} ms is not a Side effect, and hides no other change`, async () => {

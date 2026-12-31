@@ -2219,7 +2219,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   let pendingUnupdatedFiles: string[] = [];
   let unupdatedTurnThrough: number | null = null;
   /** The previous snapshot taken during a frozen turn, and what the records and disk said then. */
-  let shadow: { seen: string; elements: BlinkElementState[] } | null = null;
+  let shadow: { seen: string; at: number; elements: BlinkElementState[] } | null = null;
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
   const loadedModules = new Set<string>();
   let serverSupported = true;
@@ -3730,17 +3730,26 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     return resizedInTurnAt !== null && postFilesInTurn(resizedInTurnAt).length > 0;
   };
 
+  /** Until when React may still draw the last hot update. A stylesheet shows as soon as it loaded. */
+  const redrawUntil = (): number => {
+    flushResourceObserver();
+    const code = [...updatedFilesSinceBaseline].filter(([file]) => !/\.(?:css|scss|sass|less|styl|stylus|pcss|postcss)$/i.test(file));
+    return Math.max(0, ...code.map(([, at]) => at + BLINK_REDRAW_WAIT_MS));
+  };
+
   /** While frozen: notice page activity without moving the baseline. */
   const refreshShadow = async (isStaleRun: () => boolean): Promise<void> => {
     if (!changedSinceShadow || !currentBaseline || willSkipCompareAtStop()) return;
     changedSinceShadow = false;
+    const at = nowPerf();
     const snap = await captureSnapshot(lockedKeysOf(currentBaseline), currentBaseline.coverage);
     if (isStaleRun()) return;
     const check = await checkQuiet([...currentBaseline.elements, ...snap.baseline.elements]);
     if (isStaleRun() || !check) return;
     // Only two snapshots with no new record and no new file change between them count
     const seen = JSON.stringify([records.length, check.externalEditedFiles]);
-    if (shadow?.seen === seen) {
+    // A redraw between the two is the edit's, not the page's own
+    if (shadow?.seen === seen && redrawUntil() <= shadow.at) {
       await countQuietChangesChunked(shadow.elements, snap.baseline.elements);
       if (isStaleRun()) return;
     }
@@ -3754,7 +3763,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         if (domEl) animatedQuietElements.add(domEl);
       }
     }
-    shadow = { seen, elements: snap.baseline.elements };
+    shadow = { seen, at, elements: snap.baseline.elements };
   };
 
   /** A difference worth reporting: quiet animations don't count. */
@@ -3986,9 +3995,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       if (isStaleRun()) return state;
     }
     // A picture taken before React drew the edit would lose it for good
-    flushResourceObserver();
-    const redrawWaitMs = Math.max(0, ...updatedFilesSinceBaseline.values()) + BLINK_REDRAW_WAIT_MS - nowPerf();
-    if (!options.skipSettleWait && updatedFilesSinceBaseline.size > 0 && redrawWaitMs > 0) {
+    const redrawWaitMs = redrawUntil() - nowPerf();
+    if (!options.skipSettleWait && redrawWaitMs > 0) {
       await delayMs(redrawWaitMs);
       if (isStaleRun()) return state;
     }

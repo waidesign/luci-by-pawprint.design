@@ -470,7 +470,7 @@ export const findingsText = (summary: BlinkSummary) => summary.findings.map(f =>
 export async function runAgentTurn(
   app: Awaited<ReturnType<typeof openFixtureApp>>,
   edits: Array<{ file: string; apply: () => void | Promise<void> }>,
-  opts: { keepEarlierResult?: boolean } = {}
+  opts: { keepEarlierResult?: boolean; beforeStop?: () => Promise<void> } = {}
 ): Promise<void> {
   const prevCompares = app.compares.length;
   const prevSummaries = app.summaries.length;
@@ -483,6 +483,7 @@ export async function runAgentTurn(
   for (let i = 0; i < edits.length; i++) {
     app.after(edits[i]!.file, `toolu_${prevCompares}_${i}`);
   }
+  await opts.beforeStop?.();
   app.stop();
   await expect.poll(() => app.compares.length, { timeout: 20_000 }).toBe(prevCompares + 1);
   if (!opts.keepEarlierResult) {
