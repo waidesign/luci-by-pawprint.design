@@ -2222,6 +2222,8 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
   const loadedModules = new Set<string>();
   let serverSupported = true;
+  /** What `luci serve` says about the project alone, without what is on the page yet. */
+  let projectSupported = false;
   let unsupportedInitialized = false;
   let unsupportedEditSeen = false;
   let unsupportedSincePerf = 0;
@@ -3575,7 +3577,15 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     editTrackingActive = ctx.editTracking.active;
     turnEnd = ctx.editTracking.turnEnd ?? true;
     gateStop = ctx.editTracking.gateStop ?? false;
+    projectSupported = ctx.supported;
   };
+
+  /** An app may wait for something before its first render: the first look then found no React on the page yet. */
+  const firstReactContent = (m: MutationRecord): boolean =>
+    projectSupported
+    && m.type === 'childList'
+    && [...m.addedNodes].some(n => n instanceof Element && findReactFiber(n) !== null)
+    && detectPageReactViteMarkers(doc).supported;
 
   /** Asked after a read: an edit the page showed then has its record by now. */
   const isTurnOver = async (): Promise<boolean> => {
@@ -5183,6 +5193,12 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
         for (const m of records) {
           if (isLuciOrPeekMutation(m)) continue;
           if (!serverSupported) {
+            if (unsupportedInitialized && firstReactContent(m)) {
+              unsupportedInitialized = false;
+              unsupportedEditSeen = false;
+              scheduleEvaluation();
+              continue;
+            }
             if (unsupportedInitialized && isReplacedStylesheetLink(m, doc, win.location.href)) {
               markUnsupportedHotReload();
             }

@@ -6791,6 +6791,34 @@ describe('Blink collateral browser suite (real Vite + React 19)', { timeout: 120
     }
   });
 
+  // An app may wait for something before its first render: Luci's first look then finds no React on the page yet
+  for (const ms of [0, 900]) {
+    it(`wave 5: an app that shows its first content ${ms} ms late still gets Blink, without a reload`, async () => {
+      const app = await openFixtureApp({
+        browser, bundle, cleanups, settleTimeoutMs: 10_000,
+        files: {
+          'package.json': JSON.stringify({ name: 'late-app', type: 'module', dependencies: { react: '19.3.1', 'react-dom': '19.3.1' }, devDependencies: { '@vitejs/plugin-react': '6.3.1', vite: '8.3.8' } }),
+          'vite.config.js': "import react from '@vitejs/plugin-react'; export default { plugins: [react()] };\n",
+          'index.html': '<!doctype html><html><head><meta charset="utf-8"><title>Late</title><link rel="icon" href="data:,"></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>\n',
+          'src/main.jsx': `import { createRoot } from 'react-dom/client';\nimport { Page } from './Page.jsx';\nconst root = createRoot(document.getElementById('root'));\nsetTimeout(() => root.render(<Page />), ${ms});\n`,
+          'src/Tag.jsx': 'export function Tag({ id, children }) { return <p id={id} style={{ padding: 8 }}>{children}</p>; }\n',
+          'src/Page.jsx': 'import { Tag } from \'./Tag.jsx\';\nexport function Page() { return <main><Tag id="one">One</Tag><Tag id="two">Two</Tag></main>; }\n'
+        }
+      });
+      await app.annotate('#one', 'Less padding');
+      await runAgentTurn(app, [{
+        file: 'src/Tag.jsx',
+        apply: async () => {
+          app.save('src/Tag.jsx', 'padding: 8', 'padding: 2');
+          await expect.poll(() => styleOf(app.page, '#two', 'padding-left')).toBe('2px');
+        }
+      }]);
+      const rows = (bucket: string) => app.summary()!.findings.filter(f => f.bucket === bucket).map(f => f.selector);
+      expect(rows('side-effect')).toEqual(['#two']);
+      expect(rows('asked-for')).toEqual(['#one']);
+    });
+  }
+
   it('wave 4 C3: buttons beside a wider one are Moved along, Keep changes takes its button away, also after a reload, and the console has no error', async () => {
     const app = await openFixtureApp({
       browser, bundle, cleanups,
