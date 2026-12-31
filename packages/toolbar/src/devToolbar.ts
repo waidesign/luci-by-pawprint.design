@@ -251,9 +251,10 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
 
   /**
    * Check again (the person started luci serve or allowed the address): switch to the project when it
-   * answers. `stay` keeps the open mode as it is, for a Layout plan that would be lost with it.
+   * answers. `keep` says whether the open mode stays as it is, for a Layout plan that would be lost with it.
    */
-  const connect = async (stay = false): Promise<string | null> => {
+  const connect = async (keep = () => false): Promise<string | null> => {
+    const asked = current;
     const h = await bridgeReachable(bridge, { attempts: 1 });
     connectNote = noteFor(h);
     if (!(h.ok && h.initialized)) return connectNote;
@@ -264,7 +265,8 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
     backend = bridgeB;
     startOnSpec();
     startUpdateBanner();
-    if (!stay) show(mode);
+    // Another mode may have opened while it checked: that one still has the browser's notes
+    if (current !== asked || !keep()) show(mode);
     return null;
   };
 
@@ -1159,7 +1161,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         backend,
         modes: modeSwitch(),
         ...blinkButtonProps(),
-        ...(connected ? {} : { connectNote, onConnect: async (stay: boolean) => { const why = await connect(stay); return why ?? backend; } }),
+        ...(connected ? {} : { connectNote, onConnect: async (keep: () => boolean) => { const why = await connect(keep); return why ?? backend; } }),
         projectInfo,
         ...(onSpecSettingsBridge ? { onSpecSettings: onSpecSettingsBridge } : {}),
         blinkSettings,

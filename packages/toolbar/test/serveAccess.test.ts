@@ -216,6 +216,69 @@ describe('luci serve and real pages', { timeout: 90_000 }, () => {
     await expect.poll(() => notes(dir).length).toBe(2);
   });
 
+  it('security 1: in Layout an open sketch, a plan made while Luci checks, and another mode opened meanwhile survive a slow connection', async () => {
+    const dir = await project([]);
+    const bridge = await serve(dir);
+    const ctx = await context();
+    const page = await openApp(ctx, bridge.url);
+    const layout = async (p: Page) => { await p.click('[data-mode="layout"]'); await p.locator('luci-layout [data-action="connect"]').waitFor(); };
+    /** `/health` answers, but only after `release()`. */
+    const slow = async (p: Page) => {
+      let release = () => {};
+      const gate = new Promise<void>(r => { release = r; });
+      await p.route('**/health', async r => { await gate; await r.continue(); });
+      return release;
+    };
+    const connected = (p: Page, host: string) => p.locator(`${host} [data-part="connection"]:text-is("Project")`).waitFor();
+
+    // Two tabs, each with a click on its way. In the first a sketch is open, in the second a plan is made meanwhile
+    const second = await openApp(ctx, bridge.url);
+    await annotate(page, 'Written before the yes');
+    await page.keyboard.press('Escape');
+    await layout(page);
+    await layout(second);
+    await page.click('[data-action="new-page"]');
+    await page.fill('[data-part="wf-route"]', '/plans');
+    allowOrigin(dir, app.origin);
+    const releases = [await slow(page), await slow(second)];
+    await page.click('luci-layout [data-action="connect"]');
+    await second.click('luci-layout [data-action="connect"]');
+    expect(await second.locator('luci-layout [data-action="connect"]').isDisabled()).toBe(true);
+    await second.click('#pay', { force: true });
+    await second.fill('#input-width', '300px');
+    await second.keyboard.press('Enter');
+    for (const release of releases) release();
+    await connected(page, 'luci-layout');
+    await connected(second, 'luci-layout');
+    expect(await page.locator('[data-part="wf-route"]').inputValue()).toBe('/plans');
+    expect(await second.locator('#pay').evaluate(el => el.getBoundingClientRect().width)).toBe(300);
+    expect(notes(dir)).toEqual(['Written before the yes']);
+    await page.click('[data-action="wf-notes"]');
+    await expect.poll(() => new FeedbackStore(dir).list().find(n => n.wireframe)?.wireframe?.route).toBe('/plans');
+    await second.click('[data-action="add-layout-notes"]');
+    await expect.poll(() => notes(dir).length).toBe(3);
+
+    // Feedback opened while Layout was checking gets the project too
+    fs.rmSync(path.join(dir, '.luci', 'feedback'), { recursive: true, force: true });
+    const third = await ctx.newPage();
+    let up = false;
+    await third.route('**/health', r => (up ? r.fallback() : r.abort()));
+    await third.goto(app.origin);
+    await third.locator('luci-toolbar, luci-feedback, luci-layout').first().waitFor({ state: 'attached' });
+    await layout(third);
+    // Layout measures the page first, and takes no click until then
+    await expect.poll(async () => { await third.click('#pay', { force: true }); return third.locator('#input-width').count(); }).toBe(1);
+    await third.fill('#input-width', '300px');
+    await third.keyboard.press('Enter');
+    up = true;
+    const release = await slow(third);
+    await third.click('luci-layout [data-action="connect"]');
+    await third.click('[data-mode="feedback"]');
+    await third.locator('luci-feedback').waitFor({ state: 'attached' });
+    release();
+    await connected(third, 'luci-feedback');
+  });
+
   it('security 1: notes written before the yes move to the project after a reload too, once each, also with two tabs', async () => {
     const dir = await project([]);
     const bridge = await serve(dir);

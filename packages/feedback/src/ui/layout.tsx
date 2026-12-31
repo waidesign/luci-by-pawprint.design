@@ -31,8 +31,8 @@ export interface LayoutProps {
   modes?: ModeSwitchProps;
   blink?: BlinkButtonProps;
   connectNote?: string;
-  /** Check for the project again: its backend, or why not. `stay`: keep Layout open with its plan. */
-  onConnect?: (stay: boolean) => Promise<string | FeedbackBackend>;
+  /** Check for the project again: its backend, or why not. `keep`, asked once it answered: keep Layout open with its plan. */
+  onConnect?: (keep: () => boolean) => Promise<string | FeedbackBackend>;
   onClose: () => void;
   /** Active project details (from luci serve /health). */
   projectInfo?: {
@@ -392,10 +392,12 @@ export function Layout(props: LayoutProps) {
       setBusy(null);
     }
   };
+  // Opening Layout again would drop a plan, also one made while Luci was still checking: then only where notes go changes
+  const hasPlan = useRef(false);
+  hasPlan.current = plannedCount > 0 || sketching;
   const connect = async () => {
     setChecking(true);
-    // Opening Layout again would drop the plan, so with one it only changes where notes go
-    const next = await props.onConnect!(plannedCount > 0 || sketching);
+    const next = await props.onConnect!(() => hasPlan.current);
     setChecking(false);
     if (typeof next !== 'string') { setBackend(next); setConnectError(null); return; }
     setConnectNote(next);

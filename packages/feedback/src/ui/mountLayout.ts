@@ -14,8 +14,8 @@ export interface LayoutMountOptions {
   modes?: ModeSwitchProps;
   blink?: BlinkButtonProps;
   connectNote?: string;
-  /** Check for the project again: its backend, or why not. `stay`: keep Layout open with its plan. */
-  onConnect?: (stay: boolean) => Promise<string | FeedbackBackend>;
+  /** Check for the project again: its backend, or why not. `keep`, asked once it answered: keep Layout open with its plan. */
+  onConnect?: (keep: () => boolean) => Promise<string | FeedbackBackend>;
   onClose?: () => void;
   /** Active project details (from luci serve /health). */
   projectInfo?: {
