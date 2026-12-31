@@ -221,22 +221,27 @@ describe('luci serve and real pages', { timeout: 90_000 }, () => {
     await expect.poll(() => notes(dir).length).toBe(2);
   });
 
-  it('round5 check: a kept note on one word moves too when the project has a newer one with the same comment on another word', async () => {
+  it('round5 check: a kept note on one word moves too when the project has a newer one with the same comment on another word, and of two equal notes both move', async () => {
     const dir = await project([]);
     const bridge = await serve(dir);
     const page = await openApp(await context(), bridge.url);
     const word = (selectedText: string) => ({ kind: 'text' as const, selector: '#part1', element: 'p', selectedText });
     await page.evaluate(target => {
       const at = new Date(Date.now() - 60_000).toISOString();
-      localStorage.setItem('luci.feedback', JSON.stringify([{ id: 'kept-0001', ref: 'P1-A1', page: { url: `${location.origin}/`, route: '/' }, target, comment: 'Typo', intent: 'fix', priority: 'medium', status: 'pending', createdAt: at, updatedAt: at, thread: [] }]));
+      const kept = (n: number, note: object) => ({ id: `kept-000${n}`, ref: `P1-A${n}`, page: { url: `${location.origin}/`, route: '/' }, intent: 'fix', priority: 'medium', status: 'pending', createdAt: at, updatedAt: at, thread: [], ...note });
+      const twin = { target: { kind: 'element', selector: '#pay', element: 'button' }, comment: 'Twin' };
+      localStorage.setItem('luci.feedback', JSON.stringify([kept(1, { target, comment: 'Typo' }), kept(2, twin), kept(3, twin)]));
     }, word('Part'));
     // Added meanwhile, from another tab that was connected
     new FeedbackStore(dir).add({ page: { url: `${app.origin}/` }, target: word('1'), comment: 'Typo', intent: 'fix', priority: 'medium' });
 
+    // The first twin was moved before, and the answer got lost
+    new FeedbackStore(dir).add({ page: { url: `${app.origin}/` }, target: { kind: 'element', selector: '#pay', element: 'button' }, comment: 'Twin', intent: 'fix', priority: 'medium' });
+
     allowOrigin(dir, app.origin);
     await page.reload();
     await page.locator('[data-part="connection"]:text-is("Project")').waitFor();
-    expect(new FeedbackStore(dir).list().map(i => i.target.selectedText).sort()).toEqual(['1', 'Part']);
+    expect(new FeedbackStore(dir).list().map(i => `${i.comment} ${i.target.selectedText ?? ''}`).sort()).toEqual(['Twin ', 'Twin ', 'Typo 1', 'Typo Part']);
     expect(await page.evaluate(() => localStorage.getItem('luci.feedback'))).toBe('[]');
   });
 
