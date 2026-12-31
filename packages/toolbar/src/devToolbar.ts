@@ -222,21 +222,23 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
     const kept = browserBackend(storage, KEYS.items);
     if (!(await kept.list()).length) return;
     const move = async () => {
-      const existing = new Set((await project.list()).map(b => `${b.target?.selector ?? ''}::${b.comment}`));
+      const inProject = await project.list();
+      const words = (i: FeedbackItem) => JSON.stringify([i.page.route, i.target.selector, i.comment, i.intent, i.priority, i.layout, i.wireframe]);
       for (const item of await kept.list()) {
-        if (!existing.has(`${item.target?.selector ?? ''}::${item.comment}`)) {
-          await project.add({
-            page: item.page,
-            target: item.target,
-            comment: item.comment,
-            intent: item.intent,
-            priority: item.priority,
-            ...(item.layout ? { layout: item.layout } : {}),
-            ...(item.wireframe ? { wireframe: item.wireframe } : {}),
-            ...(item.check ? { check: item.check } : {}),
-            ...(item.reviewerRoles?.length ? { reviewerRoles: item.reviewerRoles } : {})
-          });
-        }
+        // Moved before, but the answer got lost: that copy is newer than the note here. An older one is another note
+        const at = inProject.findIndex(i => words(i) === words(item) && i.createdAt >= item.createdAt);
+        const moved = at >= 0 ? inProject.splice(at, 1)[0]! : await project.add({
+          page: item.page,
+          target: item.target,
+          comment: item.comment,
+          intent: item.intent,
+          priority: item.priority,
+          ...(item.layout ? { layout: item.layout } : {}),
+          ...(item.wireframe ? { wireframe: item.wireframe } : {}),
+          ...(item.check ? { check: item.check } : {}),
+          ...(item.reviewerRoles?.length ? { reviewerRoles: item.reviewerRoles } : {})
+        });
+        if (item.status === 'resolved' && moved.status !== 'resolved') await project.change(moved.ref, { action: 'done' });
         await kept.remove(item.ref);
       }
     };

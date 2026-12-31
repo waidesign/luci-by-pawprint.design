@@ -301,6 +301,43 @@ describe('luci serve and real pages', { timeout: 90_000 }, () => {
     expect(await tabs[0]!.evaluate(() => localStorage.getItem('luci.feedback'))).toBe('[]');
   });
 
+  it('wave4 check: a kept note that only looks like one in the project moves too, a done one stays done, and an answer that got lost doubles none', async () => {
+    const dir = await project([]);
+    const bridge = await serve(dir);
+    const ctx = await context();
+    const page = await openApp(ctx, bridge.url);
+    const store = new FeedbackStore(dir);
+    const old = store.add({ page: { url: `${app.origin}/` }, target: { kind: 'element', selector: '#pay', element: 'button' }, comment: 'Too small', intent: 'fix', priority: 'low' });
+    store.markDone(old.id);
+    store.add({ page: { url: `${app.origin}/other` }, target: { kind: 'element', selector: '#part1', element: 'p' }, comment: 'Wrong color', intent: 'fix', priority: 'low' });
+    // Small again after the first one was done; the same words on another page; and one that is done already
+    await annotate(page, 'Too small');
+    await annotate(page, 'Wrong color', '#part1');
+    await annotate(page, 'Done in the browser', '#part2');
+    await page.evaluate(() => {
+      const kept = JSON.parse(localStorage.getItem('luci.feedback')!) as { comment: string; status: string }[];
+      kept.find(i => i.comment === 'Done in the browser')!.status = 'resolved';
+      localStorage.setItem('luci.feedback', JSON.stringify(kept));
+    });
+
+    allowOrigin(dir, app.origin);
+    // luci serve saves the first note and stops before its answer arrives
+    let lost = 0;
+    await page.route('**/feedback', async r => {
+      if (r.request().method() !== 'POST' || lost++) return r.continue();
+      await r.fetch();
+      return r.abort();
+    });
+    await page.reload();
+    await page.locator('[data-part="connection"]:text-is("Project")').waitFor();
+    expect(lost).toBeGreaterThan(0);
+    await page.reload();
+    await page.locator('[data-part="connection"]:text-is("Project")').waitFor();
+    const all = new FeedbackStore(dir).list().map(i => `${i.page.route} ${i.comment} ${i.status}`).sort();
+    expect(all).toEqual(['/ Done in the browser resolved', '/ Too small pending', '/ Too small resolved', '/ Wrong color pending', '/other Wrong color pending']);
+    expect(await page.evaluate(() => localStorage.getItem('luci.feedback'))).toBe('[]');
+  });
+
   it('security 1: a script in the app finds the key nowhere: not on window, in the page, storage, addresses, messages, the console or /toolbar.js', async () => {
     const dir = await project([app.origin]);
     const bridge = await serve(dir);
