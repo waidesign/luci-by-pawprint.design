@@ -387,15 +387,16 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
   const isDark = () => Boolean(win.matchMedia?.('(prefers-color-scheme: dark)').matches);
   const elementText = (selector: string): string | null =>
     querySelectorDeep(doc, selector)?.textContent?.replace(/\s+/g, ' ').trim().slice(0, 200) ?? null;
-  const closeUndonePushBacks = async (page: { route: string; width: number; elements: readonly PushBackElementNow[] }): Promise<void> => {
+  const closeUndonePushBacks = async (page: { route: string; width: number; elements: readonly PushBackElementNow[] }, turnOver: () => Promise<boolean>): Promise<void> => {
     // Layout shows planned values on the page, not what the code has
     if (!openPushBacks.length || mode === 'layout') return;
     const byKey = new Map(page.elements.map(e => [e.structuralKey, e]));
     const isUndone = (i: FeedbackItem) => i.page.route === page.route && Math.abs(i.pushBack!.view.width - page.width) < 2 && i.pushBack!.view.dark === isDark()
       && isPushBackUndone(i.pushBack!, byKey, elementText);
     const undone = openPushBacks.filter(isUndone).map(i => i.id);
-    if (!undone.length) return;
-    for (const i of openPushBacks) if (undone.includes(i.id)) undonePushBacks.set(i.id, i);
+    for (const i of openPushBacks) if (undone.includes(i.id)) undonePushBacks.set(i.id, i); else undonePushBacks.delete(i.id);
+    // While the agent works it can still change it again: the read at the end of its turn decides
+    if (!undone.length || !(await turnOver())) return;
     // Another tab, the person or an earlier read may have closed it since
     const still = (await readPushBacks().catch(() => [])).filter(i => undone.includes(i.id));
     for (const i of still) await backend.change(i.ref, { action: 'done' }).catch(() => undefined);
@@ -497,7 +498,7 @@ export async function mountDevToolbar(options: DevToolbarOptions = {}): Promise<
         blinkView = toBlinkView(st);
         onSpecUi?.update({ blink: blinkView });
       },
-      onRead: (read) => { void closeUndonePushBacks(read); },
+      onRead: (read, turnOver) => { void closeUndonePushBacks(read, turnOver); },
       getUndoneChanges: () => [...undonePushBacks.values()].flatMap(i => i.pushBack!.elements.map(e => ({ key: e.key, changes: [...i.pushBack!.changes, ...(e.changes ?? [])] }))),
       onChecking: (check) => { blinkChecking = check; syncChecking(); }
     });

@@ -260,8 +260,11 @@ export interface BlinkWatcherOptions {
   onUpdate: (state: BlinkWatcherState) => void;
   /** The pushed back side effects that the last read showed undone. */
   getUndoneChanges?: () => NonNullable<BlinkClassifyInput['undoneChanges']>;
-  /** Every time the page was read: its elements as they are now. */
-  onRead?: (page: { route: string; width: number; elements: readonly BlinkElementState[] }) => void;
+  /**
+   * Every time the page was read: its elements as they are now. `turnOver` says whether no agent turn was open
+   * then: during one, what the page shows can still change back.
+   */
+  onRead?: (page: { route: string; width: number; elements: readonly BlinkElementState[] }, turnOver: () => Promise<boolean>) => void;
   /** A check of the agent's changes started (after its turn, or as a preview while it still works) or ended. */
   onChecking?: (check: 'turn' | 'preview' | null) => void;
   elementCap?: number;
@@ -3183,7 +3186,7 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
       const measured = measurePerf('luci:blink:check', 'luci:blink:start', 'luci:blink:end');
       const totalMs = Math.round((measured ?? (nowPerf() - startTotal)) * 10) / 10;
 
-      options.onRead?.({ route: currentRoute, width: vw, elements });
+      options.onRead?.({ route: currentRoute, width: vw, elements }, isTurnOver);
       return {
         baseline: {
           version: 1,
@@ -3563,6 +3566,14 @@ export function startBlinkWatcher(options: BlinkWatcherOptions): BlinkWatcherHan
     editTrackingActive = ctx.editTracking.active;
     turnEnd = ctx.editTracking.turnEnd ?? true;
     gateStop = ctx.editTracking.gateStop ?? false;
+  };
+
+  /** Asked after a read: an edit the page showed then has its record by now. */
+  const isTurnOver = async (): Promise<boolean> => {
+    const now = await options.bridge.getBlinkRecords().catch(() => null);
+    if (!now) return false;
+    const { status } = readBlinkTurn({ records: now.records, serverNow: now.serverNow, baselineAt: 0, turnEnd, gateStop });
+    return status === 'none' || status === 'closed';
   };
 
   const readTurn = (): BlinkTurn => currentBaseline

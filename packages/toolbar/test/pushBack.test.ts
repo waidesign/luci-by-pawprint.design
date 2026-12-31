@@ -172,6 +172,19 @@ describe('Push back', { timeout: 120_000 }, () => {
     expect(app.summary()!.counts.sideEffects).toBe(0);
   });
 
+  it('wave4 check: stays open when the agent undoes it and changes it again in the same turn', async () => {
+    const app = await withSideEffect();
+    await button(app.page).click();
+    await sent(app.page);
+    await runAgentTurn(app, [
+      { file: 'src/Card.css', apply: async () => { app.write('src/Card.css', CSS); await expect.poll(() => padding(app.page, '#c2')).toBe('8px'); } },
+      // Long enough for Luci to read the page in between
+      { file: 'src/Card.css', apply: async () => { await app.page.waitForTimeout(2500); app.write('src/Card.css', CSS.replace('8px;', '20px;')); await expect.poll(() => padding(app.page, '#c2')).toBe('20px'); } }
+    ]);
+    await app.page.waitForTimeout(1500);
+    expect(pushBacks(app).map(i => i.status)).toEqual(['pending']);
+  });
+
   it('an undo that changes something else too leaves that a side effect', async () => {
     const app = await withSideEffect();
     await button(app.page).click();
