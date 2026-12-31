@@ -50,7 +50,7 @@ Node.js 18 or later.
    luci serve
    ```
 
-   Open your app on this machine in Chrome or Edge. The first time, `luci serve` asks in the terminal whether the app's address is yours: type `y`. You allow your app once per address (`luci toolbar allow <address>` does the same). Luci's button is in the bottom corner. Notes and captures go into `.luci/`, where your agent reads them.
+   Open your app on this machine in Chrome or Edge. The first time, `luci serve` asks in the terminal whether the app's address is yours: type `y`, then reload the page. You allow your app once per address (`luci toolbar allow <address>` does the same). Luci's button is in the bottom corner. Notes and captures go into `.luci/`, where your agent reads them.
 
 4. **Optional: connect your agent to `luci-mcp`.** Claude Code, from the project folder:
 

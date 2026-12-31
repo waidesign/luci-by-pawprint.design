@@ -12,7 +12,7 @@ luci serve
 
 1. Install Luci globally once: `npm install -g @luci-dev/cli` (requires Node 18 or later).
 2. In your app's folder: `luci init` (once). It asks **Add Luci's dev toolbar to your app?**; press Enter (or pass `luci init --toolbar`).
-3. `luci serve`, then open your app on this machine. The first time, `luci serve` asks in the terminal whether the app's address is yours: type `y`. You allow your app once per address. Luci's button is in the bottom corner.
+3. `luci serve`, then open your app on this machine. The first time, `luci serve` asks in the terminal whether the app's address is yours: type `y`, then reload the page. You allow your app once per address. Luci's button is in the bottom corner.
 
 Missed it, or said no? `luci serve` asks again while the toolbar is not in the app, and `luci toolbar` adds or updates it any time. Or ask your agent to add Luci's dev toolbar: the project's agent files tell it to run `luci toolbar`.
 

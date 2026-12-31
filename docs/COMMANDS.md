@@ -35,7 +35,7 @@ Run these in your project folder. With Luci installed (`npm install -g @luci-dev
 
 | Command | What it does |
 | :--- | :--- |
-| `luci serve` | Connect the dev toolbar to this project, so notes and captures go into `.luci/`. Leave it running while you work. The first time your app connects, it asks in this terminal whether the address is yours: type `y`. `--port <n>` picks the port (default 4545). In the browser, it answers only the app addresses you allowed and Luci's extension from the Chrome Web Store ([more in SECURITY.md](../SECURITY.md#luci-serve)). `--allow-extension <id>` adds a copy of the extension you built and loaded yourself (its ID is under Luci in `chrome://extensions`). |
+| `luci serve` | Connect the dev toolbar to this project, so notes and captures go into `.luci/`. Leave it running while you work. The first time your app connects, it asks in this terminal whether the address is yours: type `y`, then reload the page. `--port <n>` picks the port (default 4545). In the browser, it answers only the app addresses you allowed and Luci's extension from the Chrome Web Store ([more in SECURITY.md](../SECURITY.md#luci-serve)). `--allow-extension <id>` adds a copy of the extension you built and loaded yourself (its ID is under Luci in `chrome://extensions`). |
 | `luci toolbar` | Add the dev toolbar to your app's root HTML or layout (or `.storybook/preview-body.html` in a Storybook repo). It only loads on this machine, while `luci serve` runs. |
 | `luci toolbar allow <address>` | Lets your app connect to this project, for example `luci toolbar allow http://localhost:5173`. Use it when you can't answer `luci serve`'s question, or said no. Only addresses on this computer work, without a path. It is saved in `.luci/brain.json`, and `luci serve` doesn't need a restart. |
 | `luci toolbar --storybook` | Target `.storybook/preview-body.html` explicitly when your repo has both an app and Storybook. |
@@ -182,7 +182,7 @@ The bar has three modes, switched with **Feedback · Layout · Capture** next to
 | Copy prompt | | Copy your notes as one prompt for your agent, grouped by page, with an ID for each note (`P2-A3`). **▾** chooses: only new notes, or every note not done yet. |
 | Notes | `N` | Every note, page by page (**My notes**: **Not done · Done · All**), plus the **Builder** tab for Team Feedback (paste copied reviews from teammates, merge duplicates, filter by role, confirm placement, check against `.luci/design/` rules, and preview role-only text before adding notes for your agent). |
 | Pause | `P` | Freeze the page's animations, transitions and videos on the current frame. |
-| Project / This browser | | Where notes are saved. **This browser** means the page is not connected to your project: `luci serve` isn't running, or you haven't allowed this address yet. Start `luci serve` and answer its question (or run `luci toolbar allow <address>`), then click the badge. Notes left in the browser then move to the project. |
+| Project / This browser | | Where notes are saved. **This browser** means the page is not connected to your project: `luci serve` isn't running, or you haven't allowed this address yet. Start `luci serve` and answer its question (or run `luci toolbar allow <address>`), then click the badge or reload the page. Notes left in the browser then move to the project. |
 
 More:
 

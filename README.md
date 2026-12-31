@@ -46,7 +46,7 @@ luci init
 luci serve
 ```
 
-Then open your running app in **Chrome** or **Edge** on this machine. The first time, `luci serve` asks in the terminal whether the app's address is yours: type `y`. You allow your app once per address. Luci's button is in the bottom corner. (`luci-dev` also works as an alias for `luci`.)
+Then open your running app in **Chrome** or **Edge** on this machine. The first time, `luci serve` asks in the terminal whether the app's address is yours: type `y`, then reload the page. You allow your app once per address. Luci's button is in the bottom corner. (`luci-dev` also works as an alias for `luci`.)
 
 * **Chrome extension:** to capture designs and collect team feedback on any website, [add Luci to Chrome](https://chromewebstore.google.com/detail/luci/hjgfoiecmdjankhmifdicejiolnfkfmn) (works in Edge too).
 * **Without installing (CI or one-off runs):** `npx @luci-dev/cli@latest <command>`
