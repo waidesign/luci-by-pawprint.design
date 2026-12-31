@@ -338,8 +338,8 @@ importers:
   packages/ui:
     dependencies:
       lucide-preact:
-        specifier: 1.72.0
-        version: 1.72.0(preact@10.29.8)
+        specifier: 1.96.0
+        version: 1.96.0(preact@10.29.8)
       preact:
         specifier: 10.29.8
         version: 10.29.8
@@ -1477,8 +1477,8 @@ packages:
   lodash.merge@4.6.2:
     resolution: {integrity: sha512-0KpjqXRVvrYyCsX1swR/XTK0va6VQkQM6MNo7PqW77ByjAhoARA8EfrP1N4+KlKj8YS0ZUCtRT/YUuhyYDujIQ==}
 
-  lucide-preact@1.72.0:
-    resolution: {integrity: sha512-VgfNlXjlv24CBcuydAByLXiOBA3SjGg5Sn/oCndq+FHQ8q2TDQ3jNV7AtdK2br34aGclukSuO3NP9tc/XSKuug==}
+  lucide-preact@1.96.0:
+    resolution: {integrity: sha512-imi+4dIALIjOKhW0BEIU1J77ZZnz6l2HQbr5YHY0Tik1dyHXOjAa7u1OfPDuUcZlCr7Xq3loIx4SIDQDGobvNg==}
     peerDependencies:
       preact: ^10.27.2 || ^11.0.0-0
 
@@ -2940,7 +2940,7 @@ snapshots:
 
   lodash.merge@4.6.2: {}
 
-  lucide-preact@1.72.0(preact@10.29.8):
+  lucide-preact@1.96.0(preact@10.29.8):
     dependencies:
       preact: 10.29.8
 

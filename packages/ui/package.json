@@ -16,7 +16,7 @@
     "src/tokens.css"
   ],
   "dependencies": {
-    "lucide-preact": "1.72.0",
+    "lucide-preact": "1.96.0",
     "preact": "10.29.8"
   },
   "publishConfig": {
